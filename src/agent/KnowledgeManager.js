@@ -185,6 +185,7 @@ export class KnowledgeManager {
       !subject || !verb || !object ||
       subject.length > 64 || object.length > 64 || locator.length > 64 ||
       genericLabels.has(subject) || genericLabels.has(object) ||
+      genericLabels.has(subject.split(" ")[0]) || genericLabels.has(object.split(" ")[0]) ||
       !/^[a-z][a-z0-9_-]*$/.test(verb)
     ) return null;
 
@@ -276,7 +277,7 @@ export class KnowledgeManager {
     if (query.targetRole === "LOCATOR" && !locatorMatch) return null;
 
     return {
-      text: `${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
+      text: `Stored assertion: ${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
       subject,
       verb,
       object: objectMatch.label,
