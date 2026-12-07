@@ -422,7 +422,7 @@ export class KnowledgeManager {
     const negativeRelations = new Map(
       ["do", "never", "copula"].map(style => [
         `not_${style}_${fact.verb}`,
-        `fact_negation:${style}:${fact.verb}:${fact.object}`
+        `fact_negation:${style}:${fact.verb}:${fact.object}|`
       ])
     );
 
@@ -432,10 +432,19 @@ export class KnowledgeManager {
       const target = graph.nodes.get(targetId);
       const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
 
-      if (relation === fact.verb && label === fact.object) {
-        matchingObjectIds.push(targetId);
+      if (fact.polarity === "negative") {
+        const negativePrefix = negativeRelations.get(relation);
+        if (
+          negativePrefix &&
+          label.startsWith(normalize(negativePrefix)) &&
+          (!fact.locator || label === normalize(`${negativePrefix}${fact.locator}`))
+        ) {
+          matchingObjectIds.push(targetId);
+        }
+        continue;
       }
-      if (negativeRelations.has(relation) && label === normalize(negativeRelations.get(relation))) {
+
+      if (relation === fact.verb && label === fact.object) {
         matchingObjectIds.push(targetId);
       }
       if (
@@ -450,7 +459,14 @@ export class KnowledgeManager {
     }
 
     if (matchingObjectIds.length === 0) {
-      return { retracted: false, subject: fact.subject, verb: fact.verb, object: fact.object, locator: fact.locator };
+      return {
+        retracted: false,
+        subject: fact.subject,
+        verb: fact.verb,
+        object: fact.object,
+        locator: fact.locator,
+        polarity: fact.polarity
+      };
     }
 
     for (const targetId of matchingObjectIds) graph.removeNeighbor(subjectNode, targetId);
