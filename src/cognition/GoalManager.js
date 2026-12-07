@@ -2861,7 +2861,10 @@ export class GoalManager {
         Number.isInteger(task.sequenceIndex) &&
         sequenceFailure?.sequenceId === task.sequenceId &&
         Number.isInteger(sequenceFailure.sequenceIndex) &&
-        task.sequenceIndex > sequenceFailure.sequenceIndex
+        (
+          task.sequenceIndex > sequenceFailure.sequenceIndex ||
+          (sequenceFailure.terminal && task.sequenceIndex >= sequenceFailure.sequenceIndex)
+        )
       ) {
         continue;
       }
