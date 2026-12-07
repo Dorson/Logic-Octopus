@@ -143,6 +143,25 @@ async function probeBuild(browser, build, url) {
     const compoundPlan = affordanceEngine.planToolSequence(
       "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
     );
+    const toolRoutingCases = [
+      { prompt: "read file /memory/scratchpad.txt", expected: "fs_read" },
+      { prompt: "list directory /memory", expected: "fs_list" },
+      { prompt: "write file /memory/scratchpad.txt: benchmark note", expected: "fs_write" },
+      { prompt: "calculate 17 * 19", expected: "math_eval" },
+      { prompt: "search for zephyrite pump", expected: "web_search" },
+      { prompt: "fetch https://example.com/data", expected: "web_fetch" },
+      { prompt: "run diagnostic", expected: "self_test_run" }
+    ];
+    const toolRouting = toolRoutingCases.map(item => {
+      const selected = window.Octopus.actionStream.groundGoalToAction(item.prompt);
+      return {
+        prompt: item.prompt,
+        expected: item.expected,
+        selected: selected?.tool || null,
+        correct: selected?.tool === item.expected,
+        confidence: selected?.confidence ?? null
+      };
+    });
 
     return {
       sequenceTrials,
@@ -158,7 +177,9 @@ async function probeBuild(browser, build, url) {
       goalLocalCompletionCorrect: completed.length > 0,
       compoundPlan: compoundPlan.map(step => ({
         tool: step.tool, args: step.args, desc: step.desc
-      }))
+      })),
+      toolRouting,
+      toolRoutingAccuracy: toolRouting.filter(item => item.correct).length / toolRouting.length
     };
   }, priorityCases);
 
