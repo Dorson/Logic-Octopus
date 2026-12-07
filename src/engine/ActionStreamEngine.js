@@ -472,13 +472,14 @@ export class ActionStreamEngine {
               sequenceIndex: Number.isInteger(currentGoal?.sequenceIndex)
                 ? currentGoal.sequenceIndex
                 : (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null),
+              sequencePhase: Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0,
             };
             goalManager.enqueueTask(
               prerequisite.desc,
               prerequisite.tool,
               prerequisite.args,
               1.0,
-              taskMetadata
+              { ...taskMetadata, sequencePhase: taskMetadata.sequencePhase - 1 }
             );
             // Re-enqueue original task after prerequisite with the same owner.
             goalManager.enqueueTask(
@@ -499,7 +500,7 @@ export class ActionStreamEngine {
           currentGoal.lastProgressVal = Math.min(1.0, (currentGoal.lastProgressVal || 0) + progressDelta);
 
           // Pending work owned by other goals must not keep this goal open.
-          // Unowned legacy tasks remain conservative blockers in hasTasksForGoal().
+          // Ownership is inferred at enqueue time for legacy exact-description calls.
           const goalManager = this.agent?.metaprocess?.goalManager;
           const hasRemainingTasks = Boolean(
             goalManager && typeof goalManager.hasTasksForGoal === "function"
