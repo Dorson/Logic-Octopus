@@ -55,7 +55,13 @@ async function probeBuild(browser, build, url) {
             [{ word: term }],
             `What does ${term} mean?`,
           );
+          const gapResult = await engine.executeCognitiveMethod(
+            "EPISTEMIC_GAP",
+            `What does ${term} mean?`,
+            { concept: term, stage: "INFERRED", entailment: 0.3 },
+          );
           return {
+            gapMetaResolved: gapResult.meta?.resolved,
             resolved: outcome.resolved,
             source: outcome.source,
             definition: outcome.definition,
@@ -86,6 +92,7 @@ function summarize(buildResult, build) {
     promptOnlyResolved: promptOnly.filter(x => x.resolved).length,
     promptOnlyProtectedNodes: promptOnly.filter(x => x.graphNodeCreated && (x.graphNodeFlags & 32) !== 0).length,
     promptOnlyLearningDesires: promptOnly.filter(x => x.learningDesireRecorded).length,
+    promptOnlyGapMetaResolved: promptOnly.filter(x => x.gapMetaResolved === true).length,
     vfsGroundingPreserved: vfs.filter(x => x.resolved && x.source === "vfs:/memory/scratchpad.txt" && x.graphNodeCreated && (x.graphNodeFlags & 32) !== 0).length,
     graphGroundingPreserved: graph.filter(x => x.resolved && x.source === "graph_neighbors" && x.graphNodeCreated && (x.graphNodeFlags & 32) !== 0).length,
     medianPromptOnlyLatencyMs: median(promptOnly.map(x => x.latencyMs)),
@@ -117,6 +124,7 @@ try {
     gates: {
       baselineReproducesPromptMentionDefect: baselineSummary.promptOnlyResolved === samples && baselineSummary.promptOnlyProtectedNodes === samples,
       candidateRejectsPromptOnlyGrounding: candidateSummary.promptOnlyResolved === 0 && candidateSummary.promptOnlyProtectedNodes === 0 && candidateSummary.promptOnlyLearningDesires === samples,
+      candidateReportsUnresolvedGapAccurately: candidateSummary.promptOnlyGapMetaResolved === 0,
       independentVfsGroundingPreserved: candidateSummary.vfsGroundingPreserved === samples,
       independentGraphGroundingPreserved: candidateSummary.graphGroundingPreserved === samples,
       noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
