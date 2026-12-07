@@ -646,8 +646,14 @@ export class ReasoningEngine {
           // Let the existing hypothetical multi-premise solver answer that question before
           // the statement-ingestion path can return "Premises accepted" prematurely.
           const trailingSentence = potentialSentences[potentialSentences.length - 1];
-          if (/[?]\s*$/.test(trailingSentence)) {
-            const multiPremiseAnswer = this.logicEngine.deduce(txt);
+          const trailingQuestionIndex = trailingSentence.lastIndexOf("?");
+          if (trailingQuestionIndex >= 0) {
+            const questionText = trailingSentence.slice(0, trailingQuestionIndex + 1).trim();
+            const premisesAndQuestion = [
+              ...potentialSentences.slice(0, -1),
+              questionText,
+            ].join(". ");
+            const multiPremiseAnswer = this.logicEngine.deduce(premisesAndQuestion);
             if (multiPremiseAnswer) {
               return { text: multiPremiseAnswer, src: "LOGIC" };
             }
