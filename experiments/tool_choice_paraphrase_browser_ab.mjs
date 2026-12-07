@@ -26,6 +26,14 @@ const cases = [
     actionArgumentChecks: [{ includes: "/memory/scratchpad.txt" }]
   },
   {
+    id: "write-scratchpad-file",
+    prompt: "write file /memory/scratchpad.txt: benchmark note",
+    expectedPlan: ["fs_write"],
+    planArgumentChecks: [{ index: 0, equals: "/memory/scratchpad.txt | benchmark note" }],
+    expectedAction: "fs_write",
+    actionArgumentChecks: [{ equals: "/memory/scratchpad.txt | benchmark note" }]
+  },
+  {
     id: "search-local-notes",
     prompt: "Search my local notes for quorum lease",
     expectedPlan: ["fs_search"],
