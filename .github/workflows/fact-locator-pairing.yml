@@ -128,6 +128,12 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4183
           CANDIDATE_URL: http://127.0.0.1:4178
         run: node experiments/tool_choice_paraphrase_browser_ab.mjs
+      - name: Run semantic fallback diagnostic A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4183
+          CANDIDATE_URL: http://127.0.0.1:4178
+        run: node experiments/semantic_fallback_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
