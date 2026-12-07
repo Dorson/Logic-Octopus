@@ -2593,6 +2593,7 @@ export class GoalManager {
         sequenceId: goal.sequenceId || goal.id,
         sequenceIndex,
         sequencePhase: Number.isFinite(step.sequencePhase) ? step.sequencePhase : 0,
+        ...(typeof step.argsTemplate === "string" ? { argsTemplate: step.argsTemplate } : {}),
       });
       tasksAdded++;
     }
@@ -2647,6 +2648,7 @@ export class GoalManager {
         (t.args || "") === cleanArgs &&
         (t.goalId || null) === (taskMetadata.goalId || null) &&
         (t.sequenceId || null) === (taskMetadata.sequenceId || null) &&
+        (t.argsTemplate || null) === (taskMetadata.argsTemplate || null) &&
         (Number.isInteger(t.sequenceIndex) ? t.sequenceIndex : null) ===
           (Number.isInteger(taskMetadata.sequenceIndex) ? taskMetadata.sequenceIndex : null) &&
         (Number.isFinite(t.sequencePhase) ? t.sequencePhase : 0) ===
@@ -2661,7 +2663,7 @@ export class GoalManager {
       if (priority > (existingTask.priority || 1.0)) {
         existingTask.priority = priority;
       }
-      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds"]) {
+      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate"]) {
         if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
           existingTask[key] = taskMetadata[key];
         }
@@ -2698,7 +2700,7 @@ export class GoalManager {
       enqueuedAt: Date.now(),
       retryCount: 0
     };
-    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds"]) {
+    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate"]) {
       if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
         task[key] = taskMetadata[key];
       }
