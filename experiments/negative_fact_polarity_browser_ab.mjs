@@ -13,6 +13,7 @@ const cases = [
     expectedVerb: "measures",
     expectedObject: "pressure",
     style: "do",
+    expectedLocator: "kilopascals",
     relation: "not_do_measures",
     positiveQuestion: "What does zephyrite sensor measure?"
   },
@@ -23,6 +24,7 @@ const cases = [
     expectedVerb: "connected",
     expectedObject: "pump",
     style: "copula",
+    expectedLocator: "",
     relation: "not_copula_connected",
     positiveQuestion: "What is zephyrite valve connected to?"
   },
@@ -33,6 +35,7 @@ const cases = [
     expectedVerb: "transmits",
     expectedObject: "signals",
     style: "never",
+    expectedLocator: "",
     relation: "not_never_transmits",
     positiveQuestion: "What does zephyrite relay transmit?"
   },
@@ -184,7 +187,7 @@ function summarize(run) {
   const bySubject = Object.fromEntries(run.ingestion.subjectEdges.map(item => [item.subject, item.edges]));
   const negativeCalls = cases.filter(item => item.style).map(item => {
     const call = byText[item.statement];
-    const expectedTarget = `fact_negation:${item.style}:${item.expectedVerb}:${item.expectedObject}`;
+    const expectedTarget = `fact_negation:${item.style}:${item.expectedVerb}:${item.expectedObject}|${item.expectedLocator}`;
     return {
       id: item.id,
       speechAct: call?.speechAct || null,
@@ -196,6 +199,7 @@ function summarize(run) {
       verbMatches: call?.result?.verb === item.expectedVerb,
       expectedObject: item.expectedObject,
       objectMatches: call?.result?.object === item.expectedObject,
+      locatorPreserved: call?.result?.locator === item.expectedLocator,
       polarityMarkedNegative: call?.result?.polarity === "negative",
       explicitNegativeEdgeExists: (bySubject[item.subject] || []).some(edge =>
         edge.relation === item.relation && edge.target === expectedTarget
@@ -238,8 +242,8 @@ try {
       candidate.negativeCases.length === 3 &&
       candidate.negativeCases.every(item =>
         item.subjectMatches && item.verbMatches && item.objectMatches &&
-        item.polarityMarkedNegative && item.explicitNegativeEdgeExists &&
-        !item.wronglyStoredPositiveEdgeExists
+        item.locatorPreserved && item.polarityMarkedNegative &&
+        item.explicitNegativeEdgeExists && !item.wronglyStoredPositiveEdgeExists
       ),
     candidateStillStoresPositiveControl:
       candidate.positiveControl.result?.stored === true &&
@@ -260,6 +264,11 @@ try {
     candidatePreservesPositiveControlRetrieval:
       normalize(candidate.retrieval.reads.find(item => item.id === "positive-control")?.reply)
         .includes("stored assertion"),
+    candidatePreservesUnitScopeOnDoSupportDenial:
+      normalize(candidate.retrieval.reads.find(item => item.id === "do-support")?.directAnswer)
+        .includes("pressure in kilopascals") &&
+      normalize(candidate.retrieval.reads.find(item => item.id === "do-support")?.directAnswer)
+        .includes("does not establish whether the same measurement"),
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
