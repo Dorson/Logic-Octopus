@@ -10,19 +10,67 @@ permissions:
 jobs:
   focused-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-      # The repository lockfile omits Playwright although package.json declares it.
-      # Use the same manifest-resolving install used by the existing evidence workflow.
-      - run: npm install --no-audit --no-fund
-      - name: Test prompt mention is not treated as evidence
-        run: NODE_ENV=test node --test experiments/epistemic_context_grounding.test.mjs
-      - name: Type-check
+      - name: Install baseline dependencies
+        working-directory: baseline
+        run: npm install --no-audit --no-fund
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+      - name: Start baseline Vite server
+        working-directory: baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/epistemic-baseline.log 2>&1 &
+          echo $! > /tmp/epistemic-baseline.pid
+      - name: Start candidate Vite server
+        working-directory: candidate
+        run: |
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > /tmp/epistemic-candidate.log 2>&1 &
+          echo $! > /tmp/epistemic-candidate.pid
+      - name: Wait for both servers
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && exit 0
+            sleep 2
+          done
+          cat /tmp/epistemic-baseline.log
+          cat /tmp/epistemic-candidate.log
+          exit 1
+      - name: Run paired runtime browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4173
+          CANDIDATE_URL: http://127.0.0.1:4174
+          EPISTEMIC_AB_SAMPLES: 7
+        run: node experiments/epistemic_context_grounding_browser_ab.mjs
+      - name: Type-check candidate
+        working-directory: candidate
         run: npm run lint
-      - name: Production build
+      - name: Production build candidate
+        working-directory: candidate
         run: npm run build
+      - name: Upload A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: epistemic-grounding-browser-ab
+          path: |
+            candidate/artifacts/epistemic-grounding/
+            /tmp/epistemic-baseline.log
+            /tmp/epistemic-candidate.log
+          if-no-files-found: warn
