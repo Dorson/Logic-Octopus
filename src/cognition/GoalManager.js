@@ -2736,6 +2736,8 @@ export class GoalManager {
           (Number.isInteger(taskMetadata.sequenceIndex) ? taskMetadata.sequenceIndex : null) &&
         (Number.isFinite(t.sequencePhase) ? t.sequencePhase : 0) ===
           (Number.isFinite(taskMetadata.sequencePhase) ? taskMetadata.sequencePhase : 0) &&
+        (Number.isInteger(t.recoveryAttempts) ? t.recoveryAttempts : 0) ===
+          (Number.isInteger(taskMetadata.recoveryAttempts) ? taskMetadata.recoveryAttempts : 0) &&
         Boolean(t.ownerAmbiguous) === Boolean(taskMetadata.ownerAmbiguous) &&
         JSON.stringify(t.ownerCandidateIds || []) === JSON.stringify(taskMetadata.ownerCandidateIds || [])
     );
@@ -2746,7 +2748,7 @@ export class GoalManager {
       if (priority > (existingTask.priority || 1.0)) {
         existingTask.priority = priority;
       }
-      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate"]) {
+      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate", "recoveryAttempts"]) {
         if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
           existingTask[key] = taskMetadata[key];
         }
@@ -2798,7 +2800,7 @@ export class GoalManager {
       enqueuedAt: Date.now(),
       retryCount: 0
     };
-    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate"]) {
+    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate", "recoveryAttempts"]) {
       if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
         task[key] = taskMetadata[key];
       }
