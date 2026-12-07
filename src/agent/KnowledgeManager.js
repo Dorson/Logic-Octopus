@@ -150,13 +150,80 @@ export class KnowledgeManager {
    * @param {number} blf Base-level belief / salience
    * @returns {{ subject: string, verb: string, object: string, locator: string, stored: boolean }|null}
    */
+  /**
+   * Converts a small, explicit set of negative assertion patterns into a
+   * positive grammatical frame plus an explicit polarity marker. Unsupported
+   * negation is rejected by ingestStructuredAssertion rather than misparsed.
+   * @param {string} txt
+   * @returns {{ parsed: object, style: string }|null}
+   */
+  _parseNegatedStructuredAssertion(txt) {
+    if (!txt || typeof txt !== "string") return null;
+    const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
+    if (!classifier || typeof classifier.classifySentence !== "function") return null;
+
+    const source = txt.trim().replace(/[.!?]+\s*$/, "");
+    const inflectThirdPerson = value => {
+      const verb = String(value || "").toLowerCase();
+      if (!verb) return "";
+      if (verb.endsWith("ies") || verb.endsWith("s")) return verb;
+      if (/[^aeiou]y$/.test(verb)) return `${verb.slice(0, -1)}ies`;
+      if (/(?:s|x|z|ch|sh|o)$/.test(verb)) return `${verb}es`;
+      return `${verb}s`;
+    };
+
+    let assertionText = "";
+    let style = "";
+
+    const doSupport = source.match(
+      /^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i
+    );
+    if (doSupport) {
+      assertionText = `${doSupport[1]} ${inflectThirdPerson(doSupport[2])} ${doSupport[3]}`;
+      style = "do";
+    } else {
+      const neverMatch = source.match(
+        /^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i
+      );
+      if (neverMatch) {
+        assertionText = `${neverMatch[1]} ${inflectThirdPerson(neverMatch[2])} ${neverMatch[3]}`;
+        style = "never";
+      } else {
+        const copula = source.match(
+          /^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i
+        );
+        if (copula) {
+          assertionText = `${copula[1]} ${copula[2]}`;
+          style = "copula";
+        }
+      }
+    }
+
+    if (!assertionText) return null;
+    const parsed = classifier.classifySentence(assertionText);
+    const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
+      parsed.tokens.some(token =>
+        token.role === "VERB" &&
+        String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase()
+      );
+    if (!hasExplicitVerb) return null;
+
+    return { parsed, style, assertionText };
+  }
+
   ingestStructuredAssertion(txt, blf = 0.8) {
     if (!txt || typeof txt !== "string" || !this.agent?.graph?.addNeighbor) return null;
 
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
-    const parsed = classifier.classifySentence(txt);
+    const negated = this._parseNegatedStructuredAssertion(txt);
+    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(txt) &&
+      !/\bnot\s+only\b/i.test(txt);
+    // Never let an unsupported negative construction become a positive edge.
+    if (hasNegationCue && !negated) return null;
+
+    const parsed = negated?.parsed || classifier.classifySentence(txt);
     const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
       parsed.tokens.some(token =>
         token.role === "VERB" &&
@@ -175,6 +242,8 @@ export class KnowledgeManager {
     const verb = normalize(parsed.verb);
     const object = normalize(parsed.object);
     const locator = normalize(parsed.locator);
+    const polarity = negated ? "negative" : "positive";
+    const relation = negated ? `not_${negated.style}_${verb}` : verb;
     const genericLabels = new Set([
       "entity", "context", "it", "its", "they", "them", "their",
       "this", "that", "these", "those", "he", "she", "i", "we", "you"
@@ -191,25 +260,29 @@ export class KnowledgeManager {
 
     const graph = this.agent.graph;
     const subjectNode = graph.add(subject, blf);
-    const objectNode = graph.add(object, blf);
-    if (!subjectNode || !objectNode || subjectNode.id === objectNode.id) return null;
+    if (!subjectNode) return null;
 
-    const hasEdge = (node, targetId, relation) => {
+    // Negative targets are polarity-specific bundle nodes. This prevents the
+    // graph's one-edge-per-target rule from overwriting a positive claim about
+    // the same object with its negative counterpart.
+    const objectNode = polarity === "negative"
+      ? graph.add(`fact_negation:${negated.style}:${verb}:${object}`, blf)
+      : graph.add(object, blf);
+    if (!objectNode || subjectNode.id === objectNode.id) return null;
+
+    const hasEdge = (node, targetId, targetRelation) => {
       if (!Array.isArray(node.oIds) || !Array.isArray(node.oRels)) return false;
       return node.oIds.some((id, index) =>
-        id === targetId && normalize(node.oRels[index]) === relation
+        id === targetId && normalize(node.oRels[index]) === targetRelation
       );
     };
 
-    graph.addNeighbor(subjectNode, objectNode.id, objectNode.lbl, verb);
-    let relationStored = hasEdge(subjectNode, objectNode.id, verb);
+    graph.addNeighbor(subjectNode, objectNode.id, objectNode.lbl, relation);
+    let relationStored = hasEdge(subjectNode, objectNode.id, relation);
 
-    // Store each locator as a fact-specific bundle. A plain subject -> unit
-    // edge loses the object/unit pairing when one subject and predicate have
-    // multiple asserted objects. The bundle node also permits two different
-    // objects to share the same unit without GraphManager's one-edge-per-target
-    // constraint collapsing their relationships.
-    if (locator) {
+    // Units/locations are positive measurements only. A negative clause such
+    // as "does not measure pressure in kilopascals" does not establish a unit.
+    if (locator && polarity === "positive") {
       const locatorBundleLabel = `fact_locator:${object}|${locator}`;
       const locatorNode = graph.add(locatorBundleLabel, blf);
       if (locatorNode && locatorNode.id !== subjectNode.id) {
@@ -220,16 +293,18 @@ export class KnowledgeManager {
     }
 
     return relationStored
-      ? { subject, verb, object, locator, stored: true }
+      ? {
+          subject,
+          verb,
+          object,
+          locator: polarity === "negative" ? "" : locator,
+          polarity,
+          negationStyle: negated?.style || "",
+          stored: true
+        }
       : null;
   }
 
-  /**
-   * Parses a structured fact after removing an explicit state-change prefix.
-   * The parser must identify a real verb token; weak fallback frames are rejected.
-   * @param {string} txt
-   * @returns {{ source: string, subject: string, verb: string, object: string, locator: string }|null}
-   */
   _parseStructuredAssertionText(txt) {
     if (!txt || typeof txt !== "string") return null;
     const source = txt.trim().replace(
