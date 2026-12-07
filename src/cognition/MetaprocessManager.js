@@ -914,6 +914,7 @@ export class MetaprocessController {
                 dependsOn: currentGoal.dependsOn || null,
                 sequenceId: currentGoal.sequenceId || currentGoal.id,
                 sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+                sequencePhase: Number.isFinite(currentGoal.sequencePhase) ? currentGoal.sequencePhase : 0,
               } : {};
               if (typeof this.goalManager.enqueueTaskPriority === "function") {
                 this.goalManager.enqueueTaskPriority(
@@ -1268,6 +1269,7 @@ export class MetaprocessController {
                     dependsOn: committedGoal.dependsOn || null,
                     sequenceId: committedGoal.sequenceId || committedGoal.id,
                     sequenceIndex: Number.isInteger(committedGoal.sequenceIndex) ? committedGoal.sequenceIndex : 0,
+                    sequencePhase: Number.isFinite(committedGoal.sequencePhase) ? committedGoal.sequencePhase : 0,
                   });
                 }
               }
@@ -1290,6 +1292,7 @@ export class MetaprocessController {
                     goalId: newGId,
                     sequenceId: newGId,
                     sequenceIndex: 0,
+                    sequencePhase: 0,
                   });
                   this.currentState = "EXPLOIT";
                 }
@@ -1407,8 +1410,8 @@ export class MetaprocessController {
                         });
                         await this.goalManager.addGoal(
                           missingGoalDesc,
-                          currentGoal.priority + 0.1,
-                          currentGoal.id,
+                          progressGoal.priority + 0.1,
+                          progressGoal.id,
                         );
                       }
                     }
@@ -1856,6 +1859,7 @@ export class MetaprocessController {
             dependsOn: currentGoal.dependsOn || null,
             sequenceId: currentGoal.sequenceId || currentGoal.id,
             sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+            sequencePhase: Number.isFinite(currentGoal.sequencePhase) ? currentGoal.sequencePhase : 0,
           });
               } else {
                 this.goalManager.enqueueTask(currentGoal.desc, grounded.tool, grounded.args, 1.0, {
@@ -1864,6 +1868,7 @@ export class MetaprocessController {
             dependsOn: currentGoal.dependsOn || null,
             sequenceId: currentGoal.sequenceId || currentGoal.id,
             sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+            sequencePhase: Number.isFinite(currentGoal.sequencePhase) ? currentGoal.sequencePhase : 0,
           });
               }
             }
