@@ -166,6 +166,41 @@ export class KnowledgeManager {
     return `${verb}s`;
   }
 
+  /**
+   * Structured graph facts currently represent unqualified state, not event time.
+   * Keep explicitly past assertions out of that state graph until a temporal
+   * fact store can preserve their interval/date and retrieval scope.
+   *
+   * The detector is intentionally conservative: explicit past auxiliaries,
+   * past-time phrases, or a classifier-selected regular past-tense verb all
+   * prevent a historical event from being stored as a current fact.
+   */
+  _detectUnsupportedHistoricalScope(txt, parsed = null) {
+    if (typeof txt !== "string" || !txt.trim()) return null;
+
+    const source = txt.trim();
+    const explicitPastTime = source.match(
+      /\b(?:yesterday|last\s+(?:night|week|month|quarter|year|decade|time)|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?|years?)\s+ago|formerly|previously|earlier|at\s+that\s+time|in\s+the\s+past|before\s+(?:shutdown|startup|the\s+change|the\s+update)|during\s+(?:19|20)\d{2}|in\s+(?:19|20)\d{2})\b/i
+    );
+    if (explicitPastTime) {
+      return { scope: "past", marker: explicitPastTime[0].toLowerCase() };
+    }
+
+    const pastAuxiliary = source.match(/\b(?:did|had|was|were|used\s+to)\b/i);
+    if (pastAuxiliary) {
+      return { scope: "past", marker: pastAuxiliary[0].toLowerCase() };
+    }
+
+    const classifier = this.agent?.grammarClassifier || this.agent?.qaEngine?.classifier;
+    const grammatical = parsed || classifier?.classifySentence?.(source);
+    const verb = String(grammatical?.verb || "").toLowerCase();
+    if (/^[a-z][a-z-]*ed$/.test(verb)) {
+      return { scope: "past", marker: "past-tense-verb" };
+    }
+
+    return null;
+  }
+
   _parseNegatedStructuredAssertion(txt) {
     if (!txt || typeof txt !== "string") return null;
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
@@ -234,6 +269,21 @@ export class KnowledgeManager {
 
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
+
+    const historicalScope = this._detectUnsupportedHistoricalScope(txt);
+    if (historicalScope) {
+      return {
+        subject: "",
+        verb: "",
+        object: "",
+        locator: "",
+        polarity: "positive",
+        temporalScope: historicalScope.scope,
+        temporalMarker: historicalScope.marker,
+        stored: false,
+        reason: "historical_scope_not_supported_by_timeless_graph",
+      };
+    }
 
     const negated = this._parseNegatedStructuredAssertion(txt);
     const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(txt) &&
@@ -331,6 +381,8 @@ export class KnowledgeManager {
     );
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
+
+    if (this._detectUnsupportedHistoricalScope(source)) return null;
 
     const negated = this._parseNegatedStructuredAssertion(source);
     const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(source) &&
