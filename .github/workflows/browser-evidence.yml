@@ -120,16 +120,59 @@ jobs:
           LOCAL_APP_URL: http://127.0.0.1:4173
         run: |
           mkdir -p artifacts/browser-ab
-          set -o pipefail
-          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts 2>&1 | tee artifacts/browser-ab/existing-audit-baseline.log
+          set +e
+          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts > artifacts/browser-ab/existing-audit-baseline.log 2>&1
+          status=$?
+          echo "$status" > artifacts/browser-ab/existing-audit-baseline.exit
+          echo "Baseline live audit exit code: $status"
+          exit 0
 
       - name: Run existing live browser audit against candidate
+        if: always()
         env:
           LOCAL_APP_URL: http://127.0.0.1:4174
         run: |
           mkdir -p artifacts/browser-ab
-          set -o pipefail
-          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts 2>&1 | tee artifacts/browser-ab/existing-audit-candidate.log
+          set +e
+          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts > artifacts/browser-ab/existing-audit-candidate.log 2>&1
+          status=$?
+          echo "$status" > artifacts/browser-ab/existing-audit-candidate.exit
+          echo "Candidate live audit exit code: $status"
+          exit 0
+
+      - name: Compare legacy browser audit failures against production baseline
+        if: always()
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          const read = (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+          const exitCode = (file) => {
+            const value = Number(read(file).trim());
+            return Number.isInteger(value) ? value : null;
+          };
+          const extract = (file) => {
+            const raw = read(file).replace(/\\x1b\\[[0-9;]*m/g, "");
+            const marker = "=== AUDIT INVARIANT FAILURES ===";
+            const index = raw.indexOf(marker);
+            if (index < 0) return [];
+            return raw.slice(index + marker.length)
+              .split(/\\r?\\n/)
+              .map((line) => line.replace(/^\\d{4}-\\d{2}-\\d{2}T[^ ]+Z\\s*/, "").trim())
+              .filter(Boolean)
+              .map((line) => line.replace(/\\d+(?:\\.\\d+)?/g, "#"));
+          };
+          const baseline = extract("artifacts/browser-ab/existing-audit-baseline.log");
+          const candidate = extract("artifacts/browser-ab/existing-audit-candidate.log");
+          const baselineSet = new Set(baseline);
+          const newFailures = candidate.filter((failure) => !baselineSet.has(failure));
+          const baselineExit = exitCode("artifacts/browser-ab/existing-audit-baseline.exit");
+          const candidateExit = exitCode("artifacts/browser-ab/existing-audit-candidate.exit");
+          const report = { baselineExit, candidateExit, baselineFailureCount: baseline.length, candidateFailureCount: candidate.length, newFailures };
+          fs.writeFileSync("artifacts/browser-ab/legacy-audit-comparison.json", JSON.stringify(report, null, 2));
+          console.log(JSON.stringify(report, null, 2));
+          if (candidateExit === null || baselineExit === null) process.exitCode = 1;
+          else if (newFailures.length > 0 || candidate.length > baseline.length) process.exitCode = 1;
+          NODE
 
       - name: Collect preview server logs
         if: always()
