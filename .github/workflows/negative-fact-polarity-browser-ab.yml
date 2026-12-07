@@ -1,0 +1,73 @@
+name: Negative fact polarity browser A/B
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  negative-polarity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+      # Exact main commit immediately before this PR.
+      - uses: actions/checkout@v6
+        with:
+          ref: da8d021787305b3a789c4328d8a24d5901353480
+          path: baseline
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install baseline dependencies
+        working-directory: baseline
+        run: npm install --no-audit --no-fund
+      - name: Install candidate dependencies
+        working-directory: candidate
+        run: npm install --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+      - name: Start baseline Vite server
+        working-directory: baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4181 --strictPort > /tmp/negative-baseline.log 2>&1 &
+          echo $! > /tmp/negative-baseline.pid
+      - name: Start candidate Vite server
+        working-directory: candidate
+        run: |
+          npx vite --host 127.0.0.1 --port 4182 --strictPort > /tmp/negative-candidate.log 2>&1 &
+          echo $! > /tmp/negative-candidate.pid
+      - name: Wait for both servers
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:4181/ >/dev/null && curl -fsS http://127.0.0.1:4182/ >/dev/null && exit 0
+            sleep 2
+          done
+          cat /tmp/negative-baseline.log
+          cat /tmp/negative-candidate.log
+          exit 1
+      - name: Run negative fact-polarity Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4181
+          CANDIDATE_URL: http://127.0.0.1:4182
+        run: node experiments/negative_fact_polarity_browser_ab.mjs
+      - name: Type-check candidate
+        working-directory: candidate
+        run: npm run lint
+      - name: Production build candidate
+        working-directory: candidate
+        run: npm run build
+      - name: Upload negative-polarity evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: negative-fact-polarity-browser-ab
+          path: |
+            candidate/artifacts/fact-state/
+            /tmp/negative-baseline.log
+            /tmp/negative-candidate.log
+          if-no-files-found: warn
