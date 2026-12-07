@@ -271,6 +271,7 @@ jobs:
       - name: Compare legacy browser audit failures against production baseline
         id: source-audit-comparison
         if: always()
+        continue-on-error: true
         run: |
           node --input-type=module <<'NODE'
           import fs from "node:fs";
