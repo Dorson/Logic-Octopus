@@ -390,6 +390,8 @@ async function main() {
     withinRegression(candidate, baseline, "bootTimeMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "responseLatencyMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "eventLoopGapP95MedianMs", 0.10) &&
+    withinRegression(candidate, baseline, "eventLoopGapMaxMedianMs", 0.20) &&
+    withinRegression(candidate, baseline, "longTaskTotalMedianMs", 0.15) &&
     withinRegression(candidate, baseline, "usedHeapMedianBytes", 0.15) &&
     candidate.semanticQualityPassed >= baseline.semanticQualityPassed &&
     candidate.semanticQualityTotal >= baseline.semanticQualityTotal &&
@@ -447,6 +449,8 @@ async function main() {
         startupLatencyRegressionMax: "8%",
         responseLatencyRegressionMax: "8%",
         eventLoopP95RegressionMax: "10%",
+        eventLoopMaxRegressionMax: "20%",
+        totalLongTaskRegressionMax: "15%",
         usedHeapRegressionMax: "15%",
         semanticQuality: "Must not regress",
         requiredImprovementWhenApplicationCodeChanges: "At least 5% median improvement in startup, response latency, or event-loop p95, plus a paired win in at least two-thirds of runs",
