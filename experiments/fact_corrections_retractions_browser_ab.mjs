@@ -278,10 +278,11 @@ try {
       edge.relation === relation && edge.target === label
     ) || false;
   };
-  const locatorGets = (summary, id, label) => {
+  const locatorGets = (summary, id, label, object) => {
     const item = by(summary, id);
     return item?.afterReloadEdges.some(edge =>
-      edge.relation === "measures_in" && edge.target === label
+      edge.relation === `measures_in:${object}` &&
+      edge.target === `fact_locator:${object}|${label}`
     ) || false;
   };
 
@@ -300,11 +301,11 @@ try {
     candidateAppliesClarificationAndPersists:
       gets(c, "clarification", "temperature") &&
       !gets(c, "clarification", "pressure") &&
-      locatorGets(c, "clarification", "degrees celsius"),
+      locatorGets(c, "clarification", "degrees celsius", "temperature"),
     candidateAppliesCorrectionPrefixAndPersists:
       gets(c, "correction-prefix", "current") &&
       !gets(c, "correction-prefix", "voltage") &&
-      locatorGets(c, "correction-prefix", "amperes"),
+      locatorGets(c, "correction-prefix", "amperes", "current"),
     candidateRetractsFactAndPersists:
       !gets(c, "retraction", "signals", "transmits") &&
       !by(c, "retraction")?.afterReloadReply.toLowerCase().includes("signals"),

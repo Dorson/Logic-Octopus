@@ -265,9 +265,9 @@ try {
 
   const hasExpectedEdges = edges =>
     edges.measures === "pressure" &&
-    edges.measures_in === "kilopascals" &&
+    edges["measures_in:pressure"] === "fact_locator:pressure|kilopascals" &&
     edges.records === "temperature" &&
-    edges.records_in === "degrees celsius";
+    edges["records_in:temperature"] === "fact_locator:temperature|degrees celsius";
 
   const gates = {
     baselineDoesNotStoreTypedAssertionEdges:
