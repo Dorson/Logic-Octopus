@@ -275,7 +275,7 @@ export class KnowledgeManager {
     // graph's one-edge-per-target rule from overwriting a positive claim about
     // the same object with its negative counterpart.
     const objectNode = polarity === "negative"
-      ? graph.add(`fact_negation:${negated.style}:${verb}:${object}`, blf)
+      ? graph.add(`fact_negation:${negated.style}:${verb}:${object}|${locator}`, blf)
       : graph.add(object, blf);
     if (!objectNode || subjectNode.id === objectNode.id) return null;
 
@@ -306,7 +306,7 @@ export class KnowledgeManager {
           subject,
           verb,
           object,
-          locator: polarity === "negative" ? "" : locator,
+          locator,
           polarity,
           negationStyle: negated?.style || "",
           stored: true
@@ -348,7 +348,7 @@ export class KnowledgeManager {
       subject: normalize(parsed.subject),
       verb: normalize(parsed.verb),
       object: normalize(parsed.object),
-      locator: negated ? "" : normalize(parsed.locator),
+      locator: normalize(parsed.locator),
       polarity: negated ? "negative" : "positive",
       negationStyle: negated?.style || ""
     };
