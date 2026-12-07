@@ -1,7 +1,7 @@
 import { chromium } from "playwright";
 
-const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4179";
-const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4180";
+const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4177";
+const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4178";
 const reportPath = process.env.MISSING_LOCATOR_REPORT ||
   "artifacts/fact-state/missing-locator-browser-ab.json";
 
