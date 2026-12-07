@@ -408,10 +408,19 @@ export class ActionStreamEngine {
     const sequencePhase = Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0;
     const markSequenceFailure = errorText => {
       if (!sequenceOwner || !task.sequenceId || sequencePhase < 0) return;
+      const previousFailure = sequenceOwner.sequenceFailure;
+      const sameFailedStep =
+        previousFailure?.sequenceId === task.sequenceId &&
+        previousFailure.sequenceIndex === sequenceIndex;
       sequenceOwner.sequenceFailure = {
+        ...(sameFailedStep ? previousFailure : {}),
         sequenceId: task.sequenceId,
         sequenceIndex,
         tool: task.tool,
+        recoveryAttempts: sameFailedStep
+          ? (Number.isInteger(previousFailure.recoveryAttempts) ? previousFailure.recoveryAttempts : 0)
+          : 0,
+        terminal: sameFailedStep ? Boolean(previousFailure.terminal) : false,
         error: String(errorText || "Unknown sequence step failure").slice(0, 1000),
         updatedAt: Date.now(),
       };
@@ -521,35 +530,39 @@ export class ActionStreamEngine {
         this._ingestEmpiricalActionOutcome(task, resStr, success, currentGoal, preStateSDR);
       }
 
-      // 2. React to failure by Learning Prerequisites ("Learn what needs to be learned for the action")
+      // 2. React to failure with one bounded prerequisite-and-retry cycle.
       if (!success) {
         markSequenceFailure(resStr || `Tool ${task.tool} returned an unsuccessful result.`);
+        const sequenceFailure = sequenceOwner?.sequenceFailure;
+        const matchingFailure =
+          sequenceFailure?.sequenceId === task.sequenceId &&
+          sequenceFailure.sequenceIndex === sequenceIndex;
+        const recoveryBudgetExhausted =
+          matchingFailure && sequenceFailure.recoveryAttempts >= 1;
+
         bus.emit("SYS_LOG", {
           type: "META",
-          msg: sequencePhase < 0
-            ? `[Action Stream] Recovery prerequisite [${task.tool}] also failed. Automatic recovery budget exhausted for sequence "${task.sequenceId || "unscoped"}".`
-            : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
+          msg: sequencePhase < 0 || recoveryBudgetExhausted
+            ? `[Action Stream] Recovery budget exhausted for sequence "${task.sequenceId || "unscoped"}" at step ${sequenceIndex ?? "unknown"}; waiting for a deliberate replan.`
+            : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating one epistemic prerequisite task.`
         });
 
-        // One learned prerequisite is allowed for each failed plan step. If
-        // that prerequisite also fails, stop recursively generating helpers;
-        // leave the sequence visibly blocked for a deliberate replan.
-        if (sequencePhase < 0) {
-          const sequenceFailure = sequenceOwner?.sequenceFailure;
-          if (sequenceFailure?.sequenceId === task.sequenceId) {
+        if (sequencePhase < 0 || recoveryBudgetExhausted) {
+          if (matchingFailure) {
             sequenceFailure.terminal = true;
-            sequenceFailure.prerequisiteFailed = true;
-            sequenceFailure.error = String(resStr || "Recovery prerequisite failed").slice(0, 1000);
+            sequenceFailure.prerequisiteFailed = sequencePhase < 0;
+            sequenceFailure.retryFailed = recoveryBudgetExhausted && sequencePhase >= 0;
+            sequenceFailure.error = String(
+              resStr || "Automatic recovery failed"
+            ).slice(0, 1000);
             sequenceFailure.updatedAt = Date.now();
           }
         } else {
           const prerequisite = this._formulatePrerequisiteTask(task, resStr);
-          if (prerequisite) {
-          nextStep = prerequisite;
-          this.totalPrerequisitesLearned++;
-          // Enqueue the learned prerequisite to satisfy before retrying
-          if (this.agent?.metaprocess?.goalManager) {
-            const goalManager = this.agent.metaprocess.goalManager;
+          const goalManager = this.agent?.metaprocess?.goalManager;
+          if (prerequisite && goalManager && matchingFailure) {
+            nextStep = prerequisite;
+            this.totalPrerequisitesLearned++;
             const taskMetadata = {
               goalId: currentGoal?.id || task.goalId || null,
               parentGoalId: currentGoal?.parentId || task.parentGoalId || null,
@@ -570,7 +583,6 @@ export class ActionStreamEngine {
               1.0,
               { ...taskMetadata, sequencePhase: taskMetadata.sequencePhase - 1 }
             );
-            // Re-enqueue original task after prerequisite with the same owner.
             goalManager.enqueueTask(
               `Retry: ${task.desc}`,
               task.tool,
@@ -578,9 +590,9 @@ export class ActionStreamEngine {
               1.0,
               retryMetadata
             );
-          }
-          } else if (sequenceOwner?.sequenceFailure?.sequenceId === task.sequenceId) {
-            sequenceOwner.sequenceFailure.terminal = true;
+            sequenceFailure.recoveryAttempts = 1;
+          } else if (matchingFailure) {
+            sequenceFailure.terminal = true;
           }
         }
       } else {
