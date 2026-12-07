@@ -216,6 +216,7 @@ export class GoalManager {
     sequenceId = null,
     sequenceIndex = null,
   ) {
+    let deferActionEnqueue = false;
     if (description === null || description === undefined) return null;
     if (typeof description === "object") {
       description =
@@ -237,6 +238,7 @@ export class GoalManager {
       dependsOn = opts.dependsOn || null;
       sequenceId = opts.sequenceId || null;
       sequenceIndex = Number.isInteger(opts.sequenceIndex) ? opts.sequenceIndex : null;
+      deferActionEnqueue = opts.deferActionEnqueue === true;
     }
 
     const cleanDescAll = description.trim().toLowerCase();
@@ -431,7 +433,7 @@ export class GoalManager {
       if (this.agent.reasoning.htnEngine.isComplexGoal(description)) {
         // Decompose asynchronously so we don't block addGoal
         setTimeout(() => this.decompose(id), 100);
-      } else if (this.agent && this.agent.actionStream) {
+      } else if (this.agent && this.agent.actionStream && !deferActionEnqueue) {
         const grounded = this.agent.actionStream.groundGoalToAction(description, sdr);
         if (grounded && grounded.tool) {
           this.enqueueTask(description, grounded.tool, grounded.args, priority, {
@@ -444,7 +446,7 @@ export class GoalManager {
           });
         }
       }
-    } else if (parentId && this.agent && this.agent.actionStream && !(delegatorId && reqId)) {
+    } else if (parentId && this.agent && this.agent.actionStream && !(delegatorId && reqId) && !deferActionEnqueue) {
       const grounded = this.agent.actionStream.groundGoalToAction(description, sdr);
       if (grounded && grounded.tool) {
         this.enqueueTask(description, grounded.tool, grounded.args, priority, {
@@ -2197,7 +2199,9 @@ export class GoalManager {
             dynamicPriority = Math.max(0.4, Math.min(0.98, voiReport.priority / 3.5));
           }
         }
-        const addedGoalId = await this.addGoal(goalDesc, dynamicPriority);
+        const addedGoalId = await this.addGoal(goalDesc, dynamicPriority, {
+          deferActionEnqueue: true,
+        });
         const addedGoal = this.goals.find(goal => goal.id === addedGoalId) || null;
         const requiresHierarchicalDecomposition = Boolean(
           agent.reasoning?.htnEngine?.isComplexGoal?.(goalDesc)
@@ -2205,7 +2209,7 @@ export class GoalManager {
 
         // Avoid racing a second affordance plan against the HTN decomposition.
         // Atomic fallback steps retain ownership and sequence information.
-        if (!this.hasTasks() && !requiresHierarchicalDecomposition) {
+        if (addedGoal && !this.hasTasksForGoal(addedGoal.id) && !requiresHierarchicalDecomposition) {
           let tasksAdded = false;
           if (agent.toolAffordances && typeof agent.toolAffordances.planToolSequence === "function") {
             const sequence = agent.toolAffordances.planToolSequence(goalDesc, best.node.sdr);
