@@ -226,7 +226,7 @@ export class ToolAffordanceEngine {
       let cleanQuery = text
         .replace(/^(?:search|research|investigate|explore)\s+(?:for|about|on)?\s*/i, "")
         .trim();
-      const actionTail = cleanQuery.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\b(?:and then|then)\s+(?:summari[sz]e|save|write|append|store)\b/i);
+      const actionTail = cleanQuery.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\b(?:and\s+)?(?:summari[sz]e|summary|save|write|append|store)\b/i);
       if (actionTail >= 0) cleanQuery = cleanQuery.slice(0, actionTail);
       cleanQuery = cleanQuery.replace(/[\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\s+/i, "").trim();
       if (wantsFetch) cleanQuery = urlMatch[0];
@@ -243,7 +243,7 @@ export class ToolAffordanceEngine {
       });
 
       const wantsSummary = /\b(?:summari[sz]e|summary)\b/i.test(lower);
-      const wantsPersistence = /\\b(save|write|append|store)\\b/i.test(lower);
+      const wantsPersistence = /\b(save|write|append|store)\b/i.test(lower);
       const targetPathMatch = text.match(/\/[^\s,;|]+\.[A-Za-z0-9]+/);
       const targetPath = targetPathMatch ? targetPathMatch[0].replace(/[).]+$/, "") : "/memory/scratchpad.txt";
       let hasPreviousResult = true;
