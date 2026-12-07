@@ -470,7 +470,40 @@ export class KnowledgeManager {
       .trim();
 
     let query = qa.decomposeQuestion(question);
-    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
+    if (!query) return null;
+
+    // Parse copular "What is <known subject> <predicate> to?" questions
+    // using the longest subject phrase actually present in graph memory.
+    const copularTail = String(question).trim().match(
+      /^(?:what|which)\s+(?:is|are|was|were)\s+(.+?)\??$/i
+    );
+    if (copularTail) {
+      const parts = copularTail[1].trim().split(/\s+/);
+      const allowedPrepositions = new Set(["to", "with", "on", "in", "at", "from", "by"]);
+      for (let split = parts.length - 2; split >= 1; split--) {
+        const candidateSubject = normalize(parts.slice(0, split).join(" "));
+        const candidateNode = graph.nodes.get(Sys.hash(candidateSubject));
+        const preposition = normalize(parts[split + 1]);
+        if (
+          !candidateNode ||
+          normalize(candidateNode.lbl) !== candidateSubject ||
+          !allowedPrepositions.has(preposition) ||
+          split !== parts.length - 2
+        ) continue;
+
+        query = {
+          targetRole: "LOCATOR",
+          anchors: {
+            subject: candidateSubject,
+            verb: normalize(parts[split]),
+            object: ""
+          }
+        };
+        break;
+      }
+    }
+
+    if (!["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
 
     // The generic QA parser's "Where does ..." pattern can choose the first
     // noun in a multiword subject as its verb. Resolve the longest subject
@@ -485,7 +518,7 @@ export class KnowledgeManager {
           if (!candidateNode || normalize(candidateNode.lbl) !== candidateSubject) continue;
 
           const rawVerb = normalize(parts[split]);
-          const predicate = rawVerb.endsWith("s") ? rawVerb : `${rawVerb}s`;
+          const predicate = rawVerb.endsWith("s") ? rawVerb : this._inflectThirdPerson(rawVerb);
           const object = normalize(parts.slice(split + 1).join(" "));
           if (!predicate || !object) continue;
 
@@ -499,7 +532,7 @@ export class KnowledgeManager {
     }
 
     const subject = normalize(query.anchors?.subject);
-    const verb = normalize(query.anchors?.verb);
+    let verb = normalize(query.anchors?.verb);
     const requestedObject = normalize(query.anchors?.object);
     if (!subject || !verb) return null;
 
@@ -523,6 +556,17 @@ export class KnowledgeManager {
       return matches;
     };
 
+    const hasPredicateMemory = predicate => {
+      if (findRelations(predicate).length) return true;
+      return ["do", "never", "copula"].some(style =>
+        findRelations(`not_${style}_${predicate}`).length > 0
+      );
+    };
+    if (!hasPredicateMemory(verb)) {
+      const inflected = this._inflectThirdPerson(verb);
+      if (inflected && hasPredicateMemory(inflected)) verb = inflected;
+    }
+
     const subjectLabel = String(subjectNode.lbl || subject).trim();
     const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
     const allObjectMatches = findRelations(verb);
@@ -530,25 +574,71 @@ export class KnowledgeManager {
     if (query.targetRole === "LOCATOR" && requestedObject) {
       objectMatches = objectMatches.filter(match => match.label === requestedObject);
     }
-    if (objectMatches.length === 0) return null;
 
-    if (objectMatches.length > 1) {
-      const values = objectMatches.map(match => match.label).slice(0, 5);
+    const negativeStyles = ["do", "never", "copula"];
+    let negativeMatches = negativeStyles.flatMap(style => {
+      const prefix = `fact_negation:${style}:${verb}:`;
+      return findRelations(`not_${style}_${verb}`).map(match => ({
+        ...match,
+        style,
+        object: match.label.startsWith(prefix) ? match.label.slice(prefix.length) : ""
+      }));
+    }).filter(match => match.object);
+
+    if (query.targetRole === "LOCATOR" && requestedObject) {
+      negativeMatches = negativeMatches.filter(match => match.object === requestedObject);
+    }
+
+    if (
+      objectMatches.length > 1 ||
+      negativeMatches.length > 1 ||
+      (objectMatches.length > 0 && negativeMatches.length > 0)
+    ) {
+      const claims = [
+        ...objectMatches.map(match => `positive: ${match.label}`),
+        ...negativeMatches.map(match => `negative: ${match.object}`)
+      ].slice(0, 6);
       return {
-        text: `I have conflicting stored assertions for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which value is current.`,
+        text: `I have conflicting positive and negative stored assertions for ${subjectText} ${verb}: ${claims.join("; ")}. Please clarify which claim is current.`,
         subject,
         verb,
-        candidates: values,
-        source: "structured-memory-conflict",
+        candidates: claims,
+        source: "structured-memory-polarity-conflict",
         conflict: true
       };
     }
 
+    if (objectMatches.length === 0 && negativeMatches.length === 1) {
+      const denial = negativeMatches[0];
+      const baseVerb = verb.endsWith("ies")
+        ? `${verb.slice(0, -3)}y`
+        : (verb.endsWith("s") && !verb.endsWith("ss") ? verb.slice(0, -1) : verb);
+      const denialPhrase = denial.style === "do"
+        ? `does not ${baseVerb}`
+        : denial.style === "never"
+          ? `never ${verb}`
+          : `is not ${verb} to`;
+      const locatorNote = query.targetRole === "LOCATOR"
+        ? " No positive unit or location is recorded for that claim."
+        : "";
+      return {
+        text: `Stored denial: ${subjectText} ${denialPhrase} ${denial.object}.${locatorNote}`,
+        subject,
+        verb,
+        object: denial.object,
+        locator: "",
+        polarity: "negative",
+        negationStyle: denial.style,
+        source: "structured-memory-negative"
+      };
+    }
+
+    if (objectMatches.length === 0) return null;
     const objectMatch = objectMatches[0];
 
     // New memories bind the locator to the specific object using a fact bundle.
     // Older persisted memories used a generic subject -> unit edge, which is
-    // still readable when there is only one legacy locator candidate.
+    // still readable when it is unambiguous and belongs to a single object.
     const bundleRelation = `${verb}_in:${objectMatch.label}`;
     const bundleMatches = findRelations(bundleRelation);
     const parseBundleLocator = match => {
@@ -603,6 +693,7 @@ export class KnowledgeManager {
       verb,
       object: objectMatch.label,
       locator: locatorMatch?.label || "",
+      polarity: "positive",
       source: "structured-memory"
     };
   }
