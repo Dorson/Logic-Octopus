@@ -11,11 +11,11 @@ const cases = [
     prompt: "Read this article about distributed systems at https://example.com/overview, summarize it, and save it to /memory/distributed-systems.txt.",
     expectedPlan: ["web_fetch", "text_summarize", "fs_append"],
     planArgumentChecks: [
-      { index: 0, includes: "https://example.com/overview" },
+      { index: 0, equals: "https://example.com/overview" },
       { index: 2, includes: "/memory/distributed-systems.txt", template: true }
     ],
     expectedAction: "web_fetch",
-    actionArgumentChecks: [{ includes: "https://example.com/overview" }]
+    actionArgumentChecks: [{ equals: "https://example.com/overview" }]
   },
   {
     id: "read-local-file",
@@ -210,6 +210,10 @@ try {
     candidatePlanDoesNotRegress: candidate.planAccuracy >= baseline.planAccuracy,
     candidateDirectToolAndArgumentSelectionDoesNotRegress:
       candidate.directAccuracy >= baseline.directAccuracy,
+    candidateProducesEveryExpectedToolSequence:
+      candidate.planCorrect === candidate.planTotal,
+    candidateSelectsEveryExpectedDirectToolAndArgument:
+      candidate.directCorrect === candidate.directTotal,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
