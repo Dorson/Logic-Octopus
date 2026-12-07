@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 
-const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
+const baselineUrl = process.env.FACT_MEMORY_BASELINE_URL || process.env.BASELINE_URL || "http://127.0.0.1:4175";
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
@@ -296,7 +296,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B of the full app on a pinned pre-fix baseline and candidate. Three declarative assertions (two sharing a subject but having different predicates, plus a distractor) are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. The candidate then flushes graph nodes to IndexedDB, reloads the full application, and asks four questions through normal AgentCore.handleUser(). The test requires exact predicate discrimination, correct locator retrieval, zero general-reasoner calls for exact matches, and restoration from IndexedDB. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval benchmark, not a general language-quality or intelligence benchmark.",
+    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. Three declarative assertions (two sharing a subject but having different predicates, plus a distractor) are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. The candidate then flushes graph nodes to IndexedDB, reloads the full application, and asks four questions through normal AgentCore.handleUser(). The test requires exact predicate discrimination, correct locator retrieval, zero general-reasoner calls for exact matches, and restoration from IndexedDB. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval benchmark, not a general language-quality or intelligence benchmark.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
