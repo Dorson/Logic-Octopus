@@ -460,9 +460,10 @@ async function main() {
     median(candidateQualityBySample) >= median(baselineQualityBySample) + 1 &&
     semanticQualityPairedWins >= Math.ceil(samplesPerBuild * (2 / 3));
 
+  // This candidate changes reasoning correctness. A performance-only win must not
+  // promote it when the actual reasoning smoke checks remain unchanged.
   const promotionEligible = appCodeChanged && baseline.functionalPass &&
-    candidate.functionalPass && noRegression &&
-    (improvementEvidence || semanticQualityImprovementEvidence);
+    candidate.functionalPass && noRegression && semanticQualityImprovementEvidence;
 
   const report = {
     generatedAt: new Date().toISOString(),
