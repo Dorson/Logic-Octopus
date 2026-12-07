@@ -64,6 +64,12 @@ jobs:
           CANDIDATE_URL: http://127.0.0.1:4174
           USER_QUEUE_SAMPLES: 7
         run: node experiments/concurrent_user_turns_browser_ab.mjs
+      - name: Run possessive dialogue-context browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4173
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/dialogue_possessive_context_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -78,6 +84,7 @@ jobs:
           path: |
             candidate/artifacts/reasoning-cache/
             candidate/artifacts/user-queue/
+            candidate/artifacts/dialogue-context/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
           if-no-files-found: warn
