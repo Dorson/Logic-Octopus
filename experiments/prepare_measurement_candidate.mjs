@@ -3,7 +3,7 @@
  * Build a disposable candidate tree for browser A/B testing.
  *
  * The checked-out repository and its production source files are never modified.
- * Only /tmp/logic-octopus-measurement-candidate is patched and built.
+ * Only /tmp/logic-octopus-measurement-candidate is copied and built.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -43,11 +43,19 @@ await fs.symlink(nodeModules, candidateNodeModules, "dir");
 const reasoningPath = path.join(outputDir, "src/engine/ReasoningEngine.js");
 const modulePath = path.join(outputDir, "src/engine/MeasurementInference.js");
 const source = await fs.readFile(reasoningPath, "utf8");
-const alreadyIntegrated =
-  source.includes('import { inferUncalibratedMeasurements } from "./MeasurementInference.js";') &&
-  source.includes("const measurementInference = inferUncalibratedMeasurements(text);");
-if (!alreadyIntegrated) {
-  throw new Error("Expected source candidate to include measurement inference integration.");
+const hasModuleImport = source.includes(
+  'import { inferUncalibratedMeasurements } from "./MeasurementInference.js";',
+);
+const hasLegacyHandlerIntegration =
+  source.includes("inferUncalibratedMeasurements(text)");
+const hasEarlyProcessIntegration =
+  source.includes("inferUncalibratedMeasurements(txt)") &&
+  /return\s*\{\s*text:\s*measurementInference,\s*src:\s*["']MEASUREMENT_INFERENCE["']\s*\}/.test(source);
+
+if (!hasModuleImport || !(hasLegacyHandlerIntegration || hasEarlyProcessIntegration)) {
+  throw new Error(
+    "Expected measurement inference import and a recognized handler or _processInternal integration.",
+  );
 }
 if (!(await fs.stat(modulePath).catch(() => null))) {
   const moduleSource = await fs.readFile(
@@ -60,6 +68,7 @@ if (!(await fs.stat(modulePath).catch(() => null))) {
 console.log(JSON.stringify({
   candidateDir: outputDir,
   sourceCheckoutModified: false,
+  integration: hasEarlyProcessIntegration ? "_processInternal" : "handleConversation",
   patchedFiles: [
     "src/engine/ReasoningEngine.js",
     "src/engine/MeasurementInference.js",
