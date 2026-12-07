@@ -45,6 +45,9 @@ jobs:
         # Resolve the manifest in this isolated runner; do not mutate the repository lockfile.
         run: npm install --no-audit --no-fund
 
+      - name: Run focused measurement inference tests
+        run: node experiments/measurement_inference_smoke.mjs
+
       - name: Share locked dependencies with baseline checkout
         run: ln -s "$GITHUB_WORKSPACE/node_modules" "$GITHUB_WORKSPACE/baseline/node_modules"
 
