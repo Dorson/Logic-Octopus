@@ -1159,6 +1159,9 @@ try {
     baseline, candidate, baselineReproducesSequenceFailure, candidateGates,
     promotionEligible: report.promotionEligible, report: reportPath
   }, null, 2));
+  if (!report.baselineReproducesSequenceFailure || !report.promotionEligible) {
+    process.exitCode = 1;
+  }
 } catch (error) {
   console.error("[goal-task-sequence-browser-ab] fatal:", error);
   process.exitCode = 1;
