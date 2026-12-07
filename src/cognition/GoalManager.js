@@ -2615,8 +2615,13 @@ export class GoalManager {
         task.desc === String(step.desc || goal.desc || "").trim() &&
         (task.args || "") === (typeof step.args === "string" ? step.args.trim() : (step.args ? String(step.args) : "")) &&
         (task.goalId || null) === (step.goalId || goal.id) &&
+        (task.parentGoalId || null) === (step.parentGoalId || goal.parentId || null) &&
+        (task.dependsOn || null) === (step.dependsOn ?? goal.dependsOn ?? null) &&
         (task.sequenceId || null) === (step.sequenceId || goal.sequenceId || goal.id) &&
-        (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null) === sequenceIndex
+        (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null) === sequenceIndex &&
+        (Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0) ===
+          (Number.isFinite(step.sequencePhase) ? step.sequencePhase : 0) &&
+        (task.argsTemplate || null) === (step.argsTemplate || null)
       );
       return count + (duplicate ? 0 : 1);
     }, 0);
@@ -2632,7 +2637,6 @@ export class GoalManager {
       return 0;
     }
 
-    let tasksAdded = 0;
     for (let sequenceIndex = 0; sequenceIndex < sequence.length; sequenceIndex++) {
       const step = sequence[sequenceIndex];
       if (!step || typeof step.tool !== "string" || !step.tool.trim()) continue;
@@ -2658,10 +2662,9 @@ export class GoalManager {
         sequencePhase: Number.isFinite(step.sequencePhase) ? step.sequencePhase : 0,
         ...(typeof step.argsTemplate === "string" ? { argsTemplate: step.argsTemplate } : {}),
       });
-      tasksAdded++;
     }
 
-    return tasksAdded;
+    return validSteps.length;
   }
 
   enqueueTask(desc, tool, args, priority = 1.0, metadata = {}) {
