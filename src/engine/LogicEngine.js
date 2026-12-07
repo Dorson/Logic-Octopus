@@ -790,9 +790,9 @@ export class LogicEngine {
     // Similarity-based retrieval is unsafe for quantified premise sets: a tiny
     // wording change from "all" to "some" can reverse entailment. Structured
     // hypothetical queries must be evaluated from their literal premises.
-    const hasPremiseBoundary = /[.;\\n]/.test(query);
-    const isConditionalPremise = /^(?:if|given that|suppose)\\b/i.test(query);
-    const hasLogicalQuantifier = /\\b(?:all|every|each|some|no|none|most|many|a few|certain)\\b/i.test(query);
+    const hasPremiseBoundary = /[.;\n]/.test(query);
+    const isConditionalPremise = /^(?:if|given that|suppose)\b/i.test(query);
+    const hasLogicalQuantifier = /\b(?:all|every|each|some|no|none|most|many|a few|certain)\b/i.test(query);
     if ((hasPremiseBoundary || isConditionalPremise) && hasLogicalQuantifier) {
       return this.deductionEngine.deduce(query, precomputedSdr, precomputedTokens);
     }
