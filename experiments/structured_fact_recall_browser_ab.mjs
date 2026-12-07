@@ -235,6 +235,11 @@ function summarize(run) {
     tokenPresence: run.ingestion.tokenPresence,
     edgesBeforeReload: run.ingestion.edgesBeforeReload,
     answersBeforeReload: run.ingestion.answersBeforeReload,
+    answersBeforeReloadCount: (run.ingestion.answersBeforeReload || []).filter(item =>
+      item.answer && normalize(item.answer.text).includes(
+        normalize(questions.find(query => query.text === item.question)?.expected)
+      )
+    ).length,
     requiredIdsFlushed: run.ingestion.requiredIdsFlushed,
     requiredIds: run.ingestion.requiredIds,
     unsavedRequiredIds: run.ingestion.unsavedRequiredIds,
@@ -269,6 +274,8 @@ try {
       !hasExpectedEdges(baselineSummary.edgesBeforeReload),
     candidateStoresBothPredicateAndLocatorEdges:
       hasExpectedEdges(candidateSummary.edgesBeforeReload),
+    candidateAnswersAllFourQuestionsBeforeReload:
+      candidateSummary.answersBeforeReloadCount === questions.length,
     candidatePersistsTypedEdgesAcrossReload:
       candidateSummary.requiredIdsFlushed &&
       hasExpectedEdges(candidateSummary.edgesAfterReload),
