@@ -428,10 +428,13 @@ export class ActionStreamEngine {
 
     try {
       // Reset prior output at the start of a fresh sequence run.
+      const isRetryTask = /^Retry:\s*/i.test(String(task.desc || ""));
       if (
         sequenceOwner &&
         task.sequenceId &&
-        task.sequenceIndex === 0 &&
+        sequenceIndex === 0 &&
+        sequencePhase >= 0 &&
+        !isRetryTask &&
         typeof task.argsTemplate !== "string"
       ) {
         sequenceOwner.lastToolResult = null;
