@@ -39,7 +39,7 @@ const prompts = [
   {
     id: "premise_cleanup",
     text: "All humans are mortal. All humans are mammals. Are all humans mortal? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore,\\s*i can logically conclude that\\s+yes,\\s+all humans are mortal\\b/i.test(reply),
+    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all humans are mortal\b/i.test(reply),
   },
   {
     id: "uncertainty",
