@@ -947,6 +947,96 @@ async function probeBuild(browser, build, url) {
       failureRecovery.freshResultReachedFinalStep &&
       failureRecovery.sequenceFailureCleared;
 
+    // The prerequisite can also fail. The agent must stop its automatic
+    // helper loop and keep the original retry + downstream work blocked.
+    const terminalManager = new GoalManager({});
+    const terminalRoot = {
+      id: "terminal-recovery-root",
+      desc: "bounded recovery plan",
+      sequenceId: "terminal-recovery-sequence",
+      sdr: SDR.simHash("terminal recovery root"),
+      subGoals: [],
+      actionHistory: [],
+      lastProgressVal: 0,
+      attempts: 0
+    };
+    terminalManager.goals = [terminalRoot];
+    terminalManager.completeGoal = async () => {};
+    const terminalAgent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      metaprocess: { goalManager: terminalManager },
+      ingest() {}
+    };
+    const terminalStream = new ActionStreamEngine(terminalAgent);
+    terminalStream._produceGoalOutcomeArtifact = async () => {};
+    terminalStream._ingestEmpiricalActionOutcome = () => {};
+    const terminalSteps = [
+      { desc: "terminal search", tool: "web_search", args: "pump", priority: 100, sequenceIndex: 0 },
+      { desc: "terminal summary", tool: "text_summarize", args: "", argsTemplate: "{{PREVIOUS_RESULT}}", priority: 100, sequenceIndex: 1 },
+      { desc: "terminal save", tool: "fs_append", args: "", argsTemplate: "/memory/terminal.txt | {{PREVIOUS_RESULT}}", priority: 99, sequenceIndex: 2 }
+    ];
+    for (const step of terminalSteps) {
+      terminalManager.enqueueTask(step.desc, step.tool, step.args, step.priority, {
+        goalId: terminalRoot.id,
+        sequenceId: terminalRoot.sequenceId,
+        sequenceIndex: step.sequenceIndex,
+        ...(step.argsTemplate ? { argsTemplate: step.argsTemplate } : {})
+      });
+    }
+    for (let index = 0; index < terminalManager.taskQueue.length; index++) {
+      const queued = terminalManager.taskQueue[index];
+      const intended = terminalSteps[index];
+      queued.goalId ||= terminalRoot.id;
+      queued.sequenceId ||= terminalRoot.sequenceId;
+      queued.sequenceIndex ??= intended.sequenceIndex;
+      if (intended.argsTemplate) queued.argsTemplate ||= intended.argsTemplate;
+    }
+    const originalTerminalToolUse = ToolForge.use;
+    let terminalSummaryAttempts = 0;
+    let terminalPrerequisiteAttempts = 0;
+    let terminalDownstreamCalls = 0;
+    ToolForge.use = async tool => {
+      if (tool === "web_search") return "Fresh source output.";
+      if (tool === "text_summarize") {
+        terminalSummaryAttempts++;
+        return "Error: deterministic summary outage";
+      }
+      if (tool === "env_explore") {
+        terminalPrerequisiteAttempts++;
+        return "Error: deterministic prerequisite outage";
+      }
+      if (tool === "fs_append") {
+        terminalDownstreamCalls++;
+        return "Unexpected downstream execution after recovery failure.";
+      }
+      return "Unexpected terminal recovery tool " + tool;
+    };
+    let terminalRecoveryStopsLoop = false;
+    try {
+      const firstTerminalTask = terminalManager.dequeueTask();
+      await terminalStream.executeActionStream(firstTerminalTask, terminalRoot);
+      const failedTerminalTask = terminalManager.dequeueTask();
+      await terminalStream.executeActionStream(failedTerminalTask, terminalRoot);
+      const prerequisiteTerminalTask = terminalManager.dequeueTask();
+      if (prerequisiteTerminalTask?.tool === "env_explore") {
+        await terminalStream.executeActionStream(prerequisiteTerminalTask, terminalRoot);
+      }
+      const afterPrerequisiteFailure = terminalManager.dequeueTask();
+      terminalRecoveryStopsLoop =
+        prerequisiteTerminalTask?.tool === "env_explore" &&
+        terminalRoot.sequenceFailure?.terminal === true &&
+        afterPrerequisiteFailure === null &&
+        terminalManager.taskQueue.length === 2 &&
+        terminalSummaryAttempts === 1 &&
+        terminalPrerequisiteAttempts === 1 &&
+        terminalDownstreamCalls === 0;
+    } finally {
+      ToolForge.use = originalTerminalToolUse;
+      terminalManager.clearTasks();
+      if (terminalRoot.sdr) { try { SDR.release(terminalRoot.sdr); } catch (_) {} }
+    }
+
     const toolRoutingCases = [
       { prompt: "read file /memory/scratchpad.txt", expected: "fs_read" },
       { prompt: "list directory /memory", expected: "fs_list" },
@@ -1029,6 +1119,10 @@ async function probeBuild(browser, build, url) {
       failureRecoveryReproducesStaleExecution:
         !failureRecovery.downstreamBlockedUntilRetry ||
         !failureRecovery.freshResultReachedFinalStep,
+      terminalRecoveryStopsLoop,
+      terminalSummaryAttempts,
+      terminalPrerequisiteAttempts,
+      terminalDownstreamCalls,
       toolRouting,
       toolRoutingAccuracy: toolRouting.filter(item => item.correct).length / toolRouting.length
     };
@@ -1094,6 +1188,10 @@ function summarize(run) {
     failureRecovery: run.failureRecovery,
     failureRecoveryCorrect: run.failureRecoveryCorrect,
     failureRecoveryReproducesStaleExecution: run.failureRecoveryReproducesStaleExecution,
+    terminalRecoveryStopsLoop: run.terminalRecoveryStopsLoop,
+    terminalSummaryAttempts: run.terminalSummaryAttempts,
+    terminalPrerequisiteAttempts: run.terminalPrerequisiteAttempts,
+    terminalDownstreamCalls: run.terminalDownstreamCalls,
     pageErrors: run.pageErrors
   };
 }
@@ -1141,6 +1239,7 @@ try {
     retriesFailedStepBeforeSaving: candidate.failureRecovery.retryRanBeforeSave,
     usesFreshRetryResultNotStaleOutput: candidate.failureRecovery.freshResultReachedFinalStep,
     clearsFailureOnlyAfterSuccessfulRetry: candidate.failureRecovery.sequenceFailureCleared,
+    stopsAutomaticLoopWhenPrerequisiteFails: candidate.terminalRecoveryStopsLoop,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
