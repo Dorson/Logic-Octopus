@@ -799,7 +799,7 @@ export class FocusedThoughtChainEngine {
           resultText: `${clean}${foragedNote}`,
           validity,
           method: "EPISTEMIC_GAP",
-          meta: { resolved: true, foragedNote }
+          meta: { resolved: Boolean(foragedNote), foragedNote }
         };
       }
     }
