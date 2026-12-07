@@ -293,10 +293,14 @@ export class KnowledgeManager {
     const subjectNode = graph.nodes.get(subjectId);
 
     if (subjectNode) {
-      const relationsToReplace = new Set([fact.verb, `${fact.verb}_in`]);
       const idsToRemove = [];
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
-        if (relationsToReplace.has(String(subjectNode.oRels?.[index] || "assoc"))) {
+        const relation = String(subjectNode.oRels?.[index] || "assoc");
+        if (
+          relation === fact.verb ||
+          relation === `${fact.verb}_in` ||
+          relation.startsWith(`${fact.verb}_in:`)
+        ) {
           idsToRemove.push(subjectNode.oIds[index]);
         }
       }
@@ -335,7 +339,13 @@ export class KnowledgeManager {
       if (relation === fact.verb && label === fact.object) {
         matchingObjectIds.push(subjectNode.oIds[index]);
       }
-      if (relation === `${fact.verb}_in` && label === fact.locator) {
+      if (
+        relation === `${fact.verb}_in:${fact.object}` &&
+        label === `fact_locator:${fact.object}|${fact.locator}`
+      ) {
+        matchingLocatorIds.push(subjectNode.oIds[index]);
+      } else if (relation === `${fact.verb}_in` && label === fact.locator) {
+        // Backward compatibility for facts saved before object-specific bundles.
         matchingLocatorIds.push(subjectNode.oIds[index]);
       }
     }
