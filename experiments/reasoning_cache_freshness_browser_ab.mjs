@@ -36,7 +36,15 @@ async function probeBuild(browser, build, url) {
         oRels: ["is_a"],
         sdr: nodeSdr
       };
-      const graph = { nodes: new Map([[nodeId, node]]) };
+      const graph = {
+        nodes: new Map([[nodeId, node]]),
+        // The real GraphManager.add() returns a node when semantic lookup misses.
+        // This fixture contains one target concept, so route any such lookup to
+        // that node and keep its live relation arrays observable across turns.
+        add() {
+          return node;
+        }
+      };
       const agent = { graph, fitness: 0.5 };
       const reasoning = Object.create(ReasoningEngine.prototype);
       reasoning.agent = agent;
