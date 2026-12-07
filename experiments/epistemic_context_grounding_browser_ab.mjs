@@ -11,6 +11,91 @@ const scenarios = [
   { id: "graph_grounded", mode: "graph", expectedBaselineResolved: true, expectedCandidateResolved: true },
 ];
 
+async function probeMultiTurn(browser, build, url) {
+  const page = await browser.newPage();
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  const results = [];
+  for (let sample = 0; sample < samples; sample++) {
+    const term = `xqzvplorimetrymultiturn${sample}`;
+    const result = await page.evaluate(async ({ term }) => {
+      const [{ FocusedThoughtChainEngine }, { VFS }, { SDR }, { Sys }] = await Promise.all([
+        import("/src/engine/FocusedThoughtChainEngine.js"),
+        import("/src/vfs.js"),
+        import("/src/core/structs.js"),
+        import("/src/core/utils.js"),
+      ]);
+      const originalRead = VFS.read;
+      const originalWrite = VFS.write;
+      const graph = {
+        nodes: new Map(),
+        add(label) {
+          const node = { lbl: label, flags: 0, fam: 230, blf: 0.9, sdr: {} };
+          this.nodes.set(Sys.hash(label.toLowerCase()), node);
+          return node;
+        },
+      };
+      const engine = Object.create(FocusedThoughtChainEngine.prototype);
+      Object.assign(engine, {
+        agent: { _offline: true, _metabolicPaused: false, graph },
+        learningDesires: [],
+        totalChainsFormulated: 0,
+        totalRevisionsExecuted: 0,
+        totalMindChanges: 0,
+        totalBranchesEvaluated: 0,
+        lastConclusion: null,
+        lastOutputParams: null,
+        chainHistory: [],
+        maxHistory: 20,
+        shortTermMemory: [],
+        maxShortTerm: 16,
+        isPonderingChain: false,
+      });
+      // Keep the real epistemic boundary evaluation, foraging, and stratified ordering.
+      // Stub only later synthesis/learning phases so this test isolates grounding carry-over.
+      engine.exploreThoughtBranches = async () => ({
+        decision: "ACCEPTED", method: "EPISTEMIC_GAP", winningBranch: { score: 0.5 },
+      });
+      engine.buildSemanticChainCloud = () => ({
+        cloudCoherence: 0.5, cloudSDR: SDR.acquire(),
+      });
+      engine.executeMultiPassRevisions = steps => ({
+        revisedSteps: steps, mindChangedCount: 0, dialecticTriads: [], revisionHistory: [],
+      });
+      engine.synthesizeConclusionAndProvokeNext = () => ({
+        conclusionText: "No independent definition was established.",
+        nextThoughtSeed: "Seek independent evidence",
+        conclusionSDR: null,
+      });
+      engine.applyByproductLearning = async () => ({});
+      VFS.read = async () => null;
+      VFS.write = async () => true;
+      try {
+        const first = await engine.formulateThoughtChain(term, { maxPasses: 1 });
+        const firstNode = Array.from(graph.nodes.values()).find(n => n.lbl?.toLowerCase() === term);
+        const second = await engine.formulateThoughtChain(term, { maxPasses: 1 });
+        const secondStep = second.steps.find(s => s.concept?.toLowerCase() === term);
+        return {
+          firstBoundaryUnknown: first.boundaries.unknownCount,
+          firstNodeCreated: Boolean(firstNode),
+          firstNodeProtected: Boolean(firstNode && (firstNode.flags & 32) !== 0),
+          secondStage: secondStep?.stage ?? null,
+          secondTag: secondStep?.tag ?? null,
+          learningDesireRetained: engine.learningDesires.includes(`Learn unknown concept: ${term}`),
+          pageErrors: [],
+        };
+      } finally {
+        VFS.read = originalRead;
+        VFS.write = originalWrite;
+      }
+    }, { term });
+    results.push({ sample, ...result });
+  }
+  await page.close();
+  return { results, pageErrors };
+}
+
 async function probeBuild(browser, build, url) {
   const results = [];
   const pageErrors = [];
@@ -83,6 +168,17 @@ async function probeBuild(browser, build, url) {
   return { build, results, pageErrors };
 }
 
+function summarizeMultiTurn(result) {
+  return {
+    samples: result.results.length,
+    firstTurnProtectedNodes: result.results.filter(x => x.firstNodeProtected).length,
+    secondTurnAxiomPromotions: result.results.filter(x => x.secondStage === "AXIOM").length,
+    secondTurnNonAxiom: result.results.filter(x => x.secondStage && x.secondStage !== "AXIOM").length,
+    learningDesireRetained: result.results.filter(x => x.learningDesireRetained).length,
+    pageErrors: result.pageErrors,
+  };
+}
+
 function summarize(buildResult, build) {
   const promptOnly = buildResult.results.filter(x => x.scenario === "prompt_only");
   const vfs = buildResult.results.filter(x => x.scenario === "vfs_grounded");
@@ -113,6 +209,10 @@ const browser = await chromium.launch({ headless: true });
 try {
   const baseline = await probeBuild(browser, "baseline", baselineUrl);
   const candidate = await probeBuild(browser, "candidate", candidateUrl);
+  const baselineMultiTurn = await probeMultiTurn(browser, "baseline", baselineUrl);
+  const candidateMultiTurn = await probeMultiTurn(browser, "candidate", candidateUrl);
+  const baselineMultiTurnSummary = summarizeMultiTurn(baselineMultiTurn);
+  const candidateMultiTurnSummary = summarizeMultiTurn(candidateMultiTurn);
   const baselineSummary = summarize(baseline, "baseline");
   const candidateSummary = summarize(candidate, "candidate");
   const report = {
@@ -121,11 +221,15 @@ try {
     scenarios,
     baseline: baselineSummary,
     candidate: candidateSummary,
+    multiTurn: { baseline: baselineMultiTurnSummary, candidate: candidateMultiTurnSummary },
     gates: {
       baselineReproducesPromptMentionDefect: baselineSummary.promptOnlyResolved === samples && baselineSummary.promptOnlyProtectedNodes === samples,
       candidateRejectsPromptOnlyGrounding: candidateSummary.promptOnlyResolved === 0 && candidateSummary.promptOnlyProtectedNodes === 0 && candidateSummary.promptOnlyLearningDesires === samples,
       baselineReproducesFalseGapMetadata: baselineSummary.promptOnlyGapMetaResolved === samples,
       candidateReportsUnresolvedGapAccurately: candidateSummary.promptOnlyGapMetaResolved === 0,
+      baselineMultiTurnReproducesKnowledgeContamination: baselineMultiTurnSummary.firstTurnProtectedNodes === samples && baselineMultiTurnSummary.secondTurnAxiomPromotions === samples,
+      candidateMultiTurnPreventsKnowledgeContamination: candidateMultiTurnSummary.firstTurnProtectedNodes === 0 && candidateMultiTurnSummary.secondTurnAxiomPromotions === 0 && candidateMultiTurnSummary.secondTurnNonAxiom === samples && candidateMultiTurnSummary.learningDesireRetained === samples,
+      noMultiTurnBrowserErrors: baselineMultiTurn.pageErrors.length === 0 && candidateMultiTurn.pageErrors.length === 0,
       independentVfsGroundingPreserved: candidateSummary.vfsGroundingPreserved === samples,
       independentGraphGroundingPreserved: candidateSummary.graphGroundingPreserved === samples,
       noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
@@ -134,7 +238,7 @@ try {
   };
   report.promotionEligible = Object.values(report.gates).every(Boolean);
   await (await import("node:fs/promises")).writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ baseline: baselineSummary, candidate: candidateSummary, gates: report.gates, promotionEligible: report.promotionEligible, reportPath }, null, 2));
+  console.log(JSON.stringify({ baseline: baselineSummary, candidate: candidateSummary, multiTurn: report.multiTurn, gates: report.gates, promotionEligible: report.promotionEligible, reportPath }, null, 2));
   if (!report.promotionEligible) process.exitCode = 1;
 } finally {
   await browser.close();
