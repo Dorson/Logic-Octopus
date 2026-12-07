@@ -2617,18 +2617,25 @@ export class GoalManager {
       .replace(/^(?:retry|advance goal):\s*/i, "")
       .trim()
       .toLowerCase();
-    const inferredOwner = !metadata.goalId
-      ? this.goals.find(goal => String(goal.desc || "").trim().toLowerCase() === normalizedTaskDesc)
-      : null;
     const taskMetadata = { ...metadata };
-    if (inferredOwner) {
+    const inferredOwners = !taskMetadata.goalId
+      ? this.goals.filter(goal =>
+          String(goal.desc || "").trim().toLowerCase() === normalizedTaskDesc
+        )
+      : [];
+    if (inferredOwners.length === 1) {
+      const inferredOwner = inferredOwners[0];
       taskMetadata.goalId = inferredOwner.id;
       taskMetadata.parentGoalId ??= inferredOwner.parentId || null;
       taskMetadata.dependsOn ??= inferredOwner.dependsOn || null;
       taskMetadata.sequenceId ??= inferredOwner.sequenceId || inferredOwner.parentId || inferredOwner.id;
       taskMetadata.sequenceIndex ??= Number.isInteger(inferredOwner.sequenceIndex)
         ? inferredOwner.sequenceIndex
-        : null;
+        : 0;
+    } else if (inferredOwners.length > 1) {
+      // Never guess between two live owners just because their descriptions match.
+      taskMetadata.ownerAmbiguous = true;
+      taskMetadata.ownerCandidateIds = inferredOwners.map(goal => goal.id);
     }
 
     // Deduplicate against existing queue items
@@ -2643,7 +2650,9 @@ export class GoalManager {
         (Number.isInteger(t.sequenceIndex) ? t.sequenceIndex : null) ===
           (Number.isInteger(taskMetadata.sequenceIndex) ? taskMetadata.sequenceIndex : null) &&
         (Number.isFinite(t.sequencePhase) ? t.sequencePhase : 0) ===
-          (Number.isFinite(taskMetadata.sequencePhase) ? taskMetadata.sequencePhase : 0)
+          (Number.isFinite(taskMetadata.sequencePhase) ? taskMetadata.sequencePhase : 0) &&
+        Boolean(t.ownerAmbiguous) === Boolean(taskMetadata.ownerAmbiguous) &&
+        JSON.stringify(t.ownerCandidateIds || []) === JSON.stringify(taskMetadata.ownerCandidateIds || [])
     );
     if (existingIdx !== -1) {
       const existingTask = this.taskQueue[existingIdx];
@@ -2652,7 +2661,7 @@ export class GoalManager {
       if (priority > (existingTask.priority || 1.0)) {
         existingTask.priority = priority;
       }
-      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase"]) {
+      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds"]) {
         if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
           existingTask[key] = taskMetadata[key];
         }
@@ -2689,7 +2698,7 @@ export class GoalManager {
       enqueuedAt: Date.now(),
       retryCount: 0
     };
-    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase"]) {
+    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds"]) {
       if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
         task[key] = taskMetadata[key];
       }
@@ -2720,6 +2729,24 @@ export class GoalManager {
       const ownerGoal = task.goalId
         ? this.goals.find(goal => goal.id === task.goalId)
         : null;
+
+      // Remove tasks that cannot be attributed safely. Keeping them queued can
+      // either deadlock a dependency chain or execute work for the wrong goal.
+      if (task.ownerAmbiguous || (task.goalId && !ownerGoal)) {
+        const [discarded] = this.taskQueue.splice(i, 1);
+        if (discarded?.sdr) {
+          try { SDR.release(discarded.sdr); } catch (_) {}
+        }
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: task.ownerAmbiguous
+            ? `[Goal Queue] Discarded ambiguous task "${task.desc}" matching goals: ${(task.ownerCandidateIds || []).join(", ")}.`
+            : `[Goal Queue] Discarded stale task "${task.desc}" owned by missing goal "${task.goalId}".`
+        });
+        i--;
+        continue;
+      }
+
       if (ownerGoal?.suspended) continue;
 
       // A subgoal's task is not executable until its prerequisite goal has
