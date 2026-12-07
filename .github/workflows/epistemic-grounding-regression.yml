@@ -19,6 +19,11 @@ jobs:
         with:
           ref: d89600595af8ffa81ff03eda05bd259d2f2b27c1
           path: baseline
+      # Isolated fact-memory control: main immediately before this PR.
+      - uses: actions/checkout@v6
+        with:
+          ref: 6ae2916d5d35939dd1f983e754deccba96277ca3
+          path: fact-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -27,6 +32,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
+        run: npm install --no-audit --no-fund
+      - name: Install fact-memory baseline dependencies
+        working-directory: fact-baseline
         run: npm install --no-audit --no-fund
       - name: Install Chromium
         working-directory: candidate
@@ -41,14 +49,20 @@ jobs:
         run: |
           npx vite --host 127.0.0.1 --port 4174 --strictPort > /tmp/reasoning-candidate.log 2>&1 &
           echo $! > /tmp/reasoning-candidate.pid
+      - name: Start fact-memory baseline Vite server
+        working-directory: fact-baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4175 --strictPort > /tmp/fact-baseline.log 2>&1 &
+          echo $! > /tmp/fact-baseline.pid
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && exit 0
+            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && exit 0
             sleep 2
           done
           cat /tmp/reasoning-baseline.log
           cat /tmp/reasoning-candidate.log
+          cat /tmp/fact-baseline.log
           exit 1
       - name: Run paired reasoning cache browser A/B
         working-directory: candidate
@@ -73,7 +87,7 @@ jobs:
       - name: Run structured fact-memory browser diagnostic
         working-directory: candidate
         env:
-          BASELINE_URL: http://127.0.0.1:4173
+          FACT_MEMORY_BASELINE_URL: http://127.0.0.1:4175
           CANDIDATE_URL: http://127.0.0.1:4174
         run: node experiments/structured_fact_recall_browser_ab.mjs
       - name: Type-check candidate
@@ -94,4 +108,5 @@ jobs:
             candidate/artifacts/fact-memory/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
+            /tmp/fact-baseline.log
           if-no-files-found: warn
