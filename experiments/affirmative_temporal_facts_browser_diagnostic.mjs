@@ -227,6 +227,8 @@ function summarize(run) {
   });
   return {
     statements,
+    rejectsHistoricalForCorrectionAndRetraction:
+      run.ingestion.rejectsHistoricalForCorrectionAndRetraction,
     allRelevantNodesFlushed: run.ingestion.allRelevantNodesFlushed,
     retrieval: run.retrieval,
     pageErrors: run.pageErrors
@@ -276,7 +278,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Diagnostic-only paired Chromium full-app A/B. It submits four affirmative past/historically dated assertions plus one present-tense positive control through real AgentCore.handleUser(), captures classifier output and structured graph edges, flushes relevant nodes through production PersistenceManager, reloads IndexedDB, and asks present-tense questions. The report determines whether affirmative past-tense wording is being stored without temporal scope. This first pass is diagnostic and intentionally does not block CI; a later candidate gate will require safe handling once the baseline failure is confirmed.",
+    design: "Required paired Chromium full-app A/B. It submits explicit past and unqualified regular past-tense assertions plus a present-tense control through AgentCore.handleUser(), captures classifier output and graph edges, verifies correction/retraction rejection, flushes relevant state through production PersistenceManager, reloads IndexedDB, and asks present-tense questions. CI passes only when baseline reproduces at least four historical structured facts and candidate stores none as timeless facts while preserving the present control.",
     baseline,
     candidate,
     gates,
