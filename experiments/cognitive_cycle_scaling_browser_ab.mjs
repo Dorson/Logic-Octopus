@@ -76,6 +76,11 @@ async function runArm(browser, task, cycles, sampleIndex) {
       entropy: Number(window.Octopus?.entropy ?? 0),
       coherence: Number(window.Octopus?.coherence ?? 0),
       graphNodes: window.Octopus?.graph?.nodes?.size ?? null,
+      dialecticWisdom: window.Octopus?.dialecticFlywheel?.getTelemetry?.().currentWisdomScore ?? null,
+      dialecticEntropy: window.Octopus?.dialecticFlywheel?.getTelemetry?.().currentEntropy ?? null,
+      longHorizonWisdom: window.Octopus?.flywheelEngine?.lastWisdom ?? null,
+      longHorizonEntropy: window.Octopus?.flywheelEngine?.lastEntropy ?? null,
+      longHorizonCycles: window.Octopus?.flywheelEngine?.cycleCount ?? null,
     }));
 
     for (let i = 0; i < cycles; i++) {
@@ -132,6 +137,21 @@ async function runArm(browser, task, cycles, sampleIndex) {
       coherence: Number((after.coherence - before.coherence).toFixed(4)),
       graphNodes: after.graphNodes !== null && before.graphNodes !== null
         ? after.graphNodes - before.graphNodes
+        : null,
+      dialecticWisdom: after.dialecticWisdom !== null && before.dialecticWisdom !== null
+        ? Number((after.dialecticWisdom - before.dialecticWisdom).toFixed(3))
+        : null,
+      dialecticEntropy: after.dialecticEntropy !== null && before.dialecticEntropy !== null
+        ? Number((after.dialecticEntropy - before.dialecticEntropy).toFixed(4))
+        : null,
+      longHorizonWisdom: after.longHorizonWisdom !== null && before.longHorizonWisdom !== null
+        ? Number((after.longHorizonWisdom - before.longHorizonWisdom).toFixed(3))
+        : null,
+      longHorizonEntropy: after.longHorizonEntropy !== null && before.longHorizonEntropy !== null
+        ? Number((after.longHorizonEntropy - before.longHorizonEntropy).toFixed(4))
+        : null,
+      longHorizonCycles: after.longHorizonCycles !== null && before.longHorizonCycles !== null
+        ? after.longHorizonCycles - before.longHorizonCycles
         : null,
     } : null,
     errors,
