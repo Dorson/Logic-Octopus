@@ -537,8 +537,10 @@ export class ActionStreamEngine {
         const matchingFailure =
           sequenceFailure?.sequenceId === task.sequenceId &&
           sequenceFailure.sequenceIndex === sequenceIndex;
-        const recoveryBudgetExhausted =
-          matchingFailure && sequenceFailure.recoveryAttempts >= 1;
+        const recoveryAttemptCount = matchingFailure
+          ? (Number.isInteger(sequenceFailure.recoveryAttempts) ? sequenceFailure.recoveryAttempts : 0)
+          : (Number.isInteger(task.recoveryAttempts) ? task.recoveryAttempts : 0);
+        const recoveryBudgetExhausted = recoveryAttemptCount >= 1;
 
         bus.emit("SYS_LOG", {
           type: "META",
@@ -560,7 +562,7 @@ export class ActionStreamEngine {
         } else {
           const prerequisite = this._formulatePrerequisiteTask(task, resStr);
           const goalManager = this.agent?.metaprocess?.goalManager;
-          if (prerequisite && goalManager && matchingFailure) {
+          if (prerequisite && goalManager && (matchingFailure || !task.sequenceId)) {
             nextStep = prerequisite;
             this.totalPrerequisitesLearned++;
             const taskMetadata = {
@@ -576,21 +578,25 @@ export class ActionStreamEngine {
             const retryMetadata = typeof task.argsTemplate === "string"
               ? { ...taskMetadata, argsTemplate: task.argsTemplate }
               : taskMetadata;
+            const boundedRecoveryMetadata = {
+              ...taskMetadata,
+              recoveryAttempts: 1,
+            };
             goalManager.enqueueTask(
               prerequisite.desc,
               prerequisite.tool,
               prerequisite.args,
               1.0,
-              { ...taskMetadata, sequencePhase: taskMetadata.sequencePhase - 1 }
+              { ...boundedRecoveryMetadata, sequencePhase: taskMetadata.sequencePhase - 1 }
             );
             goalManager.enqueueTask(
               `Retry: ${task.desc}`,
               task.tool,
               task.args,
               1.0,
-              retryMetadata
+              { ...retryMetadata, recoveryAttempts: 1 }
             );
-            sequenceFailure.recoveryAttempts = 1;
+            if (matchingFailure) sequenceFailure.recoveryAttempts = 1;
           } else if (matchingFailure) {
             sequenceFailure.terminal = true;
           }
