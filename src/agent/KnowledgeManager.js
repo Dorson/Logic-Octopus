@@ -586,11 +586,18 @@ export class KnowledgeManager {
     const negativeStyles = ["do", "never", "copula"];
     let negativeMatches = negativeStyles.flatMap(style => {
       const prefix = `fact_negation:${style}:${verb}:`;
-      return findRelations(`not_${style}_${verb}`).map(match => ({
-        ...match,
-        style,
-        object: match.label.startsWith(prefix) ? match.label.slice(prefix.length) : ""
-      }));
+      return findRelations(`not_${style}_${verb}`).map(match => {
+        const scope = match.label.startsWith(prefix)
+          ? match.label.slice(prefix.length)
+          : "";
+        const separator = scope.indexOf("|");
+        return {
+          ...match,
+          style,
+          object: separator >= 0 ? scope.slice(0, separator) : scope,
+          locator: separator >= 0 ? scope.slice(separator + 1) : ""
+        };
+      });
     }).filter(match => match.object);
 
     if (query.targetRole === "LOCATOR" && requestedObject) {
@@ -604,7 +611,9 @@ export class KnowledgeManager {
     ) {
       const claims = [
         ...objectMatches.map(match => `positive: ${match.label}`),
-        ...negativeMatches.map(match => `negative: ${match.object}`)
+        ...negativeMatches.map(match =>
+          `negative: ${match.object}${match.locator ? ` in ${match.locator}` : ""}`
+        )
       ].slice(0, 6);
       return {
         text: `I have conflicting positive and negative stored assertions for ${subjectText} ${verb}: ${claims.join("; ")}. Please clarify which claim is current.`,
@@ -626,15 +635,18 @@ export class KnowledgeManager {
         : denial.style === "never"
           ? `never ${verb}`
           : `is not ${verb} to`;
-      const locatorNote = query.targetRole === "LOCATOR"
-        ? " No positive unit or location is recorded for that claim."
-        : "";
+      const locatorText = denial.locator ? ` in ${denial.locator}` : "";
+      const locatorNote = denial.locator
+        ? ` This denial is scoped to ${denial.locator}; it does not establish whether the same measurement or connection exists in other units or locations.`
+        : (query.targetRole === "LOCATOR"
+          ? " No unit or location was recorded on that denial."
+          : "");
       return {
-        text: `Stored denial: ${subjectText} ${denialPhrase} ${denial.object}.${locatorNote}`,
+        text: `Stored denial: ${subjectText} ${denialPhrase} ${denial.object}${locatorText}.${locatorNote}`,
         subject,
         verb,
         object: denial.object,
-        locator: "",
+        locator: denial.locator,
         polarity: "negative",
         negationStyle: denial.style,
         source: "structured-memory-negative"
