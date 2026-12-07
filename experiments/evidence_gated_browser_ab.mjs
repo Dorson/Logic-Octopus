@@ -34,7 +34,7 @@ const prompts = [
   {
     id: "invalid_inference",
     text: "All glips are norks. Some norks are vells. Are all glips vells? Explain whether that conclusion is entailed or merely possible.",
-    check: (reply) => /does not follow|not entailed|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(reply) && !/(?:yes|likely)[,;:]?\s+all glips are vells/i.test(reply),
+    check: (reply) => /does not follow|not entailed|not established|not proven|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(reply) && !/(?:yes|likely)[,;:]?\s+all glips are vells/i.test(reply),
   },
   {
     id: "uncertainty",
