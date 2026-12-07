@@ -1682,6 +1682,7 @@ export class GoalManager {
 
         let prevSubGoalId = null;
         const localSequenceSteps = [];
+        const localChildGoalIds = [];
         for (let i = 0; i < subTasks.length; i++) {
           await Sys.yield();
           const subTaskDesc = subTasks[i];
@@ -1732,6 +1733,7 @@ export class GoalManager {
               prevSubGoalId = sgId;
               const childGoal = this.goals.find(candidate => candidate.id === sgId);
               const grounded = this.agent?.actionStream?.groundGoalToAction(subTaskDesc);
+              if (childGoal) localChildGoalIds.push(childGoal.id);
               if (childGoal && grounded?.tool) {
                 localSequenceSteps.push({
                   desc: subTaskDesc,
@@ -1749,14 +1751,29 @@ export class GoalManager {
           }
         }
 
-        // All local executable steps are admitted as one logical plan. If the
-        // queue cannot fit the complete chain, none of its steps are inserted.
-        const admittedSteps = this.enqueueGoalSequence(goal, localSequenceSteps);
-        if (localSequenceSteps.length > 0 && admittedSteps === 0) {
-          bus.emit("SYS_LOG", {
-            type: "WARN",
-            msg: `Goal "${goal.desc}" was decomposed, but its executable sequence was not admitted atomically.`,
+        // All local executable steps are admitted as one logical plan. If
+        // any local child cannot be grounded or the queue cannot fit the full
+        // plan, remove the local children rather than leave dangling goals.
+        const allLocalChildrenGrounded = localChildGoalIds.length === localSequenceSteps.length;
+        const admittedSteps = allLocalChildrenGrounded
+          ? this.enqueueGoalSequence(goal, localSequenceSteps)
+          : 0;
+        if (admittedSteps !== localChildGoalIds.length) {
+          const rejectedChildIds = new Set(localChildGoalIds);
+          this.goals = this.goals.filter(child => {
+            if (!rejectedChildIds.has(child.id)) return true;
+            if (child.sdr) {
+              try { SDR.release(child.sdr); } catch (_) {}
+            }
+            return false;
           });
+          goal.subGoals = (goal.subGoals || []).filter(id => !rejectedChildIds.has(id));
+          if (localChildGoalIds.length > 0) {
+            bus.emit("SYS_LOG", {
+              type: "WARN",
+              msg: `Goal "${goal.desc}" local subgoal sequence was rejected atomically; removed ${localChildGoalIds.length} unqueued child goals.`,
+            });
+          }
         }
 
         bus.emit("SYS_LOG", {
