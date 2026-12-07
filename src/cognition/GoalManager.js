@@ -1681,6 +1681,7 @@ export class GoalManager {
         goal.subGoals = [];
 
         let prevSubGoalId = null;
+        const localSequenceSteps = [];
         for (let i = 0; i < subTasks.length; i++) {
           await Sys.yield();
           const subTaskDesc = subTasks[i];
@@ -1705,6 +1706,7 @@ export class GoalManager {
                     dependsOn: prevSubGoalId,
                     sequenceId: goalId,
                     sequenceIndex: i,
+                    deferActionEnqueue: true,
                   },
                 );
                 if (sgId) prevSubGoalId = sgId;
@@ -1723,15 +1725,43 @@ export class GoalManager {
                 dependsOn: prevSubGoalId,
                 sequenceId: goalId,
                 sequenceIndex: i,
+                deferActionEnqueue: true,
               },
             );
-            if (sgId) prevSubGoalId = sgId;
+            if (sgId) {
+              prevSubGoalId = sgId;
+              const childGoal = this.goals.find(candidate => candidate.id === sgId);
+              const grounded = this.agent?.actionStream?.groundGoalToAction(subTaskDesc);
+              if (childGoal && grounded?.tool) {
+                localSequenceSteps.push({
+                  desc: subTaskDesc,
+                  tool: grounded.tool,
+                  args: grounded.args,
+                  priority: childGoal.priority,
+                  goalId: childGoal.id,
+                  parentGoalId: goalId,
+                  dependsOn: childGoal.dependsOn || null,
+                  sequenceId: goalId,
+                  sequenceIndex: i,
+                });
+              }
+            }
           }
+        }
+
+        // All local executable steps are admitted as one logical plan. If the
+        // queue cannot fit the complete chain, none of its steps are inserted.
+        const admittedSteps = this.enqueueGoalSequence(goal, localSequenceSteps);
+        if (localSequenceSteps.length > 0 && admittedSteps === 0) {
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: `Goal "${goal.desc}" was decomposed, but its executable sequence was not admitted atomically.`,
+          });
         }
 
         bus.emit("SYS_LOG", {
           type: "META",
-          msg: `Goal "${goal.desc}" decomposed into ${subTasks.length} sub-goals with grounded executable tasks.`,
+          msg: `Goal "${goal.desc}" decomposed into ${subTasks.length} sub-goals with ${admittedSteps} local executable tasks.`,
         });
       } else if (subTasks && subTasks.length === 1) {
         // Single atomic task: ground and enqueue for direct execution
@@ -1742,11 +1772,15 @@ export class GoalManager {
         if (this.agent?.actionStream) {
           const grounded = this.agent.actionStream.groundGoalToAction(subTasks[0]);
           if (grounded && grounded.tool) {
-            this.enqueueTask(subTasks[0], grounded.tool, grounded.args, goal.priority, {
+            this.enqueueGoalSequence(goal, [{
+              desc: subTasks[0],
+              tool: grounded.tool,
+              args: grounded.args,
+              priority: goal.priority,
               goalId: goal.id,
               sequenceId: goal.id,
               sequenceIndex: 0,
-            });
+            }]);
           }
         }
       }
