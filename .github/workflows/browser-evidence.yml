@@ -114,6 +114,18 @@ jobs:
           BROWSER_AB_REPORT: artifacts/browser-ab/report.json
         run: node experiments/evidence_gated_browser_ab.mjs
 
+      - name: Apply baseline-only source audit compatibility shim
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          path = Path("baseline/src/engine/ReasoningEngine.js")
+          source = path.read_text()
+          old = "const t = txt.trim().toLowerCase();"
+          if source.count(old) != 1:
+              raise SystemExit("Expected exactly one baseline deictic-input declaration")
+          path.write_text(source.replace(old, "let t = txt.trim().toLowerCase();"))
+          PY
+
       - name: Start Vite source-module audit servers
         working-directory: baseline
         run: |
