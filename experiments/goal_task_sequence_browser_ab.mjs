@@ -1125,6 +1125,90 @@ async function probeBuild(browser, build, url) {
       if (repeatedFailureRoot.sdr) { try { SDR.release(repeatedFailureRoot.sdr); } catch (_) {} }
     }
 
+    // Step zero is a special boundary: a Retry task at index 0 must not
+    // be mistaken for a fresh sequence and erase the recovery counter.
+    const firstStepFailureManager = new GoalManager({});
+    const firstStepFailureRoot = {
+      id: "first-step-retry-root",
+      desc: "first-step bounded recovery",
+      sequenceId: "first-step-retry-sequence",
+      sdr: SDR.simHash("first-step bounded recovery"),
+      subGoals: [],
+      actionHistory: [],
+      lastProgressVal: 0,
+      attempts: 0
+    };
+    firstStepFailureManager.goals = [firstStepFailureRoot];
+    firstStepFailureManager.completeGoal = async () => {};
+    const firstStepFailureAgent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      metaprocess: { goalManager: firstStepFailureManager },
+      ingest() {}
+    };
+    const firstStepFailureStream = new ActionStreamEngine(firstStepFailureAgent);
+    firstStepFailureStream._produceGoalOutcomeArtifact = async () => {};
+    firstStepFailureStream._ingestEmpiricalActionOutcome = () => {};
+    firstStepFailureManager.enqueueTask("first search", "web_search", "pump", 100, {
+      goalId: firstStepFailureRoot.id,
+      sequenceId: firstStepFailureRoot.sequenceId,
+      sequenceIndex: 0
+    });
+    firstStepFailureManager.enqueueTask("save after first search", "fs_append", "", 99, {
+      goalId: firstStepFailureRoot.id,
+      sequenceId: firstStepFailureRoot.sequenceId,
+      sequenceIndex: 1,
+      argsTemplate: "/memory/first-step.txt | {{PREVIOUS_RESULT}}"
+    });
+    const originalFirstStepToolUse = ToolForge.use;
+    let firstStepSearchAttempts = 0;
+    let firstStepPrerequisiteAttempts = 0;
+    let firstStepDownstreamCalls = 0;
+    ToolForge.use = async tool => {
+      if (tool === "web_search") {
+        firstStepSearchAttempts++;
+        return "Error: persistent first-step failure";
+      }
+      if (tool === "env_explore") {
+        firstStepPrerequisiteAttempts++;
+        return "Prerequisite succeeded.";
+      }
+      if (tool === "fs_append") {
+        firstStepDownstreamCalls++;
+        return "Unexpected downstream execution.";
+      }
+      return "Unexpected first-step recovery tool " + tool;
+    };
+    let stepZeroRetryKeepsBudget = false;
+    try {
+      const firstTask = firstStepFailureManager.dequeueTask();
+      await firstStepFailureStream.executeActionStream(firstTask, firstStepFailureRoot);
+      const prerequisite = firstStepFailureManager.dequeueTask();
+      if (prerequisite?.tool === "env_explore") {
+        await firstStepFailureStream.executeActionStream(prerequisite, firstStepFailureRoot);
+      }
+      const retry = firstStepFailureManager.dequeueTask();
+      if (retry?.tool === "web_search") {
+        await firstStepFailureStream.executeActionStream(retry, firstStepFailureRoot);
+      }
+      const downstream = firstStepFailureManager.dequeueTask();
+      stepZeroRetryKeepsBudget =
+        prerequisite?.tool === "env_explore" &&
+        retry?.tool === "web_search" &&
+        /^Retry:\s*/i.test(retry.desc) &&
+        firstStepFailureRoot.sequenceFailure?.terminal === true &&
+        firstStepFailureRoot.sequenceFailure?.retryFailed === true &&
+        downstream === null &&
+        firstStepFailureManager.taskQueue.length === 1 &&
+        firstStepSearchAttempts === 2 &&
+        firstStepPrerequisiteAttempts === 1 &&
+        firstStepDownstreamCalls === 0;
+    } finally {
+      ToolForge.use = originalFirstStepToolUse;
+      firstStepFailureManager.clearTasks();
+      if (firstStepFailureRoot.sdr) { try { SDR.release(firstStepFailureRoot.sdr); } catch (_) {} }
+    }
+
     const toolRoutingCases = [
       { prompt: "read file /memory/scratchpad.txt", expected: "fs_read" },
       { prompt: "list directory /memory", expected: "fs_list" },
@@ -1209,6 +1293,10 @@ async function probeBuild(browser, build, url) {
         !failureRecovery.freshResultReachedFinalStep,
       terminalRecoveryStopsLoop,
       repeatedRetryFailureStopsLoop,
+      stepZeroRetryKeepsBudget,
+      firstStepSearchAttempts,
+      firstStepPrerequisiteAttempts,
+      firstStepDownstreamCalls,
       repeatedSummaryAttempts,
       repeatedPrerequisiteAttempts,
       repeatedDownstreamCalls,
@@ -1282,6 +1370,10 @@ function summarize(run) {
     failureRecoveryReproducesStaleExecution: run.failureRecoveryReproducesStaleExecution,
     terminalRecoveryStopsLoop: run.terminalRecoveryStopsLoop,
     repeatedRetryFailureStopsLoop: run.repeatedRetryFailureStopsLoop,
+    stepZeroRetryKeepsBudget: run.stepZeroRetryKeepsBudget,
+    firstStepSearchAttempts: run.firstStepSearchAttempts,
+    firstStepPrerequisiteAttempts: run.firstStepPrerequisiteAttempts,
+    firstStepDownstreamCalls: run.firstStepDownstreamCalls,
     repeatedSummaryAttempts: run.repeatedSummaryAttempts,
     repeatedPrerequisiteAttempts: run.repeatedPrerequisiteAttempts,
     repeatedDownstreamCalls: run.repeatedDownstreamCalls,
@@ -1337,6 +1429,7 @@ try {
     clearsFailureOnlyAfterSuccessfulRetry: candidate.failureRecovery.sequenceFailureCleared,
     stopsAutomaticLoopWhenPrerequisiteFails: candidate.terminalRecoveryStopsLoop,
     stopsAfterOnePrerequisiteWhenRetryStillFails: candidate.repeatedRetryFailureStopsLoop,
+    preservesRecoveryBudgetWhenFirstStepIsRetried: candidate.stepZeroRetryKeepsBudget,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
