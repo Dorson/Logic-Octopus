@@ -13,29 +13,31 @@ const prompts = [
     id: "original",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
     check: (reply) =>
-      //true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
-      //calibration (?:offsets?|bias|error)|measurement errors/i.test(reply) &&
-      //cannot be compared quantitatively|cannot be meaningfully subtracted or averaged/i.test(reply),
+      /true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
+      /calibration (?:offsets?|bias|error)|measurement errors/i.test(reply) &&
+      /cannot be compared quantitatively|cannot be meaningfully subtracted or averaged/i.test(reply),
   },
   {
     id: "same_units",
     text: "Thermometer A reads 18 °C and thermometer B reads 20 °C; both are uncalibrated. Can either reading establish the actual temperature?",
     check: (reply) =>
-      //true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
-      //readings span 2 °c/i.test(reply) &&
-      ///midpoint is 19 °c/i.test(reply) &&
-      /not a justified estimate of the true value/i.test(reply),
+      /true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
+      /readings span 2 °c/i.test(reply) &&
+      /midpoint is 19 °c/i.test(reply) &&
+      /not a justified estimate/i.test(reply),
   },
   {
     id: "mixed_units",
     text: "Meter A reads 100 cm and meter B reads 3 m; neither meter has a known calibration offset. Can we infer the true value?",
     check: (reply) =>
-      //true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
-      //cannot be compared quantitatively|cannot be meaningfully subtracted or averaged/i.test(reply) &&
-      /after unit conversion/i.test(reply) && /1 m and 3 m/i.test(reply) && /span of 2 m/i.test(reply) && /midpoint is 2 m/i.test(reply) && /not a justified estimate/i.test(reply),
+      /true value (?:is not established|cannot be determined|cannot be inferred)/i.test(reply) &&
+      /after unit conversion/i.test(reply) &&
+      /1 m and 3 m/i.test(reply) &&
+      /span of 2 m/i.test(reply) &&
+      /midpoint is 2 m/i.test(reply) &&
+      /not a justified estimate/i.test(reply),
   },
 ];
-
 function median(values) {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!sorted.length) return null;
