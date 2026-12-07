@@ -157,6 +157,15 @@ export class KnowledgeManager {
    * @param {string} txt
    * @returns {{ parsed: object, style: string }|null}
    */
+  _inflectThirdPerson(value) {
+    const verb = String(value || "").toLowerCase();
+    if (!verb) return "";
+    if (verb.endsWith("ies") || verb.endsWith("s")) return verb;
+    if (/[^aeiou]y$/.test(verb)) return `${verb.slice(0, -1)}ies`;
+    if (/(?:s|x|z|ch|sh|o)$/.test(verb)) return `${verb}es`;
+    return `${verb}s`;
+  }
+
   _parseNegatedStructuredAssertion(txt) {
     if (!txt || typeof txt !== "string") return null;
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
