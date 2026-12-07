@@ -152,7 +152,14 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
       };
     });
 
-    for (const prompt of prompts) {
+    // Alternate whether the negative entailment probe runs before or after
+    // valid syllogisms so cache/context-order contamination is observable.
+    const invalidInferencePrompt = prompts.find((prompt) => prompt.id === "invalid_inference");
+    const promptSequence = sampleIndex % 2 === 0
+      ? [prompts[0], invalidInferencePrompt, ...prompts.slice(1).filter((prompt) => prompt.id !== "invalid_inference")]
+      : prompts;
+
+    for (const prompt of promptSequence) {
       const beforeCount = await page.locator("#dialogue-log .msg").count();
       const requestStartedAt = Date.now();
       await page.locator("#user-input").fill(prompt.text);
