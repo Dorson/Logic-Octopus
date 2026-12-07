@@ -2186,15 +2186,21 @@ export class GoalManager {
             dynamicPriority = Math.max(0.4, Math.min(0.98, voiReport.priority / 3.5));
           }
         }
-        await this.addGoal(goalDesc, dynamicPriority);
+        const addedGoalId = await this.addGoal(goalDesc, dynamicPriority);
+        const addedGoal = this.goals.find(goal => goal.id === addedGoalId) || null;
+        const requiresHierarchicalDecomposition = Boolean(
+          agent.reasoning?.htnEngine?.isComplexGoal?.(goalDesc)
+        );
 
-        // Ground into actionable causal tool sequence immediately
-        if (!this.hasTasks()) {
+        // Avoid racing a second affordance plan against the HTN decomposition.
+        // Atomic fallback steps retain ownership and sequence information.
+        if (!this.hasTasks() && !requiresHierarchicalDecomposition) {
           let tasksAdded = false;
           if (agent.toolAffordances && typeof agent.toolAffordances.planToolSequence === "function") {
             const sequence = agent.toolAffordances.planToolSequence(goalDesc, best.node.sdr);
             if (sequence && sequence.length > 0) {
-              for (const step of sequence) {
+              for (let sequenceIndex = 0; sequenceIndex < sequence.length; sequenceIndex++) {
+                const step = sequence[sequenceIndex];
                 let stepPriority = step.priority || 1.5;
                 if (agent.voi) {
                   const stepVoI = agent.voi.computeTaskVoI(step.desc, step.tool, best.node.sdr);
@@ -2202,7 +2208,13 @@ export class GoalManager {
                     stepPriority = stepVoI.priority;
                   }
                 }
-                this.enqueueTask(step.desc, step.tool, step.args, stepPriority);
+                this.enqueueTask(step.desc, step.tool, step.args, stepPriority, {
+                  goalId: addedGoal?.id || null,
+                  parentGoalId: addedGoal?.parentId || null,
+                  dependsOn: addedGoal?.dependsOn || null,
+                  sequenceId: addedGoal?.sequenceId || addedGoal?.id || null,
+                  sequenceIndex,
+                });
                 tasksAdded = true;
               }
             }
@@ -2217,7 +2229,13 @@ export class GoalManager {
                   actionPriority = actionVoI.priority;
                 }
               }
-              this.enqueueTask(goalDesc, actionProposal.tool, actionProposal.args, actionPriority);
+              this.enqueueTask(goalDesc, actionProposal.tool, actionProposal.args, actionPriority, {
+                goalId: addedGoal?.id || null,
+                parentGoalId: addedGoal?.parentId || null,
+                dependsOn: addedGoal?.dependsOn || null,
+                sequenceId: addedGoal?.sequenceId || addedGoal?.id || null,
+                sequenceIndex: 0,
+              });
             }
           }
         }
@@ -2322,7 +2340,13 @@ export class GoalManager {
       if (this.agent?.actionStream && (!this.taskQueue || this.taskQueue.length === 0)) {
         const grounded = this.agent.actionStream.groundGoalToAction(bestGoal.desc, bestGoal.sdr);
         if (grounded && grounded.tool) {
-          this.enqueueTask(bestGoal.desc, grounded.tool, grounded.args);
+          this.enqueueTask(bestGoal.desc, grounded.tool, grounded.args, bestGoal.priority, {
+            goalId: bestGoal.id,
+            parentGoalId: bestGoal.parentId || null,
+            dependsOn: bestGoal.dependsOn || null,
+            sequenceId: bestGoal.sequenceId || bestGoal.id,
+            sequenceIndex: Number.isInteger(bestGoal.sequenceIndex) ? bestGoal.sequenceIndex : 0,
+          });
         }
       }
     }
@@ -3561,8 +3585,15 @@ export class GoalManager {
     const result = this.agent.analogy.instantiateAnalogicalSchema(schema, targetGoalDomain, options);
 
     if (result.success && result.candidateSolutions.length > 0 && options.autoEnqueue) {
-      for (const sol of result.candidateSolutions) {
-        this.enqueueTask(sol.rationale, "analogical_action", sol.action);
+      for (let i = 0; i < result.candidateSolutions.length; i++) {
+        const sol = result.candidateSolutions[i];
+        this.enqueueTask(sol.rationale, "analogical_action", sol.action, options.priority || 1.0, {
+          goalId: options.goalId || null,
+          parentGoalId: options.parentGoalId || null,
+          dependsOn: options.dependsOn || null,
+          sequenceId: options.sequenceId || options.goalId || null,
+          sequenceIndex: i,
+        });
       }
     }
 
