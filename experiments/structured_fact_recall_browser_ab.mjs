@@ -1,0 +1,325 @@
+import { chromium } from "playwright";
+
+const baselineUrl = process.env.FACT_MEMORY_BASELINE_URL || process.env.BASELINE_URL || "http://127.0.0.1:4175";
+const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
+const reportPath = process.env.FACT_MEMORY_REPORT ||
+  "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
+
+const assertions = [
+  "The zephyrite gauge measures pressure in kilopascals.",
+  "The fjord lantern emits amber light.",
+  "The zephyrite gauge records temperature in degrees Celsius."
+];
+const questions = [
+  { text: "What does zephyrite gauge measure?", expected: "pressure", excluded: "temperature" },
+  { text: "What does zephyrite gauge record?", expected: "temperature", excluded: "pressure" },
+  { text: "Where does zephyrite gauge measure pressure?", expected: "kilopascals", excluded: "degrees celsius" },
+  { text: "Where does zephyrite gauge record temperature?", expected: "degrees celsius", excluded: "kilopascals" }
+];
+
+const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+
+async function waitForAgent(page) {
+  await page.waitForFunction(
+    () => Boolean(window.Octopus && window.Octopus._booted),
+    null,
+    { timeout: 180000 }
+  );
+}
+
+async function probeBuild(browser, build, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(180000);
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await waitForAgent(page);
+
+  const ingestion = await page.evaluate(async ({ assertions, questions }) => {
+    const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const agent = window.Octopus;
+    if (!agent) throw new Error("The application did not expose window.Octopus.");
+    window.isPaused = true;
+    try { agent.workerBridge?.pause?.(); } catch (_) {}
+
+    const acceptedSpeechActs = assertions.map(text => agent.dialogue.classifySpeechAct(text));
+    const ingestedTexts = [];
+    const originalIngest = agent.ingest.bind(agent);
+    agent.ingest = (...args) => {
+      ingestedTexts.push(String(args[0] || ""));
+      return originalIngest(...args);
+    };
+
+    // Isolate factual storage from free-form response generation while keeping
+    // AgentCore.handleUser(), dialogue classification and production ingestion real.
+    const originalProcess = agent.reasoning.process.bind(agent.reasoning);
+    agent.reasoning.process = async () => ({ text: "Acknowledged." });
+    try {
+      for (const assertion of assertions) await agent.handleUser(assertion);
+    } finally {
+      agent.reasoning.process = originalProcess;
+      agent.ingest = originalIngest;
+    }
+
+    const deadline = Date.now() + 20000;
+    let tokenPresence = {};
+    while (Date.now() < deadline) {
+      const labels = new Set(
+        Array.from(agent.workingMemory.nodes.values()).map(node => norm(node.lbl))
+      );
+      tokenPresence = Object.fromEntries(
+        ["zephyrite", "gauge", "measures", "pressure", "kilopascals", "records", "temperature"]
+          .map(label => [label, labels.has(label)])
+      );
+      if (tokenPresence.zephyrite && tokenPresence.kilopascals && tokenPresence.temperature) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+
+    const graph = agent.graph;
+    const subjectNode = Array.from(graph.nodes.values()).find(
+      node => norm(node.lbl) === "zephyrite gauge"
+    );
+    const readEdges = node => {
+      const edges = {};
+      if (!node) return edges;
+      for (let index = 0; index < (node.oIds || []).length; index++) {
+        const relation = norm(node.oRels?.[index]);
+        if (!relation) continue;
+        const target = graph.nodes.get(node.oIds[index]);
+        edges[relation] = norm(target?.lbl || node.oNames?.[index]);
+      }
+      return edges;
+    };
+    const edgesBeforeReload = readEdges(subjectNode);
+    const answersBeforeReload = questions.map(query => ({
+      question: query.text,
+      answer: typeof agent.knowledge.answerQuestionFromMemory === "function"
+        ? agent.knowledge.answerQuestionFromMemory(query.text)
+        : null
+    }));
+
+    // Exercise the production PersistenceManager for these exact fact nodes.
+    // Other unrelated graph dirt remains queued; the test does not flush or
+    // mutate the rest of the user's knowledge graph.
+    const requiredIds = subjectNode
+      ? [subjectNode.id, ...(subjectNode.oIds || [])]
+      : [];
+    const persistenceDirtySet = graph.persistenceDirtySet || graph.dirtySet;
+    const requiredIdSet = new Set(requiredIds);
+    const deferredDirtyIds = persistenceDirtySet
+      ? Array.from(persistenceDirtySet).filter(id => !requiredIdSet.has(id))
+      : [];
+    if (persistenceDirtySet && requiredIds.length > 0) {
+      persistenceDirtySet.clear();
+      for (const id of requiredIds) persistenceDirtySet.add(id);
+      await agent.persistence.saveDirty();
+      for (const id of deferredDirtyIds) persistenceDirtySet.add(id);
+    }
+    const unsavedRequiredIds = requiredIds.filter(id => persistenceDirtySet?.has(id));
+
+    return {
+      acceptedSpeechActs,
+      ingestedAssertions: ingestedTexts.length,
+      tokenPresence,
+      edgesBeforeReload,
+      answersBeforeReload,
+      requiredIdsFlushed: requiredIds.length > 0 && unsavedRequiredIds.length === 0,
+      requiredIds,
+      unsavedRequiredIds,
+      deferredDirtyCount: deferredDirtyIds.length
+    };
+  }, { assertions, questions });
+
+  // A new document must restore the typed relations from IndexedDB before
+  // normal chat can answer. This guards against a session-only memory fix.
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+  await waitForAgent(page);
+
+  const retrieval = await page.evaluate(async questions => {
+    const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const agent = window.Octopus;
+    if (!agent) throw new Error("AgentCore was not restored after page reload.");
+    window.isPaused = true;
+    try { agent.workerBridge?.pause?.(); } catch (_) {}
+
+    const graph = agent.graph;
+    const subjectNode = Array.from(graph.nodes.values()).find(
+      node => norm(node.lbl) === "zephyrite gauge"
+    );
+    const edgesAfterReload = {};
+    if (subjectNode) {
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const relation = norm(subjectNode.oRels?.[index]);
+        if (!relation) continue;
+        const target = graph.nodes.get(subjectNode.oIds[index]);
+        edgesAfterReload[relation] = norm(target?.lbl || subjectNode.oNames?.[index]);
+      }
+    }
+
+    let reasoningCalls = 0;
+    const originalProcess = agent.reasoning.process.bind(agent.reasoning);
+    agent.reasoning.process = async (...args) => {
+      reasoningCalls++;
+      return originalProcess(...args);
+    };
+
+    const qaCallsBefore = agent.qaEngine?.totalQueriesExecuted ?? null;
+    const tensorsBefore = agent.tensorPathEngine?.boundTensorHistory?.length ?? null;
+    const queryResults = [];
+    try {
+      for (const query of questions) {
+        const startedAt = performance.now();
+        const reply = await agent.handleUser(query.text);
+        queryResults.push({
+          question: query.text,
+          expected: query.expected,
+          excluded: query.excluded,
+          reply: String(reply || ""),
+          elapsedMs: Number((performance.now() - startedAt).toFixed(2))
+        });
+      }
+    } finally {
+      agent.reasoning.process = originalProcess;
+    }
+
+    const qaCallsAfter = agent.qaEngine?.totalQueriesExecuted ?? null;
+    const tensorsAfter = agent.tensorPathEngine?.boundTensorHistory?.length ?? null;
+
+    // Separate positive control: the QA primitive receives the original sentence
+    // directly. Its result is not counted as retrieval from persisted graph memory.
+    let directQa = null;
+    try {
+      directQa = agent.qaEngine.answerQuestion(
+        questions[0].text,
+        "The zephyrite gauge measures pressure in kilopascals.",
+        ["pressure", "kilopascals", "temperature", "voltage"]
+      );
+    } catch (error) {
+      directQa = { error: error.message };
+    }
+
+    return {
+      edgesAfterReload,
+      queryResults,
+      reasoningCalls,
+      qaCallDeltaDuringNormalChat:
+        qaCallsBefore === null || qaCallsAfter === null ? null : qaCallsAfter - qaCallsBefore,
+      tensorHistoryDeltaDuringNormalChat:
+        tensorsBefore === null || tensorsAfter === null ? null : tensorsAfter - tensorsBefore,
+      directQaAnswer: directQa?.bestMatchConcept || null,
+      directQaSimilarity: directQa?.similarity ?? null
+    };
+  }, questions);
+
+  await page.close();
+  return { build, ingestion, retrieval, pageErrors };
+}
+
+function summarize(run) {
+  const queryResults = run.retrieval.queryResults;
+  const exactAnswers = queryResults.map(item => {
+    const reply = normalize(item.reply);
+    return {
+      question: item.question,
+      reply: item.reply,
+      containsExpected: reply.includes(normalize(item.expected)),
+      excludesCompetingFact: !reply.includes(normalize(item.excluded)),
+      elapsedMs: item.elapsedMs
+    };
+  });
+
+  return {
+    acceptedSpeechActs: run.ingestion.acceptedSpeechActs,
+    ingestedAssertions: run.ingestion.ingestedAssertions,
+    tokenPresence: run.ingestion.tokenPresence,
+    edgesBeforeReload: run.ingestion.edgesBeforeReload,
+    answersBeforeReload: run.ingestion.answersBeforeReload,
+    answersBeforeReloadCount: (run.ingestion.answersBeforeReload || []).filter(item =>
+      item.answer && normalize(item.answer.text).includes(
+        normalize(questions.find(query => query.text === item.question)?.expected)
+      )
+    ).length,
+    requiredIdsFlushed: run.ingestion.requiredIdsFlushed,
+    requiredIds: run.ingestion.requiredIds,
+    unsavedRequiredIds: run.ingestion.unsavedRequiredIds,
+    deferredDirtyCount: run.ingestion.deferredDirtyCount,
+    edgesAfterReload: run.retrieval.edgesAfterReload,
+    exactAnswers,
+    exactAnswerCount: exactAnswers.filter(x => x.containsExpected && x.excludesCompetingFact).length,
+    reasoningCallsForFourQuestions: run.retrieval.reasoningCalls,
+    qaCallDeltaDuringNormalChat: run.retrieval.qaCallDeltaDuringNormalChat,
+    tensorHistoryDeltaDuringNormalChat: run.retrieval.tensorHistoryDeltaDuringNormalChat,
+    directQaAnswer: run.retrieval.directQaAnswer,
+    directQaSimilarity: run.retrieval.directQaSimilarity,
+    pageErrors: run.pageErrors
+  };
+}
+
+const browser = await chromium.launch({ headless: true });
+try {
+  const baseline = await probeBuild(browser, "baseline", baselineUrl);
+  const candidate = await probeBuild(browser, "candidate", candidateUrl);
+  const baselineSummary = summarize(baseline);
+  const candidateSummary = summarize(candidate);
+
+  const hasExpectedEdges = edges =>
+    edges.measures === "pressure" &&
+    edges.measures_in === "kilopascals" &&
+    edges.records === "temperature" &&
+    edges.records_in === "degrees celsius";
+
+  const gates = {
+    baselineDoesNotStoreTypedAssertionEdges:
+      !hasExpectedEdges(baselineSummary.edgesBeforeReload),
+    candidateStoresBothPredicateAndLocatorEdges:
+      hasExpectedEdges(candidateSummary.edgesBeforeReload),
+    candidateAnswersAllFourQuestionsBeforeReload:
+      candidateSummary.answersBeforeReloadCount === questions.length,
+    candidatePersistsTypedEdgesAcrossReload:
+      candidateSummary.requiredIdsFlushed &&
+      hasExpectedEdges(candidateSummary.edgesAfterReload),
+    candidateAnswersAllFourQueriesWithoutConfusingPredicates:
+      candidateSummary.exactAnswerCount === questions.length,
+    candidateUsesMemoryInsteadOfGeneralReasoner:
+      candidateSummary.reasoningCallsForFourQuestions === 0 &&
+      candidateSummary.qaCallDeltaDuringNormalChat === 0 &&
+      candidateSummary.tensorHistoryDeltaDuringNormalChat === 0,
+    baselineFallsBackToGeneralReasoning:
+      baselineSummary.reasoningCallsForFourQuestions === questions.length,
+    directQaPositiveControl:
+      baselineSummary.directQaAnswer === "pressure" &&
+      candidateSummary.directQaAnswer === "pressure",
+    noBrowserPageErrors:
+      baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
+  };
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. Three declarative assertions (two sharing a subject but having different predicates, plus a distractor) are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. The candidate then flushes graph nodes to IndexedDB, reloads the full application, and asks four questions through normal AgentCore.handleUser(). The test requires exact predicate discrimination, correct locator retrieval, zero general-reasoner calls for exact matches, and restoration from IndexedDB. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval benchmark, not a general language-quality or intelligence benchmark.",
+    baseline: baselineSummary,
+    candidate: candidateSummary,
+    gates,
+    promotionEligible: Object.values(gates).every(Boolean),
+    raw: { baseline: { ingestion: baseline.ingestion, retrieval: baseline.retrieval }, candidate: { ingestion: candidate.ingestion, retrieval: candidate.retrieval } }
+  };
+
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    baseline: baselineSummary,
+    candidate: candidateSummary,
+    gates,
+    promotionEligible: report.promotionEligible,
+    report: reportPath
+  }, null, 2));
+
+  if (!report.promotionEligible) process.exitCode = 1;
+} catch (error) {
+  console.error("[fact-memory-ab] fatal:", error);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}

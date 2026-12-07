@@ -2309,7 +2309,19 @@ export class AgentCore {
 
       if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
         this.ingest(contextualizedInput, 0.8);
+        this.knowledge.ingestStructuredAssertion(txt, 0.8);
       }
+
+      // Prefer an exact, predicate-matched fact already stored in the knowledge
+      // graph. Questions without a unique structured match still use normal reasoning.
+      if (isQuestion && this.knowledge) {
+        const remembered = this.knowledge.answerQuestionFromMemory(txt);
+        if (remembered && remembered.text) {
+          await this.reply(remembered.text);
+          return remembered.text;
+        }
+      }
+
       const res = await this.reasoning.process(contextualizedInput);
       let replyText = "";
       if (res && res.text) {
