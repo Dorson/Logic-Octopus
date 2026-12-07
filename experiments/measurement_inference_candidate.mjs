@@ -7,7 +7,7 @@
  */
 
 const INSTRUMENT_READING_PATTERN =
-  /\b((?:sensor|instrument|meter|thermometer|scale|gauge|probe|detector|monitor|device)\s*#?[a-z0-9][a-z0-9_-]*)\s+(?:reports?|reads?|measures?|records?|shows?|indicates?|displays?)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:\s*(°\s*[cfk]|degrees?\s*(?:celsius|fahrenheit|kelvin)|kpa|pa|bar|psi|mmhg|kg|g|mg|km|cm|mm|m|mv|v|ma|a|hz|%))?/gi;
+  /\b((?:sensor|instrument|meter|thermometer|scale|gauge|probe|detector|monitor|device)\s*#?[a-z0-9][a-z0-9_-]*)\s+(?:reports?|reads?|measur(?:e|es|ed|ing)|records?|shows?|indicates?|displays?)\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(?:\s*(°\s*[cfk]|degrees?\s*(?:celsius|fahrenheit|kelvin)|kpa|pa|bar|psi|mmhg|kg|g|mg|km|cm|mm|m|mv|v|ma|a|hz|%))?/gi;
 
 const UNKNOWN_CALIBRATION_PATTERN =
   /\b(?:uncalibrat(?:ed|ion)?|not\s+(?:yet\s+)?calibrat\w*|never\s+calibrat\w*|without\s+(?:known\s+)?calibrat\w*|no\s+(?:known\s+)?calibrat\w*(?:\s+(?:data|error|offset|uncertainty))?|neither\b.{0,100}\b(?:calibrat\w*|accuracy|precision|error)\b|\b(?:calibrat\w*|accuracy|precision|measurement\s+error|error\s+bounds?)\b.{0,50}\b(?:unknown|unspecified|not\s+known|not\s+established)\b|\b(?:unknown|unspecified|not\s+known|not\s+established)\b.{0,50}\b(?:calibrat\w*|accuracy|precision|measurement\s+error|error\s+bounds?)\b)/i;
