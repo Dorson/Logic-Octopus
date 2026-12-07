@@ -241,8 +241,8 @@ try {
       negativeAnswers.length === 2 &&
       negativeAnswers.every(item => normalize(item.directAnswer).includes("stored denial")),
     candidatePreservesUnitScopeForBothModalDenials:
-      negativeAnswers[0]?.directAnswer.toLowerCase().includes("pressure in kilopascals") &&
-      negativeAnswers[1]?.directAnswer.toLowerCase().includes("voltage in volts"),
+      normalize(negativeAnswers[0]?.directAnswer).includes("pressure in kilopascals") &&
+      normalize(negativeAnswers[1]?.directAnswer).includes("voltage in volts"),
     candidateKeepsPositiveControl:
       candidate.positiveControl.result?.stored === true &&
       candidate.positiveControl.result?.polarity === "positive" &&
