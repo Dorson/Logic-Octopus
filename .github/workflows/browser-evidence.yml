@@ -99,24 +99,6 @@ jobs:
             fi
           done
 
-      - name: Measure cognitive quality versus additional reasoning cycles
-        id: cognitive-cycle-evidence
-        continue-on-error: true
-        env:
-          CYCLE_TEST_URL: http://127.0.0.1:4174
-          CYCLE_TEST_SAMPLES: "7"
-          CYCLE_TEST_REPORT: artifacts/cognitive-cycles/report.json
-        run: node experiments/cognitive_cycle_scaling_browser_ab.mjs
-
-      - name: Run adversarial flywheel metric probes
-        id: flywheel-adversarial-evidence
-        continue-on-error: true
-        env:
-          FLYWHEEL_TEST_URL: http://127.0.0.1:4174
-          FLYWHEEL_TEST_SAMPLES: "3"
-          FLYWHEEL_TEST_REPORT: artifacts/flywheel-adversarial/report.json
-        run: node experiments/flywheel_adversarial_browser_ab.mjs
-
       - name: Prepare disposable measurement candidate
         run: node experiments/prepare_measurement_candidate.mjs
 
@@ -178,6 +160,25 @@ jobs:
           BROWSER_AB_SAMPLES: "7"
           BROWSER_AB_REPORT: artifacts/browser-ab/report.json
         run: node experiments/evidence_gated_browser_ab.mjs
+
+      - name: Measure cognitive quality versus additional reasoning cycles
+        id: cognitive-cycle-evidence
+        continue-on-error: true
+        env:
+          CYCLE_TEST_URL: http://127.0.0.1:4174
+          CYCLE_TEST_SAMPLES: "7"
+          CYCLE_TEST_REPORT: artifacts/cognitive-cycles/report.json
+        run: node experiments/cognitive_cycle_scaling_browser_ab.mjs
+
+      - name: Run adversarial flywheel metric probes
+        id: flywheel-adversarial-evidence
+        continue-on-error: true
+        env:
+          FLYWHEEL_TEST_URL: http://127.0.0.1:4174
+          FLYWHEEL_TEST_SAMPLES: "3"
+          FLYWHEEL_TEST_REPORT: artifacts/flywheel-adversarial/report.json
+        run: node experiments/flywheel_adversarial_browser_ab.mjs
+
 
       - name: Apply baseline-only source audit compatibility shim
         id: baseline-audit-shim
