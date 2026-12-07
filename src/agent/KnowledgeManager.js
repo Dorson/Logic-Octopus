@@ -369,13 +369,17 @@ export class KnowledgeManager {
     const subjectNode = graph.nodes.get(subjectId);
 
     if (subjectNode) {
+      const negativeRelations = new Set(
+        ["do", "never", "copula"].map(style => `not_${style}_${fact.verb}`)
+      );
       const idsToRemove = [];
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
         const relation = String(subjectNode.oRels?.[index] || "assoc");
         if (
           relation === fact.verb ||
           relation === `${fact.verb}_in` ||
-          relation.startsWith(`${fact.verb}_in:`)
+          relation.startsWith(`${fact.verb}_in:`) ||
+          negativeRelations.has(relation)
         ) {
           idsToRemove.push(subjectNode.oIds[index]);
         }
@@ -389,10 +393,8 @@ export class KnowledgeManager {
   }
 
   /**
-   * Removes one explicitly named stored assertion and its matching locator edge.
-   * It does not create graph nodes or delete unrelated values for the same subject.
+   * Removes one explicitly named positive or negative assertion.
    * @param {string} txt A Retract: or Withdraw: utterance
-   * @returns {{ retracted: boolean, subject: string, verb: string, object: string, locator: string }|null}
    */
   retractStructuredAssertion(txt) {
     const fact = this._parseStructuredAssertionText(txt);
@@ -408,21 +410,33 @@ export class KnowledgeManager {
     const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const matchingObjectIds = [];
     const matchingLocatorIds = [];
+    const negativeRelations = new Map(
+      ["do", "never", "copula"].map(style => [
+        `not_${style}_${fact.verb}`,
+        `fact_negation:${style}:${fact.verb}:${fact.object}`
+      ])
+    );
+
     for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
       const relation = normalize(subjectNode.oRels?.[index] || "assoc");
-      const target = graph.nodes.get(subjectNode.oIds[index]);
+      const targetId = subjectNode.oIds[index];
+      const target = graph.nodes.get(targetId);
       const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+
       if (relation === fact.verb && label === fact.object) {
-        matchingObjectIds.push(subjectNode.oIds[index]);
+        matchingObjectIds.push(targetId);
+      }
+      if (negativeRelations.has(relation) && label === normalize(negativeRelations.get(relation))) {
+        matchingObjectIds.push(targetId);
       }
       if (
         relation === `${fact.verb}_in:${fact.object}` &&
         label === `fact_locator:${fact.object}|${fact.locator}`
       ) {
-        matchingLocatorIds.push(subjectNode.oIds[index]);
+        matchingLocatorIds.push(targetId);
       } else if (relation === `${fact.verb}_in` && label === fact.locator) {
         // Backward compatibility for facts saved before object-specific bundles.
-        matchingLocatorIds.push(subjectNode.oIds[index]);
+        matchingLocatorIds.push(targetId);
       }
     }
 
@@ -438,17 +452,11 @@ export class KnowledgeManager {
       subject: fact.subject,
       verb: fact.verb,
       object: fact.object,
-      locator: fact.locator
+      locator: fact.locator,
+      polarity: fact.polarity
     };
   }
 
-  /**
-   * Answers only when the exact subject and predicate have a typed edge in
-   * persistent graph memory. Ambiguous or weak associative matches fall back
-   * to the normal reasoning pipeline.
-   * @param {string} question
-   * @returns {{ text: string, subject: string, verb: string, object: string, locator: string, source: string }|null}
-   */
   answerQuestionFromMemory(question) {
     const qa = this.agent?.qaEngine;
     const graph = this.agent?.graph;
