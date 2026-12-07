@@ -450,8 +450,10 @@ export class GoalManager {
     return id;
   }
 
-  recordAction(tool, args) {
-    const currentGoal = this.getCurrentGoal();
+  recordAction(tool, args, goalId = null) {
+    const currentGoal = goalId
+      ? this.goals.find(goal => goal.id === goalId)
+      : this.getCurrentGoal();
     if (currentGoal) {
       currentGoal.actionHistory.push({ tool, args });
       currentGoal.attempts++;
@@ -2556,6 +2558,26 @@ export class GoalManager {
       return;
     }
 
+    // Infer ownership for legacy callers that enqueue an exact goal description.
+    // Truly independent probe/system tasks remain unowned.
+    const normalizedTaskDesc = cleanDesc
+      .replace(/^(?:retry|advance goal):\s*/i, "")
+      .trim()
+      .toLowerCase();
+    const inferredOwner = !metadata.goalId
+      ? this.goals.find(goal => String(goal.desc || "").trim().toLowerCase() === normalizedTaskDesc)
+      : null;
+    const taskMetadata = { ...metadata };
+    if (inferredOwner) {
+      taskMetadata.goalId = inferredOwner.id;
+      taskMetadata.parentGoalId ??= inferredOwner.parentId || null;
+      taskMetadata.dependsOn ??= inferredOwner.dependsOn || null;
+      taskMetadata.sequenceId ??= inferredOwner.sequenceId || inferredOwner.parentId || inferredOwner.id;
+      taskMetadata.sequenceIndex ??= Number.isInteger(inferredOwner.sequenceIndex)
+        ? inferredOwner.sequenceIndex
+        : null;
+    }
+
     // Deduplicate against existing queue items
     const existingIdx = this.taskQueue.findIndex(
       (t) => t && t.tool === cleanTool && t.desc === cleanDesc && (t.args || "") === cleanArgs
@@ -2568,8 +2590,8 @@ export class GoalManager {
         existingTask.priority = priority;
       }
       for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
-        if (Object.prototype.hasOwnProperty.call(metadata, key)) {
-          existingTask[key] = metadata[key];
+        if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
+          existingTask[key] = taskMetadata[key];
         }
       }
       return;
@@ -2605,8 +2627,8 @@ export class GoalManager {
       retryCount: 0
     };
     for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
-      if (Object.prototype.hasOwnProperty.call(metadata, key)) {
-        task[key] = metadata[key];
+      if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
+        task[key] = taskMetadata[key];
       }
     }
     this.taskQueue.push(task);
@@ -2617,8 +2639,8 @@ export class GoalManager {
     });
   }
 
-  enqueueTaskPriority(desc, tool, args, priority = 3.0) {
-    this.enqueueTask(desc, tool, args, priority);
+  enqueueTaskPriority(desc, tool, args, priority = 3.0, metadata = {}) {
+    this.enqueueTask(desc, tool, args, priority, metadata);
   }
 
   dequeueTask() {
@@ -2642,6 +2664,23 @@ export class GoalManager {
       // must never override a causal dependency.
       const dependencyId = task.dependsOn ?? ownerGoal?.dependsOn ?? null;
       if (dependencyId && this.goals.some(goal => goal.id === dependencyId)) {
+        continue;
+      }
+
+      // Multiple steps in one affordance plan are ordered independently of
+      // priority. The action stream serializes execution before the next
+      // dequeue, so the lowest queued index must be the next eligible step.
+      if (
+        task.sequenceId &&
+        Number.isInteger(task.sequenceIndex) &&
+        this.taskQueue.some((other, otherIdx) =>
+          otherIdx !== i &&
+          other &&
+          other.sequenceId === task.sequenceId &&
+          Number.isInteger(other.sequenceIndex) &&
+          other.sequenceIndex < task.sequenceIndex
+        )
+      ) {
         continue;
       }
 
@@ -2670,11 +2709,10 @@ export class GoalManager {
 
   hasTasksForGoal(goalId) {
     if (!goalId) return this.hasTasks();
-    // Unowned legacy tasks are conservatively treated as belonging to the
-    // active goal so old queue entries cannot cause premature completion.
-    return this.taskQueue.some(task =>
-      task && (!task.goalId || task.goalId === goalId)
-    );
+    // Only owned tasks block completion. enqueueTask infers ownership for
+    // legacy callers whose task description exactly matches an active goal.
+    // Independent system/probe tasks must not keep this goal open.
+    return this.taskQueue.some(task => task && task.goalId === goalId);
   }
 
   clearTasks() {
