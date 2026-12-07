@@ -117,13 +117,19 @@ async function probeBuild(browser, build, url) {
     capacityManager.maxTasks = 2;
     const capacityGoal = { id: "capacity-goal", desc: "three-step capacity plan" };
     capacityManager.goals = [capacityGoal];
-    const overCapacityAccepted = capacityManager.enqueueGoalSequence(capacityGoal, [
-      { tool: "fs_list", args: "/", desc: "capacity step 0" },
-      { tool: "fs_read", args: "/readme.txt", desc: "capacity step 1" },
-      { tool: "fs_append", args: "/notes.txt | complete", desc: "capacity step 2" }
-    ]);
+    const hasAtomicSequenceAdmission =
+      typeof capacityManager.enqueueGoalSequence === "function";
+    const overCapacityAccepted = hasAtomicSequenceAdmission
+      ? capacityManager.enqueueGoalSequence(capacityGoal, [
+          { tool: "fs_list", args: "/", desc: "capacity step 0" },
+          { tool: "fs_read", args: "/readme.txt", desc: "capacity step 1" },
+          { tool: "fs_append", args: "/notes.txt | complete", desc: "capacity step 2" }
+        ])
+      : null;
     const capacityAdmissionAtomic =
-      overCapacityAccepted === 0 && capacityManager.taskQueue.length === 0;
+      hasAtomicSequenceAdmission &&
+      overCapacityAccepted === 0 &&
+      capacityManager.taskQueue.length === 0;
     capacityManager.clearTasks();
 
     // Under pressure, evict a complete low-priority plan, never one step of it.
@@ -698,8 +704,13 @@ async function probeBuild(browser, build, url) {
     const templateGoal = { id: "template-goal", desc: "compound research plan" };
     const templateQueueManager = new GoalManager({});
     templateQueueManager.goals = [templateGoal];
-    const templateTasksQueued = templateQueueManager.enqueueGoalSequence(templateGoal, compoundPlan);
+    const templateQueueApiAvailable =
+      typeof templateQueueManager.enqueueGoalSequence === "function";
+    const templateTasksQueued = templateQueueApiAvailable
+      ? templateQueueManager.enqueueGoalSequence(templateGoal, compoundPlan)
+      : 0;
     const templateQueueMetadataPreserved =
+      templateQueueApiAvailable &&
       templateTasksQueued === 3 &&
       templateQueueManager.taskQueue[1]?.argsTemplate === "{{PREVIOUS_RESULT}}" &&
       templateQueueManager.taskQueue[2]?.argsTemplate === "/memory/scratchpad.txt | {{PREVIOUS_RESULT}}";
@@ -798,7 +809,9 @@ async function probeBuild(browser, build, url) {
 
     return {
       sequenceTrials,
-      queueLimit: capacityManager.maxTasks,
+      queueLimit: capacityManager.maxTasks ?? 32,
+      hasAtomicSequenceAdmission,
+      templateQueueApiAvailable,
       dependencyMetadataStored: metadataStored,
       sequenceTrialsPassed: sequenceTrials.filter(item =>
         JSON.stringify(item.order) === JSON.stringify([0, 1, 2])
@@ -867,6 +880,8 @@ function summarize(run) {
     decomposedTaskMetadata: run.decomposedTaskMetadata,
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
     capacityAdmissionAtomic: run.capacityAdmissionAtomic,
+    hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
+    templateQueueApiAvailable: run.templateQueueApiAvailable,
     evictionPreservesWholeSequences: run.evictionPreservesWholeSequences,
     atomicDecompositionRollbackCorrect: run.atomicDecompositionRollbackCorrect,
     ambiguityDetected: run.ambiguityDetected,
