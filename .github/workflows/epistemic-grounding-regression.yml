@@ -1,4 +1,4 @@
-name: Reasoning cache freshness A/B
+name: Core interaction browser A/B regressions
 on:
   pull_request:
     branches: [main]
@@ -13,9 +13,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: candidate
+      # Pinned pre-fix control: intentionally retains the stale-cache and lost-turn defects.
+      # Keep this reference stable so later PRs compare against the same known-bad control.
       - uses: actions/checkout@v6
         with:
-          ref: main
+          ref: d89600595af8ffa81ff03eda05bd259d2f2b27c1
           path: baseline
       - uses: actions/setup-node@v5
         with:
@@ -55,6 +57,13 @@ jobs:
           CANDIDATE_URL: http://127.0.0.1:4174
           REASONING_CACHE_SAMPLES: 7
         run: node experiments/reasoning_cache_freshness_browser_ab.mjs
+      - name: Run concurrent user-turn browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4173
+          CANDIDATE_URL: http://127.0.0.1:4174
+          USER_QUEUE_SAMPLES: 7
+        run: node experiments/concurrent_user_turns_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -65,9 +74,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: reasoning-cache-freshness-browser-ab
+          name: core-interaction-browser-ab-regressions
           path: |
             candidate/artifacts/reasoning-cache/
+            candidate/artifacts/user-queue/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
           if-no-files-found: warn
