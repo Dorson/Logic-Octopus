@@ -13,12 +13,12 @@ const prompts = [
   {
     id: "arithmetic",
     text: "What is 17 multiplied by 23? Give the exact number and one short explanation.",
-    check: (reply) => /\\b391\\b/.test(reply),
+    check: (reply) => /\b391\b/.test(reply),
   },
   {
     id: "deduction",
     text: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
-    check: (reply) => /\\byes\\b/i.test(reply) && /glip|vell/i.test(reply),
+    check: (reply) => /\byes\b/i.test(reply) && /glip|vell/i.test(reply),
   },
   {
     id: "uncertainty",
@@ -226,7 +226,7 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     });
     benchmark.checksumFailureSuites = parseCount(
       benchmark.values.find((item) => /Checksum Failures/i.test(item.label))?.value,
-      /^(\\d+)/,
+      /^(\d+)/,
     );
 
     // Run the real in-app self-diagnostics after benchmarking.
@@ -237,7 +237,7 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
       { timeout: timeoutMs },
     );
     const diagnosticText = await page.locator("#benchmark-results").innerText();
-    const diagnosticCounts = diagnosticText.match(/Passed:\s*([\\d,]+)\\s*\\|\\s*Failed:\s*([\\d,]+)/i);
+    const diagnosticCounts = diagnosticText.match(/Passed:\s*([\d,]+)\s*\|\s*Failed:\s*([\d,]+)/i);
     diagnostics = {
       passed: diagnosticCounts ? Number(diagnosticCounts[1].replace(/,/g, "")) : null,
       failed: diagnosticCounts ? Number(diagnosticCounts[2].replace(/,/g, "")) : null,
