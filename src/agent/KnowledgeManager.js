@@ -308,13 +308,18 @@ export class KnowledgeManager {
   _parseStructuredAssertionText(txt) {
     if (!txt || typeof txt !== "string") return null;
     const source = txt.trim().replace(
-      /^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i,
+      /^(?:(?:to\\s+clarify|correction|actually|more\\s+precisely|update|retract|withdraw)\\s*[:,]?\\s*)/i,
       ""
     );
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
-    const parsed = classifier.classifySentence(source);
+    const negated = this._parseNegatedStructuredAssertion(source);
+    const hasNegationCue = /\\b(?:not|never|no|neither|without)\\b/i.test(source) &&
+      !/\\bnot\\s+only\\b/i.test(source);
+    if (hasNegationCue && !negated) return null;
+
+    const parsed = negated?.parsed || classifier.classifySentence(source);
     const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
       parsed.tokens.some(token =>
         token.role === "VERB" &&
@@ -325,8 +330,8 @@ export class KnowledgeManager {
     const normalize = value => String(value || "")
       .toLowerCase()
       .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
-      .replace(/\s+/g, " ")
-      .replace(/^(?:the|a|an)\s+/i, "")
+      .replace(/\\s+/g, " ")
+      .replace(/^(?:the|a|an)\\s+/i, "")
       .trim();
 
     const fact = {
@@ -334,7 +339,9 @@ export class KnowledgeManager {
       subject: normalize(parsed.subject),
       verb: normalize(parsed.verb),
       object: normalize(parsed.object),
-      locator: normalize(parsed.locator)
+      locator: negated ? "" : normalize(parsed.locator),
+      polarity: negated ? "negative" : "positive",
+      negationStyle: negated?.style || ""
     };
     const genericLabels = new Set([
       "entity", "context", "it", "its", "they", "them", "their",
@@ -352,12 +359,6 @@ export class KnowledgeManager {
     return fact;
   }
 
-  /**
-   * Explicitly replaces every current value for one subject/predicate pair.
-   * Ordinary conflicting assertions are deliberately not routed here.
-   * @param {string} txt A correction or clarification utterance
-   * @param {number} blf
-   */
   correctStructuredAssertion(txt, blf = 0.8) {
     const fact = this._parseStructuredAssertionText(txt);
     if (!fact) return null;
