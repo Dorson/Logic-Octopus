@@ -37,6 +37,7 @@ async function probeBuild(browser, build, url) {
   await waitForAgent(page);
 
   const ingestion = await page.evaluate(async assertions => {
+    const norm = value => String(value || "").toLowerCase().replace(/\\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
     window.isPaused = true;
@@ -65,7 +66,7 @@ async function probeBuild(browser, build, url) {
     let tokenPresence = {};
     while (Date.now() < deadline) {
       const labels = new Set(
-        Array.from(agent.workingMemory.nodes.values()).map(node => normalize(node.lbl))
+        Array.from(agent.workingMemory.nodes.values()).map(node => norm(node.lbl))
       );
       tokenPresence = Object.fromEntries(
         ["zephyrite", "gauge", "measures", "pressure", "kilopascals", "records", "temperature"]
@@ -77,16 +78,16 @@ async function probeBuild(browser, build, url) {
 
     const graph = agent.graph;
     const subjectNode = Array.from(graph.nodes.values()).find(
-      node => normalize(node.lbl) === "zephyrite gauge"
+      node => norm(node.lbl) === "zephyrite gauge"
     );
     const readEdges = node => {
       const edges = {};
       if (!node) return edges;
       for (let index = 0; index < (node.oIds || []).length; index++) {
-        const relation = normalize(node.oRels?.[index]);
+        const relation = norm(node.oRels?.[index]);
         if (!relation) continue;
         const target = graph.nodes.get(node.oIds[index]);
-        edges[relation] = normalize(target?.lbl || node.oNames?.[index]);
+        edges[relation] = norm(target?.lbl || node.oNames?.[index]);
       }
       return edges;
     };
@@ -119,6 +120,7 @@ async function probeBuild(browser, build, url) {
   await waitForAgent(page);
 
   const retrieval = await page.evaluate(async questions => {
+    const norm = value => String(value || "").toLowerCase().replace(/\\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("AgentCore was not restored after page reload.");
     window.isPaused = true;
@@ -126,15 +128,15 @@ async function probeBuild(browser, build, url) {
 
     const graph = agent.graph;
     const subjectNode = Array.from(graph.nodes.values()).find(
-      node => normalize(node.lbl) === "zephyrite gauge"
+      node => norm(node.lbl) === "zephyrite gauge"
     );
     const edgesAfterReload = {};
     if (subjectNode) {
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
-        const relation = normalize(subjectNode.oRels?.[index]);
+        const relation = norm(subjectNode.oRels?.[index]);
         if (!relation) continue;
         const target = graph.nodes.get(subjectNode.oIds[index]);
-        edgesAfterReload[relation] = normalize(target?.lbl || subjectNode.oNames?.[index]);
+        edgesAfterReload[relation] = norm(target?.lbl || subjectNode.oNames?.[index]);
       }
     }
 
