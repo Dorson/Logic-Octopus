@@ -3,9 +3,6 @@ name: Logic Octopus browser evidence
 on:
   pull_request:
     branches: [main]
-  push:
-    branches:
-      - "evidence/**"
   workflow_dispatch:
 
 permissions:
