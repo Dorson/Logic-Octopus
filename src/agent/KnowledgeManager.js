@@ -184,26 +184,34 @@ export class KnowledgeManager {
     let assertionText = "";
     let style = "";
 
-    const doSupport = source.match(
-      /^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i
+    const canSupport = source.match(
+      /^(.+?)\s+(?:cannot|can\s+not|can['’]t)\s+([a-z][a-z-]*)\s+(.+)$/i
     );
-    if (doSupport) {
-      assertionText = `${doSupport[1]} ${inflectThirdPerson(doSupport[2])} ${doSupport[3]}`;
-      style = "do";
+    if (canSupport) {
+      assertionText = canSupport[1] + " " + inflectThirdPerson(canSupport[2]) + " " + canSupport[3];
+      style = "can";
     } else {
-      const neverMatch = source.match(
-        /^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i
+      const doSupport = source.match(
+        /^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i
       );
-      if (neverMatch) {
-        assertionText = `${neverMatch[1]} ${inflectThirdPerson(neverMatch[2])} ${neverMatch[3]}`;
-        style = "never";
+      if (doSupport) {
+        assertionText = doSupport[1] + " " + inflectThirdPerson(doSupport[2]) + " " + doSupport[3];
+        style = "do";
       } else {
-        const copula = source.match(
-          /^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i
+        const neverMatch = source.match(
+          /^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i
         );
-        if (copula) {
-          assertionText = `${copula[1]} ${copula[2]}`;
-          style = "copula";
+        if (neverMatch) {
+          assertionText = neverMatch[1] + " " + inflectThirdPerson(neverMatch[2]) + " " + neverMatch[3];
+          style = "never";
+        } else {
+          const copula = source.match(
+            /^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i
+          );
+          if (copula) {
+            assertionText = copula[1] + " " + copula[2];
+            style = "copula";
+          }
         }
       }
     }
@@ -227,7 +235,7 @@ export class KnowledgeManager {
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(txt);
-    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(txt) &&
+    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b/i.test(txt) &&
       !/\bnot\s+only\b/i.test(txt);
     // Never let an unsupported negative construction become a positive edge.
     if (hasNegationCue && !negated) return null;
@@ -324,7 +332,7 @@ export class KnowledgeManager {
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(source);
-    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(source) &&
+    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b/i.test(source) &&
       !/\bnot\s+only\b/i.test(source);
     if (hasNegationCue && !negated) return null;
 
@@ -379,7 +387,7 @@ export class KnowledgeManager {
 
     if (subjectNode) {
       const negativeRelations = new Set(
-        ["do", "never", "copula"].map(style => `not_${style}_${fact.verb}`)
+        ["do", "never", "copula", "can"].map(style => `not_${style}_${fact.verb}`)
       );
       const idsToRemove = [];
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
@@ -420,7 +428,7 @@ export class KnowledgeManager {
     const matchingObjectIds = [];
     const matchingLocatorIds = [];
     const negativeRelations = new Map(
-      ["do", "never", "copula"].map(style => [
+      ["do", "never", "copula", "can"].map(style => [
         `not_${style}_${fact.verb}`,
         `fact_negation:${style}:${fact.verb}:${fact.object}|`
       ])
@@ -582,7 +590,7 @@ export class KnowledgeManager {
 
     const hasPredicateMemory = predicate => {
       if (findRelations(predicate).length) return true;
-      return ["do", "never", "copula"].some(style =>
+      return ["do", "never", "copula", "can"].some(style =>
         findRelations(`not_${style}_${predicate}`).length > 0
       );
     };
@@ -599,7 +607,7 @@ export class KnowledgeManager {
       objectMatches = objectMatches.filter(match => match.label === requestedObject);
     }
 
-    const negativeStyles = ["do", "never", "copula"];
+    const negativeStyles = ["do", "never", "copula", "can"];
     let negativeMatches = negativeStyles.flatMap(style => {
       const prefix = `fact_negation:${style}:${verb}:`;
       return findRelations(`not_${style}_${verb}`).map(match => {
@@ -646,11 +654,13 @@ export class KnowledgeManager {
       const baseVerb = verb.endsWith("ies")
         ? `${verb.slice(0, -3)}y`
         : (verb.endsWith("s") && !verb.endsWith("ss") ? verb.slice(0, -1) : verb);
-      const denialPhrase = denial.style === "do"
-        ? `does not ${baseVerb}`
-        : denial.style === "never"
-          ? `never ${verb}`
-          : `is not ${verb} to`;
+      const denialPhrase = denial.style === "can"
+        ? "cannot " + baseVerb
+        : denial.style === "do"
+          ? "does not " + baseVerb
+          : denial.style === "never"
+            ? "never " + verb
+            : "is not " + verb + " to";
       const locatorText = denial.locator ? ` in ${denial.locator}` : "";
       const locatorNote = denial.locator
         ? ` This denial is scoped to ${denial.locator}; it does not establish whether the same measurement or connection exists in other units or locations.`
