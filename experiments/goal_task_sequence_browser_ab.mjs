@@ -111,6 +111,47 @@ async function probeBuild(browser, build, url) {
       dedupeManager.taskQueue.some(task => task.goalId === "dedupe-goal-b");
     dedupeManager.clearTasks();
 
+    // A sequence larger than the remaining queue capacity is rejected as a
+    // whole, leaving no first/last fragment stranded.
+    const capacityManager = new GoalManager({});
+    capacityManager.maxTasks = 2;
+    const capacityGoal = { id: "capacity-goal", desc: "three-step capacity plan" };
+    capacityManager.goals = [capacityGoal];
+    const overCapacityAccepted = capacityManager.enqueueGoalSequence(capacityGoal, [
+      { tool: "fs_list", args: "/", desc: "capacity step 0" },
+      { tool: "fs_read", args: "/readme.txt", desc: "capacity step 1" },
+      { tool: "fs_append", args: "/notes.txt | complete", desc: "capacity step 2" }
+    ]);
+    const capacityAdmissionAtomic =
+      overCapacityAccepted === 0 && capacityManager.taskQueue.length === 0;
+    capacityManager.clearTasks();
+
+    // Under pressure, evict a complete low-priority plan, never one step of it.
+    const evictionManager = new GoalManager({});
+    evictionManager.maxTasks = 3;
+    evictionManager.goals = [
+      { id: "old-plan-owner", desc: "old complete plan" },
+      { id: "new-plan-owner", desc: "new incoming task" }
+    ];
+    evictionManager.enqueueTask("old plan step 0", "fs_read", "/a.txt", 0.1, {
+      goalId: "old-plan-owner", sequenceId: "old-plan", sequenceIndex: 0
+    });
+    evictionManager.enqueueTask("old plan step 1", "fs_write", "/b.txt | data", 0.1, {
+      goalId: "old-plan-owner", sequenceId: "old-plan", sequenceIndex: 1
+    });
+    evictionManager.enqueueTask("independent probe", "env_explore", "", 0.8, {
+      sequenceId: "independent-probe", sequenceIndex: 0
+    });
+    evictionManager.enqueueTask("incoming independent task", "math_eval", "9 * 9", 1, {
+      goalId: "new-plan-owner", sequenceId: "new-plan", sequenceIndex: 0
+    });
+    const evictionPreservesWholeSequences =
+      evictionManager.taskQueue.length === 2 &&
+      !evictionManager.taskQueue.some(task => task.sequenceId === "old-plan") &&
+      evictionManager.taskQueue.some(task => task.sequenceId === "independent-probe") &&
+      evictionManager.taskQueue.some(task => task.sequenceId === "new-plan");
+    evictionManager.clearTasks();
+
     const ambiguousManager = new GoalManager({});
     ambiguousManager.goals = [
       { id: "ambiguous-owner-a", desc: "legacy task with shared description" },
@@ -283,6 +324,39 @@ async function probeBuild(browser, build, url) {
       );
     integrationManager.clearTasks();
     integrationManager.goals.forEach(goal => {
+      if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+    });
+
+    const limitedAgent = {
+      reasoning: {
+        htnEngine: {
+          isComplexGoal: () => true,
+          decomposeGoal: async () => plannedSteps
+        }
+      },
+      actionStream: integrationAgent.actionStream
+    };
+    const limitedManager = new GoalManager(limitedAgent);
+    limitedManager.maxTasks = 2;
+    limitedManager.requestSave = () => {};
+    limitedManager.decomposeGoalViaCausalBackwardChaining = async () => ({
+      success: false,
+      subTasks: []
+    });
+    const limitedRoot = {
+      id: "limited-compound-root",
+      sdr: SDR.simHash("limited compound root"),
+      priority: 1,
+      desc: "Plan larger than remaining task capacity",
+      subGoals: []
+    };
+    limitedManager.goals = [limitedRoot];
+    await limitedManager.decompose(limitedRoot.id);
+    const atomicDecompositionRollbackCorrect =
+      limitedManager.taskQueue.length === 0 &&
+      limitedRoot.subGoals.length === 0 &&
+      limitedManager.goals.length === 1;
+    limitedManager.goals.forEach(goal => {
       if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
     });
 
@@ -715,6 +789,7 @@ async function probeBuild(browser, build, url) {
 
     return {
       sequenceTrials,
+      queueLimit: capacityManager.maxTasks,
       dependencyMetadataStored: metadataStored,
       sequenceTrialsPassed: sequenceTrials.filter(item =>
         JSON.stringify(item.order) === JSON.stringify([0, 1, 2])
@@ -722,6 +797,9 @@ async function probeBuild(browser, build, url) {
       decompositionMetadataPreserved,
       decomposedTaskMetadata: integrationMetadata,
       identicalTasksKeepSeparateOwners,
+      capacityAdmissionAtomic,
+      evictionPreservesWholeSequences,
+      atomicDecompositionRollbackCorrect,
       ambiguityDetected,
       ambiguousTaskDropped,
       staleTaskDropped,
@@ -754,9 +832,6 @@ async function probeBuild(browser, build, url) {
       completionBlockedByActiveChild,
       goalLocalCompletionCorrect:
         completed.length > 0 && completed[0]?.[0] === completingGoal.id,
-      ambiguityDetected,
-      ambiguousTaskDropped,
-      staleTaskDropped,
       compoundPlan: compoundPlan.map(step => ({
         tool: step.tool, args: step.args, argsTemplate: step.argsTemplate || null, desc: step.desc
       })),
@@ -781,6 +856,9 @@ function summarize(run) {
     decompositionMetadataPreserved: run.decompositionMetadataPreserved,
     decomposedTaskMetadata: run.decomposedTaskMetadata,
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
+    capacityAdmissionAtomic: run.capacityAdmissionAtomic,
+    evictionPreservesWholeSequences: run.evictionPreservesWholeSequences,
+    atomicDecompositionRollbackCorrect: run.atomicDecompositionRollbackCorrect,
     ambiguityDetected: run.ambiguityDetected,
     ambiguousTaskDropped: run.ambiguousTaskDropped,
     staleTaskDropped: run.staleTaskDropped,
@@ -839,6 +917,9 @@ try {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
+    rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
+    evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
+    rollsBackUnqueuedDecompositionChildren: candidate.atomicDecompositionRollbackCorrect,
     rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
     discardsStaleOwnedTasks: candidate.staleTaskDropped,
     preservesIdenticalSubgoalsAcrossDifferentParents: candidate.sameSubtasksKeepDistinctParents,
