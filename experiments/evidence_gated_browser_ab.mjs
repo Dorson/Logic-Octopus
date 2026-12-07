@@ -1,0 +1,461 @@
+import { chromium } from "playwright";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
+const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
+const appCodeChanged = process.env.APPLICATION_CODE_CHANGED === "true";
+const samplesPerBuild = Math.max(2, Number(process.env.BROWSER_AB_SAMPLES || 2));
+const outputPath = process.env.BROWSER_AB_REPORT || "artifacts/browser-ab/report.json";
+const timeoutMs = 120_000;
+
+const prompts = [
+  {
+    id: "arithmetic",
+    text: "What is 17 multiplied by 23? Give the exact number and one short explanation.",
+    check: (reply) => /\\b391\\b/.test(reply),
+  },
+  {
+    id: "deduction",
+    text: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
+    check: (reply) => /\\byes\\b/i.test(reply) && /glip|vell/i.test(reply),
+  },
+  {
+    id: "uncertainty",
+    text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
+    check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
+  },
+];
+
+function median(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
+
+function percentile(values, fraction) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)];
+}
+
+function parseCount(text, pattern) {
+  const match = String(text || "").match(pattern);
+  return match ? Number(match[1].replace(/,/g, "")) : null;
+}
+
+function isIgnorableNetworkError(value) {
+  return /websocket|peerjs|err_connection_refused|net::err_(?:name_not_resolved|connection|timed_out|aborted)/i.test(value);
+}
+
+async function runBrowserSample(browser, build, url, sampleIndex) {
+  const context = await browser.newContext({
+    viewport: { width: 1365, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+
+  const pageErrors = [];
+  const consoleErrors = [];
+  const appHttpErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    const value = message.text();
+    if (!isIgnorableNetworkError(value)) consoleErrors.push(value);
+  });
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    const responseUrl = response.url();
+    if (responseUrl.startsWith(url)) appHttpErrors.push({ status: response.status(), url: responseUrl });
+  });
+
+  await page.addInitScript(() => {
+    const evidence = { eventLoopGapsMs: [], longTasksMs: [] };
+    Object.defineProperty(window, "__logicOctopusEvidence", {
+      value: evidence,
+      configurable: false,
+      writable: false,
+    });
+    let previous = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      evidence.eventLoopGapsMs.push(now - previous);
+      previous = now;
+    }, 50);
+    window.addEventListener("pagehide", () => window.clearInterval(timer), { once: true });
+    try {
+      const observer = new PerformanceObserver((entries) => {
+        for (const entry of entries.getEntries()) evidence.longTasksMs.push(entry.duration);
+      });
+      observer.observe({ type: "longtask", buffered: true });
+    } catch {
+      // Long-task entries are optional; event-loop sampling remains available.
+    }
+  });
+
+  const startedAt = Date.now();
+  let booted = false;
+  let bootTimeMs = null;
+  let runtime = null;
+  const promptResults = [];
+  let benchmark = null;
+  let diagnostics = null;
+  let browserMetrics = null;
+  let fatalError = null;
+
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await page.waitForFunction(
+      () => Boolean(window.Octopus && window.Octopus._booted === true && window.Octopus.cognition),
+      null,
+      { timeout: timeoutMs },
+    );
+    booted = true;
+    bootTimeMs = Date.now() - startedAt;
+
+    runtime = await page.evaluate(() => {
+      const agent = window.Octopus;
+      const paint = performance.getEntriesByType("paint");
+      return {
+        state: agent.state ?? null,
+        generation: agent.generation ?? null,
+        workerTier: agent.workerBridge?.activeTier ?? null,
+        workerActive: Boolean(agent.workerBridge?.isWorkerActive),
+        graphNodeCount: agent.graph?.nodes?.size ?? null,
+        firstContentfulPaintMs: paint.find((entry) => entry.name === "first-contentful-paint")?.startTime ?? null,
+      };
+    });
+
+    for (const prompt of prompts) {
+      const beforeCount = await page.locator("#dialogue-log .msg").count();
+      const requestStartedAt = Date.now();
+      await page.locator("#user-input").fill(prompt.text);
+      await page.locator("#btn-send").click();
+      await page.waitForFunction(
+        (priorCount) => {
+          const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+          return messages.slice(priorCount).some((message) => {
+            const sender = message.querySelector(".msg-sender")?.textContent?.trim().toUpperCase();
+            const body = message.querySelector(".msg-body")?.textContent?.trim();
+            return Boolean(sender && sender !== "USER" && sender !== "SYSTEM" && body);
+          });
+        },
+        beforeCount,
+        { timeout: timeoutMs },
+      );
+
+      const response = await page.locator("#dialogue-log .msg").evaluateAll((messages, priorCount) => {
+        const newMessages = messages.slice(priorCount);
+        const assistantMessages = newMessages.filter((message) => {
+          const sender = message.querySelector(".msg-sender")?.textContent?.trim().toUpperCase();
+          return sender && sender !== "USER" && sender !== "SYSTEM";
+        });
+        const last = assistantMessages.at(-1);
+        return {
+          sender: last?.querySelector(".msg-sender")?.textContent?.trim() ?? null,
+          text: last?.querySelector(".msg-body")?.textContent?.trim() ?? "",
+        };
+      }, beforeCount);
+
+      const reply = response.text || "";
+      promptResults.push({
+        id: prompt.id,
+        latencyMs: Date.now() - requestStartedAt,
+        sender: response.sender,
+        reply,
+        nonEmpty: reply.length > 0,
+        qualityCheckPassed: prompt.check(reply),
+      });
+    }
+
+    browserMetrics = await page.evaluate(() => {
+      const evidence = window.__logicOctopusEvidence || { eventLoopGapsMs: [], longTasksMs: [] };
+      const memory = performance.memory?.usedJSHeapSize ?? null;
+      const sorted = [...evidence.eventLoopGapsMs].filter(Number.isFinite).sort((a, b) => a - b);
+      const p95Index = sorted.length ? Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1) : -1;
+      return {
+        eventLoopSamples: sorted.length,
+        eventLoopGapP95Ms: p95Index >= 0 ? sorted[p95Index] : null,
+        eventLoopGapMaxMs: sorted.length ? sorted[sorted.length - 1] : null,
+        longTaskCount: evidence.longTasksMs.length,
+        longTaskTotalMs: evidence.longTasksMs.reduce((sum, duration) => sum + duration, 0),
+        longTaskMaxMs: evidence.longTasksMs.length ? Math.max(...evidence.longTasksMs) : 0,
+        usedHeapBytes: memory,
+      };
+    });
+
+    // Exercise the same in-app, checksum-gated subsystem comparisons in the actual browser.
+    await page.locator('[data-view="view-benchmark"]').click();
+    await page.waitForFunction(
+      () => document.querySelector("#view-benchmark")?.classList.contains("active"),
+      null,
+      { timeout: 15_000 },
+    );
+    await page.locator("#bench-iter-select").selectOption("500");
+    await page.locator("#btn-run-ab-benchmarks").click();
+    await page.waitForFunction(
+      () => {
+        const summary = document.querySelector("#ab-bench-summary");
+        const status = document.querySelector("#benchmark-status-pill")?.textContent || "";
+        return Boolean(summary) && !status.includes("BENCHMARKING");
+      },
+      null,
+      { timeout: timeoutMs },
+    );
+
+    benchmark = await page.evaluate(() => {
+      const cells = Array.from(document.querySelectorAll("#ab-bench-summary .ab-summary-cell"));
+      const values = cells.map((cell) => ({
+        label: cell.querySelector(".ab-summary-label")?.textContent?.trim() || "",
+        value: cell.querySelector(".ab-summary-val")?.textContent?.trim() || "",
+      }));
+      const cards = Array.from(document.querySelectorAll(".ab-card"));
+      const parityVerifiedCards = cards.filter((card) =>
+        /PARITY VERIFIED/.test(card.querySelector(".ab-card-foot")?.textContent || ""),
+      ).length;
+      return {
+        values,
+        suiteCount: cards.length,
+        parityVerifiedCards,
+        status: document.querySelector("#benchmark-status-pill")?.textContent?.trim() || "",
+        summaryText: document.querySelector("#ab-bench-summary")?.textContent?.trim() || "",
+      };
+    });
+    benchmark.checksumFailureSuites = parseCount(
+      benchmark.values.find((item) => /Checksum Failures/i.test(item.label))?.value,
+      /^(\\d+)/,
+    );
+
+    // Run the real in-app self-diagnostics after benchmarking.
+    await page.locator("#btn-run-tests").click();
+    await page.waitForFunction(
+      () => document.querySelector("#benchmark-results")?.textContent?.includes("DIAGNOSTICS COMPLETE"),
+      null,
+      { timeout: timeoutMs },
+    );
+    const diagnosticText = await page.locator("#benchmark-results").innerText();
+    const diagnosticCounts = diagnosticText.match(/Passed:\s*([\\d,]+)\\s*\\|\\s*Failed:\s*([\\d,]+)/i);
+    diagnostics = {
+      passed: diagnosticCounts ? Number(diagnosticCounts[1].replace(/,/g, "")) : null,
+      failed: diagnosticCounts ? Number(diagnosticCounts[2].replace(/,/g, "")) : null,
+      completed: diagnosticText.includes("DIAGNOSTICS COMPLETE"),
+      tail: diagnosticText.slice(-1200),
+    };
+  } catch (error) {
+    fatalError = error instanceof Error ? error.message : String(error);
+  }
+
+  const errors = {
+    pageErrors,
+    consoleErrors,
+    appHttpErrors,
+  };
+  const sample = {
+    build,
+    sampleIndex,
+    booted,
+    bootTimeMs,
+    runtime,
+    prompts: promptResults,
+    browserMetrics,
+    benchmark,
+    diagnostics,
+    errors,
+    fatalError,
+  };
+
+  await context.close();
+  return sample;
+}
+
+async function runBuildSamples(browser, build, url) {
+  const samples = [];
+  for (let index = 0; index < samplesPerBuild; index++) {
+    console.log(`[browser-ab] ${build} sample ${index + 1}/${samplesPerBuild}: ${url}`);
+    samples.push(await runBrowserSample(browser, build, url, index + 1));
+  }
+  return samples;
+}
+
+function summarize(samples) {
+  const promptIds = prompts.map((prompt) => prompt.id);
+  const responses = samples.flatMap((sample) => sample.prompts);
+  const benchmarkSamples = samples.map((sample) => sample.benchmark).filter(Boolean);
+  const diagnosticSamples = samples.map((sample) => sample.diagnostics).filter(Boolean);
+  const runtimeErrors = samples.flatMap((sample) => [
+    ...sample.errors.pageErrors,
+    ...sample.errors.consoleErrors,
+    ...sample.errors.appHttpErrors.map((error) => `${error.status} ${error.url}`),
+  ]);
+
+  const qualityByPrompt = Object.fromEntries(promptIds.map((id) => {
+    const checks = responses.filter((response) => response.id === id);
+    return [id, {
+      samples: checks.length,
+      passed: checks.filter((response) => response.qualityCheckPassed).length,
+    }];
+  }));
+
+  const benchmarkSuiteCounts = benchmarkSamples.map((sample) => sample.suiteCount);
+  const checksumFailures = benchmarkSamples.map((sample) => sample.checksumFailureSuites);
+  const diagnosticFailures = diagnosticSamples.map((sample) => sample.failed);
+
+  const functionalPass = samples.length === samplesPerBuild &&
+    samples.every((sample) =>
+      sample.booted &&
+      sample.prompts.length === prompts.length &&
+      sample.prompts.every((response) => response.nonEmpty) &&
+      sample.benchmark?.suiteCount === 23 &&
+      sample.benchmark?.parityVerifiedCards === 23 &&
+      sample.benchmark?.checksumFailureSuites === 0 &&
+      sample.diagnostics?.completed === true &&
+      sample.diagnostics?.failed === 0 &&
+      sample.errors.pageErrors.length === 0 &&
+      sample.errors.consoleErrors.length === 0 &&
+      sample.errors.appHttpErrors.length === 0 &&
+      !sample.fatalError
+    );
+
+  return {
+    samples: samples.length,
+    functionalPass,
+    bootTimeMedianMs: median(samples.map((sample) => sample.bootTimeMs)),
+    responseLatencyMedianMs: median(responses.map((response) => response.latencyMs)),
+    eventLoopGapP95MedianMs: median(samples.map((sample) => sample.browserMetrics?.eventLoopGapP95Ms)),
+    eventLoopGapMaxMedianMs: median(samples.map((sample) => sample.browserMetrics?.eventLoopGapMaxMs)),
+    longTaskTotalMedianMs: median(samples.map((sample) => sample.browserMetrics?.longTaskTotalMs)),
+    usedHeapMedianBytes: median(samples.map((sample) => sample.browserMetrics?.usedHeapBytes)),
+    semanticQualityChecks: qualityByPrompt,
+    semanticQualityPassed: Object.values(qualityByPrompt).reduce((sum, entry) => sum + entry.passed, 0),
+    semanticQualityTotal: Object.values(qualityByPrompt).reduce((sum, entry) => sum + entry.samples, 0),
+    benchmarkSuiteCounts,
+    parityVerifiedCardCounts: benchmarkSamples.map((sample) => sample.parityVerifiedCards),
+    checksumFailureCounts: checksumFailures,
+    diagnosticFailureCounts: diagnosticFailures,
+    diagnosticPassedCounts: diagnosticSamples.map((sample) => sample.passed),
+    runtimeErrors,
+  };
+}
+
+function withinRegression(candidate, baseline, field, tolerance) {
+  const base = baseline[field];
+  const next = candidate[field];
+  if (!Number.isFinite(base) || !Number.isFinite(next) || base <= 0) return true;
+  return next <= base * (1 + tolerance);
+}
+
+async function main() {
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+
+  let baselineSamples = [];
+  let candidateSamples = [];
+  try {
+    // Paired order is alternated to reduce warm-cache and thermal-order bias.
+    for (let pair = 0; pair < samplesPerBuild; pair++) {
+      const order = pair % 2 === 0
+        ? [{ build: "baseline", url: baselineUrl }, { build: "candidate", url: candidateUrl }]
+        : [{ build: "candidate", url: candidateUrl }, { build: "baseline", url: baselineUrl }];
+      for (const item of order) {
+        const sample = await runBrowserSample(browser, item.build, item.url, pair + 1);
+        if (item.build === "baseline") baselineSamples.push(sample);
+        else candidateSamples.push(sample);
+      }
+    }
+  } finally {
+    await browser.close();
+  }
+
+  const baseline = summarize(baselineSamples);
+  const candidate = summarize(candidateSamples);
+  const noRegression = withinRegression(candidate, baseline, "bootTimeMedianMs", 0.08) &&
+    withinRegression(candidate, baseline, "responseLatencyMedianMs", 0.08) &&
+    withinRegression(candidate, baseline, "eventLoopGapP95MedianMs", 0.10) &&
+    withinRegression(candidate, baseline, "usedHeapMedianBytes", 0.15) &&
+    candidate.semanticQualityPassed >= baseline.semanticQualityPassed;
+
+  const improvementEvidence = [
+    ["bootTimeMedianMs", 0.05],
+    ["responseLatencyMedianMs", 0.05],
+    ["eventLoopGapP95MedianMs", 0.05],
+  ].some(([field, threshold]) => {
+    const base = baseline[field];
+    const next = candidate[field];
+    return Number.isFinite(base) && Number.isFinite(next) && base > 0 && next <= base * (1 - threshold);
+  });
+
+  const promotionEligible = baseline.functionalPass &&
+    candidate.functionalPass &&
+    noRegression &&
+    (!appCodeChanged || improvementEvidence);
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    baselineUrl,
+    candidateUrl,
+    appCodeChanged,
+    samplesPerBuild,
+    methodology: {
+      browser: "Playwright Chromium",
+      pairedOrder: "Alternating baseline/candidate order",
+      viewport: "1365x900",
+      userPromptsPerSample: prompts.map(({ id }) => id),
+      inBrowserSubsystemBenchmarks: "23 suites, 500 iterations, exact checksum parity",
+      selfDiagnostics: "Run through the application's Benchmark & Testing UI",
+      promotionThresholds: {
+        startupLatencyRegressionMax: "8%",
+        responseLatencyRegressionMax: "8%",
+        eventLoopP95RegressionMax: "10%",
+        usedHeapRegressionMax: "15%",
+        semanticQuality: "Must not regress",
+        requiredImprovementWhenApplicationCodeChanges: "At least 5% in startup, response latency, or event-loop p95",
+      },
+      caveat: "Semantic prompt checks are deterministic heuristic smoke checks, not a general intelligence benchmark.",
+    },
+    baseline,
+    candidate,
+    noRegression,
+    improvementEvidence,
+    promotionEligible,
+    rawSamples: { baseline: baselineSamples, candidate: candidateSamples },
+  };
+
+  await fs.mkdir(path.dirname(outputPath), { recursive: true });
+  await fs.writeFile(outputPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    baseline: {
+      functionalPass: baseline.functionalPass,
+      bootTimeMedianMs: baseline.bootTimeMedianMs,
+      responseLatencyMedianMs: baseline.responseLatencyMedianMs,
+      eventLoopGapP95MedianMs: baseline.eventLoopGapP95MedianMs,
+      semanticQualityPassed: baseline.semanticQualityPassed,
+      runtimeErrors: baseline.runtimeErrors.length,
+    },
+    candidate: {
+      functionalPass: candidate.functionalPass,
+      bootTimeMedianMs: candidate.bootTimeMedianMs,
+      responseLatencyMedianMs: candidate.responseLatencyMedianMs,
+      eventLoopGapP95MedianMs: candidate.eventLoopGapP95MedianMs,
+      semanticQualityPassed: candidate.semanticQualityPassed,
+      runtimeErrors: candidate.runtimeErrors.length,
+    },
+    noRegression,
+    improvementEvidence,
+    promotionEligible,
+    report: outputPath,
+  }, null, 2));
+
+  if (!baseline.functionalPass || !candidate.functionalPass || (appCodeChanged && !promotionEligible)) {
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error("[browser-ab] fatal:", error);
+  process.exitCode = 1;
+});
