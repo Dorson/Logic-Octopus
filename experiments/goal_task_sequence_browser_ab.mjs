@@ -28,7 +28,8 @@ async function probeBuild(browser, build, url) {
       { ToolForge },
       { SDR },
       { MetaprocessController },
-      { BitIntel }
+      { BitIntel },
+      { Profiler }
     ] = await Promise.all([
       import("/src/cognition/GoalManager.js"),
       import("/src/engine/ActionStreamEngine.js"),
@@ -36,7 +37,8 @@ async function probeBuild(browser, build, url) {
       import("/src/ToolForge.js"),
       import("/src/core/structs.js"),
       import("/src/cognition/MetaprocessManager.js"),
-      import("/src/BitIntel.js")
+      import("/src/BitIntel.js"),
+      import("/src/utils.js")
     ]);
 
     window.isPaused = true;
@@ -362,6 +364,66 @@ async function probeBuild(browser, build, url) {
     const metaprocessProgressTracksTaskOwner =
       progressGoalIds.includes(mpTaskOwner.id);
 
+    // High VM stress must not route an owned, argument-bearing plan step into
+    // the legacy swarm query protocol that loses its execution contract.
+    const swarmManager = new GoalManager({});
+    const swarmCurrentGoal = {
+      id: "swarm-current-goal", desc: "swarm current goal",
+      sdr: SDR.simHash("swarm current goal"), actionHistory: [], subGoals: []
+    };
+    const swarmTaskOwner = {
+      id: "swarm-task-owner", desc: "swarm task owner",
+      sdr: SDR.simHash("swarm task owner"), actionHistory: [], subGoals: []
+    };
+    swarmManager.goals = [swarmCurrentGoal, swarmTaskOwner];
+    swarmManager.getCurrentGoal = () => swarmCurrentGoal;
+    swarmManager.evaluateProgress = () => 0.1;
+    swarmManager.enqueueTask("owned task with exact args", "fs_read", "/memory/required.txt", 1, {
+      goalId: swarmTaskOwner.id,
+      sequenceId: "swarm-plan",
+      sequenceIndex: 0
+    });
+    let swarmRequestCount = 0;
+    let localSwarmPathExecutionCount = 0;
+    const originalProfilerGetMean = Profiler.getMean;
+    Profiler.getMean = () => 0.9;
+    const swarmController = Object.create(MetaprocessController.prototype);
+    swarmController.agent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      actionStream: {
+        _isExecutingStream: false,
+        executeActionStream: async () => {
+          localSwarmPathExecutionCount++;
+          return { success: true };
+        },
+        proposeNextAction: () => null
+      },
+      swarm: {
+        peers: new Map([["active-peer", {}]]),
+        requestTask: () => { swarmRequestCount++; }
+      },
+      emotions: null
+    };
+    swarmController.goalManager = swarmManager;
+    swarmController.metrics = { surprise: 0 };
+    swarmController.cognitiveMomentum = 0.5;
+    swarmController.lastExploitAction = null;
+    swarmController.lastExploitTask = null;
+    swarmController.updateStateReward = () => {};
+    swarmController.addToWorkingMemory = () => {};
+    try {
+      await swarmController._executeState("EXPLOIT", []);
+    } finally {
+      Profiler.getMean = originalProfilerGetMean;
+      swarmManager.clearTasks();
+      swarmManager.goals.forEach(goal => {
+        if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+      });
+    }
+    const ownedPlanRemainsLocalUnderLoad =
+      swarmRequestCount === 0 && localSwarmPathExecutionCount === 1;
+
     const affordanceEngine = new ToolAffordanceEngine(window.Octopus);
     const compoundPlan = affordanceEngine.planToolSequence(
       "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
@@ -406,6 +468,9 @@ async function probeBuild(browser, build, url) {
       metaprocessProgressTracksTaskOwner,
       metaprocessInFlightGuardCorrect,
       metaprocessExecutionCount,
+      ownedPlanRemainsLocalUnderLoad,
+      swarmRequestCount,
+      localSwarmPathExecutionCount,
       progressGoalIds,
       completionCalled: completed.length > 0,
       completionArgs: completed,
@@ -439,6 +504,9 @@ function summarize(run) {
     metaprocessProgressTracksTaskOwner: run.metaprocessProgressTracksTaskOwner,
     metaprocessInFlightGuardCorrect: run.metaprocessInFlightGuardCorrect,
     metaprocessExecutionCount: run.metaprocessExecutionCount,
+    ownedPlanRemainsLocalUnderLoad: run.ownedPlanRemainsLocalUnderLoad,
+    swarmRequestCount: run.swarmRequestCount,
+    localSwarmPathExecutionCount: run.localSwarmPathExecutionCount,
     progressGoalIds: run.progressGoalIds,
     toolRouting: run.toolRouting,
     toolRoutingAccuracy: run.toolRoutingAccuracy,
@@ -471,6 +539,7 @@ try {
     metaprocessDispatchesAndRecordsTaskOwner: candidate.metaprocessOwnerAttributionCorrect,
     metaprocessProgressTracksPreviousTaskOwner: candidate.metaprocessProgressTracksTaskOwner,
     metaprocessDoesNotOverlapInFlightAction: candidate.metaprocessInFlightGuardCorrect,
+    ownedPlanKeepsExactToolPathUnderSwarmLoad: candidate.ownedPlanRemainsLocalUnderLoad,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
