@@ -1304,6 +1304,9 @@ export class MetaprocessController {
 
       case "EXPLOIT":
         if (currentGoal) {
+          // The action stream is shared by the independent scheduler and this
+          // metaprocess consumer. Never dequeue while another consumer owns it.
+          if (this.agent?.actionStream?._isExecutingStream) return;
           let lastTaskGoal = this.lastExploitTask?.goalId
             ? this.goalManager.goals.find(goal => goal.id === this.lastExploitTask.goalId) || null
             : null;
