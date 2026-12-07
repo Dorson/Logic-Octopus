@@ -2303,8 +2303,8 @@ export class AgentCore {
 
       // Epistemic Integrity: Only ingest declarative assertions of fact into the knowledge graph,
       // preventing semantic graph pollution from questions, directives, or conversational queries.
-      const isQuestion = txt.trim().endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\\b/i.test(txt.trim());
-      const isDirectiveOrMeta = /^(action:|\\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\\b/i.test(txt.trim());
+      const isQuestion = txt.trim().endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\b/i.test(txt.trim());
+      const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(txt.trim());
       const speechAct = this.dialogue.classifySpeechAct(txt);
 
       if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
