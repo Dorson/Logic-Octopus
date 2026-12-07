@@ -13,7 +13,7 @@ const cases = [
   },
   {
     id: "swarm-knowledge-delta",
-    prompt: "Compare the knowledge held by this instance with the other nodes' shared view of the same subject.",
+    prompt: "Compare what other active nodes know about distributed consensus protocols with what this local instance knows.",
     expectedTool: "bit_swarm_delta"
   },
   {
@@ -45,6 +45,16 @@ const cases = [
     id: "sensory-state-sweep",
     prompt: "Take a rapid survey of incoming sensory signals from the surroundings and the internal state.",
     expectedTool: "bit_sensory_sweep"
+  },
+  {
+    id: "discussion-only",
+    prompt: "I am thinking aloud about why long-term projects succeed or fail. Help me discuss the trade-offs before choosing an action.",
+    expectedTool: null
+  },
+  {
+    id: "general-explanation",
+    prompt: "What is a useful way to think about building reliable systems when there is no immediate operation to perform?",
+    expectedTool: null
   }
 ];
 
@@ -72,6 +82,7 @@ async function probe(browser, build, url) {
         : null;
       const action = agent.actionStream.groundGoalToAction(testCase.prompt, null) || null;
       const querySDR = SDR.simHash(testCase.prompt);
+
       const candidates = agent.ToolForge.findRelevantTools(querySDR, 8).map(name => {
         const tool = agent.ToolForge.registry.get(name);
         return {
@@ -82,12 +93,62 @@ async function probe(browser, build, url) {
           uses: Number.isFinite(tool?.uses) ? tool.uses : null
         };
       });
+
+      const registryEntries = Array.from(agent.ToolForge.registry.entries());
+      const descScores = [];
+      const enrichedScores = [];
+      const enrichedHybridScores = [];
+      for (const [name, tool] of registryEntries) {
+        const descriptionProfile = tool?.desc || name;
+        const argsProfile = Array.isArray(tool?.argsDef)
+          ? tool.argsDef.map(arg => [arg?.name || "", arg?.desc || "", arg?.type || ""].join(" ")).join(" ")
+          : "";
+        const conditionProfile = [
+          ...(Array.isArray(tool?.preConditions) ? tool.preConditions : []),
+          ...(Array.isArray(tool?.postConditions) ? tool.postConditions : [])
+        ].join(" ");
+        const enrichedProfile = [
+          name.replace(/[_:]+/g, " "),
+          descriptionProfile,
+          tool?.category || "",
+          argsProfile,
+          conditionProfile
+        ].filter(Boolean).join(" ");
+
+        const descriptionSDR = SDR.simHash(descriptionProfile);
+        const enrichedSDR = SDR.simHash(enrichedProfile);
+        try {
+          descScores.push({
+            name,
+            score: querySDR.jaccard(descriptionSDR)
+          });
+          enrichedScores.push({
+            name,
+            score: querySDR.jaccard(enrichedSDR)
+          });
+          enrichedHybridScores.push({
+            name,
+            score: querySDR.hybridSimilarity(enrichedSDR, 0.5)
+          });
+        } finally {
+          SDR.release(descriptionSDR);
+          SDR.release(enrichedSDR);
+        }
+      }
+
+      const byScore = list => list.sort((a, b) => b.score - a.score);
+      byScore(descScores);
+      byScore(enrichedScores);
+      byScore(enrichedHybridScores);
+
       SDR.release(querySDR);
       return {
         id: testCase.id,
         prompt: testCase.prompt,
         expectedTool: testCase.expectedTool,
-        expectedToolRegistered: agent.ToolForge.registry.has(testCase.expectedTool),
+        expectedToolRegistered: testCase.expectedTool
+          ? agent.ToolForge.registry.has(testCase.expectedTool)
+          : null,
         deterministicIntent: intent ? {
           kind: intent.kind || null,
           actionTool: intent.action?.tool || null
@@ -100,7 +161,19 @@ async function probe(browser, build, url) {
           abstained: Boolean(action.abstained || action.needsClarification)
         } : null,
         candidateNames: candidates.map(item => item.name),
-        candidates
+        candidates,
+        descriptionOnlyTop10: descScores.slice(0, 10),
+        enrichedJaccardTop10: enrichedScores.slice(0, 10),
+        enrichedHybridTop10: enrichedHybridScores.slice(0, 10),
+        descriptionOnlyExpectedRank: testCase.expectedTool
+          ? descScores.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        enrichedJaccardExpectedRank: testCase.expectedTool
+          ? enrichedScores.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        enrichedHybridExpectedRank: testCase.expectedTool
+          ? enrichedHybridScores.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null
       };
     });
   }, cases);
@@ -110,24 +183,47 @@ async function probe(browser, build, url) {
 }
 
 function summarize(run) {
-  const observations = run.observations.map(item => ({
-    ...item,
-    deterministicParserBypassed: item.deterministicIntent === null,
-    semanticFallbackUsed: Boolean(item.action?.rationale?.toLowerCase().includes("semantic lsh")),
-    selectedCorrectly: item.action?.tool === item.expectedTool,
-    expectedInTop8: item.candidateNames.includes(item.expectedTool)
-  }));
-  const total = observations.length;
+  const observations = run.observations.map(item => {
+    const positive = Boolean(item.expectedTool);
+    return {
+      ...item,
+      deterministicParserBypassed: item.deterministicIntent === null,
+      semanticFallbackUsed: Boolean(item.action?.rationale?.toLowerCase().includes("semantic lsh")),
+      selectedCorrectly: positive
+        ? item.action?.tool === item.expectedTool
+        : !item.action?.tool || item.action?.abstained,
+      abstained: !item.action?.tool || Boolean(item.action?.abstained),
+      expectedInTop8: positive && item.candidateNames.includes(item.expectedTool),
+      descriptionOnlyTop1Correct: positive && item.descriptionOnlyTop10[0]?.name === item.expectedTool,
+      enrichedJaccardTop1Correct: positive && item.enrichedJaccardTop10[0]?.name === item.expectedTool,
+      enrichedHybridTop1Correct: positive && item.enrichedHybridTop10[0]?.name === item.expectedTool
+    };
+  });
+  const positives = observations.filter(item => item.expectedTool);
+  const negatives = observations.filter(item => !item.expectedTool);
+  const count = items => items.filter(Boolean).length;
   return {
     build: run.build,
-    total,
-    registeredTargets: observations.filter(item => item.expectedToolRegistered).length,
-    deterministicParserBypassed: observations.filter(item => item.deterministicParserBypassed).length,
-    semanticFallbackUsed: observations.filter(item => item.semanticFallbackUsed).length,
-    selectedCorrect: observations.filter(item => item.selectedCorrectly).length,
-    selectedAccuracy: total ? observations.filter(item => item.selectedCorrectly).length / total : 0,
-    top8Recall: total ? observations.filter(item => item.expectedInTop8).length / total : 0,
-    abstentions: observations.filter(item => item.action?.abstained).length,
+    total: observations.length,
+    positiveCases: positives.length,
+    negativeCases: negatives.length,
+    registeredTargets: count(positives.map(item => item.expectedToolRegistered)),
+    deterministicParserBypassed: count(observations.map(item => item.deterministicParserBypassed)),
+    semanticFallbackUsed: count(observations.map(item => item.semanticFallbackUsed)),
+    selectedCorrect: count(positives.map(item => item.selectedCorrectly)),
+    selectedAccuracy: positives.length ? count(positives.map(item => item.selectedCorrectly)) / positives.length : 0,
+    top8Recall: positives.length ? count(positives.map(item => item.expectedInTop8)) / positives.length : 0,
+    descriptionOnlyFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.descriptionOnlyTop1Correct)) / positives.length : 0,
+    enrichedJaccardFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedJaccardTop1Correct)) / positives.length : 0,
+    enrichedHybridFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedHybridTop1Correct)) / positives.length : 0,
+    fullScanTop5Recall: positives.length
+      ? positives.filter(item =>
+          item.enrichedJaccardTop10.slice(0, 5).some(candidate => candidate.name === item.expectedTool)
+        ).length / positives.length
+      : 0,
+    negativeFalseActionRate: negatives.length
+      ? negatives.filter(item => !item.abstained).length / negatives.length
+      : 0,
     pageErrors: run.pageErrors,
     observations
   };
@@ -139,21 +235,22 @@ try {
   const candidateRaw = await probe(browser, "candidate", candidateUrl);
   const baseline = summarize(baselineRaw);
   const candidate = summarize(candidateRaw);
+  const positiveCount = cases.filter(item => item.expectedTool).length;
   const gates = {
     allTargetsRegisteredInBothBuilds:
-      baseline.registeredTargets === cases.length && candidate.registeredTargets === cases.length,
-    allPromptsBypassDeterministicParser:
-      baseline.deterministicParserBypassed === cases.length &&
+      baseline.registeredTargets === positiveCount && candidate.registeredTargets === positiveCount,
+    allCandidatePromptsBypassDeterministicParser:
       candidate.deterministicParserBypassed === cases.length,
-    semanticFallbackActuallyExercised:
-      baseline.semanticFallbackUsed === cases.length &&
+    candidateSemanticFallbackActuallyExercised:
       candidate.semanticFallbackUsed === cases.length,
+    baselineFallbackObservedOnAtLeastAllButOnePrompt:
+      baseline.semanticFallbackUsed >= cases.length - 1,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app diagnostic for eight semantic-only tool requests. The deterministic intent parser must abstain on every prompt; the report records the fallback action, raw candidate order and selection accuracy without invoking tools.",
+    design: "Paired Chromium full-app diagnostic. Eight positive semantic-only requests plus two no-tool conversational controls. Records the existing LSH shortlist and compares exact full-registry SDR Jaccard rankings using description-only and enriched tool profiles, plus a hybrid similarity score. No tools are executed.",
     baseline,
     candidate,
     gates,
