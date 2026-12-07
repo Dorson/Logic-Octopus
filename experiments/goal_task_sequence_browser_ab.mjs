@@ -233,6 +233,7 @@ async function probeBuild(browser, build, url) {
     const progressGoalIds = [];
     let metaprocessRecordedGoalId = null;
     let metaprocessExecutedGoalId = null;
+    let metaprocessExecutionCount = 0;
     const originalRecordAction = mpManager.recordAction.bind(mpManager);
     mpManager.recordAction = (tool, args, goalId) => {
       metaprocessRecordedGoalId = goalId || null;
@@ -250,7 +251,9 @@ async function probeBuild(browser, build, url) {
       ctxSDR: window.Octopus.ctxSDR,
       graph: window.Octopus.graph,
       actionStream: {
+        _isExecutingStream: false,
         executeActionStream: async (_task, goal) => {
+          metaprocessExecutionCount++;
           metaprocessExecutedGoalId = goal?.id || null;
           return { success: true };
         },
@@ -274,6 +277,18 @@ async function probeBuild(browser, build, url) {
       // the previous task owner even while a different goal is current.
       metaprocess.lastExploitAction = null;
       await metaprocess._executeState("EXPLOIT", []);
+      const executionsBeforeMutexProbe = metaprocessExecutionCount;
+      mpManager.enqueueTask("task queued while action stream is busy", "env_explore", "", 1, {
+        goalId: mpTaskOwner.id,
+        sequenceId: "metaprocess-sequence",
+        sequenceIndex: 1
+      });
+      metaprocess.agent.actionStream._isExecutingStream = true;
+      await metaprocess._executeState("EXPLOIT", []);
+      var metaprocessInFlightGuardCorrect =
+        mpManager.taskQueue.length === 1 &&
+        metaprocessExecutionCount === executionsBeforeMutexProbe;
+      metaprocess.agent.actionStream._isExecutingStream = false;
     } finally {
       BitIntel.adjMatrix.updateContextMask = originalContextMask;
       mpManager.clearTasks();
@@ -326,6 +341,8 @@ async function probeBuild(browser, build, url) {
       metaprocessExecutedGoalId,
       metaprocessOwnerAttributionCorrect,
       metaprocessProgressTracksTaskOwner,
+      metaprocessInFlightGuardCorrect,
+      metaprocessExecutionCount,
       progressGoalIds,
       completionCalled: completed.length > 0,
       completionArgs: completed,
@@ -354,6 +371,8 @@ function summarize(run) {
     metaprocessExecutedGoalId: run.metaprocessExecutedGoalId,
     metaprocessOwnerAttributionCorrect: run.metaprocessOwnerAttributionCorrect,
     metaprocessProgressTracksTaskOwner: run.metaprocessProgressTracksTaskOwner,
+    metaprocessInFlightGuardCorrect: run.metaprocessInFlightGuardCorrect,
+    metaprocessExecutionCount: run.metaprocessExecutionCount,
     progressGoalIds: run.progressGoalIds,
     toolRouting: run.toolRouting,
     toolRoutingAccuracy: run.toolRoutingAccuracy,
@@ -373,6 +392,7 @@ try {
   const baselineReproducesSequenceFailure =
     baseline.sequenceTrialsPassed < priorityCases.length ||
     !baseline.ownerAttributionCorrect ||
+    !baseline.metaprocessOwnerAttributionCorrect ||
     !baseline.goalLocalCompletionCorrect;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
@@ -381,12 +401,14 @@ try {
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
     metaprocessDispatchesAndRecordsTaskOwner: candidate.metaprocessOwnerAttributionCorrect,
     metaprocessProgressTracksPreviousTaskOwner: candidate.metaprocessProgressTracksTaskOwner,
+    metaprocessDoesNotOverlapInFlightAction: candidate.metaprocessInFlightGuardCorrect,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
+    toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B. Runs the production GoalManager queue against seven priority permutations with three dependent subgoals, the production ActionStreamEngine task-to-goal handoff, and goal-local completion while unrelated work remains queued. Also records ToolAffordanceEngine compound-plan output.",
+    design: "Paired Chromium full-app A/B. Exercises seven dependency-priority permutations, the real GoalManager decomposition handoff, ActionStreamEngine and MetaprocessController consumers, task-owner progress and recording, in-flight execution exclusion, goal-local completion, seven tool-routing prompts, and ToolAffordanceEngine compound-plan output.",
     baseline, candidate, baselineReproducesSequenceFailure, candidateGates,
     promotionEligible: baselineReproducesSequenceFailure &&
       Object.values(candidateGates).every(Boolean)
