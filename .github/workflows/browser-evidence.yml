@@ -112,9 +112,40 @@ jobs:
           BROWSER_AB_REPORT: artifacts/browser-ab/report.json
         run: node experiments/evidence_gated_browser_ab.mjs
 
+      - name: Start Vite source-module audit servers
+        working-directory: baseline
+        run: |
+          nohup npx vite --host 127.0.0.1 --port 4175 --strictPort >/tmp/logic-octopus-baseline-dev.log 2>&1 &
+          echo $! >/tmp/logic-octopus-baseline-dev.pid
+
+      - name: Start candidate source-module audit server
+        run: |
+          nohup npx vite --host 127.0.0.1 --port 4176 --strictPort >/tmp/logic-octopus-candidate-dev.log 2>&1 &
+          echo $! >/tmp/logic-octopus-candidate-dev.pid
+
+      - name: Wait for Vite source-module audit servers
+        run: |
+          set -e
+          for url in http://127.0.0.1:4175 http://127.0.0.1:4176; do
+            ready=false
+            for attempt in $(seq 1 30); do
+              if curl --fail --silent "$url/" >/dev/null; then
+                ready=true
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ready" != "true" ]; then
+              echo "Vite audit server failed to become ready: $url"
+              cat /tmp/logic-octopus-baseline-dev.log || true
+              cat /tmp/logic-octopus-candidate-dev.log || true
+              exit 1
+            fi
+          done
+
       - name: Run existing live browser audit against baseline
         env:
-          LOCAL_APP_URL: http://127.0.0.1:4173
+          LOCAL_APP_URL: http://127.0.0.1:4175
         run: |
           mkdir -p artifacts/browser-ab
           set +e
@@ -126,7 +157,7 @@ jobs:
 
       - name: Run existing live browser audit against candidate
         env:
-          LOCAL_APP_URL: http://127.0.0.1:4174
+          LOCAL_APP_URL: http://127.0.0.1:4176
         run: |
           mkdir -p artifacts/browser-ab
           set +e
