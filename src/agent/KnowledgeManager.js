@@ -479,13 +479,12 @@ export class KnowledgeManager {
       .trim();
 
     let query = qa.decomposeQuestion(question);
-    if (!query) return null;
-
     // Parse copular "What is <known subject> <predicate> to?" questions
     // using the longest subject phrase actually present in graph memory.
     const copularTail = String(question).trim().match(
       /^(?:what|which)\s+(?:is|are|was|were)\s+(.+?)\??$/i
     );
+    if (!query && !copularTail) return null;
     if (copularTail) {
       const parts = copularTail[1].trim().split(/\s+/);
       const allowedPrepositions = new Set(["to", "with", "on", "in", "at", "from", "by"]);
@@ -512,7 +511,7 @@ export class KnowledgeManager {
       }
     }
 
-    if (!["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
+    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
 
     // The generic QA parser's "Where does ..." pattern can choose the first
     // noun in a multiword subject as its verb. Resolve the longest subject
