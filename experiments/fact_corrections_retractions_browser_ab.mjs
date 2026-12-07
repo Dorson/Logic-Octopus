@@ -272,10 +272,10 @@ try {
   const c = summarize(candidate);
 
   const by = (summary, id) => summary.cases.find(item => item.id === id);
-  const gets = (summary, id, label) => {
+  const gets = (summary, id, label, relation = "measures") => {
     const item = by(summary, id);
     return item?.afterReloadEdges.some(edge =>
-      edge.relation === "measures" && edge.target === label
+      edge.relation === relation && edge.target === label
     ) || false;
   };
   const locatorGets = (summary, id, label) => {
@@ -292,7 +292,7 @@ try {
     baselineFailsCorrectionPrefix:
       !gets(b, "correction-prefix", "current"),
     baselineFailsRetraction:
-      gets(b, "retraction", "signals"),
+      gets(b, "retraction", "signals", "transmits"),
     baselinePreservesConflictingAssertionsAsAmbiguous:
       (by(b, "conflict")?.afterReloadEdges || []).filter(edge => edge.relation === "measures").length >= 2 &&
       !by(b, "conflict")?.afterReloadReply.toLowerCase().includes("wind speed") &&
@@ -306,11 +306,13 @@ try {
       !gets(c, "correction-prefix", "voltage") &&
       locatorGets(c, "correction-prefix", "amperes"),
     candidateRetractsFactAndPersists:
-      !gets(c, "retraction", "signals"),
-    candidateKeepsConflictsAmbiguous:
+      !gets(c, "retraction", "signals", "transmits") &&
+      !by(c, "retraction")?.afterReloadReply.toLowerCase().includes("signals"),
+    candidateReturnsBothConflictingValuesForClarification:
       (by(c, "conflict")?.afterReloadEdges || []).filter(edge => edge.relation === "measures").length >= 2 &&
-      !by(c, "conflict")?.afterReloadReply.toLowerCase().includes("wind speed") &&
-      !by(c, "conflict")?.afterReloadReply.toLowerCase().includes("direction"),
+      by(c, "conflict")?.afterReloadReply.toLowerCase().includes("conflicting") &&
+      by(c, "conflict")?.afterReloadReply.toLowerCase().includes("wind speed") &&
+      by(c, "conflict")?.afterReloadReply.toLowerCase().includes("direction"),
     allCandidateRelevantNodesFlushed: c.allRelevantNodesFlushed,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
