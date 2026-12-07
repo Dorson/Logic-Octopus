@@ -558,7 +558,16 @@ export class ActionStreamEngine {
               ? goalManager.hasTasksForGoal(currentGoal.id)
               : goalManager?.hasTasks?.()
           );
-          if (currentGoal.lastProgressVal >= 0.85 || !hasRemainingTasks) {
+          const hasActiveSubGoals = Boolean(
+            currentGoal.subGoals &&
+            currentGoal.subGoals.some(subGoalId =>
+              goalManager?.goals?.some(goal => goal.id === subGoalId)
+            )
+          );
+          if (
+            (currentGoal.lastProgressVal >= 0.85 || !hasRemainingTasks) &&
+            !hasActiveSubGoals
+          ) {
             this.totalGoalsSatisfied++;
             await this._produceGoalOutcomeArtifact(currentGoal, task, resStr);
             if (goalManager) {
