@@ -6,6 +6,7 @@ import { bus } from "../bus.js";
 import { VFS } from "../vfs.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { IntentInterpreter } from "./IntentInterpreter.js";
 
 /**
  * ActionStreamEngine
@@ -47,6 +48,13 @@ export class ActionStreamEngine {
 
     const text = goalDesc.trim();
     const lower = text.toLowerCase();
+
+    // Planning and execution share one canonical parse. This keeps the selected
+    // immediate action consistent with the sequence built for the same request.
+    const sharedIntent = IntentInterpreter.interpret(goalDesc, ToolForge.registry);
+    if (sharedIntent?.action) {
+      return { ...sharedIntent.action };
+    }
 
     // 1. Explicit Step & Tool Syntax Patterns (from HTN or Causal Planners)
     // Matches "Execute Step 1: fs_list on /" or "Execute Step 2: fs_read on /memory/scratchpad.txt"
