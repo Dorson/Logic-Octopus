@@ -40,7 +40,7 @@ jobs:
           cache: npm
 
       - name: Prepare evidence artifacts
-        run: mkdir -p artifacts/browser-ab artifacts/measurement-ab artifacts/wisdom-feed
+        run: mkdir -p artifacts/browser-ab artifacts/measurement-ab artifacts/wisdom-feed artifacts/cognitive-cycles
 
       - name: Install candidate dependencies
         # package.json declares Playwright but the committed package-lock.json omits it.
@@ -100,6 +100,15 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Measure cognitive quality versus additional reasoning cycles
+        id: cognitive-cycle-evidence
+        continue-on-error: true
+        env:
+          CYCLE_TEST_URL: http://127.0.0.1:4174
+          CYCLE_TEST_SAMPLES: "7"
+          CYCLE_TEST_REPORT: artifacts/cognitive-cycles/report.json
+        run: node experiments/cognitive_cycle_scaling_browser_ab.mjs
 
       - name: Prepare disposable measurement candidate
         run: node experiments/prepare_measurement_candidate.mjs
@@ -295,7 +304,7 @@ jobs:
           NODE
 
       - name: Enforce all evidence gates
-        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.cognitive-cycle-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
         run: |
           echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
           exit 1
