@@ -211,6 +211,11 @@ export class ReasoningEngine {
       context = { depth: 0, queries: [] };
     }
 
+    if (!options.isInternalThought && context.depth === 0 && !t.startsWith("action:") && !t.startsWith("/") && !t.startsWith("help") && !t.startsWith("reset")) {
+      const measurementInference = inferUncalibratedMeasurements(txt);
+      if (measurementInference) return { text: measurementInference, src: "MEASUREMENT_INFERENCE" };
+    }
+
     // --- OCTET CLOUD PROCESSING & BITWISE VENN DECOMPOSITION ---
     Profiler.setDetail("ReasoningEngine._processInternal", `Venn Semantic Decomposition: "${summaryPrompt}"`);
     if (this.agent && this.agent.graph) {
@@ -938,9 +943,6 @@ export class ReasoningEngine {
     if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {
       return null;
     }
-    // Conservative rule: explicit multi-instrument readings plus unknown calibration.
-    const measurementInference = inferUncalibratedMeasurements(text);
-    if (measurementInference) return measurementInference;
     
     // Synergistic Intelligence Application: Bitwise Context Shift
     // Dynamically shift the agent's global cognitive context in the direction of the user's intent.
