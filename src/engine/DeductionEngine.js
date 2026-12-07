@@ -2703,7 +2703,9 @@ export class DeductionEngine {
 
       // e.g. "If all humans are mortal, and Socrates is a human, is Socrates mortal?"
       // or "If heat causes melting and melting causes liquid, what does heat cause?"
-      const condMatch = t.match(/^(?:if|given that|suppose)\s+(.+?)[,;]?\s*(?:then\s+)?(is|are|does|can|will|what does|what are|what is|what happens to)\s+(.+?)\??$/i);
+      // The premise block may itself contain "is" or "are"; greedily capture through
+      // the final query verb so it is not truncated at the first premise relation.
+      const condMatch = t.match(/^(?:if|given that|suppose)\s+(.+)[,;]?\s*(?:then\s+)?(is|are|does|can|will|what does|what are|what is|what happens to)\s+(.+?)\??$/i);
       if (condMatch) {
         const rawPremisesStr = condMatch[1].trim();
         const auxVerb = condMatch[2].trim();
