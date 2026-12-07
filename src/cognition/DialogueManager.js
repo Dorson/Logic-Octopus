@@ -962,7 +962,7 @@ export class DialogueManager {
     const anaphoricPattern = /^(why\??|how so\??|what about|and\b|then\b|tell me more|explain that|elaborate|clarify|what does that mean|how does it work|continue|go on)\b/i;
     if (anaphoricPattern.test(clean)) return true;
 
-    const hasPronounRef = /\b(it|this|that|these|those|such|them|the topic|the concept|the file|the former)\b/i.test(clean);
+    const hasPronounRef = /\b(it|its|they|them|their|this|that|these|those|such|theirs|the topic|the concept|the file|the former)\b/i.test(clean);
     if (clean.length < 40 && hasPronounRef) {
       return true;
     }
