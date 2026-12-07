@@ -1,0 +1,219 @@
+import { chromium } from "playwright";
+
+const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4183";
+const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4178";
+const reportPath = process.env.GOAL_SEQUENCE_REPORT ||
+  "artifacts/orchestration/goal-task-sequence-browser-ab.json";
+const priorityCases = [
+  [1, 30, 20], [10, 1, 30], [20, 10, 1], [0.5, 50, 25],
+  [30, 25, 20], [2, 40, 35], [15, 5, 45]
+];
+
+async function probeBuild(browser, build, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await page.waitForFunction(
+    () => Boolean(window.Octopus && window.Octopus._booted),
+    null,
+    { timeout: 180000 }
+  );
+
+  const result = await page.evaluate(async priorityCases => {
+    const [
+      { GoalManager },
+      { ActionStreamEngine },
+      { ToolAffordanceEngine },
+      { ToolForge }
+    ] = await Promise.all([
+      import("/src/cognition/GoalManager.js"),
+      import("/src/engine/ActionStreamEngine.js"),
+      import("/src/engine/ToolAffordanceEngine.js"),
+      import("/src/ToolForge.js")
+    ]);
+
+    window.isPaused = true;
+    try { window.Octopus.workerBridge?.pause?.(); } catch (_) {}
+
+    const sequenceTrials = [];
+    let metadataStored = true;
+    for (let sample = 0; sample < priorityCases.length; sample++) {
+      const manager = new GoalManager({});
+      const ids = ["seq-a", "seq-b", "seq-c"].map(id => id + "-" + sample);
+      manager.goals = ids.map((id, index) => ({
+        id,
+        dependsOn: index === 0 ? null : ids[index - 1]
+      }));
+      for (let index = 0; index < 3; index++) {
+        manager.enqueueTask(
+          "sequence " + (index + 1),
+          "env_explore",
+          "",
+          priorityCases[sample][index],
+          {
+            goalId: ids[index],
+            dependsOn: index === 0 ? null : ids[index - 1],
+            sequenceId: "sequence-" + sample,
+            sequenceIndex: index
+          }
+        );
+      }
+      const stored = manager.taskQueue.every((task, index) =>
+        task.goalId === ids[index] &&
+        task.dependsOn === (index === 0 ? null : ids[index - 1]) &&
+        task.sequenceIndex === index
+      );
+      metadataStored = metadataStored && stored;
+      if (!stored) {
+        manager.taskQueue.forEach((task, index) => Object.assign(task, {
+          goalId: ids[index],
+          dependsOn: index === 0 ? null : ids[index - 1],
+          sequenceId: "sequence-" + sample,
+          sequenceIndex: index
+        }));
+      }
+
+      const order = [];
+      while (manager.hasTasks() && order.length < 4) {
+        const task = manager.dequeueTask();
+        if (!task) break;
+        order.push(task.sequenceIndex);
+        manager.goals = manager.goals.filter(goal => goal.id !== task.goalId);
+      }
+      sequenceTrials.push({ priorities: priorityCases[sample], order });
+      manager.clearTasks();
+    }
+
+    const ownerManager = new GoalManager({});
+    const currentGoal = { id: "currently-selected-goal", desc: "current goal" };
+    const taskOwner = { id: "task-owning-goal", desc: "task owner" };
+    ownerManager.goals = [currentGoal, taskOwner];
+    ownerManager.getCurrentGoal = () => currentGoal;
+    ownerManager.enqueueTask("task for owner B", "env_explore", "", 1, {
+      goalId: taskOwner.id
+    });
+    if (!ownerManager.taskQueue[0]?.goalId) {
+      ownerManager.taskQueue[0].goalId = taskOwner.id;
+    }
+    const agent = { metaprocess: { goalManager: ownerManager } };
+    const stream = new ActionStreamEngine(agent);
+    let dispatchedGoalId = null;
+    stream.executeActionStream = async (task, goal) => {
+      dispatchedGoalId = goal?.id || null;
+      return { success: true };
+    };
+    window.isPaused = false;
+    await stream.stepActionStreamCycle();
+    window.isPaused = true;
+
+    const completionManager = new GoalManager({});
+    const completingGoal = {
+      id: "goal-to-complete", desc: "complete this goal",
+      lastProgressVal: 0, attempts: 0, sdr: null
+    };
+    const otherGoal = { id: "other-goal", desc: "unrelated queued goal" };
+    completionManager.goals = [completingGoal, otherGoal];
+    completionManager.getCurrentGoal = () => completingGoal;
+    completionManager.enqueueTask("other goal task", "env_explore", "", 1, {
+      goalId: otherGoal.id
+    });
+    const completed = [];
+    completionManager.completeGoal = async (...args) => completed.push(args);
+    const completionAgent = {
+      metaprocess: { goalManager: completionManager },
+      ingest() {}
+    };
+    const completionStream = new ActionStreamEngine(completionAgent);
+    completionStream._produceGoalOutcomeArtifact = async () => {};
+    completionStream._ingestEmpiricalActionOutcome = () => {};
+    const originalToolUse = ToolForge.use;
+    ToolForge.use = async () => "Successful benchmark tool output";
+    try {
+      await completionStream.executeActionStream(
+        { tool: "env_explore", args: "", desc: "complete this goal" },
+        completingGoal
+      );
+    } finally {
+      ToolForge.use = originalToolUse;
+      completionManager.clearTasks();
+    }
+
+    const affordanceEngine = new ToolAffordanceEngine(window.Octopus);
+    const compoundPlan = affordanceEngine.planToolSequence(
+      "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
+    );
+
+    return {
+      sequenceTrials,
+      dependencyMetadataStored: metadataStored,
+      sequenceTrialsPassed: sequenceTrials.filter(item =>
+        JSON.stringify(item.order) === JSON.stringify([0, 1, 2])
+      ).length,
+      dispatchedGoalId,
+      expectedDispatchedGoalId: taskOwner.id,
+      ownerAttributionCorrect: dispatchedGoalId === taskOwner.id,
+      completionCalled: completed.length > 0,
+      completionArgs: completed,
+      goalLocalCompletionCorrect: completed.length > 0,
+      compoundPlan: compoundPlan.map(step => ({
+        tool: step.tool, args: step.args, desc: step.desc
+      }))
+    };
+  }, priorityCases);
+
+  await page.close();
+  return { build, ...result, pageErrors };
+}
+
+function summarize(run) {
+  return {
+    dependencyMetadataStored: run.dependencyMetadataStored,
+    sequenceTrialsPassed: run.sequenceTrialsPassed,
+    sequenceTrials: run.sequenceTrials,
+    ownerAttributionCorrect: run.ownerAttributionCorrect,
+    dispatchedGoalId: run.dispatchedGoalId,
+    expectedDispatchedGoalId: run.expectedDispatchedGoalId,
+    goalLocalCompletionCorrect: run.goalLocalCompletionCorrect,
+    completionCalled: run.completionCalled,
+    compoundPlan: run.compoundPlan,
+    pageErrors: run.pageErrors
+  };
+}
+
+const browser = await chromium.launch({ headless: true });
+try {
+  const baseline = summarize(await probeBuild(browser, "baseline", baselineUrl));
+  const candidate = summarize(await probeBuild(browser, "candidate", candidateUrl));
+  const baselineReproducesSequenceFailure =
+    baseline.sequenceTrialsPassed < priorityCases.length ||
+    !baseline.ownerAttributionCorrect ||
+    !baseline.goalLocalCompletionCorrect;
+  const candidateGates = {
+    storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
+    preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
+    dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
+    completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
+    noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
+  };
+  const report = {
+    generatedAt: new Date().toISOString(),
+    design: "Paired Chromium full-app A/B. Runs the production GoalManager queue against seven priority permutations with three dependent subgoals, the production ActionStreamEngine task-to-goal handoff, and goal-local completion while unrelated work remains queued. Also records ToolAffordanceEngine compound-plan output.",
+    baseline, candidate, baselineReproducesSequenceFailure, candidateGates,
+    promotionEligible: baselineReproducesSequenceFailure &&
+      Object.values(candidateGates).every(Boolean)
+  };
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    baseline, candidate, baselineReproducesSequenceFailure, candidateGates,
+    promotionEligible: report.promotionEligible, report: reportPath
+  }, null, 2));
+} catch (error) {
+  console.error("[goal-task-sequence-browser-ab] fatal:", error);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
