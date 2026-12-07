@@ -183,6 +183,7 @@ export class KnowledgeManager {
 
     let assertionText = "";
     let style = "";
+    // Past-tense denials are deliberately rejected until memory can store temporal scope.
 
     const canSupport = source.match(
       /^(.+?)\s+(?:cannot|can\s+not|can['’]t)\s+([a-z][a-z-]*)\s+(.+)$/i
@@ -192,7 +193,7 @@ export class KnowledgeManager {
       style = "can";
     } else {
       const doSupport = source.match(
-        /^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i
+        /^(.+?)\s+(?:do\s+not|does\s+not|don't|doesn't)\s+([a-z][a-z-]*)\s+(.+)$/i
       );
       if (doSupport) {
         assertionText = doSupport[1] + " " + inflectThirdPerson(doSupport[2]) + " " + doSupport[3];
@@ -206,7 +207,7 @@ export class KnowledgeManager {
           style = "never";
         } else {
           const copula = source.match(
-            /^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i
+            /^(.+?)\s+(?:is\s+not|are\s+not|isn't|aren't)\s+(.+)$/i
           );
           if (copula) {
             assertionText = copula[1] + " " + copula[2];
@@ -235,7 +236,7 @@ export class KnowledgeManager {
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(txt);
-    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b/i.test(txt) &&
+    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(txt) &&
       !/\bnot\s+only\b/i.test(txt);
     // Never let an unsupported negative construction become a positive edge.
     if (hasNegationCue && !negated) return null;
@@ -332,7 +333,7 @@ export class KnowledgeManager {
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(source);
-    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b/i.test(source) &&
+    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(source) &&
       !/\bnot\s+only\b/i.test(source);
     if (hasNegationCue && !negated) return null;
 
