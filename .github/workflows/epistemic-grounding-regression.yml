@@ -15,7 +15,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
+      # The repository lockfile omits Playwright although package.json declares it.
+      # Use the same manifest-resolving install used by the existing evidence workflow.
+      - run: npm install --no-audit --no-fund
       - name: Test prompt mention is not treated as evidence
         run: NODE_ENV=test node --test experiments/epistemic_context_grounding.test.mjs
       - name: Type-check
