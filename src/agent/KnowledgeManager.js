@@ -143,6 +143,148 @@ export class KnowledgeManager {
     }
   }
 
+  /**
+   * Stores a high-confidence subject–predicate–object assertion as typed graph edges.
+   * The original token-level working-memory ingestion remains unchanged.
+   * @param {string} txt Declarative user assertion
+   * @param {number} blf Base-level belief / salience
+   * @returns {{ subject: string, verb: string, object: string, locator: string, stored: boolean }|null}
+   */
+  ingestStructuredAssertion(txt, blf = 0.8) {
+    if (!txt || typeof txt !== "string" || !this.agent?.graph?.addNeighbor) return null;
+
+    const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
+    if (!classifier || typeof classifier.classifySentence !== "function") return null;
+
+    const parsed = classifier.classifySentence(txt);
+    const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
+      parsed.tokens.some(token =>
+        token.role === "VERB" &&
+        String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase()
+      );
+    if (!hasExplicitVerb) return null;
+
+    const normalize = value => String(value || "")
+      .toLowerCase()
+      .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:the|a|an)\s+/i, "")
+      .trim();
+
+    const subject = normalize(parsed.subject);
+    const verb = normalize(parsed.verb);
+    const object = normalize(parsed.object);
+    const locator = normalize(parsed.locator);
+    const genericLabels = new Set([
+      "entity", "context", "it", "its", "they", "them", "their",
+      "this", "that", "these", "those", "he", "she", "i", "we", "you"
+    ]);
+
+    // Do not turn pronoun references, parser fallbacks, or empty clauses into facts.
+    if (
+      !subject || !verb || !object ||
+      subject.length > 64 || object.length > 64 || locator.length > 64 ||
+      genericLabels.has(subject) || genericLabels.has(object) ||
+      !/^[a-z][a-z0-9_-]*$/.test(verb)
+    ) return null;
+
+    const graph = this.agent.graph;
+    const subjectNode = graph.add(subject, blf);
+    const objectNode = graph.add(object, blf);
+    if (!subjectNode || !objectNode || subjectNode.id === objectNode.id) return null;
+
+    const hasEdge = (node, targetId, relation) => {
+      if (!Array.isArray(node.oIds) || !Array.isArray(node.oRels)) return false;
+      return node.oIds.some((id, index) =>
+        id === targetId && normalize(node.oRels[index]) === relation
+      );
+    };
+
+    graph.addNeighbor(subjectNode, objectNode.id, objectNode.lbl, verb);
+    let relationStored = hasEdge(subjectNode, objectNode.id, verb);
+
+    // Keep an explicitly stated unit/location attached to the same subject and
+    // predicate, rather than flattening it into an unrelated token association.
+    if (locator) {
+      const locatorNode = graph.add(locator, blf);
+      if (locatorNode && locatorNode.id !== subjectNode.id) {
+        const locatorRelation = `${verb}_in`;
+        graph.addNeighbor(subjectNode, locatorNode.id, locatorNode.lbl, locatorRelation);
+        relationStored = relationStored && hasEdge(subjectNode, locatorNode.id, locatorRelation);
+      }
+    }
+
+    return relationStored
+      ? { subject, verb, object, locator, stored: true }
+      : null;
+  }
+
+  /**
+   * Answers only when the exact subject and predicate have a typed edge in
+   * persistent graph memory. Ambiguous or weak associative matches fall back
+   * to the normal reasoning pipeline.
+   * @param {string} question
+   * @returns {{ text: string, subject: string, verb: string, object: string, locator: string, source: string }|null}
+   */
+  answerQuestionFromMemory(question) {
+    const qa = this.agent?.qaEngine;
+    const graph = this.agent?.graph;
+    if (!question || !qa || typeof qa.decomposeQuestion !== "function" || !graph?.nodes) return null;
+
+    const query = qa.decomposeQuestion(question);
+    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
+
+    const normalize = value => String(value || "")
+      .toLowerCase()
+      .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:the|a|an)\s+/i, "")
+      .trim();
+
+    const subject = normalize(query.anchors?.subject);
+    const verb = normalize(query.anchors?.verb);
+    const requestedObject = normalize(query.anchors?.object);
+    if (!subject || !verb) return null;
+
+    const subjectId = Sys.hash(subject);
+    const subjectNode = graph.nodes.get(subjectId);
+    if (!subjectNode || normalize(subjectNode.lbl) !== subject) return null;
+
+    const findUniqueRelation = relation => {
+      const matches = [];
+      const ids = subjectNode.oIds || [];
+      const names = subjectNode.oNames || [];
+      const relations = subjectNode.oRels || [];
+      for (let index = 0; index < ids.length; index++) {
+        if (normalize(relations[index]) !== relation) continue;
+        const target = graph.nodes.get(ids[index]);
+        const label = normalize(target?.lbl || names[index]);
+        if (label) matches.push({ label, node: target || null });
+      }
+      return matches.length === 1 ? matches[0] : null;
+    };
+
+    const objectMatch = findUniqueRelation(verb);
+    if (!objectMatch) return null;
+    if (query.targetRole === "LOCATOR" && objectMatch.label !== requestedObject) return null;
+
+    const locatorMatch = findUniqueRelation(`${verb}_in`);
+    const subjectLabel = String(subjectNode.lbl || subject).trim();
+    const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
+    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
+
+    if (query.targetRole === "LOCATOR" && !locatorMatch) return null;
+
+    return {
+      text: `${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
+      subject,
+      verb,
+      object: objectMatch.label,
+      locator: locatorMatch?.label || "",
+      source: "structured-memory"
+    };
+  }
+
   ingest(txt, blf = 0.5, flags = 0) {
     if (!txt || typeof txt !== "string") return;
 
