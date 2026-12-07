@@ -40,8 +40,13 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Prepare evidence artifacts
+        run: mkdir -p artifacts/browser-ab
+
       - name: Install candidate dependencies
-        run: npm ci
+        # package.json declares Playwright but the committed package-lock.json omits it.
+        # Resolve the manifest in this isolated runner; do not mutate the repository lockfile.
+        run: npm install --no-audit --no-fund
 
       - name: Share locked dependencies with baseline checkout
         run: ln -s "$GITHUB_WORKSPACE/node_modules" "$GITHUB_WORKSPACE/baseline/node_modules"
@@ -126,14 +131,18 @@ jobs:
           set -o pipefail
           npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts 2>&1 | tee artifacts/browser-ab/existing-audit-candidate.log
 
+      - name: Collect preview server logs
+        if: always()
+        run: |
+          mkdir -p artifacts/browser-ab
+          cp /tmp/logic-octopus-baseline.log artifacts/browser-ab/ 2>/dev/null || true
+          cp /tmp/logic-octopus-candidate.log artifacts/browser-ab/ 2>/dev/null || true
+
       - name: Upload browser evidence and audit logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: logic-octopus-browser-evidence
-          path: |
-            artifacts/browser-ab/
-            /tmp/logic-octopus-baseline.log
-            /tmp/logic-octopus-candidate.log
+          path: artifacts/browser-ab/
           if-no-files-found: warn
           retention-days: 30
