@@ -156,6 +156,7 @@ export class DeductionEngine {
     this.agent = agent;
     this.deductionHistory = [];
     this.maxHistory = 256;
+    this._hypotheticalPremiseSnapshots = new Map();
     this.nsr = new NeuroSymbolicReasoner(agent);
 
     this.inverseRelations = {
@@ -1006,7 +1007,7 @@ export class DeductionEngine {
   }
 
   addPremise(premise, rule = "direct", sources = [], depth = 0) {
-    if (!this.agent || !this.agent.graph) return;
+    if (!this.agent || !this.agent.graph) return false;
 
     const contra = this.checkContradiction(premise);
     if (contra) {
@@ -1015,7 +1016,7 @@ export class DeductionEngine {
         type: "LOGIC",
         msg: `Contradiction detected: ${contra.msg}. Rule: ${rule}`,
       });
-      return;
+      return false;
     }
 
     const s = premise.subject || premise.cause || "";
@@ -1037,6 +1038,24 @@ export class DeductionEngine {
       this.agent.graph.nodes.get(sId) || this.agent.graph.add(s, 0.5);
     const pNode =
       this.agent.graph.nodes.get(pId) || this.agent.graph.add(p, 0.5);
+
+    const isHypothetical = rule === "hypothetical";
+    const hypotheticalKey = isHypothetical ? JSON.stringify([sId, pId]) : null;
+    if (isHypothetical) {
+      const existingSnapshot = this._hypotheticalPremiseSnapshots.get(hypotheticalKey);
+      if (existingSnapshot) {
+        existingSnapshot.refs += 1;
+      } else {
+        const existingIndex = sNode.oIds ? sNode.oIds.indexOf(pNode.id) : -1;
+        this._hypotheticalPremiseSnapshots.set(hypotheticalKey, {
+          hadEdge: existingIndex !== -1,
+          relation: existingIndex !== -1 && sNode.oRels
+            ? sNode.oRels[existingIndex]
+            : null,
+          refs: 1,
+        });
+      }
+    }
     if (this._seedingDefaults && /^(?:boiling water|steam generation|socrates|human|humans|man|men|mortal)$/i.test(s)) {
       if (!sExisted && sNode) sNode.flags |= 64;
     }
@@ -1071,8 +1090,12 @@ export class DeductionEngine {
     }
     if (!added && depth > 0) {
       // Edge already existed with equal or stronger relation; avoid redundant re-deduction loops
-      return;
+      return false;
     }
+
+    // Hypothetical premise edges are temporary proof inputs only. Do not write
+    // them into the persistent NSR, deduction history, or forward chain.
+    if (isHypothetical) return true;
 
     if (depth > 0 && rule !== "direct") {
       this.updateRuleEvidence(rule, true, 0.5);
@@ -1105,6 +1128,7 @@ export class DeductionEngine {
 
     this._recordDeduction(premise, rule, sources);
     this.forwardChain(premise, depth);
+    return true;
   }
 
   removePremise(premise) {
@@ -1114,9 +1138,33 @@ export class DeductionEngine {
     const sId = Sys.hash(s);
     const pId = Sys.hash(p);
     const sNode = this.agent.graph.nodes.get(sId);
-    if (sNode) {
-      this.agent.graph.removeNeighbor(sNode, pId);
+    if (!sNode) return;
+
+    const hypotheticalKey = JSON.stringify([sId, pId]);
+    const snapshot = this._hypotheticalPremiseSnapshots?.get(hypotheticalKey);
+    if (snapshot) {
+      snapshot.refs -= 1;
+      if (snapshot.refs > 0) return;
+      this._hypotheticalPremiseSnapshots.delete(hypotheticalKey);
+
+      const edgeIndex = sNode.oIds ? sNode.oIds.indexOf(pId) : -1;
+      if (snapshot.hadEdge) {
+        if (edgeIndex !== -1 && sNode.oRels) {
+          sNode.oRels[edgeIndex] = snapshot.relation;
+          this.agent.graph.markDirty?.(sNode.id);
+        } else {
+          const pNode = this.agent.graph.nodes.get(pId);
+          if (pNode) {
+            this.agent.graph.addNeighbor(sNode, pId, p, snapshot.relation);
+          }
+        }
+      } else if (edgeIndex !== -1) {
+        this.agent.graph.removeNeighbor(sNode, pId);
+      }
+      return;
     }
+
+    this.agent.graph.removeNeighbor(sNode, pId);
   }
 
 
@@ -2676,8 +2724,9 @@ export class DeductionEngine {
           for (const pStr of rawPremiseList) {
             const parsed = this.parsePremise(pStr);
             if (parsed) {
-              this.addPremise(parsed, "hypothetical");
-              addedPremises.push(parsed);
+              if (this.addPremise(parsed, "hypothetical") !== false) {
+                addedPremises.push(parsed);
+              }
             }
           }
 
@@ -2721,8 +2770,9 @@ export class DeductionEngine {
         for (const pStr of rawPremiseList) {
           const parsed = this.parsePremise(pStr);
           if (parsed) {
-            this.addPremise(parsed, "hypothetical");
-            addedPremises.push(parsed);
+            if (this.addPremise(parsed, "hypothetical") !== false) {
+              addedPremises.push(parsed);
+            }
           }
         }
 
