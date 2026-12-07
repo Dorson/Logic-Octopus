@@ -1594,14 +1594,21 @@ export class MetaprocessController {
 
             // Step 90: Swarm-Distributed Task Execution (Load-Balanced)
             const vmStress = Profiler.getMean("VM_STRESS") || 0;
+            // TASK_REQUEST is a query-response protocol: it drops tool args and
+            // goal/sequence metadata, and the peer answers via reasoning rather
+            // than executing the requested ToolForge operation. Keep owned or
+            // sequenced plan steps local until the swarm protocol can preserve
+            // and acknowledge their exact execution contract.
+            const isOwnedPlanTask = Boolean(task.goalId || task.sequenceId);
             if (
               this.agent.swarm &&
               this.agent.swarm.peers.size > 0 &&
-              vmStress > 0.4
+              vmStress > 0.4 &&
+              !isOwnedPlanTask
             ) {
               bus.emit("SYS_LOG", {
                 type: "META",
-                msg: `High Cognitive Load (Stress: ${(vmStress).toFixed(2)}). Distributing Sub-task: "${task.desc}" to Swarm`,
+                msg: `High Cognitive Load (Stress: ${(vmStress).toFixed(2)}). Distributing unowned exploratory task: "${task.desc}" to Swarm`,
               });
               this.agent.swarm.requestTask(task.desc, task.tool);
             } else {
