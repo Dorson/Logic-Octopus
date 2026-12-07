@@ -184,6 +184,10 @@ async function main() {
             finalLatencyMs: result.finalLatencyMs,
             wisdomDelta: result.metricDeltas?.wisdom ?? null,
             entropyDelta: result.metricDeltas?.entropy ?? null,
+            dialecticWisdomDelta: result.metricDeltas?.dialecticWisdom ?? null,
+            dialecticEntropyDelta: result.metricDeltas?.dialecticEntropy ?? null,
+            longHorizonWisdomDelta: result.metricDeltas?.longHorizonWisdom ?? null,
+            longHorizonEntropyDelta: result.metricDeltas?.longHorizonEntropy ?? null,
           }));
         }
       }
@@ -205,6 +209,11 @@ async function main() {
       wisdomDeltaMedian: median(group.map((record) => record.metricDeltas?.wisdom)),
       entropyDeltaMedian: median(group.map((record) => record.metricDeltas?.entropy)),
       coherenceDeltaMedian: median(group.map((record) => record.metricDeltas?.coherence)),
+      dialecticWisdomDeltaMedian: median(group.map((record) => record.metricDeltas?.dialecticWisdom)),
+      dialecticEntropyDeltaMedian: median(group.map((record) => record.metricDeltas?.dialecticEntropy)),
+      longHorizonWisdomDeltaMedian: median(group.map((record) => record.metricDeltas?.longHorizonWisdom)),
+      longHorizonEntropyDeltaMedian: median(group.map((record) => record.metricDeltas?.longHorizonEntropy)),
+      longHorizonCyclesDeltaMedian: median(group.map((record) => record.metricDeltas?.longHorizonCycles)),
       cycleAvailability: group.every((record) => record.availableCycles === cycles),
       errors: group.flatMap((record) => record.errors),
     }];
