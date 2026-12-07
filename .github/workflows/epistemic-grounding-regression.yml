@@ -1,5 +1,7 @@
 name: Epistemic grounding regression
 on:
+  push:
+    branches: [experiment/context-mention-grounding-v1]
   pull_request:
     branches: [main]
   workflow_dispatch:
