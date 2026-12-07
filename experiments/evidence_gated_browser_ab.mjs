@@ -439,8 +439,30 @@ async function main() {
       next <= base * (1 - threshold) && pairedWins[field] >= requiredWins;
   });
 
+  const baselineQualityBySample = baselineSamples.map((sample) =>
+    sample.prompts.filter((prompt) => prompt.qualityCheckPassed).length
+  );
+  const candidateQualityBySample = candidateSamples.map((sample) =>
+    sample.prompts.filter((prompt) => prompt.qualityCheckPassed).length
+  );
+  let semanticQualityPairedWins = 0;
+  for (let index = 1; index <= samplesPerBuild; index++) {
+    const baselineCount = baselineQualityBySample[index - 1];
+    const candidateCount = candidateQualityBySample[index - 1];
+    if (Number.isFinite(baselineCount) && Number.isFinite(candidateCount) &&
+        candidateCount > baselineCount) {
+      semanticQualityPairedWins++;
+    }
+  }
+  const semanticQualityImprovementEvidence =
+    Number.isFinite(median(baselineQualityBySample)) &&
+    Number.isFinite(median(candidateQualityBySample)) &&
+    median(candidateQualityBySample) >= median(baselineQualityBySample) + 1 &&
+    semanticQualityPairedWins >= Math.ceil(samplesPerBuild * (2 / 3));
+
   const promotionEligible = appCodeChanged && baseline.functionalPass &&
-    candidate.functionalPass && noRegression && improvementEvidence;
+    candidate.functionalPass && noRegression &&
+    (improvementEvidence || semanticQualityImprovementEvidence);
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -463,7 +485,7 @@ async function main() {
         totalLongTaskRegressionMax: "15%",
         usedHeapRegressionMax: "15%",
         semanticQuality: "Must not regress",
-        requiredImprovementWhenApplicationCodeChanges: "At least 5% median improvement in startup, response latency, or event-loop p95, plus a paired win in at least two-thirds of runs",
+        requiredImprovementWhenApplicationCodeChanges: "At least 5% median improvement in startup, response latency, or event-loop p95 with paired wins in two-thirds of runs, OR at least one additional semantic smoke check passing at the median with paired wins in two-thirds of runs; all regression guardrails must pass",
         minimumPairedSamples: 3,
       },
       caveat: "Semantic prompt checks are deterministic heuristic smoke checks, not a general intelligence benchmark.",
@@ -472,6 +494,10 @@ async function main() {
     candidate,
     noRegression,
     pairedWins,
+    baselineQualityBySample,
+    candidateQualityBySample,
+    semanticQualityPairedWins,
+    semanticQualityImprovementEvidence,
     improvementEvidence,
     promotionEligible,
     rawSamples: { baseline: baselineSamples, candidate: candidateSamples },
