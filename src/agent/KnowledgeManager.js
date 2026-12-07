@@ -270,8 +270,15 @@ export class KnowledgeManager {
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
+    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(txt) &&
+      !/\bnot\s+only\b/i.test(txt);
     const historicalScope = this._detectUnsupportedHistoricalScope(txt);
     if (historicalScope) {
+      // Preserve the established null-rejection contract for unsupported
+      // historical denials. Positive historical assertions receive a typed
+      // rejection result so callers can distinguish temporal quarantine from
+      // parser failure without creating a timeless graph edge.
+      if (hasNegationCue) return null;
       return {
         subject: "",
         verb: "",
@@ -286,8 +293,6 @@ export class KnowledgeManager {
     }
 
     const negated = this._parseNegatedStructuredAssertion(txt);
-    const hasNegationCue = /\b(?:not|never|no|neither|without|cannot)\b|\bcan['’]t\b|\b(?:didn|wasn|weren)['’]t\b/i.test(txt) &&
-      !/\bnot\s+only\b/i.test(txt);
     // Never let an unsupported negative construction become a positive edge.
     if (hasNegationCue && !negated) return null;
 
