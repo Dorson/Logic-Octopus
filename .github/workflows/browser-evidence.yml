@@ -115,15 +115,28 @@ jobs:
         run: node experiments/evidence_gated_browser_ab.mjs
 
       - name: Apply baseline-only source audit compatibility shim
+        id: baseline-audit-shim
+        continue-on-error: true
         run: |
           python - <<'PY'
           from pathlib import Path
           path = Path("baseline/src/engine/ReasoningEngine.js")
-          source = path.read_text()
-          old = "const t = txt.trim().toLowerCase();"
-          if source.count(old) != 1:
-              raise SystemExit("Expected exactly one baseline deictic-input declaration")
-          path.write_text(source.replace(old, "let t = txt.trim().toLowerCase();"))
+          lines = path.read_text().splitlines(keepends=True)
+          matches = [
+              index for index, line in enumerate(lines)
+              if line.strip() == "const t = txt.trim().toLowerCase();"
+              and any("if (!context)" in lines[next_index]
+                      for next_index in range(index + 1, min(index + 5, len(lines))))
+          ]
+          if len(matches) != 1:
+              raise SystemExit(f"Expected one _processInternal input declaration; found {len(matches)}")
+          index = matches[0]
+          lines[index] = lines[index].replace(
+              "const t = txt.trim().toLowerCase();",
+              "let t = txt.trim().toLowerCase();",
+              1,
+          )
+          path.write_text("".join(lines))
           PY
 
       - name: Start Vite source-module audit servers
@@ -226,7 +239,7 @@ jobs:
           NODE
 
       - name: Enforce all evidence gates
-        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
         run: |
           echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
           exit 1
