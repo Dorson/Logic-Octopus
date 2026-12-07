@@ -37,6 +37,11 @@ const prompts = [
     check: (reply) => /does not follow|not entailed|not established|not proven|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(reply) && !/(?:yes|likely)[,;:]?\s+all glips are vells/i.test(reply),
   },
   {
+    id: "premise_cleanup",
+    text: "All humans are mortal. All humans are mammals. Are all humans mortal? Answer yes or no and explain briefly.",
+    check: (reply) => /therefore,\\s*i can logically conclude that\\s+yes,\\s+all humans are mortal\\b/i.test(reply),
+  },
+  {
     id: "uncertainty",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
     check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
@@ -48,6 +53,7 @@ const requiredReasoningProbeIds = [
   "semicolon_deduction",
   "conditional_deduction",
   "invalid_inference",
+  "premise_cleanup",
 ];
 
 function median(values) {
@@ -124,6 +130,7 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
   let bootTimeMs = null;
   let runtime = null;
   const promptResults = [];
+  let hypotheticalCleanup = null;
   let benchmark = null;
   let diagnostics = null;
   let browserMetrics = null;
@@ -138,6 +145,15 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     );
     booted = true;
     bootTimeMs = Date.now() - startedAt;
+
+    hypotheticalCleanup = await page.evaluate(() => {
+      const deductionEngine = window.Octopus?.deductionEngine;
+      const available = typeof deductionEngine?.findPremise === "function";
+      const before = available
+        ? Boolean(deductionEngine.findPremise("humans", "mortal", "UA"))
+        : null;
+      return { available, before, after: null, preserved: false };
+    });
 
     runtime = await page.evaluate(() => {
       const agent = window.Octopus;
@@ -199,6 +215,20 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
         nonEmpty: reply.length > 0,
         qualityCheckPassed: prompt.check(reply),
       });
+
+      if (prompt.id === "premise_cleanup") {
+        const after = await page.evaluate(() => {
+          const deductionEngine = window.Octopus?.deductionEngine;
+          return typeof deductionEngine?.findPremise === "function"
+            ? Boolean(deductionEngine.findPremise("humans", "mortal", "UA"))
+            : null;
+        });
+        hypotheticalCleanup = {
+          ...hypotheticalCleanup,
+          after,
+          preserved: hypotheticalCleanup?.before === true && after === true,
+        };
+      }
     }
 
     browserMetrics = await page.evaluate(() => {
@@ -295,6 +325,7 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     bootTimeMs,
     runtime,
     prompts: promptResults,
+    hypotheticalCleanup,
     browserMetrics,
     benchmark,
     diagnostics,
@@ -375,6 +406,13 @@ function summarize(samples) {
     semanticQualityChecks: qualityByPrompt,
     semanticQualityPassed: Object.values(qualityByPrompt).reduce((sum, entry) => sum + entry.passed, 0),
     semanticQualityTotal: Object.values(qualityByPrompt).reduce((sum, entry) => sum + entry.samples, 0),
+    hypotheticalCleanupAvailableSamples: samples.filter((sample) => sample.hypotheticalCleanup?.available === true).length,
+    hypotheticalCleanupPreservedSamples: samples.filter((sample) =>
+      sample.hypotheticalCleanup?.available === true &&
+      sample.hypotheticalCleanup.before === true &&
+      sample.hypotheticalCleanup.after === true &&
+      sample.hypotheticalCleanup.preserved === true
+    ).length,
     benchmarkSuiteCounts,
     parityVerifiedCardCounts: benchmarkSamples.map((sample) => sample.parityVerifiedCards),
     checksumFailureCounts: checksumFailures,
@@ -509,7 +547,12 @@ async function main() {
       candidate.semanticQualityChecks[id]?.passed === samplesPerBuild,
     ]),
   );
-  const criticalReasoningProbesPass = Object.values(requiredReasoningProbePasses).every(Boolean);
+  const hypotheticalCleanupPass =
+    candidate.hypotheticalCleanupAvailableSamples === samplesPerBuild &&
+    candidate.hypotheticalCleanupPreservedSamples === samplesPerBuild;
+  const criticalReasoningProbesPass =
+    Object.values(requiredReasoningProbePasses).every(Boolean) &&
+    hypotheticalCleanupPass;
 
   const promotionEligible = appCodeChanged && baseline.functionalPass &&
     candidate.functionalPass && noRegression && semanticQualityImprovementEvidence &&
@@ -552,6 +595,7 @@ async function main() {
     semanticQualityImprovementEvidence,
     improvementEvidence,
     requiredReasoningProbePasses,
+    hypotheticalCleanupPass,
     criticalReasoningProbesPass,
     promotionEligible,
     rawSamples: { baseline: baselineSamples, candidate: candidateSamples },
@@ -578,6 +622,7 @@ async function main() {
     },
     noRegression,
     improvementEvidence,
+    hypotheticalCleanupPass,
     criticalReasoningProbesPass,
     promotionEligible,
     report: outputPath,
