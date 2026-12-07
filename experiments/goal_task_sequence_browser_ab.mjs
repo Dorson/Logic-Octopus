@@ -25,12 +25,14 @@ async function probeBuild(browser, build, url) {
       { GoalManager },
       { ActionStreamEngine },
       { ToolAffordanceEngine },
-      { ToolForge }
+      { ToolForge },
+      { SDR }
     ] = await Promise.all([
       import("/src/cognition/GoalManager.js"),
       import("/src/engine/ActionStreamEngine.js"),
       import("/src/engine/ToolAffordanceEngine.js"),
-      import("/src/ToolForge.js")
+      import("/src/ToolForge.js"),
+      import("/src/core/structs.js")
     ]);
 
     window.isPaused = true;
@@ -84,6 +86,68 @@ async function probeBuild(browser, build, url) {
       sequenceTrials.push({ priorities: priorityCases[sample], order });
       manager.clearTasks();
     }
+
+    // Exercise the real decomposition -> addGoal -> queue integration.
+    // The test HTN is deterministic; execution still uses the production GoalManager.
+    const plannedSteps = [
+      "Execute Step 1: fs_list on /memory",
+      "Execute Step 2: fs_read on /memory/scratchpad.txt",
+      "Execute Step 3: fs_append to /memory/scratchpad.txt"
+    ];
+    const integrationAgent = {
+      reasoning: {
+        htnEngine: {
+          isComplexGoal: () => true,
+          decomposeGoal: async () => plannedSteps
+        }
+      },
+      actionStream: {
+        groundGoalToAction: description => {
+          const match = description.match(/Execute Step \d+:\s*([a-zA-Z0-9_]+)(?:\s+(?:on|with|to|at)?\s*(.+))?/i);
+          return match
+            ? { tool: match[1], args: (match[2] || "").trim(), confidence: 0.99 }
+            : null;
+        }
+      }
+    };
+    const integrationManager = new GoalManager(integrationAgent);
+    integrationManager.requestSave = () => {};
+    integrationManager.decomposeGoalViaCausalBackwardChaining = async () => ({
+      success: false,
+      subTasks: []
+    });
+    const rootId = "compound-root";
+    const rootGoal = {
+      id: rootId,
+      sdr: SDR.simHash("compound root goal"),
+      priority: 1,
+      desc: "Perform the three-step compound benchmark plan",
+      subGoals: []
+    };
+    integrationManager.goals = [rootGoal];
+    await integrationManager.decompose(rootId);
+    const childGoals = rootGoal.subGoals.map(id =>
+      integrationManager.goals.find(goal => goal.id === id)
+    );
+    const integrationMetadata = integrationManager.taskQueue.map(task => ({
+      desc: task.desc,
+      goalId: task.goalId || null,
+      dependsOn: task.dependsOn || null,
+      sequenceId: task.sequenceId || null,
+      sequenceIndex: Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null
+    }));
+    const decompositionMetadataPreserved =
+      integrationManager.taskQueue.length === plannedSteps.length &&
+      integrationMetadata.every((task, index) =>
+        task.goalId === childGoals[index]?.id &&
+        task.dependsOn === (childGoals[index]?.dependsOn || null) &&
+        task.sequenceId === rootId &&
+        task.sequenceIndex === index
+      );
+    integrationManager.clearTasks();
+    integrationManager.goals.forEach(goal => {
+      if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+    });
 
     const ownerManager = new GoalManager({});
     const currentGoal = { id: "currently-selected-goal", desc: "current goal" };
@@ -169,6 +233,8 @@ async function probeBuild(browser, build, url) {
       sequenceTrialsPassed: sequenceTrials.filter(item =>
         JSON.stringify(item.order) === JSON.stringify([0, 1, 2])
       ).length,
+      decompositionMetadataPreserved,
+      decomposedTaskMetadata: integrationMetadata,
       dispatchedGoalId,
       expectedDispatchedGoalId: taskOwner.id,
       ownerAttributionCorrect: dispatchedGoalId === taskOwner.id,
@@ -190,6 +256,8 @@ async function probeBuild(browser, build, url) {
 function summarize(run) {
   return {
     dependencyMetadataStored: run.dependencyMetadataStored,
+    decompositionMetadataPreserved: run.decompositionMetadataPreserved,
+    decomposedTaskMetadata: run.decomposedTaskMetadata,
     sequenceTrialsPassed: run.sequenceTrialsPassed,
     sequenceTrials: run.sequenceTrials,
     ownerAttributionCorrect: run.ownerAttributionCorrect,
@@ -212,6 +280,7 @@ try {
     !baseline.goalLocalCompletionCorrect;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
+    preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
