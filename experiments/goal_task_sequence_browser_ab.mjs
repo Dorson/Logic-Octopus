@@ -1037,6 +1037,94 @@ async function probeBuild(browser, build, url) {
       if (terminalRoot.sdr) { try { SDR.release(terminalRoot.sdr); } catch (_) {} }
     }
 
+    // If the prerequisite succeeds but the original retry fails again,
+    // the same step still has exhausted its one recovery cycle.
+    const repeatedFailureManager = new GoalManager({});
+    const repeatedFailureRoot = {
+      id: "repeat-failure-root",
+      desc: "bounded repeated failure plan",
+      sequenceId: "repeat-failure-sequence",
+      sdr: SDR.simHash("bounded repeated failure root"),
+      subGoals: [],
+      actionHistory: [],
+      lastProgressVal: 0,
+      attempts: 0
+    };
+    repeatedFailureManager.goals = [repeatedFailureRoot];
+    repeatedFailureManager.completeGoal = async () => {};
+    const repeatedFailureAgent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      metaprocess: { goalManager: repeatedFailureManager },
+      ingest() {}
+    };
+    const repeatedFailureStream = new ActionStreamEngine(repeatedFailureAgent);
+    repeatedFailureStream._produceGoalOutcomeArtifact = async () => {};
+    repeatedFailureStream._ingestEmpiricalActionOutcome = () => {};
+    const repeatedFailureSteps = [
+      { desc: "repeat search", tool: "web_search", args: "pump", priority: 100, sequenceIndex: 0 },
+      { desc: "repeat summary", tool: "text_summarize", args: "", argsTemplate: "{{PREVIOUS_RESULT}}", priority: 100, sequenceIndex: 1 },
+      { desc: "repeat save", tool: "fs_append", args: "", argsTemplate: "/memory/repeat.txt | {{PREVIOUS_RESULT}}", priority: 99, sequenceIndex: 2 }
+    ];
+    for (const step of repeatedFailureSteps) {
+      repeatedFailureManager.enqueueTask(step.desc, step.tool, step.args, step.priority, {
+        goalId: repeatedFailureRoot.id,
+        sequenceId: repeatedFailureRoot.sequenceId,
+        sequenceIndex: step.sequenceIndex,
+        ...(step.argsTemplate ? { argsTemplate: step.argsTemplate } : {})
+      });
+    }
+    const originalRepeatedFailureToolUse = ToolForge.use;
+    let repeatedSummaryAttempts = 0;
+    let repeatedPrerequisiteAttempts = 0;
+    let repeatedDownstreamCalls = 0;
+    ToolForge.use = async tool => {
+      if (tool === "web_search") return "Fresh source output.";
+      if (tool === "text_summarize") {
+        repeatedSummaryAttempts++;
+        return "Error: persistent summary failure";
+      }
+      if (tool === "env_explore") {
+        repeatedPrerequisiteAttempts++;
+        return "Prerequisite succeeded.";
+      }
+      if (tool === "fs_append") {
+        repeatedDownstreamCalls++;
+        return "Unexpected downstream execution.";
+      }
+      return "Unexpected repeated-failure tool " + tool;
+    };
+    let repeatedRetryFailureStopsLoop = false;
+    try {
+      const firstStep = repeatedFailureManager.dequeueTask();
+      await repeatedFailureStream.executeActionStream(firstStep, repeatedFailureRoot);
+      const initialFailure = repeatedFailureManager.dequeueTask();
+      await repeatedFailureStream.executeActionStream(initialFailure, repeatedFailureRoot);
+      const prerequisite = repeatedFailureManager.dequeueTask();
+      if (prerequisite?.tool === "env_explore") {
+        await repeatedFailureStream.executeActionStream(prerequisite, repeatedFailureRoot);
+      }
+      const retry = repeatedFailureManager.dequeueTask();
+      if (retry?.tool === "text_summarize") {
+        await repeatedFailureStream.executeActionStream(retry, repeatedFailureRoot);
+      }
+      const afterRepeatedFailure = repeatedFailureManager.dequeueTask();
+      repeatedRetryFailureStopsLoop =
+        prerequisite?.tool === "env_explore" &&
+        retry?.tool === "text_summarize" &&
+        repeatedFailureRoot.sequenceFailure?.terminal === true &&
+        repeatedFailureRoot.sequenceFailure?.retryFailed === true &&
+        afterRepeatedFailure === null &&
+        repeatedFailureManager.taskQueue.length === 1 &&
+        repeatedSummaryAttempts === 2 &&
+        repeatedPrerequisiteAttempts === 1 &&
+        repeatedDownstreamCalls === 0;
+    } finally {
+      ToolForge.use = originalRepeatedFailureToolUse;
+      repeatedFailureManager.clearTasks();
+      if (repeatedFailureRoot.sdr) { try { SDR.release(repeatedFailureRoot.sdr); } catch (_) {} }
+    }
+
     const toolRoutingCases = [
       { prompt: "read file /memory/scratchpad.txt", expected: "fs_read" },
       { prompt: "list directory /memory", expected: "fs_list" },
@@ -1120,6 +1208,10 @@ async function probeBuild(browser, build, url) {
         !failureRecovery.downstreamBlockedUntilRetry ||
         !failureRecovery.freshResultReachedFinalStep,
       terminalRecoveryStopsLoop,
+      repeatedRetryFailureStopsLoop,
+      repeatedSummaryAttempts,
+      repeatedPrerequisiteAttempts,
+      repeatedDownstreamCalls,
       terminalSummaryAttempts,
       terminalPrerequisiteAttempts,
       terminalDownstreamCalls,
@@ -1189,6 +1281,10 @@ function summarize(run) {
     failureRecoveryCorrect: run.failureRecoveryCorrect,
     failureRecoveryReproducesStaleExecution: run.failureRecoveryReproducesStaleExecution,
     terminalRecoveryStopsLoop: run.terminalRecoveryStopsLoop,
+    repeatedRetryFailureStopsLoop: run.repeatedRetryFailureStopsLoop,
+    repeatedSummaryAttempts: run.repeatedSummaryAttempts,
+    repeatedPrerequisiteAttempts: run.repeatedPrerequisiteAttempts,
+    repeatedDownstreamCalls: run.repeatedDownstreamCalls,
     terminalSummaryAttempts: run.terminalSummaryAttempts,
     terminalPrerequisiteAttempts: run.terminalPrerequisiteAttempts,
     terminalDownstreamCalls: run.terminalDownstreamCalls,
@@ -1240,6 +1336,7 @@ try {
     usesFreshRetryResultNotStaleOutput: candidate.failureRecovery.freshResultReachedFinalStep,
     clearsFailureOnlyAfterSuccessfulRetry: candidate.failureRecovery.sequenceFailureCleared,
     stopsAutomaticLoopWhenPrerequisiteFails: candidate.terminalRecoveryStopsLoop,
+    stopsAfterOnePrerequisiteWhenRetryStillFails: candidate.repeatedRetryFailureStopsLoop,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
