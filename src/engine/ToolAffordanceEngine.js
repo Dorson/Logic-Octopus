@@ -190,13 +190,56 @@ export class ToolAffordanceEngine {
     const text = goalDesc.trim();
     const lower = text.toLowerCase();
     const sequence = [];
+    const urlMatch = text.match(/https?:\/\/[^\s)]+/i);
 
-    // 1. Plan: Inspect and populate missing file
-    if (lower.includes("read") || lower.includes("inspect") || lower.includes("examine file")) {
-      const pathMatch = text.match(/([/\w.-]+\.\w+)/);
-      const targetPath = pathMatch ? pathMatch[1] : "/memory/scratchpad.txt";
+    // VFS file reads require an actual local path. A URL must flow to web_fetch.
+    const localPathMatch = !urlMatch ? text.match(/(?:^|\s)(\/[^\s,;|]+)/) : null;
+    const wantsLocalFileRead = Boolean(
+      localPathMatch && /\b(?:read|inspect|examine|view|open)\b/i.test(text)
+    );
+
+    // Local notes and VFS files are searched locally, not sent to web_search.
+    const localSearchMatch = text.match(/\b(?:search|find)\s+(?:(?:through|across)\s+)?(?:(?:my|the)\s+)?(?:(?:local|saved|existing|stored)\s+)?(?:notes|files|documents|memory|knowledge(?:\s+base)?|records)\s+(?:for|about|containing)\s+(.+)/i);
+    if (localSearchMatch && ToolForge.registry.has("fs_search")) {
+      const query = localSearchMatch[1].replace(/[.!?]+$/, "").trim();
+      sequence.push({
+        tool: "fs_search",
+        args: query,
+        desc: "Search local VFS notes and files for \"" + query + "\"",
+        priority: 2.0
+      });
+      return sequence;
+    }
+
+    // Arithmetic followed by persistence is a two-step data dependency:
+    // calculate first, then write the actual result to the requested file.
+    const mathPersistenceMatch = text.match(/\b(?:calculate|compute|evaluate|solve)\s+(.+?)\s+(?:and\s+(?:then\s+)?)?(write|save|append|store)\s+(?:the\s+)?(?:result|answer|calculation)\s+(?:to|in)\s+(\/[^\s,;]+)/i);
+    if (mathPersistenceMatch && ToolForge.registry.has("math_eval")) {
+      const expression = mathPersistenceMatch[1].replace(/[.!?]+$/, "").trim();
+      const targetPath = mathPersistenceMatch[3].replace(/[).,!?]+$/, "");
+      const persistTool = mathPersistenceMatch[2].toLowerCase() === "append" ? "fs_append" : "fs_write";
+      sequence.push({
+        tool: "math_eval",
+        args: expression,
+        desc: "Calculate " + expression,
+        priority: 2.0
+      });
+      if (ToolForge.registry.has(persistTool)) {
+        sequence.push({
+          tool: persistTool,
+          args: "",
+          argsTemplate: targetPath + " | {{PREVIOUS_RESULT}}",
+          desc: (persistTool === "fs_append" ? "Append" : "Write") + " the calculation result to \"" + targetPath + "\"",
+          priority: 1.6
+        });
+      }
+      return sequence;
+    }
+
+    // 1. Plan: Inspect and populate a local file
+    if (wantsLocalFileRead) {
+      const targetPath = localPathMatch[1].replace(/[).,!?]+$/, "");
       const dirPath = targetPath.includes("/") ? targetPath.substring(0, targetPath.lastIndexOf("/")) || "/" : "/";
-
       // Step 1: Catalog directory to verify file existence
       sequence.push({
         tool: "fs_list",
@@ -219,8 +262,7 @@ export class ToolAffordanceEngine {
     // 2. Plan research/fetch -> optional summary -> optional persistence.
     // Later steps consume the actual prior tool result through argsTemplate;
     // they never receive a fabricated placeholder or repeat the original query.
-    const urlMatch = text.match(/https?:\/\/[^\s)]+/i);
-    const wantsFetch = Boolean(urlMatch && /\b(fetch|retrieve|open)\b/i.test(lower));
+    const wantsFetch = Boolean(urlMatch && /\b(fetch|retrieve|open|read|load|inspect)\b/i.test(lower));
     const wantsSearch = /\b(search|research|investigate|explore)\b/i.test(lower);
     if (wantsSearch || wantsFetch) {
       let cleanQuery = text
