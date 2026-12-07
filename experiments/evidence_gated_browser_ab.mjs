@@ -239,9 +239,9 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     const diagnosticText = await page.locator("#benchmark-results").innerText();
     const diagnosticCounts = diagnosticText.match(/Passed:\s*([\d,]+)\s*\|\s*Failed:\s*([\d,]+)/i);
     const diagnosticFailedTests = diagnosticText
-      .split(/\\r?\\n/)
+      .split(/\r?\n/)
       .map((line) => line.trim())
-      .filter((line) => /^\\[FAIL\\]/i.test(line));
+      .filter((line) => /^\[FAIL\]/i.test(line));
     diagnostics = {
       passed: diagnosticCounts ? Number(diagnosticCounts[1].replace(/,/g, "")) : null,
       failed: diagnosticCounts ? Number(diagnosticCounts[2].replace(/,/g, "")) : null,
