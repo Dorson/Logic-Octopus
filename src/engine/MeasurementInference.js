@@ -1,9 +1,5 @@
 /**
- * Conservative handling of multiple readings when
- * calibration/error information is explicitly missing.
- *
- * This file lives under experiments/ and is copied into a disposable CI build.
- * It is never imported by the production application checkout.
+ * Conservative handling of explicit multiple instrument readings with unknown calibration.
  */
 
 const INSTRUMENT_READING_PATTERN =
@@ -70,11 +66,9 @@ export function inferUncalibratedMeasurements(input) {
       " " + readings[0].unit + ", but that is only a summary of the readings—not a justified estimate of the true value.";
   }
 
-  return [
-    "No. The true value cannot be determined from these readings alone.",
-    "Known: " + reported + ". " + comparisonNote,
-    "Unknown: each instrument's calibration bias or offset, precision, and random measurement error. The readings may share an error or have different errors, and the true value could lie outside the reported range.",
-    midpointNote,
-    "A defensible estimate would require traceable calibration information or independently established error distributions, plus appropriate assumptions about how the measurement errors relate."
-  ].filter(Boolean).join(" ");
+  return sameExplicitUnit
+    ? "No. The true value is not established. " + reported + ". " + comparisonNote +
+      midpointNote + " Calibration offsets and measurement errors are unknown; obtain traceable calibration or validated error bounds before estimating."
+    : "No. The true value is not established. " + reported + ". " + comparisonNote +
+      " Calibration offsets, precision, and measurement errors are unknown; do not average these readings as a true-value estimate.";
 }
