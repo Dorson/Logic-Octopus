@@ -317,15 +317,15 @@ export class KnowledgeManager {
   _parseStructuredAssertionText(txt) {
     if (!txt || typeof txt !== "string") return null;
     const source = txt.trim().replace(
-      /^(?:(?:to\\s+clarify|correction|actually|more\\s+precisely|update|retract|withdraw)\\s*[:,]?\\s*)/i,
+      /^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i,
       ""
     );
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(source);
-    const hasNegationCue = /\\b(?:not|never|no|neither|without)\\b/i.test(source) &&
-      !/\\bnot\\s+only\\b/i.test(source);
+    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(source) &&
+      !/\bnot\s+only\b/i.test(source);
     if (hasNegationCue && !negated) return null;
 
     const parsed = negated?.parsed || classifier.classifySentence(source);
@@ -339,8 +339,8 @@ export class KnowledgeManager {
     const normalize = value => String(value || "")
       .toLowerCase()
       .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
-      .replace(/\\s+/g, " ")
-      .replace(/^(?:the|a|an)\\s+/i, "")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:the|a|an)\s+/i, "")
       .trim();
 
     const fact = {
