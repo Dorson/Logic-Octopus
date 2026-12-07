@@ -26,13 +26,17 @@ async function probeBuild(browser, build, url) {
       { ActionStreamEngine },
       { ToolAffordanceEngine },
       { ToolForge },
-      { SDR }
+      { SDR },
+      { MetaprocessController },
+      { BitIntel }
     ] = await Promise.all([
       import("/src/cognition/GoalManager.js"),
       import("/src/engine/ActionStreamEngine.js"),
       import("/src/engine/ToolAffordanceEngine.js"),
       import("/src/ToolForge.js"),
-      import("/src/core/structs.js")
+      import("/src/core/structs.js"),
+      import("/src/cognition/MetaprocessManager.js"),
+      import("/src/BitIntel.js")
     ]);
 
     window.isPaused = true;
@@ -203,6 +207,86 @@ async function probeBuild(browser, build, url) {
       completionManager.clearTasks();
     }
 
+    // Exercise the second production queue consumer: MetaprocessController.EXPLOIT.
+    // Its current goal deliberately differs from the queued task's owning goal.
+    const mpManager = new GoalManager({});
+    const mpCurrentGoal = {
+      id: "metaprocess-current-goal",
+      desc: "currently selected goal",
+      sdr: SDR.simHash("currently selected goal"),
+      actionHistory: [],
+      subGoals: []
+    };
+    const mpTaskOwner = {
+      id: "metaprocess-task-owner",
+      desc: "goal that owns the queued action",
+      sdr: SDR.simHash("goal that owns the queued action"),
+      actionHistory: [],
+      subGoals: []
+    };
+    mpManager.goals = [mpCurrentGoal, mpTaskOwner];
+    mpManager.getCurrentGoal = () => mpCurrentGoal;
+    mpManager.evaluateProgress = (_state, goal) => {
+      progressGoalIds.push(goal?.id || null);
+      return 0.1;
+    };
+    const progressGoalIds = [];
+    let metaprocessRecordedGoalId = null;
+    let metaprocessExecutedGoalId = null;
+    const originalRecordAction = mpManager.recordAction.bind(mpManager);
+    mpManager.recordAction = (tool, args, goalId) => {
+      metaprocessRecordedGoalId = goalId || null;
+      return originalRecordAction(tool, args, goalId);
+    };
+    mpManager.enqueueTask("task for metaprocess owner", "env_explore", "", 1, {
+      goalId: mpTaskOwner.id,
+      sequenceId: "metaprocess-sequence",
+      sequenceIndex: 0
+    });
+    const originalContextMask = BitIntel.adjMatrix.updateContextMask;
+    BitIntel.adjMatrix.updateContextMask = () => {};
+    const metaprocess = Object.create(MetaprocessController.prototype);
+    metaprocess.agent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      actionStream: {
+        executeActionStream: async (_task, goal) => {
+          metaprocessExecutedGoalId = goal?.id || null;
+          return { success: true };
+        },
+        proposeNextAction: () => null
+      },
+      swarm: null,
+      emotions: null
+    };
+    metaprocess.goalManager = mpManager;
+    metaprocess.metrics = { surprise: 0 };
+    metaprocess.cognitiveMomentum = 0.5;
+    metaprocess.lastExploitAction = null;
+    metaprocess.lastExploitTask = null;
+    metaprocess.lastExploitState = null;
+    metaprocess.lastExploitProgress = 0;
+    metaprocess.updateStateReward = () => {};
+    metaprocess.addToWorkingMemory = () => {};
+    try {
+      await metaprocess._executeState("EXPLOIT", []);
+      // Ensure the next metaprocess progress measurement remains attached to
+      // the previous task owner even while a different goal is current.
+      metaprocess.lastExploitAction = null;
+      await metaprocess._executeState("EXPLOIT", []);
+    } finally {
+      BitIntel.adjMatrix.updateContextMask = originalContextMask;
+      mpManager.clearTasks();
+      mpManager.goals.forEach(goal => {
+        if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+      });
+    }
+    const metaprocessOwnerAttributionCorrect =
+      metaprocessRecordedGoalId === mpTaskOwner.id &&
+      metaprocessExecutedGoalId === mpTaskOwner.id;
+    const metaprocessProgressTracksTaskOwner =
+      progressGoalIds.includes(mpTaskOwner.id);
+
     const affordanceEngine = new ToolAffordanceEngine(window.Octopus);
     const compoundPlan = affordanceEngine.planToolSequence(
       "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
@@ -238,6 +322,11 @@ async function probeBuild(browser, build, url) {
       dispatchedGoalId,
       expectedDispatchedGoalId: taskOwner.id,
       ownerAttributionCorrect: dispatchedGoalId === taskOwner.id,
+      metaprocessRecordedGoalId,
+      metaprocessExecutedGoalId,
+      metaprocessOwnerAttributionCorrect,
+      metaprocessProgressTracksTaskOwner,
+      progressGoalIds,
       completionCalled: completed.length > 0,
       completionArgs: completed,
       goalLocalCompletionCorrect: completed.length > 0,
@@ -261,6 +350,13 @@ function summarize(run) {
     sequenceTrialsPassed: run.sequenceTrialsPassed,
     sequenceTrials: run.sequenceTrials,
     ownerAttributionCorrect: run.ownerAttributionCorrect,
+    metaprocessRecordedGoalId: run.metaprocessRecordedGoalId,
+    metaprocessExecutedGoalId: run.metaprocessExecutedGoalId,
+    metaprocessOwnerAttributionCorrect: run.metaprocessOwnerAttributionCorrect,
+    metaprocessProgressTracksTaskOwner: run.metaprocessProgressTracksTaskOwner,
+    progressGoalIds: run.progressGoalIds,
+    toolRouting: run.toolRouting,
+    toolRoutingAccuracy: run.toolRoutingAccuracy,
     dispatchedGoalId: run.dispatchedGoalId,
     expectedDispatchedGoalId: run.expectedDispatchedGoalId,
     goalLocalCompletionCorrect: run.goalLocalCompletionCorrect,
@@ -283,6 +379,8 @@ try {
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
+    metaprocessDispatchesAndRecordsTaskOwner: candidate.metaprocessOwnerAttributionCorrect,
+    metaprocessProgressTracksPreviousTaskOwner: candidate.metaprocessProgressTracksTaskOwner,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
