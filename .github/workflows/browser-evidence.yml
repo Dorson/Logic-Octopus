@@ -40,7 +40,7 @@ jobs:
           cache: npm
 
       - name: Prepare evidence artifacts
-        run: mkdir -p artifacts/browser-ab artifacts/measurement-ab artifacts/wisdom-feed artifacts/cognitive-cycles
+        run: mkdir -p artifacts/browser-ab artifacts/measurement-ab artifacts/wisdom-feed artifacts/cognitive-cycles artifacts/flywheel-adversarial
 
       - name: Install candidate dependencies
         # package.json declares Playwright but the committed package-lock.json omits it.
@@ -109,6 +109,15 @@ jobs:
           CYCLE_TEST_SAMPLES: "7"
           CYCLE_TEST_REPORT: artifacts/cognitive-cycles/report.json
         run: node experiments/cognitive_cycle_scaling_browser_ab.mjs
+
+      - name: Run adversarial flywheel metric probes
+        id: flywheel-adversarial-evidence
+        continue-on-error: true
+        env:
+          FLYWHEEL_TEST_URL: http://127.0.0.1:4174
+          FLYWHEEL_TEST_SAMPLES: "3"
+          FLYWHEEL_TEST_REPORT: artifacts/flywheel-adversarial/report.json
+        run: node experiments/flywheel_adversarial_browser_ab.mjs
 
       - name: Prepare disposable measurement candidate
         run: node experiments/prepare_measurement_candidate.mjs
@@ -304,7 +313,7 @@ jobs:
           NODE
 
       - name: Enforce all evidence gates
-        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.cognitive-cycle-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.cognitive-cycle-evidence.outcome != 'success' || steps.flywheel-adversarial-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
         run: |
           echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
           exit 1
