@@ -787,6 +787,16 @@ export class LogicEngine {
    * @returns {string|null} The deduced conclusion or null.
    */
   deduce(query, precomputedSdr = null, precomputedTokens = null) {
+    // Similarity-based retrieval is unsafe for quantified premise sets: a tiny
+    // wording change from "all" to "some" can reverse entailment. Structured
+    // hypothetical queries must be evaluated from their literal premises.
+    const hasPremiseBoundary = /[.;\\n]/.test(query);
+    const isConditionalPremise = /^(?:if|given that|suppose)\\b/i.test(query);
+    const hasLogicalQuantifier = /\\b(?:all|every|each|some|no|none|most|many|a few|certain)\\b/i.test(query);
+    if ((hasPremiseBoundary || isConditionalPremise) && hasLogicalQuantifier) {
+      return this.deductionEngine.deduce(query, precomputedSdr, precomputedTokens);
+    }
+
     const isDynamic = !precomputedSdr;
     const querySdr = precomputedSdr || BitIntel.encode(query);
     try {
