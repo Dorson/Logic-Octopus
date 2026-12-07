@@ -2,7 +2,9 @@ name: Logic Octopus browser evidence
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, evidence/browser-ab-validation]
+  push:
+    branches: [experiment/measurement-uncertainty]
   workflow_dispatch:
 
 permissions:
@@ -38,7 +40,7 @@ jobs:
           cache: npm
 
       - name: Prepare evidence artifacts
-        run: mkdir -p artifacts/browser-ab
+        run: mkdir -p artifacts/browser-ab artifacts/measurement-ab artifacts/wisdom-feed
 
       - name: Install candidate dependencies
         # package.json declares Playwright but the committed package-lock.json omits it.
@@ -98,6 +100,48 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Prepare disposable measurement candidate
+        run: node experiments/prepare_measurement_candidate.mjs
+
+      - name: Type-check disposable measurement candidate
+        working-directory: /tmp/logic-octopus-measurement-candidate
+        run: npm run lint
+
+      - name: Build disposable measurement candidate
+        working-directory: /tmp/logic-octopus-measurement-candidate
+        run: npm run build
+
+      - name: Start disposable measurement candidate preview
+        working-directory: /tmp/logic-octopus-measurement-candidate
+        run: |
+          nohup npm run preview -- --host 127.0.0.1 --port 4177 --strictPort >/tmp/logic-octopus-measurement-candidate.log 2>&1 &
+          echo $! >/tmp/logic-octopus-measurement-candidate.pid
+
+      - name: Wait for disposable measurement candidate
+        run: |
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4177/ >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != "true" ]; then
+            cat /tmp/logic-octopus-measurement-candidate.log || true
+            exit 1
+          fi
+
+      - name: Run paired measurement inference Chromium A/B
+        id: measurement-browser-evidence
+        continue-on-error: true
+        env:
+          MEASUREMENT_CONTROL_URL: http://127.0.0.1:4174
+          MEASUREMENT_CANDIDATE_URL: http://127.0.0.1:4177
+          MEASUREMENT_AB_SAMPLES: "7"
+          MEASUREMENT_AB_REPORT: artifacts/measurement-ab/report.json
+        run: node experiments/measurement_inference_browser_ab.mjs
 
       - name: Detect whether application runtime changed
         run: |
@@ -197,6 +241,15 @@ jobs:
           echo "Candidate live audit exit code: $status"
           exit 0
 
+      - name: Analyze cognitive feed semantic quality
+        id: wisdom-feed-analysis
+        continue-on-error: true
+        run: |
+          node experiments/analyze_wisdom_feed.mjs \
+            artifacts/browser-ab/existing-audit-baseline.log \
+            artifacts/browser-ab/existing-audit-candidate.log \
+            artifacts/wisdom-feed/report.json
+
       - name: Compare legacy browser audit failures against production baseline
         id: source-audit-comparison
         if: always()
@@ -242,7 +295,7 @@ jobs:
           NODE
 
       - name: Enforce all evidence gates
-        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
         run: |
           echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
           exit 1
@@ -253,6 +306,7 @@ jobs:
           mkdir -p artifacts/browser-ab
           cp /tmp/logic-octopus-baseline.log artifacts/browser-ab/ 2>/dev/null || true
           cp /tmp/logic-octopus-candidate.log artifacts/browser-ab/ 2>/dev/null || true
+          cp /tmp/logic-octopus-measurement-candidate.log artifacts/measurement-ab/ 2>/dev/null || true
           cp /tmp/logic-octopus-baseline-dev.log artifacts/browser-ab/ 2>/dev/null || true
           cp /tmp/logic-octopus-candidate-dev.log artifacts/browser-ab/ 2>/dev/null || true
 
