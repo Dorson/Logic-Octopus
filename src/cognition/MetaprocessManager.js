@@ -1553,7 +1553,13 @@ export class MetaprocessController {
           const hasPendingTasksForProgressGoal = typeof this.goalManager.hasTasksForGoal === "function"
             ? this.goalManager.hasTasksForGoal(progressGoal.id)
             : this.goalManager.hasTasks();
-          if (progress > 0.35 && !hasPendingTasksForProgressGoal) {
+          const hasActiveSubGoals = Boolean(
+            progressGoal.subGoals &&
+            progressGoal.subGoals.some(subGoalId =>
+              this.goalManager.goals.some(goal => goal.id === subGoalId)
+            )
+          );
+          if (progress > 0.35 && !hasPendingTasksForProgressGoal && !hasActiveSubGoals) {
             await this.goalManager.completeGoal(progressGoal.id || currentStateSDR, true);
             this.lastExploitAction = null;
             this.lastExploitTask = null;
