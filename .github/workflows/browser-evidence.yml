@@ -105,10 +105,12 @@ jobs:
           fi
 
       - name: Run paired Chromium A/B evidence suite
+        id: paired-browser-evidence
+        continue-on-error: true
         env:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
-          BROWSER_AB_SAMPLES: "3"
+          BROWSER_AB_SAMPLES: "5"
           BROWSER_AB_REPORT: artifacts/browser-ab/report.json
         run: node experiments/evidence_gated_browser_ab.mjs
 
@@ -168,6 +170,7 @@ jobs:
           exit 0
 
       - name: Compare legacy browser audit failures against production baseline
+        id: source-audit-comparison
         if: always()
         run: |
           node --input-type=module <<'NODE'
@@ -210,12 +213,20 @@ jobs:
           if (regression) process.exitCode = 1;
           NODE
 
+      - name: Enforce all evidence gates
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        run: |
+          echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
+          exit 1
+
       - name: Collect preview server logs
         if: always()
         run: |
           mkdir -p artifacts/browser-ab
           cp /tmp/logic-octopus-baseline.log artifacts/browser-ab/ 2>/dev/null || true
           cp /tmp/logic-octopus-candidate.log artifacts/browser-ab/ 2>/dev/null || true
+          cp /tmp/logic-octopus-baseline-dev.log artifacts/browser-ab/ 2>/dev/null || true
+          cp /tmp/logic-octopus-candidate-dev.log artifacts/browser-ab/ 2>/dev/null || true
 
       - name: Upload browser evidence and audit logs
         if: always()
