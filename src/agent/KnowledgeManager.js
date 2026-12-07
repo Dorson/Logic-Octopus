@@ -441,7 +441,8 @@ export class KnowledgeManager {
 
     const subjectLabel = String(subjectNode.lbl || subject).trim();
     const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
-    let objectMatches = findRelations(verb);
+    const allObjectMatches = findRelations(verb);
+    let objectMatches = allObjectMatches;
     if (query.targetRole === "LOCATOR" && requestedObject) {
       objectMatches = objectMatches.filter(match => match.label === requestedObject);
     }
@@ -478,7 +479,10 @@ export class KnowledgeManager {
       label: parseBundleLocator(match)
     }));
 
-    if (locatorMatches.length === 0) {
+    if (locatorMatches.length === 0 && allObjectMatches.length === 1) {
+      // Legacy generic locator edges are only safe to read when the predicate
+      // has a single object claim. With multiple objects, an unpaired legacy
+      // edge could belong to a different object, so do not cross-assign it.
       locatorMatches = findRelations(`${verb}_in`);
     }
 
@@ -497,7 +501,17 @@ export class KnowledgeManager {
 
     const locatorMatch = locatorMatches[0] || null;
     const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
-    if (query.targetRole === "LOCATOR" && !locatorMatch) return null;
+    if (query.targetRole === "LOCATOR" && !locatorMatch) {
+      return {
+        text: `No recorded unit or location is stored for the assertion: ${subjectText} ${verb} ${objectMatch.label}.`,
+        subject,
+        verb,
+        object: objectMatch.label,
+        locator: "",
+        source: "structured-memory-missing-locator",
+        missingLocator: true
+      };
+    }
 
     return {
       text: `Stored assertion: ${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
