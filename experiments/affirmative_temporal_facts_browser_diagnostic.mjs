@@ -275,7 +275,7 @@ try {
     candidateRetainsHistoricalDialogue:
       candidate.retainsHistoricalDialogue === true,
     candidateRejectsHistoricalCorrectionAndRetraction:
-      candidate.ingestion.rejectsHistoricalForCorrectionAndRetraction === true,
+      candidate.rejectsHistoricalForCorrectionAndRetraction === true,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
