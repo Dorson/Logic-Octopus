@@ -204,12 +204,16 @@ export class KnowledgeManager {
     graph.addNeighbor(subjectNode, objectNode.id, objectNode.lbl, verb);
     let relationStored = hasEdge(subjectNode, objectNode.id, verb);
 
-    // Keep an explicitly stated unit/location attached to the same subject and
-    // predicate, rather than flattening it into an unrelated token association.
+    // Store each locator as a fact-specific bundle. A plain subject -> unit
+    // edge loses the object/unit pairing when one subject and predicate have
+    // multiple asserted objects. The bundle node also permits two different
+    // objects to share the same unit without GraphManager's one-edge-per-target
+    // constraint collapsing their relationships.
     if (locator) {
-      const locatorNode = graph.add(locator, blf);
+      const locatorBundleLabel = `fact_locator:${object}|${locator}`;
+      const locatorNode = graph.add(locatorBundleLabel, blf);
       if (locatorNode && locatorNode.id !== subjectNode.id) {
-        const locatorRelation = `${verb}_in`;
+        const locatorRelation = `${verb}_in:${object}`;
         graph.addNeighbor(subjectNode, locatorNode.id, locatorNode.lbl, locatorRelation);
         relationStored = relationStored && hasEdge(subjectNode, locatorNode.id, locatorRelation);
       }
