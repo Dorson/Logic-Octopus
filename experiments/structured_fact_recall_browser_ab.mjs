@@ -92,25 +92,42 @@ async function probeBuild(browser, build, url) {
       return edges;
     };
     const edgesBeforeReload = readEdges(subjectNode);
+    const answersBeforeReload = questions.map(query => ({
+      question: query.text,
+      answer: typeof agent.knowledge.answerQuestionFromMemory === "function"
+        ? agent.knowledge.answerQuestionFromMemory(query.text)
+        : null
+    }));
 
-    // Flush this subject and its relation targets to the same IndexedDB-backed
-    // persistence layer used by the app before a fresh boot.
+    // Exercise the production PersistenceManager for these exact fact nodes.
+    // Other unrelated graph dirt remains queued; the test does not flush or
+    // mutate the rest of the user's knowledge graph.
     const requiredIds = subjectNode
       ? [subjectNode.id, ...(subjectNode.oIds || [])]
       : [];
-    const dirtySet = graph.persistenceDirtySet || graph.dirtySet;
-    for (let attempt = 0; attempt < 12 && requiredIds.some(id => dirtySet?.has(id)); attempt++) {
+    const persistenceDirtySet = graph.persistenceDirtySet || graph.dirtySet;
+    const requiredIdSet = new Set(requiredIds);
+    const deferredDirtyIds = persistenceDirtySet
+      ? Array.from(persistenceDirtySet).filter(id => !requiredIdSet.has(id))
+      : [];
+    if (persistenceDirtySet && requiredIds.length > 0) {
+      persistenceDirtySet.clear();
+      for (const id of requiredIds) persistenceDirtySet.add(id);
       await agent.persistence.saveDirty();
+      for (const id of deferredDirtyIds) persistenceDirtySet.add(id);
     }
-    const unsavedRequiredIds = requiredIds.filter(id => dirtySet?.has(id));
+    const unsavedRequiredIds = requiredIds.filter(id => persistenceDirtySet?.has(id));
 
     return {
       acceptedSpeechActs,
       ingestedAssertions: ingestedTexts.length,
       tokenPresence,
       edgesBeforeReload,
+      answersBeforeReload,
       requiredIdsFlushed: requiredIds.length > 0 && unsavedRequiredIds.length === 0,
-      unsavedRequiredIds
+      requiredIds,
+      unsavedRequiredIds,
+      deferredDirtyCount: deferredDirtyIds.length
     };
   }, assertions);
 
@@ -217,8 +234,11 @@ function summarize(run) {
     ingestedAssertions: run.ingestion.ingestedAssertions,
     tokenPresence: run.ingestion.tokenPresence,
     edgesBeforeReload: run.ingestion.edgesBeforeReload,
+    answersBeforeReload: run.ingestion.answersBeforeReload,
     requiredIdsFlushed: run.ingestion.requiredIdsFlushed,
+    requiredIds: run.ingestion.requiredIds,
     unsavedRequiredIds: run.ingestion.unsavedRequiredIds,
+    deferredDirtyCount: run.ingestion.deferredDirtyCount,
     edgesAfterReload: run.retrieval.edgesAfterReload,
     exactAnswers,
     exactAnswerCount: exactAnswers.filter(x => x.containsExpected && x.excludesCompetingFact).length,
