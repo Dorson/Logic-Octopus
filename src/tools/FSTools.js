@@ -115,6 +115,42 @@ export function registerFSTools(forge) {
   );
 
   forge._nat(
+    "text_summarize",
+    async (args) => {
+      const input = (typeof args === "string" ? args : String(args || "")).trim();
+      if (!input) return "Error: Provide text to summarize.";
+
+      // Bound the extractive pass so an accidental large tool result cannot
+      // monopolize the browser's main thread or allocate unbounded SDRs.
+      const boundedInput = input.slice(0, 12000);
+      const sentenceMatches = boundedInput.match(/[^.!?]+[.!?]+/g) || [];
+      const rawSentences = sentenceMatches.length > 0
+        ? sentenceMatches
+        : boundedInput.split(/\n+/);
+      const sentences = rawSentences
+        .map(sentence => sentence.replace(/^\s*[-*•]\s*/, "").trim())
+        .filter(sentence => sentence.length > 10)
+        .slice(0, 80);
+      if (sentences.length === 0) return "Error: No usable sentences to summarize.";
+
+      const scored = sentences.map(sentence => ({
+        s: sentence,
+        score: MemoryCondenser.scoreSentence(sentence),
+      }));
+      return MemoryCondenser.generateSummaryFromScored(
+        scored,
+        "TASK SUMMARY",
+        sentences.length
+      );
+    },
+    "Creates a bounded extractive summary from text using the existing memory salience and diversity scorer.",
+    [{ name: "text", type: "string", desc: "The source text to summarize" }],
+    null,
+    null,
+    "TEXT",
+  );
+
+  forge._nat(
     "fs_list",
     (args) => {
       try {
