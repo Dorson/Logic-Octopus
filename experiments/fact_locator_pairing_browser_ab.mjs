@@ -7,11 +7,13 @@ const reportPath = process.env.LOCATOR_PAIRING_REPORT ||
 
 const facts = [
   "The zephyrite compass measures wind speed in knots.",
-  "The zephyrite compass measures direction in degrees."
+  "The zephyrite compass measures direction in degrees.",
+  "The zephyrite compass measures magnetic deviation in degrees."
 ];
 const questions = [
   { text: "Where does zephyrite compass measure wind speed?", expected: "knots", excluded: "degrees" },
   { text: "Where does zephyrite compass measure direction?", expected: "degrees", excluded: "knots" },
+  { text: "Where does zephyrite compass measure magnetic deviation?", expected: "degrees", excluded: "knots" },
   { text: "What does zephyrite compass measure?", expected: null, excluded: null }
 ];
 
@@ -153,34 +155,45 @@ try {
   const baseline = summarize(await probeBuild(browser, "pre-change main", baselineUrl));
   const candidate = summarize(await probeBuild(browser, "candidate", candidateUrl));
   const byQuestion = summary => summary.answersAfterReload;
+  const baselineAnswers = byQuestion(baseline);
+  const candidateAnswers = byQuestion(candidate);
 
+  // The legacy implementation mentions both expected and competing units in
+  // its conflict response, proving it cannot bind a unit to a requested object.
   const baselineCannotPairBothUnits =
-    byQuestion(baseline)[0]?.containsExpected !== true ||
-    byQuestion(baseline)[1]?.containsExpected !== true;
+    [0, 1, 2].every(index =>
+      baselineAnswers[index]?.containsExpected === true &&
+      baselineAnswers[index]?.excludesCompetingUnit === false
+    );
   const candidatePairsWindSpeedWithKnots =
-    byQuestion(candidate)[0]?.containsExpected === true &&
-    byQuestion(candidate)[0]?.excludesCompetingUnit === true;
+    candidateAnswers[0]?.containsExpected === true &&
+    candidateAnswers[0]?.excludesCompetingUnit === true;
   const candidatePairsDirectionWithDegrees =
-    byQuestion(candidate)[1]?.containsExpected === true &&
-    byQuestion(candidate)[1]?.excludesCompetingUnit === true;
+    candidateAnswers[1]?.containsExpected === true &&
+    candidateAnswers[1]?.excludesCompetingUnit === true;
+  const candidatePairsSharedDegreesUnitWithoutCollision =
+    candidateAnswers[2]?.containsExpected === true &&
+    candidateAnswers[2]?.excludesCompetingUnit === true;
   const candidateStillSurfacesTheObjectConflict =
-    normalize(byQuestion(candidate)[2]?.reply).includes("conflicting") &&
-    normalize(byQuestion(candidate)[2]?.reply).includes("wind speed") &&
-    normalize(byQuestion(candidate)[2]?.reply).includes("direction");
+    normalize(candidateAnswers[3]?.reply).includes("conflicting") &&
+    normalize(candidateAnswers[3]?.reply).includes("wind speed") &&
+    normalize(candidateAnswers[3]?.reply).includes("direction") &&
+    normalize(candidateAnswers[3]?.reply).includes("magnetic deviation");
 
   const gates = {
     baselineCannotCorrectlyPairBothUnits: baselineCannotPairBothUnits,
     candidatePersistsRelevantNodes: candidate.allRelevantNodesFlushed,
     candidatePairsWindSpeedWithKnots,
     candidatePairsDirectionWithDegrees,
+    candidatePairsSharedDegreesUnitWithoutCollision,
     candidateStillSurfacesTheObjectConflict,
-    candidateUsesStructuredMemoryForAllThreeQuestions: candidate.reasoningCallsAfterReload === 0,
+    candidateUsesStructuredMemoryForAllFourQuestions: candidate.reasoningCallsAfterReload === 0,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Two assertions use the same subject and predicate but different objects and units. The test submits them through real AgentCore.handleUser(), checks the graph, flushes only relevant nodes through production PersistenceManager, reloads from IndexedDB, then asks each object-specific unit question plus an open-ended object question through normal chat. The candidate must pair each object with its own unit while preserving ambiguity for the open-ended conflicting question.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Three assertions use the same subject and predicate but different objects; two objects intentionally share the same unit label. The test submits them through real AgentCore.handleUser(), checks the graph, flushes only relevant nodes through production PersistenceManager, reloads from IndexedDB, then asks three object-specific unit questions plus an open-ended object question through normal chat. The candidate must pair each object with its own unit while preserving ambiguity for the open-ended conflicting question.",
     baseline,
     candidate,
     gates,
