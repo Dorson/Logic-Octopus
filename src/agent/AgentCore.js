@@ -2307,7 +2307,28 @@ export class AgentCore {
       const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(txt.trim());
       const speechAct = this.dialogue.classifySpeechAct(txt);
 
-      if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
+      const isFactCorrection = /^(?:to\\s+clarify|correction|actually|more\\s+precisely)\\s*[:,]?\\s*/i.test(txt.trim());
+      const isFactRetraction = /^(?:retract|withdraw)\\s*:\\s*/i.test(txt.trim());
+
+      if (isFactRetraction && this.knowledge) {
+        const retraction = this.knowledge.retractStructuredAssertion(txt);
+        if (retraction) {
+          const message = retraction.retracted
+            ? `Retracted stored assertion: ${retraction.subject} ${retraction.verb} ${retraction.object}${retraction.locator ? ` in ${retraction.locator}` : ""}.`
+            : `No matching stored assertion was found for ${retraction.subject} ${retraction.verb} ${retraction.object}.`;
+          await this.reply(message);
+          return message;
+        }
+      } else if (isFactCorrection && this.knowledge) {
+        const corrected = this.knowledge.correctStructuredAssertion(txt, 0.8);
+        if (corrected && corrected.stored) {
+          const statement = `${corrected.subject} ${corrected.verb} ${corrected.object}${corrected.locator ? ` in ${corrected.locator}` : ""}`;
+          this.ingest(statement, 0.8);
+          const message = `Updated stored assertion: ${statement}.`;
+          await this.reply(message);
+          return message;
+        }
+      } else if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
         this.ingest(contextualizedInput, 0.8);
         this.knowledge.ingestStructuredAssertion(txt, 0.8);
       }
