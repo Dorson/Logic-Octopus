@@ -460,11 +460,32 @@ export class KnowledgeManager {
     }
 
     const objectMatch = objectMatches[0];
-    const locatorMatches = findRelations(`${verb}_in`);
+
+    // New memories bind the locator to the specific object using a fact bundle.
+    // Older persisted memories used a generic subject -> unit edge, which is
+    // still readable when there is only one legacy locator candidate.
+    const bundleRelation = `${verb}_in:${objectMatch.label}`;
+    const bundleMatches = findRelations(bundleRelation);
+    const parseBundleLocator = match => {
+      const prefix = `fact_locator:${objectMatch.label}|`;
+      return match.label.startsWith(prefix)
+        ? match.label.slice(prefix.length)
+        : match.label;
+    };
+
+    let locatorMatches = bundleMatches.map(match => ({
+      ...match,
+      label: parseBundleLocator(match)
+    }));
+
+    if (locatorMatches.length === 0) {
+      locatorMatches = findRelations(`${verb}_in`);
+    }
+
     if (locatorMatches.length > 1) {
       const values = locatorMatches.map(match => match.label).slice(0, 5);
       return {
-        text: `I have conflicting stored units or locations for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which is current.`,
+        text: `I have conflicting stored units or locations for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
         subject,
         verb,
         object: objectMatch.label,
