@@ -232,15 +232,41 @@ export class KnowledgeManager {
     const graph = this.agent?.graph;
     if (!question || !qa || typeof qa.decomposeQuestion !== "function" || !graph?.nodes) return null;
 
-    const query = qa.decomposeQuestion(question);
-    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
-
     const normalize = value => String(value || "")
       .toLowerCase()
       .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
       .replace(/\s+/g, " ")
       .replace(/^(?:the|a|an)\s+/i, "")
       .trim();
+
+    let query = qa.decomposeQuestion(question);
+    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
+
+    // The generic QA parser's "Where does ..." pattern can choose the first
+    // noun in a multiword subject as its verb. Resolve the longest subject
+    // prefix that actually exists in memory, then read the following verb/object.
+    if (query.targetRole === "LOCATOR") {
+      const whereMatch = String(question).match(/^where\s+(?:does|do|did|can)\s+(.+)\??$/i);
+      if (whereMatch) {
+        const parts = whereMatch[1].trim().split(/\s+/);
+        for (let split = parts.length - 2; split >= 1; split--) {
+          const candidateSubject = normalize(parts.slice(0, split).join(" "));
+          const candidateNode = graph.nodes.get(Sys.hash(candidateSubject));
+          if (!candidateNode || normalize(candidateNode.lbl) !== candidateSubject) continue;
+
+          const rawVerb = normalize(parts[split]);
+          const predicate = rawVerb.endsWith("s") ? rawVerb : `${rawVerb}s`;
+          const object = normalize(parts.slice(split + 1).join(" "));
+          if (!predicate || !object) continue;
+
+          query = {
+            targetRole: "LOCATOR",
+            anchors: { subject: candidateSubject, verb: predicate, object }
+          };
+          break;
+        }
+      }
+    }
 
     const subject = normalize(query.anchors?.subject);
     const verb = normalize(query.anchors?.verb);
