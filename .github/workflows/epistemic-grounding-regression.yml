@@ -74,7 +74,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: reasoning-cache-freshness-browser-ab
+          name: core-interaction-browser-ab-regressions
           path: |
             candidate/artifacts/reasoning-cache/
             candidate/artifacts/user-queue/
