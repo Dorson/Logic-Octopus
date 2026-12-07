@@ -69,9 +69,6 @@ export class ReasoningEngine {
     this.ntm = new BitwiseNTM(64); // Differentiable Neural Computer analog for intermediate steps
     this.selfAwareness = new SelfAwarenessEngine(agent);
 
-    this._lastProcessTxt = "";
-    this._lastProcessResult = null;
-
     // Zero-allocation buffer for cross-attention router
     this._routeOutV = new Uint32Array(8);
 
@@ -171,14 +168,9 @@ export class ReasoningEngine {
   }
 
   async process(txt, options = {}, context = null) {
-    const t = txt.trim().toLowerCase();
-    if (this._lastProcessTxt === t && this._lastProcessResult) {
-      return this._lastProcessResult;
-    }
-    const result = await this._processInternal(txt, options, context);
-    this._lastProcessTxt = t;
-    this._lastProcessResult = result;
-    return result;
+    // Reasoning is stateful: the graph, working memory, options and context can
+    // change while the prompt remains identical, so prompt-only memoization is unsafe.
+    return this._processInternal(txt, options, context);
   }
 
   async answerQuery(txt) {
