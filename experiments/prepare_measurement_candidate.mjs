@@ -41,50 +41,21 @@ const candidateNodeModules = path.join(outputDir, "node_modules");
 await fs.symlink(nodeModules, candidateNodeModules, "dir");
 
 const reasoningPath = path.join(outputDir, "src/engine/ReasoningEngine.js");
-let source = await fs.readFile(reasoningPath, "utf8");
-
-const importAnchor =
-  'import { QuantumCognitionEngine } from "./QuantumCognitionEngine.js";';
-const importPatch =
-  importAnchor + '\nimport { inferUncalibratedMeasurements } from "./MeasurementInference.js";';
-
-if (!source.includes(importAnchor)) {
-  throw new Error("Candidate patch refused: ReasoningEngine import anchor not found.");
+const modulePath = path.join(outputDir, "src/engine/MeasurementInference.js");
+const source = await fs.readFile(reasoningPath, "utf8");
+const alreadyIntegrated =
+  source.includes('import { inferUncalibratedMeasurements } from "./MeasurementInference.js";') &&
+  source.includes("const measurementInference = inferUncalibratedMeasurements(text);");
+if (!alreadyIntegrated) {
+  throw new Error("Expected source candidate to include measurement inference integration.");
 }
-if (source.includes("inferUncalibratedMeasurements")) {
-  throw new Error("Candidate patch refused: measurement helper already present.");
+if (!(await fs.stat(modulePath).catch(() => null))) {
+  const moduleSource = await fs.readFile(
+    path.join(scriptDir, "measurement_inference_candidate.mjs"),
+    "utf8",
+  );
+  await fs.writeFile(modulePath, moduleSource, "utf8");
 }
-source = source.replace(importAnchor, importPatch);
-
-const handlerAnchor = [
-  '    if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {',
-  "      return null;",
-  "    }",
-  "",
-].join("\n");
-const handlerPatch = handlerAnchor + [
-  "    // Experimental route: explicitly unknown measurement calibration.",
-  "    // This patch exists only in the disposable benchmark copy.",
-  "    const measurementInference = inferUncalibratedMeasurements(text);",
-  "    if (measurementInference) return measurementInference;",
-  "",
-].join("\n");
-
-if (!source.includes(handlerAnchor)) {
-  throw new Error("Candidate patch refused: handleConversation guard anchor not found.");
-}
-source = source.replace(handlerAnchor, handlerPatch);
-await fs.writeFile(reasoningPath, source, "utf8");
-
-const moduleSource = await fs.readFile(
-  path.join(scriptDir, "measurement_inference_candidate.mjs"),
-  "utf8",
-);
-await fs.writeFile(
-  path.join(outputDir, "src/engine/MeasurementInference.js"),
-  moduleSource,
-  "utf8",
-);
 
 console.log(JSON.stringify({
   candidateDir: outputDir,
