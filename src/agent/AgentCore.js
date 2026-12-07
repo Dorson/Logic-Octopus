@@ -2246,8 +2246,48 @@ export class AgentCore {
     if (trigger === "MANUAL") this.cognition.sleep();
   }
   async handleUser(txt) {
-    if (!txt || this._isHandlingUser) return;
+    if (!txt) return;
+    if (!Array.isArray(this._pendingUserTurns)) this._pendingUserTurns = [];
+
+    // Preserve each send while another turn is awaiting reasoning or actions.
+    // Each caller receives the result for its own turn when it is processed.
+    let resolveTurn;
+    const turnResult = new Promise((resolve) => {
+      resolveTurn = resolve;
+    });
+    this._pendingUserTurns.push({ text: txt, resolve: resolveTurn });
+
+    if (!this._isHandlingUser) {
+      void this._drainPendingUserTurns();
+    }
+    return turnResult;
+  }
+
+  async _drainPendingUserTurns() {
+    if (this._isHandlingUser) return;
     this._isHandlingUser = true;
+
+    try {
+      while (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
+        const queuedTurn = this._pendingUserTurns.shift();
+        try {
+          const result = await this._processUserTurn(queuedTurn.text);
+          queuedTurn.resolve(result);
+        } catch (error) {
+          ErrorHandler.handleError("AgentCore", error, { action: "drainPendingUserTurns" });
+          queuedTurn.resolve(null);
+        }
+      }
+    } finally {
+      this._isHandlingUser = false;
+      // Defensive restart if a turn was queued as the drain was completing.
+      if (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
+        void this._drainPendingUserTurns();
+      }
+    }
+  }
+
+  async _processUserTurn(txt) {
     try {
       txt = Sys.esc(txt); // Sanitize user input to prevent XSS
       bus.emit("SYS_DLG", { src: "USER", msg: txt });
@@ -2263,8 +2303,8 @@ export class AgentCore {
 
       // Epistemic Integrity: Only ingest declarative assertions of fact into the knowledge graph,
       // preventing semantic graph pollution from questions, directives, or conversational queries.
-      const isQuestion = txt.trim().endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\b/i.test(txt.trim());
-      const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(txt.trim());
+      const isQuestion = txt.trim().endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\\b/i.test(txt.trim());
+      const isDirectiveOrMeta = /^(action:|\\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\\b/i.test(txt.trim());
       const speechAct = this.dialogue.classifySpeechAct(txt);
 
       if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
@@ -2275,9 +2315,9 @@ export class AgentCore {
       if (res && res.text) {
         replyText = res.text;
         await this.reply(res.text);
-        let actionResults = await this.executeActions(res.text);
+        const actionResults = await this.executeActions(res.text);
         if (actionResults && actionResults.length > 0) {
-          let observation = `Observation from user interaction: ${actionResults.join("; ")}`;
+          const observation = `Observation from user interaction: ${actionResults.join("; ")}`;
           bus.emit("SYS_LOG", { type: "OBS", msg: observation });
           this.ingest(observation, 0.8);
         }
@@ -2286,12 +2326,11 @@ export class AgentCore {
     } catch (e) {
       ErrorHandler.handleError("AgentCore", e, { action: "handleUser", txt });
       const errReply = "I encountered an internal error while processing your request. My cognitive stability has been adjusted.";
-      this.reply(errReply);
+      await this.reply(errReply);
       return errReply;
-    } finally {
-      this._isHandlingUser = false;
     }
   }
+
   async executeActions(text) {
     if (!text || typeof text !== "string") return [];
     const actionRegex = /Action:\s*(\w+)\((.*?)\)/g;
