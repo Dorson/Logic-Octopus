@@ -29,6 +29,11 @@ jobs:
         with:
           ref: 9d3a259645142d12614fbf6af7a625c3e601654b
           path: state-baseline
+      # Polarity control: exact main commit immediately before the negative-fact work.
+      - uses: actions/checkout@v6
+        with:
+          ref: da8d021787305b3a789c4328d8a24d5901353480
+          path: negative-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -43,6 +48,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install state-transition baseline dependencies
         working-directory: state-baseline
+        run: npm install --no-audit --no-fund
+      - name: Install negative-fact baseline dependencies
+        working-directory: negative-baseline
         run: npm install --no-audit --no-fund
       - name: Install Chromium
         working-directory: candidate
@@ -67,16 +75,22 @@ jobs:
         run: |
           npx vite --host 127.0.0.1 --port 4176 --strictPort > /tmp/state-baseline.log 2>&1 &
           echo $! > /tmp/state-baseline.pid
+      - name: Start negative-fact baseline Vite server
+        working-directory: negative-baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4181 --strictPort > /tmp/negative-baseline.log 2>&1 &
+          echo $! > /tmp/negative-baseline.pid
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && exit 0
+            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && curl -fsS http://127.0.0.1:4181/ >/dev/null && exit 0
             sleep 2
           done
           cat /tmp/reasoning-baseline.log
           cat /tmp/reasoning-candidate.log
           cat /tmp/fact-baseline.log
           cat /tmp/state-baseline.log
+          cat /tmp/negative-baseline.log
           exit 1
       - name: Run paired reasoning cache browser A/B
         working-directory: candidate
@@ -110,6 +124,12 @@ jobs:
           FACT_STATE_BASELINE_URL: http://127.0.0.1:4176
           CANDIDATE_URL: http://127.0.0.1:4174
         run: node experiments/fact_corrections_retractions_browser_ab.mjs
+      - name: Run negative fact-polarity browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4181
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/negative_fact_polarity_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -131,4 +151,5 @@ jobs:
             /tmp/reasoning-candidate.log
             /tmp/fact-baseline.log
             /tmp/state-baseline.log
+            /tmp/negative-baseline.log
           if-no-files-found: warn
