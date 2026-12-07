@@ -71,11 +71,12 @@ export function inferUncalibratedMeasurements(input) {
   let midpointNote = "";
   if (compatible) {
     const unit = converted[0].canonicalUnit;
-    const values = converted.map((reading) => reading.canonicalValue);
-    const spread = formatNumber(Math.max(...values) - Math.min(...values));
-    const midpoint = formatNumber(values.reduce((sum, value) => sum + value, 0) / values.length);
+    const canonicalValues = converted.map((reading) => reading.canonicalValue);
     const displayUnit = DISPLAY_UNIT[unit] || unit;
     const allSameUnit = readings.every((reading) => reading.unit === readings[0].unit);
+    const values = allSameUnit ? readings.map((reading) => reading.value) : canonicalValues;
+    const spread = formatNumber(Math.max(...values) - Math.min(...values));
+    const midpoint = formatNumber(values.reduce((sum, value) => sum + value, 0) / values.length);
     if (allSameUnit) {
       comparisonNote = "The readings span " + spread + " " + readings[0].unit + ".";
       midpointNote = " Their arithmetic midpoint is " + midpoint + " " + readings[0].unit +
