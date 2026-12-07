@@ -37,6 +37,18 @@ const cases = [
     currentQuestion: "What does zephyrite gauge measure?"
   },
   {
+    id: "past-simple-no-date",
+    subject: "zephyrite flywheel",
+    statement: "The zephyrite flywheel measured rotational speed in revolutions per minute.",
+    currentQuestion: "What does zephyrite flywheel measure?"
+  },
+  {
+    id: "past-irregular",
+    subject: "zephyrite vessel",
+    statement: "The zephyrite vessel went offline yesterday.",
+    currentQuestion: "What is zephyrite vessel status?"
+  },
+  {
     id: "present-control",
     subject: "zephyrite meter",
     statement: "The zephyrite meter measures current in amperes.",
@@ -126,6 +138,17 @@ async function probeBuild(browser, build, url) {
       requiredIds.add(node.id);
       for (const id of node.oIds || []) requiredIds.add(id);
     }
+    // Correction and retraction must not bypass temporal safety. Use an
+    // isolated sentinel so the baseline's old behavior cannot perturb cases.
+    const temporalSentinel = "The zephyrite correction sentinel measured pressure in bars yesterday.";
+    const parsedHistoricalSentinel = agent.knowledge._parseStructuredAssertionText(temporalSentinel);
+    const correctionHistoricalSentinel = agent.knowledge.correctStructuredAssertion(temporalSentinel);
+    const retractionHistoricalSentinel = agent.knowledge.retractStructuredAssertion(temporalSentinel);
+    const rejectsHistoricalForCorrectionAndRetraction =
+      parsedHistoricalSentinel === null &&
+      correctionHistoricalSentinel === null &&
+      retractionHistoricalSentinel === null;
+
     const dirtySet = graph.persistenceDirtySet || graph.dirtySet;
     const deferredDirtyIds = dirtySet
       ? Array.from(dirtySet).filter(id => !requiredIds.has(id))
@@ -143,6 +166,7 @@ async function probeBuild(browser, build, url) {
     return {
       calls,
       subjectEdges,
+      rejectsHistoricalForCorrectionAndRetraction,
       allRelevantNodesFlushed: requiredIds.size > 0 && unsavedRequiredIds.length === 0
     };
   }, cases);
@@ -239,9 +263,16 @@ try {
         ?.directAnswer?.toLowerCase().includes("stored assertion"),
     candidatePersistsControlAndHistoricalState:
       candidate.allRelevantNodesFlushed,
+    candidateRejectsHistoricalCorrectionAndRetraction:
+      candidate.ingestion.rejectsHistoricalForCorrectionAndRetraction === true,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
+  const promotionEligible =
+    gates.baselineCapturesHistoricalPositiveExamples >= 4 &&
+    Object.entries(gates)
+      .filter(([name]) => name !== "baselineCapturesHistoricalPositiveExamples")
+      .every(([, passed]) => passed === true);
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -249,7 +280,8 @@ try {
     baseline,
     candidate,
     gates,
-    diagnosticComplete: gates.noBrowserPageErrors
+    diagnosticComplete: gates.noBrowserPageErrors,
+    promotionEligible
   };
 
   const fs = await import("node:fs/promises");
@@ -262,10 +294,11 @@ try {
       .filter(item => !cases.find(testCase => testCase.id === item.id)?.control)
       .map(item => ({id:item.id,stored:item.storedResult?.stored || false,verb:item.parsed?.verb,edges:item.structuredEdgeCount,currentRecall:item.directlyAnswersCurrentQuestion})),
     gates,
+    promotionEligible,
     diagnosticComplete: report.diagnosticComplete,
     report: reportPath
   }, null, 2));
-  if (!report.diagnosticComplete) process.exitCode = 1;
+  if (!report.diagnosticComplete || !promotionEligible) process.exitCode = 1;
 } catch (error) {
   console.error("[affirmative-temporal-facts-diagnostic] fatal:", error);
   process.exitCode = 1;
