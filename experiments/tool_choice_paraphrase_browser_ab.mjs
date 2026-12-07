@@ -130,11 +130,26 @@ async function probeBuild(browser, build, url) {
     try { agent.workerBridge?.pause?.(); } catch (_) {}
 
     return testCases.map(testCase => {
+      const sharedIntent = typeof agent.toolAffordances?.interpretIntent === "function"
+        ? agent.toolAffordances.interpretIntent(testCase.prompt)
+        : null;
       const plan = agent.toolAffordances.planToolSequence(testCase.prompt) || [];
       const direct = agent.actionStream.groundGoalToAction(testCase.prompt) || null;
       return {
         id: testCase.id,
         prompt: testCase.prompt,
+        sharedIntent: sharedIntent ? {
+          kind: sharedIntent.kind || null,
+          action: sharedIntent.action ? {
+            tool: sharedIntent.action.tool || null,
+            args: sharedIntent.action.args == null ? "" : String(sharedIntent.action.args)
+          } : null,
+          steps: Array.isArray(sharedIntent.steps) ? sharedIntent.steps.map(step => ({
+            tool: step?.tool || null,
+            args: step?.args == null ? "" : String(step.args),
+            argsTemplate: typeof step?.argsTemplate === "string" ? step.argsTemplate : null
+          })) : []
+        } : null,
         plan: plan.map(step => ({
           tool: step?.tool || null,
           args: step?.args == null ? "" : String(step.args),
@@ -171,6 +186,15 @@ function summarize(run) {
     const directArgumentsCorrect = (testCase.actionArgumentChecks || []).every(check =>
       checkValue(observation.directAction?.args, check)
     );
+    const sharedIntentMatchesPlan = Boolean(
+      observation.sharedIntent &&
+      JSON.stringify(observation.sharedIntent.steps) === JSON.stringify(observation.plan)
+    );
+    const sharedIntentMatchesDirect = Boolean(
+      observation.sharedIntent?.action &&
+      observation.sharedIntent.action.tool === observation.directAction?.tool &&
+      normalize(observation.sharedIntent.action.args) === normalize(observation.directAction?.args)
+    );
     return {
       id: observation.id,
       prompt: observation.prompt,
@@ -183,7 +207,11 @@ function summarize(run) {
       actualDirectAction: observation.directAction,
       directToolCorrect,
       directArgumentsCorrect,
-      directCorrect: directToolCorrect && directArgumentsCorrect
+      directCorrect: directToolCorrect && directArgumentsCorrect,
+      sharedIntent: observation.sharedIntent,
+      sharedIntentMatchesPlan,
+      sharedIntentMatchesDirect,
+      sharedIntentConsistent: sharedIntentMatchesPlan && sharedIntentMatchesDirect
     };
   });
 
@@ -195,6 +223,9 @@ function summarize(run) {
     directCorrect: results.filter(item => item.directCorrect).length,
     directTotal: results.length,
     directAccuracy: results.filter(item => item.directCorrect).length / Math.max(1, results.length),
+    sharedIntentCorrect: results.filter(item => item.sharedIntentConsistent).length,
+    sharedIntentTotal: results.length,
+    sharedIntentAccuracy: results.filter(item => item.sharedIntentConsistent).length / Math.max(1, results.length),
     pageErrors: run.pageErrors
   };
 }
@@ -214,6 +245,8 @@ try {
       candidate.planCorrect === candidate.planTotal,
     candidateSelectsEveryExpectedDirectToolAndArgument:
       candidate.directCorrect === candidate.directTotal,
+    candidateUsesOneSharedIntentForPlanningAndExecution:
+      candidate.sharedIntentCorrect === candidate.sharedIntentTotal,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
