@@ -23,6 +23,11 @@ jobs:
         with:
           ref: ac81a701c2460b5e490384d81661f53c7a416cda
           path: missing-baseline
+      # Exact current main commit immediately before the negation diagnostic PR.
+      - uses: actions/checkout@v6
+        with:
+          ref: da8d021787305b3a789c4328d8a24d5901353480
+          path: negation-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -34,6 +39,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
+        run: npm install --no-audit --no-fund
+      - name: Install negation baseline dependencies
+        working-directory: negation-baseline
         run: npm install --no-audit --no-fund
       - name: Install Chromium
         working-directory: candidate
@@ -53,15 +61,21 @@ jobs:
         run: |
           npx vite --host 127.0.0.1 --port 4179 --strictPort > /tmp/missing-locator-baseline.log 2>&1 &
           echo $! > /tmp/missing-locator-baseline.pid
+      - name: Start negation baseline Vite server
+        working-directory: negation-baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4181 --strictPort > /tmp/negation-baseline.log 2>&1 &
+          echo $! > /tmp/negation-baseline.pid
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && curl -fsS http://127.0.0.1:4179/ >/dev/null && exit 0
+            curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && curl -fsS http://127.0.0.1:4179/ >/dev/null && curl -fsS http://127.0.0.1:4181/ >/dev/null && exit 0
             sleep 2
           done
           cat /tmp/locator-baseline.log
           cat /tmp/locator-candidate.log
           cat /tmp/missing-locator-baseline.log
+          cat /tmp/negation-baseline.log
           exit 1
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
@@ -75,6 +89,12 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4179
           CANDIDATE_URL: http://127.0.0.1:4178
         run: node experiments/missing_locator_browser_ab.mjs
+      - name: Run negative-assertion Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4181
+          CANDIDATE_URL: http://127.0.0.1:4178
+        run: node experiments/negated_fact_memory_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -91,4 +111,5 @@ jobs:
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
+            /tmp/negation-baseline.log
           if-no-files-found: warn
