@@ -167,6 +167,12 @@ async function probeBuild(browser, build, url) {
       calls,
       subjectEdges,
       rejectsHistoricalForCorrectionAndRetraction,
+      retainsHistoricalDialogue:
+        cases.filter(testCase => !testCase.control).every(testCase =>
+          agent.dialogue.history.some(turn =>
+            turn.role === "USER" && turn.text.includes(testCase.statement)
+          )
+        ),
       allRelevantNodesFlushed: requiredIds.size > 0 && unsavedRequiredIds.length === 0
     };
   }, cases);
@@ -229,6 +235,7 @@ function summarize(run) {
     statements,
     rejectsHistoricalForCorrectionAndRetraction:
       run.ingestion.rejectsHistoricalForCorrectionAndRetraction,
+    retainsHistoricalDialogue: run.ingestion.retainsHistoricalDialogue,
     allRelevantNodesFlushed: run.ingestion.allRelevantNodesFlushed,
     retrieval: run.retrieval,
     pageErrors: run.pageErrors
@@ -263,8 +270,10 @@ try {
       candidateById["present-control"]?.storedResult?.stored === true &&
       candidate.retrieval.reads.find(item => item.id === "present-control")
         ?.directAnswer?.toLowerCase().includes("stored assertion"),
-    candidatePersistsControlAndHistoricalState:
+    candidateFlushesPresentStructuredControl:
       candidate.allRelevantNodesFlushed,
+    candidateRetainsHistoricalDialogue:
+      candidate.retainsHistoricalDialogue === true,
     candidateRejectsHistoricalCorrectionAndRetraction:
       candidate.ingestion.rejectsHistoricalForCorrectionAndRetraction === true,
     noBrowserPageErrors:
@@ -278,7 +287,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Required paired Chromium full-app A/B. It submits explicit past and unqualified regular past-tense assertions plus a present-tense control through AgentCore.handleUser(), captures classifier output and graph edges, verifies correction/retraction rejection, flushes relevant state through production PersistenceManager, reloads IndexedDB, and asks present-tense questions. CI passes only when baseline reproduces at least four historical structured facts and candidate stores none as timeless facts while preserving the present control.",
+    design: "Required paired Chromium full-app A/B. It submits explicit past, unqualified regular past and irregular past assertions plus a present-tense control through AgentCore.handleUser(), captures classifier output and graph edges, verifies historical dialogue retention and correction/retraction rejection, flushes the present structured control through production PersistenceManager, reloads IndexedDB, and asks present-tense questions. CI passes only when baseline reproduces at least four historical structured facts and candidate stores none as timeless facts while retaining the dialogue and present control.",
     baseline,
     candidate,
     gates,
