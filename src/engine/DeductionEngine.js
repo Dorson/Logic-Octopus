@@ -2702,20 +2702,24 @@ export class DeductionEngine {
 
         if (rawPremiseList.length >= 2) {
           const fallacyEngine = this.agent?.reasoning?.logicEngine?.fallacyEngine || this.agent?.reasoning?.fallacyEngine;
-          // Try Sorites polysyllogism chaining first
-          if (fallacyEngine && typeof fallacyEngine.solveSorites === "function") {
+          // Sorites chaining is only needed when the user asks us to generate a
+          // conclusion. Running it for yes/no verification queries needlessly
+          // duplicates the subsequent deduction work.
+          if (
+            goalQuery.toLowerCase().startsWith("what") &&
+            fallacyEngine &&
+            typeof fallacyEngine.solveSorites === "function"
+          ) {
             const soritesRes = fallacyEngine.solveSorites(rawPremiseList);
             if (soritesRes && soritesRes.isValid && soritesRes.finalConclusion) {
-              if (goalQuery.toLowerCase().startsWith("what")) {
-                const stepDescs = soritesRes.steps.map(st => `Step ${st.step} (${st.formName || st.mood}): ${st.major} and ${st.minor} -> ${st.conclusion}`);
-                return NaturalLanguageSynthesizer.synthesizeSyllogisticProof(
-                  rawPremiseList,
-                  "what follows",
-                  soritesRes.finalConclusion,
-                  true,
-                  stepDescs
-                );
-              }
+              const stepDescs = soritesRes.steps.map(st => `Step ${st.step} (${st.formName || st.mood}): ${st.major} and ${st.minor} -> ${st.conclusion}`);
+              return NaturalLanguageSynthesizer.synthesizeSyllogisticProof(
+                rawPremiseList,
+                "what follows",
+                soritesRes.finalConclusion,
+                true,
+                stepDescs
+              );
             }
           }
 
