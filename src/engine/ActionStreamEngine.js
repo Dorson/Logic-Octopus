@@ -398,8 +398,45 @@ export class ActionStreamEngine {
     let success = false;
     let progressDelta = 0;
     let nextStep = null;
+    const goalManager = this.agent?.metaprocess?.goalManager;
+    const sequenceParentId = task.parentGoalId || currentGoal?.parentId || null;
+    const sequenceOwner = sequenceParentId
+      ? goalManager?.goals?.find(goal => goal.id === sequenceParentId) || null
+      : currentGoal;
+    let executionArgs = task.args || "";
 
     try {
+      // Reset prior output at the start of a fresh sequence run.
+      if (
+        sequenceOwner &&
+        task.sequenceId &&
+        task.sequenceIndex === 0 &&
+        typeof task.argsTemplate !== "string"
+      ) {
+        sequenceOwner.lastToolResult = null;
+      }
+
+      // Resolve data dependencies only from the same logical sequence. This
+      // prevents a later tool from consuming an unrelated or stale result.
+      if (typeof task.argsTemplate === "string") {
+        const previous = sequenceOwner?.lastToolResult;
+        if (
+          !sequenceOwner ||
+          !task.sequenceId ||
+          !previous ||
+          previous.sequenceId !== task.sequenceId ||
+          !task.argsTemplate.includes("{{PREVIOUS_RESULT}}")
+        ) {
+          throw new Error(
+            `Missing prior output for sequence "${task.sequenceId || "unscoped"}" before ${task.tool}.`
+          );
+        }
+        executionArgs = task.argsTemplate.replace(
+          /\{\{PREVIOUS_RESULT\}\}/g,
+          String(previous.result || "")
+        );
+      }
+
       // Bound tool execution to 8000ms to prevent scheduler/watchdog stalls
       const toolTimeoutMs = 8000;
       let toolTimer = null;
@@ -410,7 +447,7 @@ export class ActionStreamEngine {
         );
       });
       try {
-        res = await Promise.race([ToolForge.use(task.tool, task.args || ""), timeoutPromise]);
+        res = await Promise.race([ToolForge.use(task.tool, executionArgs), timeoutPromise]);
       } finally {
         if (toolTimer) clearTimeout(toolTimer);
       }
@@ -425,6 +462,17 @@ export class ActionStreamEngine {
         resStr.includes("unknown");
 
       success = !isError;
+
+      if (success && sequenceOwner && task.sequenceId) {
+        sequenceOwner.lastToolResult = {
+          tool: task.tool,
+          args: executionArgs,
+          result: resStr.slice(0, 12000),
+          sequenceId: task.sequenceId,
+          sequenceIndex: Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null,
+          updatedAt: Date.now(),
+        };
+      }
 
       // Update Tool Stats & Tool Affordance Registry
       const stat = this.actionStats.get(task.tool) || { successes: 0, failures: 0, lastResult: "" };
@@ -474,6 +522,9 @@ export class ActionStreamEngine {
                 : (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null),
               sequencePhase: Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0,
             };
+            const retryMetadata = typeof task.argsTemplate === "string"
+              ? { ...taskMetadata, argsTemplate: task.argsTemplate }
+              : taskMetadata;
             goalManager.enqueueTask(
               prerequisite.desc,
               prerequisite.tool,
@@ -487,7 +538,7 @@ export class ActionStreamEngine {
               task.tool,
               task.args,
               1.0,
-              taskMetadata
+              retryMetadata
             );
           }
         }
