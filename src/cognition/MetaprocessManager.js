@@ -908,10 +908,29 @@ export class MetaprocessController {
           if (this.agent?.actionStream && this.goalManager) {
             const probeTask = this.agent.actionStream.proposeNextAction(currentGoal, currentStateSDR);
             if (probeTask && probeTask.tool) {
+              const probeMetadata = currentGoal ? {
+                goalId: currentGoal.id,
+                parentGoalId: currentGoal.parentId || null,
+                dependsOn: currentGoal.dependsOn || null,
+                sequenceId: currentGoal.sequenceId || currentGoal.id,
+                sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+              } : {};
               if (typeof this.goalManager.enqueueTaskPriority === "function") {
-                this.goalManager.enqueueTaskPriority(`[Epistemic Probe] ${probeTask.desc}`, probeTask.tool, probeTask.args);
+                this.goalManager.enqueueTaskPriority(
+                  `[Epistemic Probe] ${probeTask.desc}`,
+                  probeTask.tool,
+                  probeTask.args,
+                  3.0,
+                  probeMetadata
+                );
               } else {
-                this.goalManager.enqueueTask(`[Epistemic Probe] ${probeTask.desc}`, probeTask.tool, probeTask.args);
+                this.goalManager.enqueueTask(
+                  `[Epistemic Probe] ${probeTask.desc}`,
+                  probeTask.tool,
+                  probeTask.args,
+                  1.0,
+                  probeMetadata
+                );
               }
             }
           }
@@ -1243,7 +1262,13 @@ export class MetaprocessController {
               if (this.agent?.actionStream && !this.goalManager.hasTasks()) {
                 const actionProposal = this.agent.actionStream.groundGoalToAction(committedGoal.desc, committedGoal.sdr);
                 if (actionProposal && actionProposal.tool) {
-                  this.goalManager.enqueueTask(committedGoal.desc, actionProposal.tool, actionProposal.args);
+                  this.goalManager.enqueueTask(committedGoal.desc, actionProposal.tool, actionProposal.args, committedGoal.priority, {
+                    goalId: committedGoal.id,
+                    parentGoalId: committedGoal.parentId || null,
+                    dependsOn: committedGoal.dependsOn || null,
+                    sequenceId: committedGoal.sequenceId || committedGoal.id,
+                    sequenceIndex: Number.isInteger(committedGoal.sequenceIndex) ? committedGoal.sequenceIndex : 0,
+                  });
                 }
               }
               const thought = `Action Plan formulated for goal "${committedGoal.desc}" (Priority: ${(committedGoal.priority || 0.5).toFixed(2)})`;
@@ -1261,7 +1286,11 @@ export class MetaprocessController {
                 const proactive = this.agent.actionStream.proposeNextAction(null, currentStateSDR);
                 if (proactive && proactive.tool) {
                   const newGId = await this.goalManager.addGoal(proactive.desc, 0.75, null, null, null, "proactive_action");
-                  this.goalManager.enqueueTask(proactive.desc, proactive.tool, proactive.args);
+                  this.goalManager.enqueueTask(proactive.desc, proactive.tool, proactive.args, 0.75, {
+                    goalId: newGId,
+                    sequenceId: newGId,
+                    sequenceIndex: 0,
+                  });
                   this.currentState = "EXPLOIT";
                 }
               }
@@ -1272,7 +1301,18 @@ export class MetaprocessController {
 
       case "EXPLOIT":
         if (currentGoal) {
-          const progress = this.goalManager.evaluateProgress(currentStateSDR);
+          let lastTaskGoal = this.lastExploitTask?.goalId
+            ? this.goalManager.goals.find(goal => goal.id === this.lastExploitTask.goalId) || null
+            : null;
+          if (this.lastExploitTask?.goalId && !lastTaskGoal) {
+            // The previous task's goal completed or was removed; do not score
+            // that action against whichever unrelated goal is now current.
+            this.lastExploitTask = null;
+            this.lastExploitAction = null;
+            this.lastExploitState = null;
+          }
+          const progressGoal = lastTaskGoal || currentGoal;
+          const progress = this.goalManager.evaluateProgress(currentStateSDR, progressGoal);
 
           // RL Update from previous action if we were exploiting
           if (this.lastExploitAction) {
@@ -1454,8 +1494,11 @@ export class MetaprocessController {
               if (this.lastExploitTask && this.lastExploitTask.retryCount < 2) {
                 VM.stress = Math.min(1.0, VM.stress + 0.2); // Increase stress on failure
 
+                const retryGoal = this.lastExploitTask?.goalId
+                  ? this.goalManager.goals.find(goal => goal.id === this.lastExploitTask.goalId) || progressGoal
+                  : progressGoal;
                 let actionHash = Sys.hash(this.lastExploitAction);
-                let diffSDR = SDR.derivative(currentStateSDR, currentGoal.sdr);
+                let diffSDR = SDR.derivative(currentStateSDR, retryGoal.sdr);
                 let suggestedArgs = BitIntel.inference.suggestArgs(
                   actionHash,
                   diffSDR,
@@ -1470,6 +1513,15 @@ export class MetaprocessController {
                     `Retry: ${this.lastExploitTask.desc}`,
                     this.lastExploitAction,
                     suggestedArgs,
+                    this.lastExploitTask.priority || 1.0,
+                    {
+                      goalId: this.lastExploitTask.goalId || retryGoal.id,
+                      parentGoalId: this.lastExploitTask.parentGoalId || retryGoal.parentId || null,
+                      dependsOn: this.lastExploitTask.dependsOn || retryGoal.dependsOn || null,
+                      sequenceId: this.lastExploitTask.sequenceId || retryGoal.sequenceId || retryGoal.id,
+                      sequenceIndex: Number.isInteger(this.lastExploitTask.sequenceIndex) ? this.lastExploitTask.sequenceIndex : 0,
+                      sequencePhase: Number.isFinite(this.lastExploitTask.sequencePhase) ? this.lastExploitTask.sequencePhase : 0,
+                    },
                   );
                   // Mark the retried task
                   let retriedTask =
@@ -1492,8 +1544,11 @@ export class MetaprocessController {
             }
           }
 
-          if (progress > 0.35) {
-            await this.goalManager.completeGoal(currentStateSDR, true);
+          const hasPendingTasksForProgressGoal = typeof this.goalManager.hasTasksForGoal === "function"
+            ? this.goalManager.hasTasksForGoal(progressGoal.id)
+            : this.goalManager.hasTasks();
+          if (progress > 0.35 && !hasPendingTasksForProgressGoal) {
+            await this.goalManager.completeGoal(progressGoal.id || currentStateSDR, true);
             this.lastExploitAction = null;
             this.lastExploitTask = null;
             this.cognitiveMomentum = Math.min(
@@ -1501,11 +1556,26 @@ export class MetaprocessController {
               this.cognitiveMomentum + 0.2,
             ); // Big momentum boost on goal completion
           } else if (this.goalManager.hasTasks()) {
-            // Execute sub-task safely
+            // Execute the next dependency-ready task for its owning goal.
             const task = this.goalManager.dequeueTask();
             if (!task || !task.desc || !task.tool) {
               this.lastExploitAction = null;
               this.lastExploitTask = null;
+              return;
+            }
+            const taskGoal = task.goalId
+              ? this.goalManager.goals.find(goal => goal.id === task.goalId)
+              : currentGoal;
+            if (task.goalId && !taskGoal) {
+              if (task.sdr) {
+                try { SDR.release(task.sdr); } catch (e) {}
+              }
+              this.lastExploitAction = null;
+              this.lastExploitTask = null;
+              bus.emit("SYS_LOG", {
+                type: "WARN",
+                msg: `[Metaprocess] Discarded stale task "${task.desc}" because owning goal "${task.goalId}" no longer exists.`,
+              });
               return;
             }
             if (this.lastExploitTask && this.lastExploitTask.sdr) {
@@ -1537,13 +1607,15 @@ export class MetaprocessController {
               this.lastExploitState = currentStateSDR;
               this.lastExploitAction = task.tool;
               this.lastExploitArgs = task.args || "";
-              this.lastExploitProgress = progress;
+              this.lastExploitProgress = taskGoal
+                ? this.goalManager.evaluateProgress(currentStateSDR, taskGoal)
+                : progress;
 
-              this.goalManager.recordAction(task.tool, task.args || "");
+              this.goalManager.recordAction(task.tool, task.args || "", taskGoal?.id || null);
 
               let streamOutcome = null;
               if (this.agent?.actionStream) {
-                streamOutcome = await this.agent.actionStream.executeActionStream(task, currentGoal);
+                streamOutcome = await this.agent.actionStream.executeActionStream(task, taskGoal);
               } else {
                 let res = await ToolForge.use(task.tool, task.args || "");
                 bus.emit("SYS_LOG", { type: "THK", msg: String(res || "") });
@@ -1778,9 +1850,21 @@ export class MetaprocessController {
             const grounded = this.agent.actionStream.groundGoalToAction(currentGoal.desc, currentGoal.sdr);
             if (grounded && grounded.tool) {
               if (typeof this.goalManager.enqueueTaskPriority === "function") {
-                this.goalManager.enqueueTaskPriority(currentGoal.desc, grounded.tool, grounded.args);
+                this.goalManager.enqueueTaskPriority(currentGoal.desc, grounded.tool, grounded.args, 3.0, {
+            goalId: currentGoal.id,
+            parentGoalId: currentGoal.parentId || null,
+            dependsOn: currentGoal.dependsOn || null,
+            sequenceId: currentGoal.sequenceId || currentGoal.id,
+            sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+          });
               } else {
-                this.goalManager.enqueueTask(currentGoal.desc, grounded.tool, grounded.args);
+                this.goalManager.enqueueTask(currentGoal.desc, grounded.tool, grounded.args, 1.0, {
+            goalId: currentGoal.id,
+            parentGoalId: currentGoal.parentId || null,
+            dependsOn: currentGoal.dependsOn || null,
+            sequenceId: currentGoal.sequenceId || currentGoal.id,
+            sequenceIndex: Number.isInteger(currentGoal.sequenceIndex) ? currentGoal.sequenceIndex : 0,
+          });
               }
             }
           }
