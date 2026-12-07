@@ -346,7 +346,15 @@ export class GoalManager {
       const isOppositeAction = (isDescConstructive && isGDestructive) || (isDescDestructive && isGConstructive) ||
         (descLower.startsWith("not ") !== gDescLower.startsWith("not "));
 
-      if (!isOppositeAction) {
+      const samePlanningScope =
+        (g.parentId || null) === (parentId || null) &&
+        (g.dependsOn || null) === (dependsOn || null) &&
+        (!sequenceId || (g.sequenceId || null) === sequenceId) &&
+        (!Number.isInteger(sequenceIndex) ||
+          !Number.isInteger(g.sequenceIndex) ||
+          g.sequenceIndex === sequenceIndex);
+
+      if (!isOppositeAction && samePlanningScope) {
         const hybridSim = g.sdr.hybridSimilarity(sdr);
         if (hybridSim > 0.88) {
           g.suspended = false;
