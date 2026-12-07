@@ -5,7 +5,7 @@ import path from "node:path";
 const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const appCodeChanged = process.env.APPLICATION_CODE_CHANGED === "true";
-const samplesPerBuild = Math.max(2, Number(process.env.BROWSER_AB_SAMPLES || 2));
+const samplesPerBuild = Math.max(3, Number(process.env.BROWSER_AB_SAMPLES || 3));
 const outputPath = process.env.BROWSER_AB_REPORT || "artifacts/browser-ab/report.json";
 const timeoutMs = 120_000;
 
@@ -373,11 +373,35 @@ async function main() {
 
   const baseline = summarize(baselineSamples);
   const candidate = summarize(candidateSamples);
-  const noRegression = withinRegression(candidate, baseline, "bootTimeMedianMs", 0.08) &&
+  const requiredMetricsAvailable = ["bootTimeMedianMs", "responseLatencyMedianMs", "eventLoopGapP95MedianMs"]
+    .every((field) => Number.isFinite(baseline[field]) && Number.isFinite(candidate[field]));
+  const noRegression = requiredMetricsAvailable &&
+    withinRegression(candidate, baseline, "bootTimeMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "responseLatencyMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "eventLoopGapP95MedianMs", 0.10) &&
     withinRegression(candidate, baseline, "usedHeapMedianBytes", 0.15) &&
-    candidate.semanticQualityPassed >= baseline.semanticQualityPassed;
+    candidate.semanticQualityPassed >= baseline.semanticQualityPassed &&
+    candidate.semanticQualityTotal >= baseline.semanticQualityTotal;
+
+  const pairedWins = Object.fromEntries([
+    "bootTimeMedianMs",
+    "responseLatencyMedianMs",
+    "eventLoopGapP95MedianMs",
+  ].map((field) => {
+    let wins = 0;
+    for (let index = 1; index <= samplesPerBuild; index++) {
+      const base = baselineSamples.find((sample) => sample.sampleIndex === index);
+      const next = candidateSamples.find((sample) => sample.sampleIndex === index);
+      const baseValue = field === "bootTimeMedianMs" ? base?.bootTimeMs
+        : field === "responseLatencyMedianMs" ? median(base?.prompts.map((prompt) => prompt.latencyMs) || [])
+        : base?.browserMetrics?.eventLoopGapP95Ms;
+      const nextValue = field === "bootTimeMedianMs" ? next?.bootTimeMs
+        : field === "responseLatencyMedianMs" ? median(next?.prompts.map((prompt) => prompt.latencyMs) || [])
+        : next?.browserMetrics?.eventLoopGapP95Ms;
+      if (Number.isFinite(baseValue) && Number.isFinite(nextValue) && nextValue < baseValue) wins++;
+    }
+    return [field, wins];
+  }));
 
   const improvementEvidence = [
     ["bootTimeMedianMs", 0.05],
@@ -386,13 +410,13 @@ async function main() {
   ].some(([field, threshold]) => {
     const base = baseline[field];
     const next = candidate[field];
-    return Number.isFinite(base) && Number.isFinite(next) && base > 0 && next <= base * (1 - threshold);
+    const requiredWins = Math.ceil(samplesPerBuild * (2 / 3));
+    return Number.isFinite(base) && Number.isFinite(next) && base > 0 &&
+      next <= base * (1 - threshold) && pairedWins[field] >= requiredWins;
   });
 
-  const promotionEligible = baseline.functionalPass &&
-    candidate.functionalPass &&
-    noRegression &&
-    (!appCodeChanged || improvementEvidence);
+  const promotionEligible = appCodeChanged && baseline.functionalPass &&
+    candidate.functionalPass && noRegression && improvementEvidence;
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -413,13 +437,15 @@ async function main() {
         eventLoopP95RegressionMax: "10%",
         usedHeapRegressionMax: "15%",
         semanticQuality: "Must not regress",
-        requiredImprovementWhenApplicationCodeChanges: "At least 5% in startup, response latency, or event-loop p95",
+        requiredImprovementWhenApplicationCodeChanges: "At least 5% median improvement in startup, response latency, or event-loop p95, plus a paired win in at least two-thirds of runs",
+        minimumPairedSamples: 3,
       },
       caveat: "Semantic prompt checks are deterministic heuristic smoke checks, not a general intelligence benchmark.",
     },
     baseline,
     candidate,
     noRegression,
+    pairedWins,
     improvementEvidence,
     promotionEligible,
     rawSamples: { baseline: baselineSamples, candidate: candidateSamples },
