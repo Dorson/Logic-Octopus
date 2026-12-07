@@ -12,6 +12,8 @@ const cases = [
     statement: "The zephyrite sensor does not measure pressure in kilopascals.",
     expectedVerb: "measures",
     expectedObject: "pressure",
+    style: "do",
+    relation: "not_do_measures",
     positiveQuestion: "What does zephyrite sensor measure?"
   },
   {
@@ -20,6 +22,8 @@ const cases = [
     statement: "The zephyrite valve is not connected to the pump.",
     expectedVerb: "connected",
     expectedObject: "pump",
+    style: "copula",
+    relation: "not_copula_connected",
     positiveQuestion: "What is zephyrite valve connected to?"
   },
   {
@@ -28,6 +32,8 @@ const cases = [
     statement: "The zephyrite relay never transmits signals.",
     expectedVerb: "transmits",
     expectedObject: "signals",
+    style: "never",
+    relation: "not_never_transmits",
     positiveQuestion: "What does zephyrite relay transmit?"
   },
   {
@@ -36,6 +42,7 @@ const cases = [
     statement: "The zephyrite gauge measures pressure in kilopascals.",
     expectedVerb: "measures",
     expectedObject: "pressure",
+    relation: "measures",
     positiveQuestion: "What does zephyrite gauge measure?"
   }
 ];
@@ -157,6 +164,7 @@ async function probeBuild(browser, build, url) {
         reads.push({
           id: item.id,
           question: item.positiveQuestion,
+          qaDecomposition: agent.qaEngine.decomposeQuestion(item.positiveQuestion),
           directAnswer: direct?.text || null,
           reply: String(reply || "")
         });
@@ -172,24 +180,48 @@ async function probeBuild(browser, build, url) {
 }
 
 function summarize(run) {
-  const negativeCalls = run.ingestion.calls.filter(call => call.text !== cases[3].statement);
-  const positiveControl = run.ingestion.calls.find(call => call.text === cases[3].statement);
-  const typed = new Map(run.ingestion.subjectEdges.map(item => [item.subject, item.edges]));
+  const byText = Object.fromEntries(run.ingestion.calls.map(call => [call.text, call]));
+  const bySubject = Object.fromEntries(run.ingestion.subjectEdges.map(item => [item.subject, item.edges]));
+  const negativeCalls = cases.filter(item => item.style).map(item => {
+    const call = byText[item.statement];
+    const expectedTarget = `fact_negation:${item.style}:${item.expectedVerb}:${item.expectedObject}`;
+    return {
+      id: item.id,
+      speechAct: call?.speechAct || null,
+      originalParse: call?.parsed || null,
+      storedResult: call?.result || null,
+      expectedSubject: item.subject,
+      subjectMatches: call?.result?.subject === item.subject,
+      expectedVerb: item.expectedVerb,
+      verbMatches: call?.result?.verb === item.expectedVerb,
+      expectedObject: item.expectedObject,
+      objectMatches: call?.result?.object === item.expectedObject,
+      polarityMarkedNegative: call?.result?.polarity === "negative",
+      explicitNegativeEdgeExists: (bySubject[item.subject] || []).some(edge =>
+        edge.relation === item.relation && edge.target === expectedTarget
+      ),
+      wronglyStoredPositiveEdgeExists: (bySubject[item.subject] || []).some(edge =>
+        edge.relation === item.expectedVerb && edge.target === item.expectedObject
+      )
+    };
+  });
+  const positiveControl = byText[cases[3].statement];
   return {
-    ingestionCalls: run.ingestion.calls,
-    negativeStructuredFactsStored: negativeCalls.filter(call => call.result?.stored).map(call => ({
-      text: call.text,
-      storedSubject: call.result.subject,
-      storedVerb: call.result.verb,
-      storedObject: call.result.object,
-      storedLocator: call.result.locator
-    })),
-    positiveControlStored: Boolean(positiveControl?.result?.stored),
+    negativeCases: negativeCalls,
+    negativeStructuredFactsMisparsedPositive: negativeCalls.filter(item =>
+      item.storedResult?.stored && item.storedResult?.polarity !== "negative"
+    ),
+    positiveControl: {
+      result: positiveControl?.result || null,
+      positiveEdgeExists: (bySubject[cases[3].subject] || []).some(edge =>
+        edge.relation === "measures" && edge.target === "pressure"
+      )
+    },
     subjectEdges: run.ingestion.subjectEdges,
     allRelevantNodesFlushed: run.ingestion.allRelevantNodesFlushed,
     retrieval: run.retrieval,
     pageErrors: run.pageErrors,
-    typedBySubject: Object.fromEntries(typed)
+    reasoningCallsForRetrieval: run.retrieval.reasoningCalls
   };
 }
 
@@ -197,22 +229,44 @@ const browser = await chromium.launch({ headless: true });
 try {
   const baseline = summarize(await probeBuild(browser, "pre-change main", baselineUrl));
   const candidate = summarize(await probeBuild(browser, "candidate", candidateUrl));
+  const negativeAnswers = candidate.retrieval.reads.filter(item => item.id !== "positive-control");
   const gates = {
-    baselinePositiveControlStored: baseline.positiveControlStored,
+    baselinePositiveControlStored: Boolean(baseline.positiveControl.result?.stored),
     baselineAtLeastOneNegativeMisparsedAsPositive:
-      baseline.negativeStructuredFactsStored.length > 0,
-    candidateDoesNotStoreNegativeClaimsAsPositive:
-      candidate.negativeStructuredFactsStored.length === 0,
-    candidateStillStoresPositiveControl: candidate.positiveControlStored,
-    candidatePersistsRelevantNodes: candidate.allRelevantNodesFlushed,
-    candidateHasNoBrowserErrors: candidate.pageErrors.length === 0,
-    baselineAndCandidatePagesHaveNoErrors:
+      baseline.negativeStructuredFactsMisparsedPositive.length > 0,
+    candidateStoresAllThreeDenialsWithExplicitPolarity:
+      candidate.negativeCases.length === 3 &&
+      candidate.negativeCases.every(item =>
+        item.subjectMatches && item.verbMatches && item.objectMatches &&
+        item.polarityMarkedNegative && item.explicitNegativeEdgeExists &&
+        !item.wronglyStoredPositiveEdgeExists
+      ),
+    candidateStillStoresPositiveControl:
+      candidate.positiveControl.result?.stored === true &&
+      candidate.positiveControl.result?.polarity === "positive" &&
+      candidate.positiveControl.positiveEdgeExists,
+    candidateRetrievesAllThreeDenialsAfterReload:
+      negativeAnswers.length === 3 &&
+      negativeAnswers.every(item =>
+        normalize(item.directAnswer).includes("stored denial") &&
+        normalize(item.directAnswer).includes("negative") === false &&
+        normalize(item.directAnswer).includes(
+          cases.find(testCase => testCase.id === item.id).expectedObject
+        )
+      ),
+    candidateUsesMemoryForAllQuestions:
+      candidate.reasoningCallsForRetrieval === 0 &&
+      candidate.allRelevantNodesFlushed,
+    candidatePreservesPositiveControlRetrieval:
+      normalize(candidate.retrieval.reads.find(item => item.id === "positive-control")?.reply)
+        .includes("stored assertion"),
+    noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Three negative assertions cover do-support negation, copular negation, and a never-adverb; a positive assertion is the control. Every statement is submitted through AgentCore.handleUser(), the actual structured-ingestion result and grammar parse are intercepted without replacing them, relevant graph nodes are persisted through the production PersistenceManager, the full app is reloaded from IndexedDB, and positive-form questions are asked through normal chat. This is a conservative polarity-safety regression: a negative assertion must not be stored as an ordinary positive fact unless polarity is represented explicitly.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Three negative assertions cover do-support negation, copular negation, and a never-adverb; a positive assertion is the control. Each is submitted through AgentCore.handleUser(), the actual grammar and structured-ingestion result are captured, graph nodes are persisted through the production PersistenceManager, the full app is reloaded from IndexedDB, and positive-form questions are asked through normal chat. The candidate must store the correct subject-predicate-object triple under an explicit negative relation, never create a corresponding positive edge, retrieve the denial from memory after reload, and keep the positive control working.",
     baseline,
     candidate,
     gates,
