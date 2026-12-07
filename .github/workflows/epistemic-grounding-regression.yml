@@ -24,6 +24,11 @@ jobs:
         with:
           ref: 6ae2916d5d35939dd1f983e754deccba96277ca3
           path: fact-baseline
+      # State-transition control: exact main commit immediately before this PR.
+      - uses: actions/checkout@v6
+        with:
+          ref: 9d3a259645142d12614fbf6af7a625c3e601654b
+          path: state-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -35,6 +40,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install fact-memory baseline dependencies
         working-directory: fact-baseline
+        run: npm install --no-audit --no-fund
+      - name: Install state-transition baseline dependencies
+        working-directory: state-baseline
         run: npm install --no-audit --no-fund
       - name: Install Chromium
         working-directory: candidate
@@ -54,15 +62,21 @@ jobs:
         run: |
           npx vite --host 127.0.0.1 --port 4175 --strictPort > /tmp/fact-baseline.log 2>&1 &
           echo $! > /tmp/fact-baseline.pid
+      - name: Start state-transition baseline Vite server
+        working-directory: state-baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4176 --strictPort > /tmp/state-baseline.log 2>&1 &
+          echo $! > /tmp/state-baseline.pid
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && exit 0
+            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && exit 0
             sleep 2
           done
           cat /tmp/reasoning-baseline.log
           cat /tmp/reasoning-candidate.log
           cat /tmp/fact-baseline.log
+          cat /tmp/state-baseline.log
           exit 1
       - name: Run paired reasoning cache browser A/B
         working-directory: candidate
@@ -90,6 +104,12 @@ jobs:
           FACT_MEMORY_BASELINE_URL: http://127.0.0.1:4175
           CANDIDATE_URL: http://127.0.0.1:4174
         run: node experiments/structured_fact_recall_browser_ab.mjs
+      - name: Run fact correction and retraction browser A/B
+        working-directory: candidate
+        env:
+          FACT_STATE_BASELINE_URL: http://127.0.0.1:4176
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/fact_corrections_retractions_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -106,7 +126,9 @@ jobs:
             candidate/artifacts/user-queue/
             candidate/artifacts/dialogue-context/
             candidate/artifacts/fact-memory/
+            candidate/artifacts/fact-state/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
             /tmp/fact-baseline.log
+            /tmp/state-baseline.log
           if-no-files-found: warn

@@ -221,6 +221,138 @@ export class KnowledgeManager {
   }
 
   /**
+   * Parses a structured fact after removing an explicit state-change prefix.
+   * The parser must identify a real verb token; weak fallback frames are rejected.
+   * @param {string} txt
+   * @returns {{ source: string, subject: string, verb: string, object: string, locator: string }|null}
+   */
+  _parseStructuredAssertionText(txt) {
+    if (!txt || typeof txt !== "string") return null;
+    const source = txt.trim().replace(
+      /^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i,
+      ""
+    );
+    const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
+    if (!classifier || typeof classifier.classifySentence !== "function") return null;
+
+    const parsed = classifier.classifySentence(source);
+    const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
+      parsed.tokens.some(token =>
+        token.role === "VERB" &&
+        String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase()
+      );
+    if (!hasExplicitVerb) return null;
+
+    const normalize = value => String(value || "")
+      .toLowerCase()
+      .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:the|a|an)\s+/i, "")
+      .trim();
+
+    const fact = {
+      source,
+      subject: normalize(parsed.subject),
+      verb: normalize(parsed.verb),
+      object: normalize(parsed.object),
+      locator: normalize(parsed.locator)
+    };
+    const genericLabels = new Set([
+      "entity", "context", "it", "its", "they", "them", "their",
+      "this", "that", "these", "those", "he", "she", "i", "we", "you"
+    ]);
+
+    if (
+      !fact.subject || !fact.verb || !fact.object ||
+      fact.subject.length > 64 || fact.object.length > 64 || fact.locator.length > 64 ||
+      genericLabels.has(fact.subject) || genericLabels.has(fact.object) ||
+      genericLabels.has(fact.subject.split(" ")[0]) || genericLabels.has(fact.object.split(" ")[0]) ||
+      !/^[a-z][a-z0-9_-]*$/.test(fact.verb)
+    ) return null;
+
+    return fact;
+  }
+
+  /**
+   * Explicitly replaces every current value for one subject/predicate pair.
+   * Ordinary conflicting assertions are deliberately not routed here.
+   * @param {string} txt A correction or clarification utterance
+   * @param {number} blf
+   */
+  correctStructuredAssertion(txt, blf = 0.8) {
+    const fact = this._parseStructuredAssertionText(txt);
+    if (!fact) return null;
+
+    const graph = this.agent?.graph;
+    if (!graph?.addNeighbor || typeof graph.removeNeighbor !== "function") return null;
+    const subjectId = Sys.hash(fact.subject);
+    const subjectNode = graph.nodes.get(subjectId);
+
+    if (subjectNode) {
+      const relationsToReplace = new Set([fact.verb, `${fact.verb}_in`]);
+      const idsToRemove = [];
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        if (relationsToReplace.has(String(subjectNode.oRels?.[index] || "assoc"))) {
+          idsToRemove.push(subjectNode.oIds[index]);
+        }
+      }
+      for (const targetId of idsToRemove) {
+        graph.removeNeighbor(subjectNode, targetId);
+      }
+    }
+
+    return this.ingestStructuredAssertion(fact.source, blf);
+  }
+
+  /**
+   * Removes one explicitly named stored assertion and its matching locator edge.
+   * It does not create graph nodes or delete unrelated values for the same subject.
+   * @param {string} txt A Retract: or Withdraw: utterance
+   * @returns {{ retracted: boolean, subject: string, verb: string, object: string, locator: string }|null}
+   */
+  retractStructuredAssertion(txt) {
+    const fact = this._parseStructuredAssertionText(txt);
+    if (!fact) return null;
+
+    const graph = this.agent?.graph;
+    if (!graph?.nodes || typeof graph.removeNeighbor !== "function") return null;
+    const subjectNode = graph.nodes.get(Sys.hash(fact.subject));
+    if (!subjectNode) {
+      return { retracted: false, ...fact };
+    }
+
+    const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const matchingObjectIds = [];
+    const matchingLocatorIds = [];
+    for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+      const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+      const target = graph.nodes.get(subjectNode.oIds[index]);
+      const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+      if (relation === fact.verb && label === fact.object) {
+        matchingObjectIds.push(subjectNode.oIds[index]);
+      }
+      if (relation === `${fact.verb}_in` && label === fact.locator) {
+        matchingLocatorIds.push(subjectNode.oIds[index]);
+      }
+    }
+
+    if (matchingObjectIds.length === 0) {
+      return { retracted: false, subject: fact.subject, verb: fact.verb, object: fact.object, locator: fact.locator };
+    }
+
+    for (const targetId of matchingObjectIds) graph.removeNeighbor(subjectNode, targetId);
+    for (const targetId of matchingLocatorIds) graph.removeNeighbor(subjectNode, targetId);
+
+    return {
+      retracted: true,
+      subject: fact.subject,
+      verb: fact.verb,
+      object: fact.object,
+      locator: fact.locator
+    };
+  }
+
+  /**
    * Answers only when the exact subject and predicate have a typed edge in
    * persistent graph memory. Ambiguous or weak associative matches fall back
    * to the normal reasoning pipeline.
@@ -277,7 +409,7 @@ export class KnowledgeManager {
     const subjectNode = graph.nodes.get(subjectId);
     if (!subjectNode || normalize(subjectNode.lbl) !== subject) return null;
 
-    const findUniqueRelation = relation => {
+    const findRelations = relation => {
       const matches = [];
       const ids = subjectNode.oIds || [];
       const names = subjectNode.oNames || [];
@@ -286,20 +418,50 @@ export class KnowledgeManager {
         if (normalize(relations[index]) !== relation) continue;
         const target = graph.nodes.get(ids[index]);
         const label = normalize(target?.lbl || names[index]);
-        if (label) matches.push({ label, node: target || null });
+        if (label && !matches.some(match => match.label === label)) {
+          matches.push({ label, node: target || null });
+        }
       }
-      return matches.length === 1 ? matches[0] : null;
+      return matches;
     };
 
-    const objectMatch = findUniqueRelation(verb);
-    if (!objectMatch) return null;
-    if (query.targetRole === "LOCATOR" && objectMatch.label !== requestedObject) return null;
-
-    const locatorMatch = findUniqueRelation(`${verb}_in`);
     const subjectLabel = String(subjectNode.lbl || subject).trim();
     const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
-    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
+    let objectMatches = findRelations(verb);
+    if (query.targetRole === "LOCATOR" && requestedObject) {
+      objectMatches = objectMatches.filter(match => match.label === requestedObject);
+    }
+    if (objectMatches.length === 0) return null;
 
+    if (objectMatches.length > 1) {
+      const values = objectMatches.map(match => match.label).slice(0, 5);
+      return {
+        text: `I have conflicting stored assertions for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which value is current.`,
+        subject,
+        verb,
+        candidates: values,
+        source: "structured-memory-conflict",
+        conflict: true
+      };
+    }
+
+    const objectMatch = objectMatches[0];
+    const locatorMatches = findRelations(`${verb}_in`);
+    if (locatorMatches.length > 1) {
+      const values = locatorMatches.map(match => match.label).slice(0, 5);
+      return {
+        text: `I have conflicting stored units or locations for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which is current.`,
+        subject,
+        verb,
+        object: objectMatch.label,
+        candidates: values,
+        source: "structured-memory-conflict",
+        conflict: true
+      };
+    }
+
+    const locatorMatch = locatorMatches[0] || null;
+    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
     if (query.targetRole === "LOCATOR" && !locatorMatch) return null;
 
     return {
