@@ -279,7 +279,23 @@ async function main() {
 
   const criticalSemanticPass = Object.values(requiredSemanticPasses).every(Boolean);
   const runtimeClean = candidate.runtimeErrors.length === 0;
-  const promotionEligible = criticalSemanticPass && runtimeClean && noMaterialResourceRegression;
+  const promotionEligible = criticalSemanticPass && runtimeClean && noMaterialResourceRegression && perPromptLatencyPass;
+
+  const perPromptLatency = Object.fromEntries(prompts.map((prompt) => {
+    const controlLatencies = controlSamples.map((sample) =>
+      sample.promptResults.find((item) => item.id === prompt.id)?.latencyMs
+    );
+    const candidateLatencies = candidateSamples.map((sample) =>
+      sample.promptResults.find((item) => item.id === prompt.id)?.latencyMs
+    );
+    return [prompt.id, {
+      controlMedianMs: median(controlLatencies),
+      candidateMedianMs: median(candidateLatencies),
+      pairedSamples: Math.min(controlLatencies.length, candidateLatencies.length),
+      within15Percent: median(candidateLatencies) <= median(controlLatencies) * 1.15,
+    }];
+  }));
+  const perPromptLatencyPass = Object.values(perPromptLatency).every((item) => item.within15Percent);
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -303,6 +319,8 @@ async function main() {
     candidate,
     requiredSemanticPasses,
     criticalSemanticPass,
+    perPromptLatency,
+    perPromptLatencyPass,
     noMaterialResourceRegression,
     runtimeClean,
     promotionEligible,
@@ -328,6 +346,8 @@ async function main() {
     criticalSemanticPass,
     noMaterialResourceRegression,
     runtimeClean,
+    perPromptLatency,
+    perPromptLatencyPass,
     promotionEligible,
     report: reportPath,
   }, null, 2));
