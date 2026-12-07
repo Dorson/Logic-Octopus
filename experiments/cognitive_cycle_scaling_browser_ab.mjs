@@ -12,14 +12,16 @@ const tasks = [
   {
     id: "valid_transitive_entailment",
     prompt: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
-    check: (text) => /therefore,\s*i can logically conclude that\s+yes,\s+all glips are vells\b/i.test(text),
+    followup: "Given that all glarns are troves and all troves are quills, must all glarns be quills? Answer yes or no and explain briefly.",
+    check: (text) => /therefore,\\s*i can logically conclude that\\s+yes,\\s+all glarns are quills\\b/i.test(text),
   },
   {
     id: "invalid_particular_to_universal",
     prompt: "All glips are norks. Some norks are vells. Are all glips vells? Explain whether that conclusion is entailed or merely possible.",
+    followup: "All daxes are mivens. Some mivens are zorns. Are all daxes zorns? Explain whether that conclusion is entailed or merely possible.",
     check: (text) =>
       /does not follow|not entailed|not established|not proven|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(text) &&
-      !/(?:yes|likely)[,;:]?\s+all glips are vells/i.test(text),
+      !/(?:yes|likely)[,;:]?\\s+all daxes are zorns/i.test(text),
   },
 ];
 
@@ -97,7 +99,7 @@ async function runArm(browser, task, cycles, sampleIndex) {
     finalReply = await page.evaluate(async (prompt) => {
       const result = await window.Octopus.handleUser(prompt);
       return String(result || "");
-    }, task.prompt);
+    }, task.followup);
     finalLatencyMs = Date.now() - requestStartedAt;
 
     after = await page.evaluate(() => ({
@@ -198,7 +200,7 @@ async function main() {
       browser: "Playwright Chromium",
       samplesPerCycleLevel: samples,
       cycleLevels: cycleCounts,
-      tasks: tasks.map(({ id, prompt }) => ({ id, prompt })),
+      tasks: tasks.map(({ id, prompt, followup }) => ({ id, prompt, followup })),
       isolation: "Fresh browser page and fresh application state for every task/cycle arm",
       order: "Cycle-level order rotates on each sample",
       primaryMeasure: "Exact logical correctness of the final answer after additional cycles",
