@@ -77,8 +77,9 @@ async function runArm(browser, task, cycles, sampleIndex) {
     }));
 
     for (let i = 0; i < cycles; i++) {
-      const hasCycle =
-        typeof window.Octopus?.thoughtChain?.stepContinuousThoughtLoop === "function";
+      const hasCycle = await page.evaluate(
+        () => typeof window.Octopus?.thoughtChain?.stepContinuousThoughtLoop === "function",
+      );
       if (!hasCycle) break;
       const started = Date.now();
       await page.evaluate(async () => {
