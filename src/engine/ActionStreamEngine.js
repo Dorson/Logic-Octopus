@@ -404,6 +404,18 @@ export class ActionStreamEngine {
       ? goalManager?.goals?.find(goal => goal.id === sequenceParentId) || null
       : currentGoal;
     let executionArgs = task.args || "";
+    const sequenceIndex = Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null;
+    const sequencePhase = Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0;
+    const markSequenceFailure = errorText => {
+      if (!sequenceOwner || !task.sequenceId || sequencePhase < 0) return;
+      sequenceOwner.sequenceFailure = {
+        sequenceId: task.sequenceId,
+        sequenceIndex,
+        tool: task.tool,
+        error: String(errorText || "Unknown sequence step failure").slice(0, 1000),
+        updatedAt: Date.now(),
+      };
+    };
 
     try {
       // Reset prior output at the start of a fresh sequence run.
@@ -414,6 +426,7 @@ export class ActionStreamEngine {
         typeof task.argsTemplate !== "string"
       ) {
         sequenceOwner.lastToolResult = null;
+        sequenceOwner.sequenceFailure = null;
       }
 
       // Resolve data dependencies only from the same logical sequence. This
@@ -425,6 +438,10 @@ export class ActionStreamEngine {
           !task.sequenceId ||
           !previous ||
           previous.sequenceId !== task.sequenceId ||
+          !Number.isInteger(task.sequenceIndex) ||
+          previous.sequenceIndex !== task.sequenceIndex - 1 ||
+          (sequenceOwner.sequenceFailure?.sequenceId === task.sequenceId &&
+            sequenceOwner.sequenceFailure.sequenceIndex < task.sequenceIndex) ||
           !task.argsTemplate.includes("{{PREVIOUS_RESULT}}")
         ) {
           throw new Error(
@@ -463,15 +480,21 @@ export class ActionStreamEngine {
 
       success = !isError;
 
-      if (success && sequenceOwner && task.sequenceId) {
+      if (success && sequenceOwner && task.sequenceId && sequencePhase >= 0) {
         sequenceOwner.lastToolResult = {
           tool: task.tool,
           args: executionArgs,
           result: resStr.slice(0, 12000),
           sequenceId: task.sequenceId,
-          sequenceIndex: Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null,
+          sequenceIndex,
           updatedAt: Date.now(),
         };
+        if (
+          sequenceOwner.sequenceFailure?.sequenceId === task.sequenceId &&
+          sequenceOwner.sequenceFailure.sequenceIndex === sequenceIndex
+        ) {
+          sequenceOwner.sequenceFailure = null;
+        }
       }
 
       // Update Tool Stats & Tool Affordance Registry
@@ -500,6 +523,7 @@ export class ActionStreamEngine {
 
       // 2. React to failure by Learning Prerequisites ("Learn what needs to be learned for the action")
       if (!success) {
+        markSequenceFailure(resStr || `Tool ${task.tool} returned an unsuccessful result.`);
         bus.emit("SYS_LOG", {
           type: "META",
           msg: `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
@@ -591,6 +615,7 @@ export class ActionStreamEngine {
       }
 
     } catch (err) {
+      markSequenceFailure(err?.message || err);
       bus.emit("SYS_LOG", {
         type: "ERR",
         msg: `[Action Stream] Execution error in ${task.tool}: ${err.message}`
