@@ -1626,6 +1626,12 @@ async function runLiveBrowserAudit(): Promise<void> {
       )
     : feedAudit.distToNearestMode;
 
+  const bareModifierGoalMatches = [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+    /(?:Proposing goal:|Contextual Novelty Cloud:|Task Enqueued.*:.*|Curiosity-Driven Goal:)\b[^:\n]*\b(?:regarding|for)\s+(?:\[\s*)?(?:human|artificial|bayesian|markovian|gaussian|hamiltonian|euclidean|riemannian|latent|sparse|dense|linear|nonlinear|discrete|continuous|stationary|finite|infinite|global|local|robust|active|emergent|underlying|fundamental|invariant)(?:\s*\])?(?:\s|$|[.?!])/i.test(t) ||
+    /Contextual Novelty Cloud:\s*\[(?:human|artificial|bayesian|markovian|gaussian|hamiltonian|euclidean|riemannian|latent|sparse|dense|linear|nonlinear|discrete|continuous|stationary|finite|infinite|global|local|robust|active|emergent|underlying|fundamental|invariant)\]/i.test(t) ||
+    /\b(?:artificial|human)\s+(?:trajectories|dynamics)\b/i.test(t)
+  );
+
   const report = {
     bootTimeMs,
     pageErrors,
@@ -2332,11 +2338,8 @@ async function runLiveBrowserAudit(): Promise<void> {
       bareModifierObjectLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
         /\b(?:interconnected|interacts\s+with|connects\s+with|influences|drives|in\s+relation\s+to|associated\s+with|alignment\s+with)\s+(?:human|artificial|bayesian|markovian|gaussian|hamiltonian|euclidean|riemannian|latent|sparse|dense|linear|nonlinear|discrete|continuous|stationary|finite|infinite|global|local|robust|active|emergent|underlying|fundamental|invariant)(?=[.,?!"]|\s+(?:within|across|through|during|in|under|via|by|relative|to|from|and)\b|$)/i.test(t)
       ).length,
-      bareModifierGoalCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
-        /(?:Proposing goal:|Contextual Novelty Cloud:|Task Enqueued.*:.*|Curiosity-Driven Goal:)\b[^:\n]*\b(?:regarding|for)\s+(?:\[\s*)?(?:human|artificial|bayesian|markovian|gaussian|hamiltonian|euclidean|riemannian|latent|sparse|dense|linear|nonlinear|discrete|continuous|stationary|finite|infinite|global|local|robust|active|emergent|underlying|fundamental|invariant)(?:\s*\])?(?:\s|$|[.?!])/i.test(t) ||
-        /Contextual Novelty Cloud:\s*\[(?:human|artificial|bayesian|markovian|gaussian|hamiltonian|euclidean|riemannian|latent|sparse|dense|linear|nonlinear|discrete|continuous|stationary|finite|infinite|global|local|robust|active|emergent|underlying|fundamental|invariant)\]/i.test(t) ||
-        /\b(?:artificial|human)\s+(?:trajectories|dynamics)\b/i.test(t)
-      ).length,
+      bareModifierGoalCount: bareModifierGoalMatches.length,
+      bareModifierGoalSamples: bareModifierGoalMatches.slice(0, 5),
     },
     labCard108ExactStatus: (labCard108ExactStatus || "").trim(),
     labCard108ABStatus: (labCard108ABStatus || "").trim(),
