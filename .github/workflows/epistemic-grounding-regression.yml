@@ -130,6 +130,12 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4181
           CANDIDATE_URL: http://127.0.0.1:4174
         run: node experiments/negative_fact_polarity_browser_ab.mjs
+      - name: Run polarity conflict and state-transition browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4181
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/polarity_conflict_transitions_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
