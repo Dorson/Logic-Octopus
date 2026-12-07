@@ -3086,10 +3086,6 @@ export class DeductionEngine {
             if (unMajor) {
               return _synth(true, s, "not " + p, "singular", `${s} is ${minor.predicate} and no ${minor.predicate} are ${p}`);
             }
-            const fuzzyMajor = this.findPremise(minor.predicate, p, "FA");
-            if (fuzzyMajor) {
-              return _synth("likely", s, p, "singular", `${s} is ${minor.predicate} and ${fuzzyMajor.quantifier} ${minor.predicate} are ${p}`);
-            }
           }
 
           const uMinors = this.findPremisesBySubject(s, "UA");
@@ -3099,10 +3095,6 @@ export class DeductionEngine {
               return _synth(true, s, p, "all", `all ${s} are ${m} and all ${m} are ${p}`);
             if (this.findPremise(m, p, "UN"))
               return _synth(true, s, "not " + p, "all", `all ${s} are ${m} and no ${m} are ${p}`);
-            const fuzzyMajor = this.findPremise(m, p, "FA");
-            if (fuzzyMajor) {
-              return _synth("likely", s, p, fuzzyMajor.quantifier, `all ${s} are ${m} and ${fuzzyMajor.quantifier} ${m} are ${p}`);
-            }
           }
 
           if (q) {
