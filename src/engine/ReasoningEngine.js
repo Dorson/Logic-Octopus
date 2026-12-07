@@ -265,6 +265,29 @@ export class ReasoningEngine {
 
     const isExplicitActionOrCommand = t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset");
     if (!options.isInternalThought && context.depth === 0 && !isExplicitActionOrCommand) {
+      // Give explicitly structured quantified-premise questions to the symbolic
+      // deduction engine before the broad conversational synthesizer can turn them
+      // into fluent but non-responsive prose.
+      if (this.logicEngine && typeof txt === "string") {
+        const questionIndex = txt.lastIndexOf("?");
+        if (questionIndex >= 0) {
+          const structuredQuery = txt.slice(0, questionIndex + 1).trim();
+          const isConditionalPremiseQuery = /^(?:if|given that|suppose)\\b/i.test(structuredQuery);
+          const hasPremiseBoundary = /[.;\\n]/.test(structuredQuery.slice(0, questionIndex));
+          const hasQuantifiedClassRelation =
+            /\\b(?:all|some|no)\\s+[a-z0-9_-]+\\s+(?:is|are)\\s+/i.test(structuredQuery);
+          if (
+            hasQuantifiedClassRelation &&
+            (hasPremiseBoundary || isConditionalPremiseQuery)
+          ) {
+            const structuredDeduction = this.logicEngine.deduce(structuredQuery);
+            if (structuredDeduction) {
+              return { text: structuredDeduction, src: "LOGIC" };
+            }
+          }
+        }
+      }
+
       const conversationResponse = await this.handleConversation(t);
       if (conversationResponse) {
         return { text: conversationResponse, src: "NATIVE" };
@@ -642,23 +665,6 @@ export class ReasoningEngine {
           .filter(s => s.length > 2);
 
         if (potentialSentences.length > 1) {
-          // A compound message may contain declarative premises followed by a question.
-          // Let the existing hypothetical multi-premise solver answer that question before
-          // the statement-ingestion path can return "Premises accepted" prematurely.
-          const trailingSentence = potentialSentences[potentialSentences.length - 1];
-          const trailingQuestionIndex = trailingSentence.lastIndexOf("?");
-          if (trailingQuestionIndex >= 0) {
-            const questionText = trailingSentence.slice(0, trailingQuestionIndex + 1).trim();
-            const premisesAndQuestion = [
-              ...potentialSentences.slice(0, -1),
-              questionText,
-            ].join(". ");
-            const multiPremiseAnswer = this.logicEngine.deduce(premisesAndQuestion);
-            if (multiPremiseAnswer) {
-              return { text: multiPremiseAnswer, src: "LOGIC" };
-            }
-          }
-
           const added = [];
           for (const s of potentialSentences) {
             const p = this.logicEngine.parsePremise(s);
