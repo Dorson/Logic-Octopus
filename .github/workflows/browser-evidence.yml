@@ -1,0 +1,139 @@
+name: Logic Octopus browser evidence
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - "evidence/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: logic-octopus-browser-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-evidence:
+    name: Build, A/B browser tests, and runtime audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout production baseline
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
+          fetch-depth: 1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install candidate dependencies
+        run: npm ci
+
+      - name: Share locked dependencies with baseline checkout
+        run: ln -s "$GITHUB_WORKSPACE/node_modules" "$GITHUB_WORKSPACE/baseline/node_modules"
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Type-check production baseline
+        working-directory: baseline
+        run: npm run lint
+
+      - name: Build production baseline
+        working-directory: baseline
+        run: npm run build
+
+      - name: Type-check candidate
+        run: npm run lint
+
+      - name: Build candidate
+        run: npm run build
+
+      - name: Start production baseline preview
+        working-directory: baseline
+        run: |
+          nohup npm run preview -- --host 127.0.0.1 --port 4173 --strictPort >/tmp/logic-octopus-baseline.log 2>&1 &
+          echo $! >/tmp/logic-octopus-baseline.pid
+
+      - name: Start candidate preview
+        run: |
+          nohup npm run preview -- --host 127.0.0.1 --port 4174 --strictPort >/tmp/logic-octopus-candidate.log 2>&1 &
+          echo $! >/tmp/logic-octopus-candidate.pid
+
+      - name: Wait for both production builds
+        run: |
+          set -e
+          for url in http://127.0.0.1:4173 http://127.0.0.1:4174; do
+            ready=false
+            for attempt in $(seq 1 60); do
+              if curl --fail --silent "$url/" >/dev/null; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+            if [ "$ready" != "true" ]; then
+              echo "Preview failed to become ready: $url"
+              cat /tmp/logic-octopus-baseline.log || true
+              cat /tmp/logic-octopus-candidate.log || true
+              exit 1
+            fi
+          done
+
+      - name: Detect whether application runtime changed
+        run: |
+          if git diff --name-only origin/main...HEAD | grep -Eq '^(src/|index\.html$|index\.css$|server\.ts$|vite\.config\.ts$|public/)'; then
+            echo "APPLICATION_CODE_CHANGED=true" >> "$GITHUB_ENV"
+          else
+            echo "APPLICATION_CODE_CHANGED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run paired Chromium A/B evidence suite
+        env:
+          BASELINE_URL: http://127.0.0.1:4173
+          CANDIDATE_URL: http://127.0.0.1:4174
+          BROWSER_AB_SAMPLES: "3"
+          BROWSER_AB_REPORT: artifacts/browser-ab/report.json
+        run: node experiments/evidence_gated_browser_ab.mjs
+
+      - name: Run existing live browser audit against baseline
+        env:
+          LOCAL_APP_URL: http://127.0.0.1:4173
+        run: |
+          mkdir -p artifacts/browser-ab
+          set -o pipefail
+          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts 2>&1 | tee artifacts/browser-ab/existing-audit-baseline.log
+
+      - name: Run existing live browser audit against candidate
+        env:
+          LOCAL_APP_URL: http://127.0.0.1:4174
+        run: |
+          mkdir -p artifacts/browser-ab
+          set -o pipefail
+          npm exec -- tsx experiments/audit_live_cognitive_feed_browser.ts 2>&1 | tee artifacts/browser-ab/existing-audit-candidate.log
+
+      - name: Upload browser evidence and audit logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logic-octopus-browser-evidence
+          path: |
+            artifacts/browser-ab/
+            /tmp/logic-octopus-baseline.log
+            /tmp/logic-octopus-candidate.log
+          if-no-files-found: warn
+          retention-days: 30
