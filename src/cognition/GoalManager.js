@@ -379,7 +379,8 @@ export class GoalManager {
       commitmentCycles: 0,
       dependsOn: dependsOn || null,
       sequenceId: sequenceId || parentId || id,
-      sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
+      sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : 0,
+      sequencePhase: 0,
       attempts: 0,
       lastProgressVal: 0,
       lastProgressTime: Date.now(),
@@ -430,7 +431,8 @@ export class GoalManager {
             parentGoalId: parentId,
             dependsOn: dependsOn || null,
             sequenceId: sequenceId || parentId || id,
-            sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
+            sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : 0,
+            sequencePhase: 0,
           });
         }
       }
@@ -442,7 +444,8 @@ export class GoalManager {
           parentGoalId: parentId,
           dependsOn: dependsOn || null,
           sequenceId: sequenceId || parentId || id,
-          sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
+          sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : 0,
+          sequencePhase: 0,
         });
       }
     }
@@ -2604,7 +2607,17 @@ export class GoalManager {
 
     // Deduplicate against existing queue items
     const existingIdx = this.taskQueue.findIndex(
-      (t) => t && t.tool === cleanTool && t.desc === cleanDesc && (t.args || "") === cleanArgs
+      (t) =>
+        t &&
+        t.tool === cleanTool &&
+        t.desc === cleanDesc &&
+        (t.args || "") === cleanArgs &&
+        (t.goalId || null) === (taskMetadata.goalId || null) &&
+        (t.sequenceId || null) === (taskMetadata.sequenceId || null) &&
+        (Number.isInteger(t.sequenceIndex) ? t.sequenceIndex : null) ===
+          (Number.isInteger(taskMetadata.sequenceIndex) ? taskMetadata.sequenceIndex : null) &&
+        (Number.isFinite(t.sequencePhase) ? t.sequencePhase : 0) ===
+          (Number.isFinite(taskMetadata.sequencePhase) ? taskMetadata.sequencePhase : 0)
     );
     if (existingIdx !== -1) {
       const existingTask = this.taskQueue[existingIdx];
