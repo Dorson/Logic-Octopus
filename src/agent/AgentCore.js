@@ -171,6 +171,8 @@ import { SplitMeanFlowEngine } from "../cognition/SplitMeanFlowEngine.js";
 import { TerminalVelocityFlowEngine } from "../cognition/TerminalVelocityFlowEngine.js";
 import { ConsistencyTrajectoryEngine } from "../cognition/ConsistencyTrajectoryEngine.js";
 import { PhasedConsistencyEngine } from "../cognition/PhasedConsistencyEngine.js";
+import { LagrangianFlowMapEngine } from "../cognition/LagrangianFlowMapEngine.js";
+import { AdjointMatchingFlowEngine } from "../cognition/AdjointMatchingFlowEngine.js";
 import { DecoupledUIQueue, decoupledUIQueue } from "../cognition/DecoupledUIQueue.js";
 
 import { KnowledgeManager } from "./KnowledgeManager.js";
@@ -592,6 +594,14 @@ export class AgentCore {
     this.phasedConsistencyEngine = new PhasedConsistencyEngine(this);
     this.phasedConsistency = this.phasedConsistencyEngine;
     this.pcm = this.phasedConsistencyEngine;
+    this.lagrangianFlowEngine = new LagrangianFlowMapEngine(this);
+    this.lagrangianFlow = this.lagrangianFlowEngine;
+    this.lagrangianFlowMap = this.lagrangianFlowEngine;
+    this.lfm = this.lagrangianFlowEngine;
+    this.adjointMatchingEngine = new AdjointMatchingFlowEngine(this);
+    this.adjointMatching = this.adjointMatchingEngine;
+    this.adjointMatchingFlow = this.adjointMatchingEngine;
+    this.am = this.adjointMatchingEngine;
     this.decoupledUIQueue = new DecoupledUIQueue({ frameBudgetMs: 8.0 });
     this.uiQueue = this.decoupledUIQueue;
     

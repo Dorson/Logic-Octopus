@@ -66,6 +66,8 @@ import { SplitMeanFlowEngine } from "../cognition/SplitMeanFlowEngine.js";
 import { TerminalVelocityFlowEngine } from "../cognition/TerminalVelocityFlowEngine.js";
 import { ConsistencyTrajectoryEngine } from "../cognition/ConsistencyTrajectoryEngine.js";
 import { PhasedConsistencyEngine } from "../cognition/PhasedConsistencyEngine.js";
+import { LagrangianFlowMapEngine } from "../cognition/LagrangianFlowMapEngine.js";
+import { AdjointMatchingFlowEngine } from "../cognition/AdjointMatchingFlowEngine.js";
 import {
   HyperLogLog,
   BloomFilter,
@@ -256,6 +258,12 @@ export class MemoryOrchestrator {
     this.ctm = this.consistencyTrajectory;
     this.phasedConsistency = new PhasedConsistencyEngine(this);
     this.pcm = this.phasedConsistency;
+    this.lagrangianFlow = new LagrangianFlowMapEngine(this);
+    this.lfm = this.lagrangianFlow;
+    this.lagrangianFlowMap = this.lagrangianFlow;
+    this.adjointMatching = new AdjointMatchingFlowEngine(this);
+    this.am = this.adjointMatching;
+    this.adjointMatchingFlow = this.adjointMatching;
     this.adjMatrix = new BitwiseAdjacencyMatrix(
       MEMORY_CONFIG.ADJ_MATRIX_MAX_NODES,
     );
@@ -656,6 +664,12 @@ export class MemoryOrchestrator {
     }
     if (this.phasedConsistency && typeof this.phasedConsistency.destroy === "function") {
       try { this.phasedConsistency.destroy(); } catch (e) {}
+    }
+    if (this.lagrangianFlow && typeof this.lagrangianFlow.destroy === "function") {
+      try { this.lagrangianFlow.destroy(); } catch (e) {}
+    }
+    if (this.adjointMatching && typeof this.adjointMatching.destroy === "function") {
+      try { this.adjointMatching.destroy(); } catch (e) {}
     }
     if (this.workingMemory) this.workingMemory.clear();
     if (this.neighborCache) this.neighborCache.clear();
@@ -2728,6 +2742,12 @@ export class MemoryOrchestrator {
     }
     if (this.phasedConsistency && typeof this.phasedConsistency.destroy === "function") {
       this.phasedConsistency.destroy();
+    }
+    if (this.lagrangianFlow && typeof this.lagrangianFlow.destroy === "function") {
+      this.lagrangianFlow.destroy();
+    }
+    if (this.adjointMatching && typeof this.adjointMatching.destroy === "function") {
+      this.adjointMatching.destroy();
     }
     if (this.hotCache) {
       this.hotCache.clear();

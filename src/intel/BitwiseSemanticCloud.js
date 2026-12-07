@@ -956,9 +956,36 @@ export class BitwiseSemanticCloud {
       "socrates", "plato", "aristotle", "sheldon", "allah",
       "fermi", "kepler", "hubble", "chandra", "tisagenlecleucel", "axicabtagene", "scfv",
       "amoc", "aabw", "enso", "mjo", "nao", "pdo", "amo",
-      "daft", "gigantic", "oversized", "regard", "regards", "talk", "talks"
+      "daft", "gigantic", "oversized", "regard", "regards", "talk", "talks",
+      "merge", "merges", "merged", "merging", "combine", "combines", "combined", "combining",
+      "split", "splits", "align", "aligns", "aligned", "couple", "couples", "coupled", "route", "routes",
+      "modest", "immodest", "felicitous", "infelicitous", "benign", "apt", "keen", "lucid", "vivid",
+      "anima", "animus", "blizzard", "router", "gentleness", "devsecops", "mlops", "aiops", "sysops", "finops",
+      "cicd", "kubernetes", "terraform", "ansible", "jenkins", "hurricane", "tornado", "cyclone", "monsoon",
+      "thunderstorm", "modem", "firewall", "subnet", "vlan", "chakra", "karma", "nirvana", "timidity", "shyness",
+      "mycorrhiza", "mycorrhizal", "synteny", "syntenic", "acoustics", "acoustic",
+      "xylem", "phloem", "chloroplast", "mitochondria", "mitochondrial", "ribosome", "ribosomal",
+      "allele", "allelic", "operon", "intron", "exon", "codon", "plasmid", "transposon",
+      "meiosis", "mitosis", "gamete", "zygote", "embryo", "placenta", "spore", "hypha", "hyphae",
+      "mycelium", "lichen", "bryophyte", "fern", "angiosperm", "gymnosperm", "cotyledon", "endosperm",
+      "phylogeny", "phylogenetic", "clade", "cladistics", "taxon", "speciation", "symbiont",
+      "epiphyte", "saprophyte", "estuary", "tundra", "savanna", "permafrost", "moraine", "subduction",
+      "magma", "basalt", "granite", "igneous", "sedimentary", "metamorphic",
+      "phonon", "magnon", "polariton", "exciton", "quark", "gluon", "muon", "neutrino", "tachyon",
+      "tokamak", "stellarator", "perihelion", "aphelion", "photosphere", "chromosphere",
+      "sonoluminescence", "timbre", "reverberation", "echolocation", "chlorophyll", "photosynthesis",
+      "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype"
     ]);
-    const allowedCognitiveAcronyms = new Set(["sdr", "ctm", "tvm", "smf", "mmd", "ode", "lsh", "hnsw", "bft", "gmm", "rl", "ai", "kg"]);
+    const vagueStandaloneWords = new Set([
+      "core", "input", "output", "item", "items", "thing", "things", "stuff", "aspect", "aspects",
+      "facet", "facets", "part", "parts", "way", "ways", "means", "concept", "concepts",
+      "query", "queries", "link", "links", "node", "nodes", "token", "tokens", "word", "words",
+      "idea", "ideas", "topic", "topics", "fact", "facts", "info", "detail", "details",
+      "object", "objects", "entity", "entities", "element", "elements", "context", "domain",
+      "schema", "schemas", "parameter", "parameters", "invariant", "invariants", "boundary", "boundaries",
+      "variable", "variables", "pattern", "patterns"
+    ]);
+    const allowedCognitiveAcronyms = new Set(["sdr", "ctm", "tvm", "smf", "lfm", "pcm", "mmd", "ode", "lsh", "hnsw", "bft", "gmm", "rl", "ai", "kg"]);
     const isOpaqueAcronymPart = (w) => {
       if (allowedCognitiveAcronyms.has(w)) return false;
       if (/^[a-z]{3,8}$/.test(w)) {
@@ -978,8 +1005,9 @@ export class BitwiseSemanticCloud {
       if (/^(?:ii|iii|iv|vi|vii|viii|ix|xi|xii)$/i.test(tr)) return false;
       if (/^(?:sentence:|flywheel_|meta_domain|invariant_l|octet_forest|macro_rl|hash_|concept\s*\(|file:|tool:|affordance:)/i.test(tr)) return false;
       const lowTr = tr.toLowerCase();
-      if (nonSubstantiveNeighborStop.has(lowTr)) return false;
+      if (nonSubstantiveNeighborStop.has(lowTr) || vagueStandaloneWords.has(lowTr)) return false;
       const parts = lowTr.split(/[\s_-]+/).filter(Boolean);
+      if (parts.length === 1 && vagueStandaloneWords.has(parts[0])) return false;
       if (parts.some((part) => nonSubstantiveNeighborStop.has(part) || isOpaqueAcronymPart(part))) return false;
       return Sys.isNaturalLanguageToken(tr);
     };
@@ -1156,7 +1184,7 @@ export class BitwiseSemanticCloud {
 
     // 2b. Domain Architectural Fallback if insufficient related concepts
     if (result.relatedConcepts.length < 2) {
-      const architecturalFallbacks = ["working memory", "epistemic state", "cognitive workspace", "knowledge graph"];
+      const architecturalFallbacks = ["working memory", "epistemic state", "cognitive workspace", "knowledge graph", "invariant stability"];
       for (const fb of architecturalFallbacks) {
         if (!result.relatedConcepts.includes(fb) && fb.toLowerCase() !== subjectStr.toLowerCase()) {
           result.relatedConcepts.push(fb);

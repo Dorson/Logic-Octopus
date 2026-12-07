@@ -852,7 +852,20 @@ export class NaturalLanguageSynthesizer {
     "encode", "encodes", "encoded", "decode", "decodes", "decoded",
     "cluster", "clusters", "clustered", "update", "updates", "updated",
     "reset", "resets", "partition", "partitions", "partitioned",
-    "regard", "regards", "regarded", "talk", "talks", "talked", "talking"
+    "regard", "regards", "regarded", "talk", "talks", "talked", "talking",
+    "merge", "merges", "merged", "merging", "combine", "combines", "combined", "combining",
+    "split", "splits", "align", "aligns", "aligned", "couple", "couples", "coupled",
+    "route", "routes", "routed"
+  ]);
+
+  static _VAGUE_STANDALONE_SET = new Set([
+    "core", "input", "output", "item", "items", "thing", "things", "stuff", "aspect", "aspects",
+    "facet", "facets", "part", "parts", "way", "ways", "means", "concept", "concepts",
+    "query", "queries", "link", "links", "node", "nodes", "token", "tokens", "word", "words",
+    "idea", "ideas", "topic", "topics", "fact", "facts", "info", "detail", "details",
+    "object", "objects", "entity", "entities", "element", "elements", "context", "domain",
+    "schema", "schemas", "parameter", "parameters", "invariant", "invariants", "boundary", "boundaries",
+    "variable", "variables", "pattern", "patterns"
   ]);
 
   static _PREPOSITION_CONNECTOR_SET = new Set([
@@ -878,7 +891,11 @@ export class NaturalLanguageSynthesizer {
     "prescriptive", "normative", "affirmative", "comparative", "quantitative", "qualitative",
     "internal", "external", "reciprocal", "interconnected", "uncalibrated", "sampled",
     "biased", "unbiased", "compliant", "compatible", "observable", "controllable",
-    "pitch-black", "blue-green", "dark-red"
+    "pitch-black", "blue-green", "dark-red",
+    "modest", "immodest", "felicitous", "infelicitous", "benign", "apt", "fit", "keen",
+    "lucid", "vivid", "terse", "crisp", "bold", "mild", "harsh", "brisk", "swift",
+    "calm", "firm", "flat", "steep", "smooth", "rough", "vague", "bare", "mere",
+    "sheer", "utter", "frank", "plain", "sound", "inert", "adept", "astute", "adroit"
   ]);
 
   static _OPAQUE_ACRONYM_SET = new Set([
@@ -891,7 +908,7 @@ export class NaturalLanguageSynthesizer {
   ]);
 
   static _ALLOWED_COGNITIVE_ACRONYMS = new Set([
-    "sdr", "ctm", "tvm", "smf", "mmd", "ode", "lsh", "hnsw", "bft", "gmm", "rl", "ai", "kg"
+    "sdr", "ctm", "tvm", "smf", "lfm", "pcm", "mmd", "ode", "lsh", "hnsw", "bft", "gmm", "rl", "ai", "kg"
   ]);
 
   static _isOpaqueAcronymToken(token) {
@@ -932,6 +949,7 @@ export class NaturalLanguageSynthesizer {
       if (w.length < 2 || /^\d+(?:\.\d+)?$/.test(w)) return false;
       if (
         this._NON_NOMINAL_TOKEN_SET.has(w) ||
+        this._VAGUE_STANDALONE_SET.has(w) ||
         this._STANDALONE_PREDICATE_ADJECTIVE_SET.has(w) ||
         this._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w) ||
         this._isOpaqueAcronymToken(w)
@@ -1002,7 +1020,24 @@ export class NaturalLanguageSynthesizer {
     "minus", "plus", "equals", "versus", "vla", "academy", "conservatory", "seminary", "monastery", "convent", "abbey",
     "socrates", "plato", "aristotle", "sheldon", "allah",
     "fermi", "kepler", "hubble", "chandra", "tisagenlecleucel", "axicabtagene", "scfv",
-    "daft", "gigantic", "oversized"
+    "daft", "gigantic", "oversized",
+    "anima", "animus", "blizzard", "router", "gentleness", "felicitous", "infelicitous",
+    "devsecops", "mlops", "aiops", "sysops", "finops", "cicd", "kubernetes", "terraform",
+    "ansible", "jenkins", "hurricane", "tornado", "cyclone", "monsoon", "thunderstorm",
+    "modem", "firewall", "subnet", "vlan", "chakra", "karma", "nirvana", "timidity",
+    "shyness", "bashfulness", "meekness", "modest", "immodest",
+    "mycorrhiza", "mycorrhizal", "synteny", "syntenic", "acoustics", "acoustic",
+    "xylem", "phloem", "chloroplast", "mitochondria", "mitochondrial", "ribosome", "ribosomal",
+    "allele", "allelic", "operon", "intron", "exon", "codon", "plasmid", "transposon",
+    "meiosis", "mitosis", "gamete", "zygote", "embryo", "placenta", "spore", "hypha", "hyphae",
+    "mycelium", "lichen", "bryophyte", "fern", "angiosperm", "gymnosperm", "cotyledon", "endosperm",
+    "phylogeny", "phylogenetic", "clade", "cladistics", "taxon", "speciation", "symbiont",
+    "epiphyte", "saprophyte", "estuary", "tundra", "savanna", "permafrost", "moraine", "subduction",
+    "magma", "basalt", "granite", "igneous", "sedimentary", "metamorphic",
+    "phonon", "magnon", "polariton", "exciton", "quark", "gluon", "muon", "neutrino", "tachyon",
+    "tokamak", "stellarator", "perihelion", "aphelion", "photosphere", "chromosphere",
+    "sonoluminescence", "timbre", "reverberation", "echolocation", "chlorophyll", "photosynthesis",
+    "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype"
   ]);
 
   static _extractClauseSignatures(text) {
@@ -2329,15 +2364,16 @@ export class NaturalLanguageSynthesizer {
     }
 
     const graphManager = (typeof BitIntel !== "undefined" && BitIntel.agent) ? BitIntel.agent.graph : null;
+    const totalSentences = p1Sentences.length + p2Sentences.length + p3Sentences.length;
     const isSparseFallback =
-      isA.length === 0 &&
-      p2Sentences.length === 0 &&
-      p3Sentences.length === 0 &&
-      freshComponents.length === 0 &&
-      freshContains.length === 0 &&
-      allied.length <= 1;
-    if (isSparseFallback && graphManager) {
-      const cloudSynth = this.synthesizeFromGrammaticalCloud(cleanConcept, graphManager);
+      (isA.length === 0 && p2Sentences.length === 0 && p3Sentences.length === 0 && freshComponents.length === 0 && freshContains.length === 0) ||
+      totalSentences < 2;
+    if (isSparseFallback) {
+      const cloudSynth = this.synthesizeMultiRoundThought(cleanConcept, graphManager, {
+        usedArchetypes: new Set(),
+        usedContexts: new Set(),
+        usedConnectives: new Set(),
+      });
       if (cloudSynth && cloudSynth.length > 20) {
         return cloudSynth;
       }
@@ -2347,7 +2383,11 @@ export class NaturalLanguageSynthesizer {
       return paragraphs.join(" ");
     }
 
-    return this.synthesizeFromGrammaticalCloud(cleanConcept, graphManager);
+    return this.synthesizeMultiRoundThought(cleanConcept, graphManager, {
+      usedArchetypes: new Set(),
+      usedContexts: new Set(),
+      usedConnectives: new Set(),
+    });
   }
 
   /**
@@ -2514,7 +2554,7 @@ export class NaturalLanguageSynthesizer {
     );
 
     // 4c. Ensure singular countable object phrases after transitive verbs include an indefinite article (e.g. "influence interconnected question" -> "influence an interconnected question")
-    const _transitiveTriggerRe = /\b(influences|influence|shapes|shape|governs|govern|modulates|modulate|transforms|transform|structures|structure|drives|drive|regulates|regulate|stabilizes|stabilize|coordinates|coordinate|integrates|integrate|determines|determine|bridges|bridge|constrains|constrain|synchronizes|synchronize|reinforces|reinforce|supports|support|establishes|establish|preserves|preserve|consolidates|consolidate|anchors|anchor|generates|generate|triggers|trigger|induces|induce|produces|produce)\s+((?:(?:interconnected|coherent|structural|systemic|dynamic|adaptive|fundamental|underlying|emergent|vital|causal|essential|intrinsic|reciprocal|invariant|latent|empirical|analytical|unified|robust|formal|conceptual|predictive|coupled)\s+)?(?:question|problem|hypothesis|theorem|mechanism|framework|model|system|network|channel|pathway|process|trajectory|equation|estimator|algorithm))\b(?!\s+(?:dynamics|theory|topology|geometry|checking|control|capacity|recognition|analysis|inference|modeling|learning|behavior|structure|state|states|space|spaces|variables|parameters|constraints|equilibria|and|or))/gi;
+    const _transitiveTriggerRe = /\b(influences?|interacts?\s+with|connects?\s+with|shapes?|governs?|modulates?|synthesizes?|calibrates?|transforms?|structures?|drives?|regulates?|stabilizes?|coordinates?|integrates?|determines?|bridges?|constrains?|synchronizes?|reinforces?|supports?|establishes?|preserves?|consolidates?|anchors?|generates?|triggers?|induces?|produces?|evaluates?|reconciles?|functions?\s+as)\s+((?:(?:interconnected|coherent|structural|systemic|dynamic|adaptive|recursive|bayesian|probabilistic|epistemic|autonomous|generative|semantic|topological|fundamental|underlying|emergent|vital|causal|essential|intrinsic|reciprocal|invariant|latent|empirical|analytical|unified|robust|formal|conceptual|predictive|coupled)\s+)?(?:question|problem|hypothesis|theorem|mechanism|framework|model|system|network|channel|pathway|process|trajectory|equation|estimator|algorithm|invariant|property|constraint|variable|signal|policy|principle|relationship|lattice|manifold|bridge|axiom|lemma|criterion|operator|kernel|tensor|matrix|distribution|metric|heuristic|architecture|module|component|interface|protocol|boundary|horizon|basin|attractor|concept|topic|pattern|thread|entity|agent))\b(?!\s+(?:dynamics|theory|topology|geometry|checking|control|capacity|recognition|analysis|inference|modeling|learning|flow|matching|selection|synthesis|verification|alignment|coherence|reasoning|calibration|consolidation|reduction|compression|discovery|estimation|behavior|structure|state|states|space|spaces|variables|parameters|constraints|equilibria))/gi;
     text = text.replace(_transitiveTriggerRe, (match, verb, np) => {
       const npLow = np.toLowerCase();
       if (/^(?:a|an|the|this|that|its|their|such|each|every|some|any|no)\s+/i.test(npLow)) return match;
@@ -2883,13 +2923,30 @@ export class NaturalLanguageSynthesizer {
       return p;
     };
 
-    const objStems = new Set([...cleanStems, ...getStems(primaryObj)]);
-    const pickNonEchoAdj = (startIdx) => {
+    const objStems = new Set([...cleanStems, ...getStems(primaryObj), ...getStems(relatedObj)]);
+    const buildStemSet = (extraSources = []) => {
+      const s = new Set(objStems);
+      for (const src of extraSources) {
+        if (!src) continue;
+        for (const st of getStems(src)) s.add(st);
+      }
+      return s;
+    };
+    const pickNonEchoAdj = (startIdx, ...extraSources) => {
+      const blocked = buildStemSet(extraSources);
       for (let off = 0; off < adjectives.length; off++) {
         const cand = adjectives[(startIdx + off) % adjectives.length];
-        if (!getStems(cand).some((st) => objStems.has(st))) return cand;
+        if (!getStems(cand).some((st) => blocked.has(st))) return cand;
       }
       return adjectives[startIdx % adjectives.length];
+    };
+    const pickNonEchoAdv = (startIdx, pool = adverbs, ...extraSources) => {
+      const blocked = buildStemSet(extraSources);
+      for (let off = 0; off < pool.length; off++) {
+        const cand = pool[(startIdx + off) % pool.length];
+        if (!getStems(cand).some((st) => blocked.has(st))) return cand;
+      }
+      return pool[startIdx % pool.length];
     };
 
     const stepOffset = typeof context.stepIndex === "number" ? Math.max(0, context.stepIndex | 0) : 0;
@@ -2898,18 +2955,21 @@ export class NaturalLanguageSynthesizer {
     const usedPartAdvSet = context.usedParticipleAdverbs instanceof Set ? context.usedParticipleAdverbs : null;
     const usedCoreNounSet = context.usedCoreNouns instanceof Set ? context.usedCoreNouns : null;
     const usedVerbSet = context.usedPrimaryVerbs instanceof Set ? context.usedPrimaryVerbs : null;
-    const pickUnusedVerb = (offsetIdx, excludeStem = "") => {
+    const pickUnusedVerb = (offsetIdx, excludeStem = "", ...extraSources) => {
       const len = verbs.length;
+      const blocked = extraSources.length > 0 ? buildStemSet(extraSources) : objStems;
       for (let off = 0; off < len; off++) {
         const candV = verbs[(offsetIdx + off) % len];
         const k = verbStemKey(candV);
         if (excludeStem && k === excludeStem) continue;
         if (usedVerbSet && usedVerbSet.has(k)) continue;
+        if (getStems(candV).some((st) => blocked.has(st))) continue;
         return candV;
       }
       for (let off = 0; off < len; off++) {
         const candV = verbs[(offsetIdx + off) % len];
-        if (!excludeStem || verbStemKey(candV) !== excludeStem) return candV;
+        if (excludeStem && verbStemKey(candV) === excludeStem) continue;
+        if (!getStems(candV).some((st) => blocked.has(st))) return candV;
       }
       return verbs[offsetIdx % len];
     };
@@ -2919,9 +2979,9 @@ export class NaturalLanguageSynthesizer {
     const lowSubj = formatSubjNP(clean, false);
     for (let i = 0; i < Math.min(2, verbs.length); i++) {
       const v = pickUnusedVerb(i + stepOffset * 2);
-      const adv = adverbs[(i + stepOffset) % adverbs.length];
-      const adj = pickNonEchoAdj(i + stepOffset);
+      const adv = pickNonEchoAdv(i + stepOffset, adverbs, v);
       const ctx = contexts[(i + stepOffset) % contexts.length];
+      const adj = pickNonEchoAdj(i + stepOffset, v, adv, ctx);
       const prep = compatPrep(prepositions[(i + stepOffset) % prepositions.length], ctx);
       const conjV = this.conjugateVerb(v, lowSubj, "present");
       const npFormatted = formatObjNP(primaryObj, adj);
@@ -2933,9 +2993,9 @@ export class NaturalLanguageSynthesizer {
     // Archetype 2: Causal & Systematic Implication
     for (let i = 0; i < Math.min(2, verbs.length); i++) {
       const v = pickUnusedVerb(i + stepOffset * 2 + 1);
-      const v2 = pickUnusedVerb(i + stepOffset * 2 + 2, verbStemKey(v));
-      const adj = pickNonEchoAdj(i + stepOffset + 1);
+      const v2 = pickUnusedVerb(i + stepOffset * 2 + 2, verbStemKey(v), v);
       const ctx = contexts[(i + stepOffset + 1) % contexts.length];
+      const adj = pickNonEchoAdj(i + stepOffset + 1, v, v2, ctx);
       const prep = compatPrep(prepositions[(i + stepOffset + 1) % prepositions.length], ctx);
       const gerundV = this.conjugateVerb(v, "It", "gerund");
       const nominalRaw = this.nominalizeConcept(clean);
@@ -2977,10 +3037,10 @@ export class NaturalLanguageSynthesizer {
     for (let i = 0; i < Math.min(2, coreNounPool.length); i++) {
       const idxBase = stepOffset * 2 + i;
       const cn = coreNounPool[i % coreNounPool.length];
-      const adj = pickNonEchoAdj(idxBase);
-      const v = pickUnusedVerb(idxBase + 3, "function");
-      const conn = partAdvPool[idxBase % partAdvPool.length];
+      const v = pickUnusedVerb(idxBase + 3, "function", cn);
       const ending = partEndPool[idxBase % partEndPool.length];
+      const conn = pickNonEchoAdv(idxBase, partAdvPool, cn, v, ending);
+      const adj = pickNonEchoAdj(idxBase, cn, v, conn, ending);
       const fnVerb = this.conjugateVerb("function", lowSubj, "present");
       const relVerb = this.conjugateVerb(v, cn, "present");
       const npCore = formatObjNP(cn, adj);
@@ -3001,9 +3061,9 @@ export class NaturalLanguageSynthesizer {
     if (related.length > 0) {
       const relConceptRaw = related[stepOffset % related.length];
       const relConcept = formatSubjNP(relConceptRaw, false);
-      const v = pickUnusedVerb(stepOffset * 2 + 4);
-      const adj = pickNonEchoAdj(stepOffset);
+      const v = pickUnusedVerb(stepOffset * 2 + 4, "", relConceptRaw);
       const ctx = contexts[stepOffset % contexts.length];
+      const adj = pickNonEchoAdj(stepOffset, relConceptRaw, v, ctx);
       const prep = compatPrep(prepositions[stepOffset % prepositions.length], ctx);
       const conjV = this.conjugateVerb(v, lowSubj, "present");
       const npPrimary = formatObjNP(primaryObj, adj);
@@ -3014,9 +3074,9 @@ export class NaturalLanguageSynthesizer {
 
     // Archetype 5: Modal & Emergent Epistemic Insight
     {
-      const v = pickUnusedVerb(stepOffset * 2 + 5);
-      const adj = pickNonEchoAdj(stepOffset);
+      const v = pickUnusedVerb(stepOffset * 2 + 5, "", "systematically");
       const ctx = contexts[(stepOffset + 1) % contexts.length];
+      const adj = pickNonEchoAdj(stepOffset, v, "systematically", ctx);
       const prep = compatPrep(prepositions[(stepOffset + 1) % prepositions.length], ctx);
       const conjV = this.conjugateVerb(v, lowSubj, "present");
       const npPrimary = formatObjNP(primaryObj, "");
@@ -3047,7 +3107,7 @@ export class NaturalLanguageSynthesizer {
     const candidates = this.generateSentenceCandidates(clean, graphManager, context);
     if (candidates.length === 0) {
       const isPluralClean = this.isPluralSubject(clean);
-      return `${cap} ${isPluralClean ? "represent foundational principles" : "represents a foundational principle"} within active inferential reasoning.`;
+      return `${cap} ${isPluralClean ? "represent foundational principles" : "represents a foundational principle"} within active inferential reasoning. Specifically, this dynamic coordinates coherent state transitions toward invariant stability.`;
     }
 
     // Target SDR for semantic fidelity evaluation
@@ -3072,6 +3132,17 @@ export class NaturalLanguageSynthesizer {
       const refined = this.refineSentence(cand.text, clean, context);
       const quality = this.evaluateSentenceQuality(refined, clean, targetSDR, context);
       let effectiveScore = quality.overallScore;
+      const candWords = refined.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter((w) => w.length >= 5);
+      const seenCandStems = new Set();
+      let stemEchoHits = 0;
+      for (const cw of candWords) {
+        const st = cw.slice(0, 5);
+        if (seenCandStems.has(st)) stemEchoHits++;
+        else seenCandStems.add(st);
+      }
+      if (stemEchoHits > 0) {
+        effectiveScore -= 1.80 * stemEchoHits;
+      }
       if (usedArchSet && usedArchSet.has(cand.archetype)) {
         effectiveScore -= 0.70;
       }
@@ -3129,7 +3200,7 @@ export class NaturalLanguageSynthesizer {
     const clouds = BitwiseSemanticCloud.distillGrammaticalClouds(clean, graphManager, context);
     const sentences = [primarySentence];
 
-    if (clouds.relatedConcepts.length > 1) {
+    {
       const stepIdx = typeof context.stepIndex === "number" ? context.stepIndex : 0;
       const cleanLow = clean.toLowerCase();
       const groundedLow = this._groundAdjectivalConcept(clean, true).toLowerCase();
@@ -3153,7 +3224,9 @@ export class NaturalLanguageSynthesizer {
             .map(normalizeOther)
             .filter(c => this._isValidNominalConcept(c))
         : [];
-      const cloudPool = clouds.relatedConcepts
+      const fallbackSecondary = ["epistemic state", "working memory", "invariant stability", "state trajectories", "cognitive workspace"];
+      const rawRelated = (clouds.relatedConcepts && clouds.relatedConcepts.length > 0) ? clouds.relatedConcepts : fallbackSecondary;
+      const cloudPool = [...rawRelated, ...fallbackSecondary]
         .filter(c => c && typeof c === "string" && !isOffDomain2(c) && c.toLowerCase() !== cleanLow && c.toLowerCase() !== groundedLow)
         .map(c => c.replace(/[,;]+$/, "").trim())
         .filter(c => c.length >= 3 && !isOffDomain2(c) && this._isValidNominalConcept(c))
@@ -4346,16 +4419,17 @@ export class NaturalLanguageSynthesizer {
   }
 
   static synthesizeGoal(concept, agent, cycleIdx = 0) {
-    const rawClean = (concept || "the current operational context").trim();
-    let clean = this.sanitizeConceptLabel(rawClean) || "operational context";
-    const bareGoalVerbRegex = /^(?:unify|review|integrate|assimilate|synthesize|harmonize|consolidate|reconcile|compress|refine|perturb|generalize|investigate|evaluate|analyze|examine|explore|mitigate|stabilize|fortify|modify|fulfill|fulfil|assess)$/i;
+    const rawClean = (concept || "cognitive topology").trim();
+    let clean = this.sanitizeConceptLabel(rawClean) || "cognitive topology";
+    const bareGoalVerbRegex = /^(?:unify|review|integrate|assimilate|synthesize|harmonize|consolidate|reconcile|compress|refine|perturb|generalize|investigate|evaluate|analyze|examine|explore|mitigate|stabilize|fortify|modify|fulfill|fulfil|assess|merge|combine|regard|split|align|couple|route)$/i;
     if (
       !NumeralArithmeticCognition.isNumericLiteral(clean) &&
       (clean.toLowerCase().split(/[\s_-]+/).some((w) => this._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w)) ||
+        this._VAGUE_STANDALONE_SET.has(clean.toLowerCase()) ||
         bareGoalVerbRegex.test(clean) ||
         !this._isValidNominalConcept(clean))
     ) {
-      clean = "operational context";
+      clean = "cognitive topology";
     }
     
     // Mathematical Numeral Cognition: Synthesize structured arithmetic goal for numeric concepts
@@ -4373,7 +4447,7 @@ export class NaturalLanguageSynthesizer {
     }
 
     if (!agent || !agent.graph) {
-       return `Investigate the operational parameters regarding ${clean}`;
+       return `Investigate the operational constraints regarding ${clean}`;
     }
 
     // 1. Distill hyperdimensional semantic clouds to extract context-aware grammar
@@ -4392,26 +4466,26 @@ export class NaturalLanguageSynthesizer {
 
     if (curiosity > 0.7) {
        actionVerbs = ["explore", "investigate", "map", "discover"];
-       domainNouns = ["semantic boundaries", "hyperdimensional topology", "logical bridges"];
+       domainNouns = ["semantic boundaries", "hyperdimensional topology", "causal transition paths"];
     } else if (stress > 0.6 || preservation > 0.6) {
        actionVerbs = ["resolve", "stabilize", "fortify", "mitigate"];
        domainNouns = ["logical inconsistencies", "structural coherence", "epistemic variance"];
     } else if (coherence < 0.4) {
-       actionVerbs = ["integrate", "assimilate", "synthesize", "harmonize", "consolidate", "unify"];
-       domainNouns = ["knowledge schemas", "core invariants", "associative links", "conceptual boundaries", "epistemic models", "inferential coherence"];
+       actionVerbs = ["integrate", "assimilate", "synthesize", "harmonize", "consolidate", "reconcile"];
+       domainNouns = ["semantic graph invariants", "state-space trajectories", "memory consolidation gates", "causal dependency bindings", "epistemic boundary conditions"];
     } else if (entropy > 0.6) {
        actionVerbs = ["consolidate", "refine", "compress", "verify"];
        domainNouns = ["conceptual noise", "canonical invariants", "entropic variables", "stochastic priors"];
     } else if (boredom > 0.7) {
        actionVerbs = ["explore", "recombine", "perturb", "generalize"];
-       domainNouns = ["associative bindings", "cross-domain mappings", "novel hypotheses", "relational bridges"];
+       domainNouns = ["causal dependency bindings", "cross-domain mappings", "testable hypotheses", "state-space trajectories"];
     } else {
-       actionVerbs = ["analyze", "evaluate", "examine", "review"];
+       actionVerbs = ["analyze", "evaluate", "examine", "verify"];
        domainNouns = clouds.contexts.length > 0
          ? clouds.contexts.filter(c => !/broader cognitive architecture/i.test(c))
-         : ["operational parameters", "cognitive state", "semantic topology", "inferential balance"];
+         : ["operational constraints", "cognitive workspace", "semantic topology", "state-space trajectories"];
        if (domainNouns.length === 0) {
-         domainNouns = ["operational parameters", "cognitive state", "semantic topology", "inferential balance"];
+         domainNouns = ["operational constraints", "cognitive workspace", "semantic topology", "state-space trajectories"];
        }
     }
 

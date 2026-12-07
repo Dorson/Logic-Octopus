@@ -721,6 +721,48 @@ async function runLiveBrowserAudit(): Promise<void> {
       } catch (e) {}
     }
 
+    // Evaluate mounted Phase 754 Lagrangian 2nd-Order Flow Maps (LFM) Engine
+    const lfmExact = o.lfm && typeof o.lfm.verifyGaussianLFMExact === "function"
+      ? o.lfm.verifyGaussianLFMExact()
+      : null;
+    const lfmAB = o.lfm && typeof o.lfm.runLagrangianGMMAB === "function"
+      ? o.lfm.runLagrangianGMMAB()
+      : null;
+    const lfmFlareVeto = o.lfm && typeof o.lfm.quarantineFlare === "function"
+      ? o.lfm.quarantineFlare({ trials: 500 })
+      : null;
+    let lfmDestroyPostSlabSum = null;
+    if (o.lfm && typeof o.lfm.constructor === "function" && typeof o.lfm.getSlabAbsSum === "function") {
+      try {
+        const tmpLFM = new o.lfm.constructor(null);
+        tmpLFM.verifyGaussianLFMExact();
+        tmpLFM.runLagrangianGMMAB();
+        tmpLFM.destroy();
+        lfmDestroyPostSlabSum = tmpLFM.getSlabAbsSum();
+      } catch (e) {}
+    }
+
+    // Evaluate mounted Phase 755 Adjoint Matching Flow Maps (AM) Engine
+    const amExact = o.am && typeof o.am.verifyGaussianAMExact === "function"
+      ? o.am.verifyGaussianAMExact()
+      : null;
+    const amAB = o.am && typeof o.am.runAdjointMatchingGMMAB === "function"
+      ? o.am.runAdjointMatchingGMMAB()
+      : null;
+    const amFlareVeto = o.am && typeof o.am.quarantineFlare === "function"
+      ? o.am.quarantineFlare({ trials: 500 })
+      : null;
+    let amDestroyPostSlabSum = null;
+    if (o.am && typeof o.am.constructor === "function" && typeof o.am.getSlabAbsSum === "function") {
+      try {
+        const tmpAM = new o.am.constructor(null);
+        tmpAM.verifyGaussianAMExact();
+        tmpAM.runAdjointMatchingGMMAB();
+        tmpAM.destroy();
+        amDestroyPostSlabSum = tmpAM.getSlabAbsSum();
+      } catch (e) {}
+    }
+
     // Live in-browser DialogueManager cross-clause anaphora & pleonastic guard probes
     const dlgAnaphoraProbes = (() => {
       if (!o.dialogue || typeof o.dialogue.resolveAnaphora !== "function") {
@@ -929,6 +971,14 @@ async function runLiveBrowserAudit(): Promise<void> {
       pcmAB,
       pcmFlareVeto,
       pcmDestroyPostSlabSum,
+      lfmExact,
+      lfmAB,
+      lfmFlareVeto,
+      lfmDestroyPostSlabSum,
+      amExact,
+      amAB,
+      amFlareVeto,
+      amDestroyPostSlabSum,
       dlgAnaphoraProbes,
       harmonizeCompassionConf,
     };
@@ -1149,6 +1199,46 @@ async function runLiveBrowserAudit(): Promise<void> {
     const pcmQaProbe = pcmQaEngine.autonomousVerifyAssertion(
       "Thermal dissipation boundary represents heat dissipation in thermodynamic boundary."
     );
+    const lfmDescSparse = NaturalLanguageSynthesizer.realizeConceptDescription(
+      "continuous consistency flow",
+      {}
+    );
+    const lfmCloudSparse = NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(
+      "continuous consistency flow",
+      {
+        verbs: [],
+        relatedConcepts: ["consistency trajectory", "variance reduction"],
+        adjectives: [],
+        relatedTerms: [],
+      }
+    );
+    const lfmStreamClean = NaturalLanguageSynthesizer.realizeTokenStream(
+      ["merge", "modest", "core", "input", "devsecops", "anima", "blizzard", "router", "gentleness", "variance"],
+      "variance"
+    );
+    const lfmGoalMgr = (window as any).Octopus?.goalManager;
+    const lfmGoalRejectMerge = lfmGoalMgr ? await lfmGoalMgr.addGoal("Integrate the core invariants regarding merge") : "skip";
+    const lfmGoalRejectDevSecOps = lfmGoalMgr ? await lfmGoalMgr.addGoal("Stabilize system stability for devsecops") : "skip";
+    const lfmGoalRejectCore = lfmGoalMgr ? await lfmGoalMgr.addGoal("core") : "skip";
+    const lfmGoalRejectModest = lfmGoalMgr ? await lfmGoalMgr.addGoal("modest") : "skip";
+    const amStreamClean = NaturalLanguageSynthesizer.realizeTokenStream(
+      ["mycorrhiza", "synteny", "acoustics", "xylem", "phonon", "tokamak", "variance"],
+      "variance"
+    );
+    const amCloudEchoClean = NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(
+      "equilibrium",
+      {
+        verbs: ["structure", "stabilize"],
+        adjectives: ["intrinsic", "structural"],
+        adverbs: ["intrinsically", "structurally"],
+        relatedConcepts: ["structural invariance", "causal stability"],
+      }
+    );
+    const amGoalConceptsSynth = NaturalLanguageSynthesizer.synthesizeGoalImperative("concepts", (window as any).Octopus, 0);
+    const amGoalQuerySynth = NaturalLanguageSynthesizer.synthesizeGoalImperative("query", (window as any).Octopus, 1);
+    const amGoalRejectConcepts = lfmGoalMgr ? await lfmGoalMgr.addGoal("Integrate the inferential coherence regarding concepts") : "skip";
+    const amGoalRejectQuery = lfmGoalMgr ? await lfmGoalMgr.addGoal("Unify the associative links regarding query") : "skip";
+    const amGoalRejectMycorrhiza = lfmGoalMgr ? await lfmGoalMgr.addGoal("Stabilize mycorrhiza dynamics") : "skip";
     return {
       mixedCadence,
       subordinatorComma,
@@ -1278,6 +1368,56 @@ async function runLiveBrowserAudit(): Promise<void> {
         Boolean(pcmQaProbe) &&
         !/\bWhere\s+does\s+[^?]+\brepresents\b/i.test(pcmQaProbe?.question || "") &&
         !/meta_domain_sentence|invariant_l\d+|octet_forest|macro_rl/i.test(pcmQaProbe?.retrievedAnswer || ""),
+      lfmDescSparse,
+      lfmCloudSparse,
+      lfmStreamClean,
+      lfmGoalRejectMerge,
+      lfmGoalRejectDevSecOps,
+      lfmGoalRejectCore,
+      lfmGoalRejectModest,
+      phase754HygieneValid:
+        !NaturalLanguageSynthesizer._isValidNominalConcept("merge") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("combine") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("modest") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("felicitous") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("core") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("input") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("devsecops") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("mlops") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("anima") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("blizzard") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("router") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("gentleness") &&
+        NaturalLanguageSynthesizer._isValidNominalConcept("core invariants") &&
+        NaturalLanguageSynthesizer._isValidNominalConcept("lagrangian flow") &&
+        lfmDescSparse.split(/[.!?]+/).filter((s: string) => s.trim().length > 4).length >= 2 &&
+        !/represents an active core concept in the knowledge base/i.test(lfmDescSparse || "") &&
+        lfmCloudSparse.split(/[.!?]+/).filter((s: string) => s.trim().length > 4).length >= 2 &&
+        !/\b(?:merge|modest|devsecops|anima|blizzard|router|gentleness)\b/i.test(lfmStreamClean || "") &&
+        lfmGoalRejectMerge === null &&
+        lfmGoalRejectDevSecOps === null &&
+        lfmGoalRejectCore === null &&
+        lfmGoalRejectModest === null,
+      amStreamClean,
+      amCloudEchoClean,
+      amGoalConceptsSynth,
+      amGoalQuerySynth,
+      phase755HygieneValid:
+        !NaturalLanguageSynthesizer._isValidNominalConcept("mycorrhiza") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("synteny") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("acoustics") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("xylem") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("phonon") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("concepts") &&
+        !NaturalLanguageSynthesizer._isValidNominalConcept("query") &&
+        NaturalLanguageSynthesizer._isValidNominalConcept("adjoint matching") &&
+        NaturalLanguageSynthesizer._isValidNominalConcept("pontryagin costate") &&
+        !/\b(?:mycorrhiza|synteny|acoustics|xylem|phonon|tokamak)\b/i.test(amStreamClean || "") &&
+        !/\b(?:intrinsically\b[^.!?]*\bintrinsic|structurally\b[^.!?]*\bstructural|structures\b[^.!?]*\bstructural)\b/i.test(amCloudEchoClean || "") &&
+        !/\b(?:regarding concepts|regarding query|associative links|inferential coherence)\b/i.test(`${amGoalConceptsSynth || ""} ${amGoalQuerySynth || ""}`) &&
+        amGoalRejectConcepts === null &&
+        amGoalRejectQuery === null &&
+        amGoalRejectMycorrhiza === null,
     };
   });
 
@@ -1610,7 +1750,27 @@ async function runLiveBrowserAudit(): Promise<void> {
   const labCard119VetoStatus = await page.textContent("#pcmBadge");
   await page.click("#btnPcmSpeed");
   const labCard119SpeedStatus = await page.textContent("#pcmBadge");
-  console.log(`[Audit] All lab cards 85-119 verified (${(performance.now() - tBoot0).toFixed(0)} ms elapsed)`);
+  await page.click("#btnLfmExact");
+  const labCard120ExactStatus = await page.textContent("#lfmBadge");
+  await page.click("#btnLfmAB");
+  const labCard120ABStatus = await page.textContent("#lfmBadge");
+  await page.click("#btnLfmCurvGap");
+  const labCard120CurvGapStatus = await page.textContent("#lfmBadge");
+  await page.click("#btnLfmVeto");
+  const labCard120VetoStatus = await page.textContent("#lfmBadge");
+  await page.click("#btnLfmSpeed");
+  const labCard120SpeedStatus = await page.textContent("#lfmBadge");
+  await page.click("#btnAmExact");
+  const labCard121ExactStatus = await page.textContent("#amBadge");
+  await page.click("#btnAmAB");
+  const labCard121ABStatus = await page.textContent("#amBadge");
+  await page.click("#btnAmActionGap");
+  const labCard121ActionGapStatus = await page.textContent("#amBadge");
+  await page.click("#btnAmVeto");
+  const labCard121VetoStatus = await page.textContent("#amBadge");
+  await page.click("#btnAmSpeed");
+  const labCard121SpeedStatus = await page.textContent("#amBadge");
+  console.log(`[Audit] All lab cards 85-121 verified (${(performance.now() - tBoot0).toFixed(0)} ms elapsed)`);
 
   await browser.close();
 
@@ -2554,6 +2714,9 @@ async function runLiveBrowserAudit(): Promise<void> {
       missingArticleDefectCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
         /\b(?:influences?|interacts?\s+with|connects?\s+with|governs?|modulates?|synthesizes?|bridges?|calibrates?|coordinates?|stabilizes?|constrains?|drives?|shapes?|evaluates?|reconciles?|anchors?|integrates?|functions?\s+as)\s+(?!a\b|an\b|the\b|this\b|that\b|each\b|every\b|any\b|no\b|some\b|such\b|its\b|their\b|our\b|your\b|my\b|one\b|two\b|three\b|multiple\b|various\b|several\b|diverse\b|coupled\b)(?:(?:interconnected|structural|causal|coherent|adaptive|recursive|bayesian|probabilistic|dynamic|epistemic|formal|autonomous|generative|semantic|topological)\s+)?(?:question|mechanism|hypothesis|invariant|trajectory|pathway|property|constraint|variable|signal|channel|policy|framework|principle|relationship|model|system|process|network|graph|lattice|manifold|bridge|theorem|axiom|lemma|criterion|operator|kernel|tensor|matrix|distribution|estimator|metric|algorithm|heuristic|architecture|module|component|interface|protocol|boundary|horizon|basin|attractor|concept|topic|pattern|thread|entity|agent)\b(?!\s+(?:checking|dynamics|topology|theory|space|learning|flow|matching|selection|synthesis|verification|alignment|coherence|analysis|reasoning|inference|calibration|consolidation|reduction|compression|discovery|estimation))/i.test(t)
       ).length,
+      missingArticleDefectSamples: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:influences?|interacts?\s+with|connects?\s+with|governs?|modulates?|synthesizes?|bridges?|calibrates?|coordinates?|stabilizes?|constrains?|drives?|shapes?|evaluates?|reconciles?|anchors?|integrates?|functions?\s+as)\s+(?!a\b|an\b|the\b|this\b|that\b|each\b|every\b|any\b|no\b|some\b|such\b|its\b|their\b|our\b|your\b|my\b|one\b|two\b|three\b|multiple\b|various\b|several\b|diverse\b|coupled\b)(?:(?:interconnected|structural|causal|coherent|adaptive|recursive|bayesian|probabilistic|dynamic|epistemic|formal|autonomous|generative|semantic|topological)\s+)?(?:question|mechanism|hypothesis|invariant|trajectory|pathway|property|constraint|variable|signal|channel|policy|framework|principle|relationship|model|system|process|network|graph|lattice|manifold|bridge|theorem|axiom|lemma|criterion|operator|kernel|tensor|matrix|distribution|estimator|metric|algorithm|heuristic|architecture|module|component|interface|protocol|boundary|horizon|basin|attractor|concept|topic|pattern|thread|entity|agent)\b(?!\s+(?:checking|dynamics|topology|theory|space|learning|flow|matching|selection|synthesis|verification|alignment|coherence|analysis|reasoning|inference|calibration|consolidation|reduction|compression|discovery|estimation))/i.test(t)
+      ).slice(0, 5),
       spuriousUncountableArticleCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
         /\b(?:a|an)\s+(?:(?!and\b|or\b|of\b|in\b|to\b|for\b|with\b|via\b|within\b|across\b|through\b|by\b|from\b|that\b|which\b|where\b|when\b|while\b)[a-z-]+\s+){0,2}(?:sampling|relativity|emergence|learning|planning|reasoning|modeling|filtering|smoothing|splitting|tunneling|annealing|coherence|stability|fidelity|entropy|uncertainty|precision|consistency|convergence|divergence|redundancy|causality|telemetry|dynamics|cognition|intelligence|knowledge|evidence|information|feedback)\b(?!\s+(?:model|system|network|loop|channel|mechanism|algorithm|estimator|process|framework|equation|theory|property|metric|principle|hypothesis|variable|signal|matrix|operator|kernel|space))/i.test(t)
       ).length,
@@ -2977,6 +3140,108 @@ async function runLiveBrowserAudit(): Promise<void> {
     labCard119PhaseGapStatus: (labCard119PhaseGapStatus || "").trim(),
     labCard119VetoStatus: (labCard119VetoStatus || "").trim(),
     labCard119SpeedStatus: (labCard119SpeedStatus || "").trim(),
+    lfmAudit: {
+      lfmMounted: Boolean(feedAudit.lfmExact && feedAudit.lfmAB),
+      maxBoundaryIdErr: feedAudit.lfmExact?.maxBoundaryIdErr ?? null,
+      maxEdgeVelErr: feedAudit.lfmExact?.maxEdgeVelErr ?? null,
+      maxEulerLagAccErr: feedAudit.lfmExact?.maxEulerLagAccErr ?? null,
+      taylorCurvatureGain: feedAudit.lfmExact?.taylorCurvatureGain ?? null,
+      maxSemigroupErr: feedAudit.lfmExact?.maxSemigroupErr ?? null,
+      max1vsRK4Err: feedAudit.lfmExact?.max1vsRK4Err ?? null,
+      maxRoundTripErr: feedAudit.lfmExact?.maxRoundTripErr ?? null,
+      meanDisp: feedAudit.lfmExact?.meanDisp ?? null,
+      meanErr: feedAudit.lfmExact?.meanErr ?? null,
+      varErr: feedAudit.lfmExact?.varErr ?? null,
+      lfmCapture1: feedAudit.lfmAB?.lfmCapture1 ?? null,
+      lfmCapture2: feedAudit.lfmAB?.lfmCapture2 ?? null,
+      eulerCapture1: feedAudit.lfmAB?.eulerCapture1 ?? null,
+      indCapture1: feedAudit.lfmAB?.indCapture1 ?? null,
+      lfmMMD2_1: feedAudit.lfmAB?.lfmMMD2_1 ?? null,
+      lfmMMD2_2: feedAudit.lfmAB?.lfmMMD2_2 ?? null,
+      mmdGain1VsEuler: feedAudit.lfmAB?.mmdGain1VsEuler ?? null,
+      mmdGain1VsInd: feedAudit.lfmAB?.mmdGain1VsInd ?? null,
+      lLfmCurv: feedAudit.lfmAB?.lLfmCurv ?? null,
+      lEuler1st: feedAudit.lfmAB?.lEuler1st ?? null,
+      curvGain: feedAudit.lfmAB?.curvGain ?? null,
+      lSemiLfm: feedAudit.lfmAB?.lSemiLfm ?? null,
+      lSemiICFM: feedAudit.lfmAB?.lSemiICFM ?? null,
+      semiGain: feedAudit.lfmAB?.semiGain ?? null,
+      weightL1LFM1: feedAudit.lfmAB?.weightL1LFM1 ?? null,
+      empWeightsLFM1: feedAudit.lfmAB?.empWeightsLFM1 ?? null,
+      deltaEntropyLFM1Bits: feedAudit.lfmAB?.deltaEntropyLFM1Bits ?? null,
+      deltaEntropyLFM2Bits: feedAudit.lfmAB?.deltaEntropyLFM2Bits ?? null,
+      flareQuarantined: Boolean(feedAudit.lfmFlareVeto?.quarantined),
+      syncStallMs: feedAudit.lfmAB?.syncStallMs ?? null,
+      postDestroySlabSum: feedAudit.lfmDestroyPostSlabSum,
+    },
+    semanticPhase754Audit: {
+      bareVerbVagueGoalLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:regarding|for)\s+(?:the\s+|a\s+|an\s+)?(?:merge|combine|regard|split|align|couple|route|modest|felicitous|core|input|output)\b|\b(?:a|an)\s+(?:merge|combine|modest|felicitous|core|input|output)\b/i.test(t)
+      ).length,
+      offDomainLexicalLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:anima|blizzard|router|gentleness|devsecops|mlops|aiops|sysops|finops|cicd|kubernetes|terraform)\b/i.test(t)
+      ).length,
+      consistencyFlowReply: dialogueReplies[7] || "",
+      consistencyFlowSentenceCount: (dialogueReplies[7] || "").split(/[.!?]+/).filter((s) => s.trim().length > 4).length,
+      consistencyFlowIsStub:
+        (dialogueReplies[7] || "").split(/[.!?]+/).filter((s) => s.trim().length > 4).length < 2 ||
+        /represents an active core concept in the knowledge base/i.test(dialogueReplies[7] || ""),
+    },
+    labCard120ExactStatus: (labCard120ExactStatus || "").trim(),
+    labCard120ABStatus: (labCard120ABStatus || "").trim(),
+    labCard120CurvGapStatus: (labCard120CurvGapStatus || "").trim(),
+    labCard120VetoStatus: (labCard120VetoStatus || "").trim(),
+    labCard120SpeedStatus: (labCard120SpeedStatus || "").trim(),
+    amAudit: {
+      amMounted: Boolean(feedAudit.amExact && feedAudit.amAB),
+      maxBoundaryIdErr: feedAudit.amExact?.maxBoundaryIdErr ?? null,
+      maxTermCostateErr: feedAudit.amExact?.maxTermCostateErr ?? null,
+      maxAdjointMatchErr: feedAudit.amExact?.maxAdjointMatchErr ?? null,
+      maxAdjointOdeErr: feedAudit.amExact?.maxAdjointOdeErr ?? null,
+      maxSemigroupErr: feedAudit.amExact?.maxSemigroupErr ?? null,
+      max1vsRK4Err: feedAudit.amExact?.max1vsRK4Err ?? null,
+      maxRoundTripErr: feedAudit.amExact?.maxRoundTripErr ?? null,
+      meanDisp: feedAudit.amExact?.meanDisp ?? null,
+      meanErr: feedAudit.amExact?.meanErr ?? null,
+      varErr: feedAudit.amExact?.varErr ?? null,
+      amCapture1: feedAudit.amAB?.amCapture1 ?? null,
+      amCapture2: feedAudit.amAB?.amCapture2 ?? null,
+      eulerCapture1: feedAudit.amAB?.eulerCapture1 ?? null,
+      indCapture1: feedAudit.amAB?.indCapture1 ?? null,
+      amMMD2_1: feedAudit.amAB?.amMMD2_1 ?? null,
+      amMMD2_2: feedAudit.amAB?.amMMD2_2 ?? null,
+      mmdGain1VsEuler: feedAudit.amAB?.mmdGain1VsEuler ?? null,
+      mmdGain1VsInd: feedAudit.amAB?.mmdGain1VsInd ?? null,
+      lAmAction: feedAudit.amAB?.lAmAction ?? null,
+      lEulerAction: feedAudit.amAB?.lEulerAction ?? null,
+      actionGain: feedAudit.amAB?.actionGain ?? null,
+      lSemiAm: feedAudit.amAB?.lSemiAm ?? null,
+      lSemiICFM: feedAudit.amAB?.lSemiICFM ?? null,
+      semiGain: feedAudit.amAB?.semiGain ?? null,
+      weightL1AM1: feedAudit.amAB?.weightL1AM1 ?? null,
+      empWeightsAM1: feedAudit.amAB?.empWeightsAM1 ?? null,
+      deltaEntropyAM1Bits: feedAudit.amAB?.deltaEntropyAM1Bits ?? null,
+      deltaEntropyAM2Bits: feedAudit.amAB?.deltaEntropyAM2Bits ?? null,
+      flareQuarantined: Boolean(feedAudit.amFlareVeto?.quarantined),
+      syncStallMs: feedAudit.amAB?.syncStallMs ?? null,
+      postDestroySlabSum: feedAudit.amDestroyPostSlabSum,
+    },
+    semanticPhase755Audit: {
+      bioPhysicsKgLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:mycorrhiza|mycorrhizal|synteny|syntenic|acoustics|acoustic|xylem|phloem|chloroplast|mitochondria|ribosome|allele|operon|intron|exon|codon|plasmid|transposon|meiosis|mitosis|gamete|zygote|embryo|placenta|spore|hypha|hyphae|mycelium|lichen|bryophyte|angiosperm|gymnosperm|cotyledon|endosperm|phylogeny|phylogenetic|clade|cladistics|taxon|speciation|symbiont|epiphyte|saprophyte|estuary|tundra|savanna|permafrost|moraine|subduction|magma|basalt|granite|igneous|sedimentary|metamorphic|phonon|magnon|polariton|exciton|quark|gluon|muon|neutrino|tachyon|tokamak|stellarator|perihelion|aphelion|photosphere|chromosphere|sonoluminescence|timbre|reverberation|echolocation|chlorophyll|photosynthesis|cytoplasm|flagellum|vacuole|lysosome|centrosome|histone|haplotype)\b/i.test(t)
+      ).length,
+      stemEchoLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:intrinsically\b[^.!?]{0,35}\bintrinsic|structurally\b[^.!?]{0,35}\bstructural|structures\b[^.!?]{0,35}\bstructural|coherently\b[^.!?]{0,35}\bcoherent|systematically\b[^.!?]{0,35}\bsystem(?:ic|atic)|fundamentally\b[^.!?]{0,35}\bfundamental|adaptively\b[^.!?]{0,35}\badaptive|dynamically\b[^.!?]{0,35}\bdynamic|recursively\b[^.!?]{0,35}\brecursive)\b/i.test(t)
+      ).length,
+      vagueGoalLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:regarding|for)\s+(?:the\s+|a\s+|an\s+)?(?:concepts?|quer(?:y|ies)|items?|things?|aspects?|facets?|parts?|ways?|links?|nodes?|tokens?|words?|ideas?|topics?|facts?|info|details?|objects?|entities|entity|elements?)(?:["\s.?!]|$)|\b(?:unify the associative links|integrate the inferential coherence)\b|\bProposing goal:/i.test(t)
+      ).length,
+    },
+    labCard121ExactStatus: (labCard121ExactStatus || "").trim(),
+    labCard121ABStatus: (labCard121ABStatus || "").trim(),
+    labCard121ActionGapStatus: (labCard121ActionGapStatus || "").trim(),
+    labCard121VetoStatus: (labCard121VetoStatus || "").trim(),
+    labCard121SpeedStatus: (labCard121SpeedStatus || "").trim(),
   };
 
   console.log("=== LIVE BROWSER COGNITIVE FEED AUDIT ===");
@@ -4987,6 +5252,180 @@ async function runLiveBrowserAudit(): Promise<void> {
   }
   if (!report.labCard119SpeedStatus.includes("PCM SPEED:")) {
     failures.push(`Card 119 PCM Speed click failed: "${report.labCard119SpeedStatus}"`);
+  }
+  if (!report.lfmAudit.lfmMounted) {
+    failures.push("window.Octopus.lfm is not mounted!");
+  }
+  if (report.lfmAudit.maxBoundaryIdErr === null || Number(report.lfmAudit.maxBoundaryIdErr) >= 1e-12) {
+    failures.push(`LFM boundary identity error exceeded 1e-12: ${report.lfmAudit.maxBoundaryIdErr}`);
+  }
+  if (report.lfmAudit.maxEdgeVelErr === null || Number(report.lfmAudit.maxEdgeVelErr) >= 1e-12) {
+    failures.push(`LFM edge velocity parity error exceeded 1e-12: ${report.lfmAudit.maxEdgeVelErr}`);
+  }
+  if (report.lfmAudit.maxEulerLagAccErr === null || Number(report.lfmAudit.maxEulerLagAccErr) >= 1e-12) {
+    failures.push(`LFM Eulerian-Lagrangian acceleration residual exceeded 1e-12: ${report.lfmAudit.maxEulerLagAccErr}`);
+  }
+  if ((report.lfmAudit.taylorCurvatureGain || 0) < 2.5) {
+    failures.push(`LFM 2nd-order Taylor curvature gain below 2.5x: ${report.lfmAudit.taylorCurvatureGain}x`);
+  }
+  if (report.lfmAudit.maxSemigroupErr === null || Number(report.lfmAudit.maxSemigroupErr) >= 1e-12) {
+    failures.push(`LFM semigroup error exceeded 1e-12: ${report.lfmAudit.maxSemigroupErr}`);
+  }
+  if (report.lfmAudit.max1vsRK4Err === null || Number(report.lfmAudit.max1vsRK4Err) >= 1e-5) {
+    failures.push(`LFM 1-NFE vs RK4 error exceeded 1e-5: ${report.lfmAudit.max1vsRK4Err}`);
+  }
+  if (report.lfmAudit.maxRoundTripErr === null || Number(report.lfmAudit.maxRoundTripErr) >= 1e-12) {
+    failures.push(`LFM round-trip error exceeded 1e-12: ${report.lfmAudit.maxRoundTripErr}`);
+  }
+  if ((report.lfmAudit.meanDisp || 0) <= 0.1) {
+    failures.push(`LFM displacement norm collapsed: ${report.lfmAudit.meanDisp}`);
+  }
+  if ((report.lfmAudit.lfmCapture1 || 0) < 75.0) {
+    failures.push(`LFM 1-NFE multimodal capture below 75%: ${report.lfmAudit.lfmCapture1}%`);
+  }
+  if ((report.lfmAudit.lfmCapture2 || 0) <= (report.lfmAudit.lfmCapture1 || 0) || (report.lfmAudit.lfmCapture2 || 0) < 84.0) {
+    failures.push(`LFM 2-NFE did not strictly improve over 1-NFE & reach >=84%: ${report.lfmAudit.lfmCapture1}% -> ${report.lfmAudit.lfmCapture2}%`);
+  }
+  if ((report.lfmAudit.mmdGain1VsEuler || 0) < 15.0) {
+    failures.push(`LFM 1-NFE MMD^2 gain vs Euler-1 below 15x: ${report.lfmAudit.mmdGain1VsEuler}x`);
+  }
+  if ((report.lfmAudit.mmdGain1VsInd || 0) < 15.0) {
+    failures.push(`LFM 1-NFE MMD^2 gain vs I-CFM-1 below 15x: ${report.lfmAudit.mmdGain1VsInd}x`);
+  }
+  if ((report.lfmAudit.curvGain || 0) < 15.0) {
+    failures.push(`LFM curvature invariance gain L_curv below 15x: ${report.lfmAudit.curvGain}x`);
+  }
+  if ((report.lfmAudit.semiGain || 0) < 10.0) {
+    failures.push(`LFM semigroup composition gain vs I-CFM below 10x: ${report.lfmAudit.semiGain}x`);
+  }
+  if (report.lfmAudit.weightL1LFM1 === null || report.lfmAudit.weightL1LFM1 > 0.12) {
+    failures.push(`LFM 1-NFE weight L1 error exceeded 0.12: ${report.lfmAudit.weightL1LFM1}`);
+  }
+  if (report.lfmAudit.deltaEntropyLFM2Bits === null || report.lfmAudit.deltaEntropyLFM2Bits >= -0.5) {
+    failures.push(`LFM 2-NFE flow did not contract entropy: ΔH2=${report.lfmAudit.deltaEntropyLFM2Bits}`);
+  }
+  if (!report.lfmAudit.flareQuarantined) {
+    failures.push("LFM flare veto failed to quarantine invalid sTime>tTime, curvatureScale, singular Jacobian, sigma0<=0, bw<=0, or NaN states!");
+  }
+  if (report.lfmAudit.syncStallMs !== 0) {
+    failures.push(`LFM syncStallMs non-zero: ${report.lfmAudit.syncStallMs}`);
+  }
+  if (report.lfmAudit.postDestroySlabSum !== 0) {
+    failures.push(`LFM destroy() did not zero-fill all slabs cleanly: sum=${report.lfmAudit.postDestroySlabSum}`);
+  }
+  if (!report.semanticPhase747Audit.liveNlgModuleProbes?.phase754HygieneValid) {
+    failures.push(`Phase 754 live NLG/Goal/sparse-reply hygiene probe failed: ${JSON.stringify(report.semanticPhase747Audit.liveNlgModuleProbes)}`);
+  }
+  if (report.semanticPhase754Audit.bareVerbVagueGoalLeakCount > 0) {
+    failures.push(`Bare-verb or vague-singleton leak detected ${report.semanticPhase754Audit.bareVerbVagueGoalLeakCount}x`);
+  }
+  if (report.semanticPhase754Audit.offDomainLexicalLeakCount > 0) {
+    failures.push(`Off-domain lexical leak (anima/blizzard/router/devsecops/etc.) detected ${report.semanticPhase754Audit.offDomainLexicalLeakCount}x`);
+  }
+  if (report.semanticPhase754Audit.consistencyFlowIsStub) {
+    failures.push(`'Explain continuous consistency flow...' returned 1-sentence stub (${report.semanticPhase754Audit.consistencyFlowSentenceCount} sent): "${report.semanticPhase754Audit.consistencyFlowReply}"`);
+  }
+  if (!report.labCard120ExactStatus.includes("LFM EXACT:")) {
+    failures.push(`Card 120 LFM Exact click failed: "${report.labCard120ExactStatus}"`);
+  }
+  if (!report.labCard120ABStatus.includes("LFM A/B:")) {
+    failures.push(`Card 120 1/2N A/B click failed: "${report.labCard120ABStatus}"`);
+  }
+  if (!report.labCard120CurvGapStatus.includes("CURV L_LFM:")) {
+    failures.push(`Card 120 Curv Gap click failed: "${report.labCard120CurvGapStatus}"`);
+  }
+  if (!report.labCard120VetoStatus.includes("500/500 FLARES")) {
+    failures.push(`Card 120 LFM Veto click failed: "${report.labCard120VetoStatus}"`);
+  }
+  if (!report.labCard120SpeedStatus.includes("LFM SPEED:")) {
+    failures.push(`Card 120 LFM Speed click failed: "${report.labCard120SpeedStatus}"`);
+  }
+  if (!report.amAudit.amMounted) {
+    failures.push("window.Octopus.am is not mounted!");
+  }
+  if (report.amAudit.maxBoundaryIdErr === null || Number(report.amAudit.maxBoundaryIdErr) >= 1e-12) {
+    failures.push(`AM boundary identity error exceeded 1e-12: ${report.amAudit.maxBoundaryIdErr}`);
+  }
+  if (report.amAudit.maxTermCostateErr === null || Number(report.amAudit.maxTermCostateErr) >= 1e-12) {
+    failures.push(`AM terminal costate boundary error exceeded 1e-12: ${report.amAudit.maxTermCostateErr}`);
+  }
+  if (report.amAudit.maxAdjointMatchErr === null || Number(report.amAudit.maxAdjointMatchErr) >= 1e-12) {
+    failures.push(`AM Pontryagin adjoint velocity identity error exceeded 1e-12: ${report.amAudit.maxAdjointMatchErr}`);
+  }
+  if (report.amAudit.maxAdjointOdeErr === null || Number(report.amAudit.maxAdjointOdeErr) >= 1e-6) {
+    failures.push(`AM backward costate ODE residual exceeded 1e-6: ${report.amAudit.maxAdjointOdeErr}`);
+  }
+  if (report.amAudit.maxSemigroupErr === null || Number(report.amAudit.maxSemigroupErr) >= 1e-12) {
+    failures.push(`AM semigroup error exceeded 1e-12: ${report.amAudit.maxSemigroupErr}`);
+  }
+  if (report.amAudit.max1vsRK4Err === null || Number(report.amAudit.max1vsRK4Err) >= 1e-5) {
+    failures.push(`AM 1-NFE vs RK4 error exceeded 1e-5: ${report.amAudit.max1vsRK4Err}`);
+  }
+  if (report.amAudit.maxRoundTripErr === null || Number(report.amAudit.maxRoundTripErr) >= 1e-12) {
+    failures.push(`AM round-trip error exceeded 1e-12: ${report.amAudit.maxRoundTripErr}`);
+  }
+  if ((report.amAudit.meanDisp || 0) <= 0.1) {
+    failures.push(`AM displacement norm collapsed: ${report.amAudit.meanDisp}`);
+  }
+  if ((report.amAudit.amCapture1 || 0) < 75.0) {
+    failures.push(`AM 1-NFE multimodal capture below 75%: ${report.amAudit.amCapture1}%`);
+  }
+  if ((report.amAudit.amCapture2 || 0) <= (report.amAudit.amCapture1 || 0) || (report.amAudit.amCapture2 || 0) < 82.0) {
+    failures.push(`AM 2-NFE did not strictly improve over 1-NFE & reach >=82%: ${report.amAudit.amCapture1}% -> ${report.amAudit.amCapture2}%`);
+  }
+  if ((report.amAudit.mmdGain1VsEuler || 0) < 15.0) {
+    failures.push(`AM 1-NFE MMD^2 gain vs Euler-1 below 15x: ${report.amAudit.mmdGain1VsEuler}x`);
+  }
+  if ((report.amAudit.mmdGain1VsInd || 0) < 15.0) {
+    failures.push(`AM 1-NFE MMD^2 gain vs I-CFM-1 below 15x: ${report.amAudit.mmdGain1VsInd}x`);
+  }
+  if ((report.amAudit.actionGain || 0) < 15.0) {
+    failures.push(`AM Pontryagin action optimality gain L_AM below 15x: ${report.amAudit.actionGain}x`);
+  }
+  if ((report.amAudit.semiGain || 0) < 10.0) {
+    failures.push(`AM semigroup composition gain vs I-CFM below 10x: ${report.amAudit.semiGain}x`);
+  }
+  if (report.amAudit.weightL1AM1 === null || report.amAudit.weightL1AM1 > 0.12) {
+    failures.push(`AM 1-NFE weight L1 error exceeded 0.12: ${report.amAudit.weightL1AM1}`);
+  }
+  if (report.amAudit.deltaEntropyAM2Bits === null || report.amAudit.deltaEntropyAM2Bits >= -0.5) {
+    failures.push(`AM 2-NFE flow did not contract entropy: ΔH2=${report.amAudit.deltaEntropyAM2Bits}`);
+  }
+  if (!report.amAudit.flareQuarantined) {
+    failures.push("AM flare veto failed to quarantine invalid sTime>tTime, adjointGain, exploding costate, sigma0<=0, bw<=0, or NaN states!");
+  }
+  if (report.amAudit.syncStallMs !== 0) {
+    failures.push(`AM syncStallMs non-zero: ${report.amAudit.syncStallMs}`);
+  }
+  if (report.amAudit.postDestroySlabSum !== 0) {
+    failures.push(`AM destroy() did not zero-fill all slabs cleanly: sum=${report.amAudit.postDestroySlabSum}`);
+  }
+  if (!report.semanticPhase747Audit.liveNlgModuleProbes?.phase755HygieneValid) {
+    failures.push(`Phase 755 live NLG bio/physics leak, stem echo & vague goal hygiene probe failed: ${JSON.stringify(report.semanticPhase747Audit.liveNlgModuleProbes)}`);
+  }
+  if (report.semanticPhase755Audit.bioPhysicsKgLeakCount > 0) {
+    failures.push(`Bio/physics KG leak (mycorrhiza/synteny/acoustics/etc.) detected ${report.semanticPhase755Audit.bioPhysicsKgLeakCount}x`);
+  }
+  if (report.semanticPhase755Audit.stemEchoLeakCount > 0) {
+    failures.push(`Cognate stem echo (e.g. 'intrinsically ... intrinsic') detected ${report.semanticPhase755Audit.stemEchoLeakCount}x`);
+  }
+  if (report.semanticPhase755Audit.vagueGoalLeakCount > 0) {
+    failures.push(`Vague goal or 'Proposing goal:' wrapper leak detected ${report.semanticPhase755Audit.vagueGoalLeakCount}x`);
+  }
+  if (!report.labCard121ExactStatus.includes("AM EXACT:")) {
+    failures.push(`Card 121 AM Exact click failed: "${report.labCard121ExactStatus}"`);
+  }
+  if (!report.labCard121ABStatus.includes("AM A/B:")) {
+    failures.push(`Card 121 1/2N A/B click failed: "${report.labCard121ABStatus}"`);
+  }
+  if (!report.labCard121ActionGapStatus.includes("ACT L_AM:")) {
+    failures.push(`Card 121 Action Gap click failed: "${report.labCard121ActionGapStatus}"`);
+  }
+  if (!report.labCard121VetoStatus.includes("500/500 FLARES")) {
+    failures.push(`Card 121 AM Veto click failed: "${report.labCard121VetoStatus}"`);
+  }
+  if (!report.labCard121SpeedStatus.includes("AM SPEED:")) {
+    failures.push(`Card 121 AM Speed click failed: "${report.labCard121SpeedStatus}"`);
   }
   if (failures.length > 0) {
     console.error("\n=== AUDIT INVARIANT FAILURES ===\n" + failures.join("\n"));
