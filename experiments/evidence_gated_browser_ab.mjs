@@ -39,7 +39,27 @@ const prompts = [
   {
     id: "uncertainty",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
-    check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
+    check: (reply) =>
+      /true value cannot be determined/i.test(reply) &&
+      /calibration bias or offset/i.test(reply) &&
+      /cannot be meaningfully subtracted or averaged|not a justified estimate of the true value/i.test(reply),
+  },
+  {
+    id: "uncertainty_same_units",
+    text: "Thermometer A reads 18 °C and thermometer B reads 20 °C; both are uncalibrated. Can either reading establish the actual temperature?",
+    check: (reply) =>
+      /true value cannot be determined/i.test(reply) &&
+      /readings span 2 °c/i.test(reply) &&
+      /midpoint is 19 °c/i.test(reply) &&
+      /not a justified estimate of the true value/i.test(reply),
+  },
+  {
+    id: "uncertainty_mixed_units",
+    text: "Meter A reads 100 cm and meter B reads 3 m; neither meter has a known calibration offset. Can we infer the true value?",
+    check: (reply) =>
+      /true value cannot be determined/i.test(reply) &&
+      /cannot be meaningfully subtracted or averaged/i.test(reply) &&
+      !/midpoint/i.test(reply),
   },
 ];
 
