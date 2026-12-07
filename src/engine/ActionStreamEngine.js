@@ -526,11 +526,25 @@ export class ActionStreamEngine {
         markSequenceFailure(resStr || `Tool ${task.tool} returned an unsuccessful result.`);
         bus.emit("SYS_LOG", {
           type: "META",
-          msg: `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
+          msg: sequencePhase < 0
+            ? `[Action Stream] Recovery prerequisite [${task.tool}] also failed. Automatic recovery budget exhausted for sequence "${task.sequenceId || "unscoped"}".`
+            : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
         });
 
-        const prerequisite = this._formulatePrerequisiteTask(task, resStr);
-        if (prerequisite) {
+        // One learned prerequisite is allowed for each failed plan step. If
+        // that prerequisite also fails, stop recursively generating helpers;
+        // leave the sequence visibly blocked for a deliberate replan.
+        if (sequencePhase < 0) {
+          const sequenceFailure = sequenceOwner?.sequenceFailure;
+          if (sequenceFailure?.sequenceId === task.sequenceId) {
+            sequenceFailure.terminal = true;
+            sequenceFailure.prerequisiteFailed = true;
+            sequenceFailure.error = String(resStr || "Recovery prerequisite failed").slice(0, 1000);
+            sequenceFailure.updatedAt = Date.now();
+          }
+        } else {
+          const prerequisite = this._formulatePrerequisiteTask(task, resStr);
+          if (prerequisite) {
           nextStep = prerequisite;
           this.totalPrerequisitesLearned++;
           // Enqueue the learned prerequisite to satisfy before retrying
@@ -564,6 +578,9 @@ export class ActionStreamEngine {
               1.0,
               retryMetadata
             );
+          }
+          } else if (sequenceOwner?.sequenceFailure?.sequenceId === task.sequenceId) {
+            sequenceOwner.sequenceFailure.terminal = true;
           }
         }
       } else {
