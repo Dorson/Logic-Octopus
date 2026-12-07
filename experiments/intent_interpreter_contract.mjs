@@ -34,6 +34,13 @@ const cases = [
     args: { 0: "/memory", 1: "/memory/scratchpad.txt" }
   },
   {
+    id: "write-scratchpad-file",
+    prompt: "write file /memory/scratchpad.txt: benchmark note",
+    action: ["fs_write", "/memory/scratchpad.txt | benchmark note"],
+    plan: ["fs_write"],
+    args: { 0: "/memory/scratchpad.txt | benchmark note" }
+  },
+  {
     id: "search-local-notes",
     prompt: "Search my local notes for quorum lease",
     action: ["fs_search", "quorum lease"],
