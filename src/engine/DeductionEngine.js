@@ -1009,9 +1009,10 @@ export class DeductionEngine {
   addPremise(premise, rule = "direct", sources = [], depth = 0) {
     if (!this.agent || !this.agent.graph) return false;
 
+    const isHypothetical = rule === "hypothetical";
     const contra = this.checkContradiction(premise);
     if (contra) {
-      this.updateRuleEvidence(rule, false, 1.0);
+      if (!isHypothetical) this.updateRuleEvidence(rule, false, 1.0);
       bus.emit("SYS_LOG", {
         type: "LOGIC",
         msg: `Contradiction detected: ${contra.msg}. Rule: ${rule}`,
@@ -1039,7 +1040,6 @@ export class DeductionEngine {
     const pNode =
       this.agent.graph.nodes.get(pId) || this.agent.graph.add(p, 0.5);
 
-    const isHypothetical = rule === "hypothetical";
     const hypotheticalKey = isHypothetical ? JSON.stringify([sId, pId]) : null;
     if (isHypothetical) {
       const existingSnapshot = this._hypotheticalPremiseSnapshots.get(hypotheticalKey);
@@ -1063,8 +1063,9 @@ export class DeductionEngine {
       if (!pExisted && pNode) pNode.flags |= 64;
     }
 
-    // Empirical Assumption Verification: verify derived premises before commitment
-    if (depth > 0 && this.agent.assumptionVerifier && sNode.sdr && pNode.sdr) {
+    // Empirical assumption verification applies only to committed derived rules.
+    // Hypothetical facts are scoped proof inputs, not evidence to learn or score.
+    if (!isHypothetical && depth > 0 && this.agent.assumptionVerifier && sNode.sdr && pNode.sdr) {
       const verifyRes = this.agent.assumptionVerifier.verifyAssumption(
         `Premise_${s}_${relation}_${p}`,
         sNode.sdr,
@@ -1072,12 +1073,9 @@ export class DeductionEngine {
       );
       if (!verifyRes.verified && verifyRes.spuriousness > 0.6) {
         this.updateRuleEvidence(rule, false, 0.8);
-        return; // Reject spurious/divergent premise
+        return false; // Reject spurious/divergent permanent premise
       }
     }
-
-    const weight = this.getRuleWeight(rule);
-    const confidence = (premise.confidence || 1.0) * weight;
 
     let added = this.agent.graph.addNeighbor(sNode, pNode.id, p, relation);
     if (!added) {
@@ -1093,9 +1091,12 @@ export class DeductionEngine {
       return false;
     }
 
-    // Hypothetical premise edges are temporary proof inputs only. Do not write
-    // them into the persistent NSR, deduction history, or forward chain.
+    // Hypothetical premise edges are temporary proof inputs only. Exit before
+    // touching rule weights/evidence, the NSR, deduction history, or forward chain.
     if (isHypothetical) return true;
+
+    const weight = this.getRuleWeight(rule);
+    const confidence = (premise.confidence || 1.0) * weight;
 
     if (depth > 0 && rule !== "direct") {
       this.updateRuleEvidence(rule, true, 0.5);
