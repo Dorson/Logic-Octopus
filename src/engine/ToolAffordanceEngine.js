@@ -228,7 +228,7 @@ export class ToolAffordanceEngine {
         .trim();
       const actionTail = cleanQuery.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\b(?:and then|then)\s+(?:summari[sz]e|save|write|append|store)\b/i);
       if (actionTail >= 0) cleanQuery = cleanQuery.slice(0, actionTail);
-      cleanQuery = cleanQuery.replace(/[\\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\\s+/i, "").trim();
+      cleanQuery = cleanQuery.replace(/[\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\s+/i, "").trim();
       if (wantsFetch) cleanQuery = urlMatch[0];
 
       const sourceTool = wantsFetch ? "web_fetch" : "web_search";
@@ -242,9 +242,9 @@ export class ToolAffordanceEngine {
         priority: 2.0
       });
 
-      const wantsSummary = /\\b(?:summari[sz]e|summary)\\b/i.test(lower);
+      const wantsSummary = /\b(?:summari[sz]e|summary)\b/i.test(lower);
       const wantsPersistence = /\\b(save|write|append|store)\\b/i.test(lower);
-      const targetPathMatch = text.match(/\\/[^\\s,;|]+\\.[A-Za-z0-9]+/);
+      const targetPathMatch = text.match(/\/[^\s,;|]+\.[A-Za-z0-9]+/);
       const targetPath = targetPathMatch ? targetPathMatch[0].replace(/[).]+$/, "") : "/memory/scratchpad.txt";
       let hasPreviousResult = true;
 
@@ -263,7 +263,7 @@ export class ToolAffordanceEngine {
       }
 
       if (wantsPersistence && hasPreviousResult) {
-        const saveTool = /\\b(write)\\b/i.test(lower) ? "fs_write" : "fs_append";
+        const saveTool = /\b(write)\b/i.test(lower) ? "fs_write" : "fs_append";
         if (ToolForge.registry.has(saveTool)) {
           sequence.push({
             tool: saveTool,
