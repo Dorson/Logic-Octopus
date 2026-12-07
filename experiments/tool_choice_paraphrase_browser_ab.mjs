@@ -260,7 +260,7 @@ try {
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B. Ten natural-language prompts cover local file reads/search, directory listing, web-page reads/fetches, web research plus summarization and persistence, arithmetic, mixed arithmetic-plus-save intent, and diagnostics. Both multi-step planning and direct tool/argument selection are measured.",
+    design: "Paired Chromium full-app A/B. Eleven natural-language prompts cover local file reads/search/writes, directory listing, web-page reads/fetches, web research plus summarization and persistence, arithmetic, mixed arithmetic-plus-save intent, and diagnostics. Both multi-step planning and direct tool/argument selection are measured.",
     baseline,
     candidate,
     baselineHasRoutingBlindSpots,
