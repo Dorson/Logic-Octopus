@@ -463,16 +463,30 @@ export class ActionStreamEngine {
           this.totalPrerequisitesLearned++;
           // Enqueue the learned prerequisite to satisfy before retrying
           if (this.agent?.metaprocess?.goalManager) {
-            this.agent.metaprocess.goalManager.enqueueTask(
+            const goalManager = this.agent.metaprocess.goalManager;
+            const taskMetadata = {
+              goalId: currentGoal?.id || task.goalId || null,
+              parentGoalId: currentGoal?.parentId || task.parentGoalId || null,
+              dependsOn: currentGoal?.dependsOn || task.dependsOn || null,
+              sequenceId: currentGoal?.sequenceId || task.sequenceId || currentGoal?.id || null,
+              sequenceIndex: Number.isInteger(currentGoal?.sequenceIndex)
+                ? currentGoal.sequenceIndex
+                : (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null),
+            };
+            goalManager.enqueueTask(
               prerequisite.desc,
               prerequisite.tool,
-              prerequisite.args
+              prerequisite.args,
+              1.0,
+              taskMetadata
             );
-            // Re-enqueue original task after prerequisite
-            this.agent.metaprocess.goalManager.enqueueTask(
+            // Re-enqueue original task after prerequisite with the same owner.
+            goalManager.enqueueTask(
               `Retry: ${task.desc}`,
               task.tool,
-              task.args
+              task.args,
+              1.0,
+              taskMetadata
             );
           }
         }
@@ -484,13 +498,19 @@ export class ActionStreamEngine {
           currentGoal.lastProgressTime = Date.now();
           currentGoal.lastProgressVal = Math.min(1.0, (currentGoal.lastProgressVal || 0) + progressDelta);
 
-          // Check if goal is complete (progress >= 0.85 or all queued tasks completed)
-          const hasRemainingTasks = Boolean(this.agent?.metaprocess?.goalManager?.hasTasks?.());
+          // Pending work owned by other goals must not keep this goal open.
+          // Unowned legacy tasks remain conservative blockers in hasTasksForGoal().
+          const goalManager = this.agent?.metaprocess?.goalManager;
+          const hasRemainingTasks = Boolean(
+            goalManager && typeof goalManager.hasTasksForGoal === "function"
+              ? goalManager.hasTasksForGoal(currentGoal.id)
+              : goalManager?.hasTasks?.()
+          );
           if (currentGoal.lastProgressVal >= 0.85 || !hasRemainingTasks) {
             this.totalGoalsSatisfied++;
             await this._produceGoalOutcomeArtifact(currentGoal, task, resStr);
-            if (this.agent?.metaprocess?.goalManager) {
-              await this.agent.metaprocess.goalManager.completeGoal(currentGoal.sdr, true);
+            if (goalManager) {
+              await goalManager.completeGoal(currentGoal.id || currentGoal.sdr, true);
             }
           }
         }
@@ -740,11 +760,26 @@ export class ActionStreamEngine {
 
     let currentGoal = gm.getCurrentGoal();
 
-    // 1. If task queue has pending executable tasks, advance the queue immediately
+    // 1. Pending tasks take precedence. A null dequeue means all queued tasks
+    // are dependency-blocked; do not bypass the plan by grounding a new action.
     if (gm.hasTasks()) {
       const task = gm.dequeueTask();
-      if (task && task.tool) {
-        await this.executeActionStream(task, currentGoal);
+      if (!task) return;
+      const taskGoal = task.goalId
+        ? gm.goals.find(goal => goal.id === task.goalId)
+        : currentGoal;
+      if (task.goalId && !taskGoal) {
+        if (task.sdr) {
+          try { SDR.release(task.sdr); } catch (_) {}
+        }
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: `[Action Stream] Discarded stale task "${task.desc}" because its owning goal "${task.goalId}" no longer exists.`
+        });
+        return;
+      }
+      if (task.tool) {
+        await this.executeActionStream(task, taskGoal);
         return;
       }
     }
