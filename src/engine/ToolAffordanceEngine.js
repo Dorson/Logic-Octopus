@@ -2,6 +2,7 @@ import { bus } from "../bus.js";
 import { SDR } from "../core/structs.js";
 import { Sys } from "../utils.js";
 import { ToolForge } from "../ToolForge.js";
+import { IntentInterpreter } from "./IntentInterpreter.js";
 
 /**
  * ToolAffordanceEngine
@@ -187,6 +188,11 @@ export class ToolAffordanceEngine {
     this.totalPlansFormulated++;
     if (!goalDesc || typeof goalDesc !== "string") return [];
 
+    const sharedIntent = this.interpretIntent(goalDesc);
+    if (sharedIntent?.steps?.length) {
+      return sharedIntent.steps.map(step => ({ ...step }));
+    }
+
     const text = goalDesc.trim();
     const lower = text.toLowerCase();
     const sequence = [];
@@ -357,6 +363,15 @@ export class ToolAffordanceEngine {
     }
 
     return sequence;
+  }
+
+  /**
+   * Exposes the canonical intent parse for diagnostics and contract tests.
+   * Planning and ActionStreamEngine both consume this same pure interpretation.
+   * @param {string} goalDesc
+   */
+  interpretIntent(goalDesc) {
+    return IntentInterpreter.interpret(goalDesc, ToolForge.registry);
   }
 
   /**
