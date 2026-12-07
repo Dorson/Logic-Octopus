@@ -59,6 +59,13 @@ async function runSample(browser, sampleIndex) {
 
     result = await page.evaluate(() => {
       const agent = window.Octopus;
+      const normalizeSnapshot = (snapshot) => ({
+        totalParadoxesResolved: snapshot.totalParadoxesResolved,
+        duplicateBlockedCount: snapshot.duplicateBlockedCount,
+        wisdom: snapshot.currentWisdomScore,
+        entropy: snapshot.currentEntropy,
+        recentAxiomCount: snapshot.recentAxiomCount,
+      });
       const Flywheel = agent.dialecticFlywheel.constructor;
       const freshFlywheel = () => new Flywheel(agent);
 
