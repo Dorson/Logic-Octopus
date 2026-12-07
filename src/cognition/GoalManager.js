@@ -213,6 +213,8 @@ export class GoalManager {
     drive = null,
     commitment = "OPEN_MINDED",
     dependsOn = null,
+    sequenceId = null,
+    sequenceIndex = null,
   ) {
     if (description === null || description === undefined) return null;
     if (typeof description === "object") {
@@ -233,6 +235,8 @@ export class GoalManager {
       drive = opts.drive || null;
       commitment = opts.commitment || "OPEN_MINDED";
       dependsOn = opts.dependsOn || null;
+      sequenceId = opts.sequenceId || null;
+      sequenceIndex = Number.isInteger(opts.sequenceIndex) ? opts.sequenceIndex : null;
     }
 
     const cleanDescAll = description.trim().toLowerCase();
@@ -374,6 +378,8 @@ export class GoalManager {
       commitment: commitment || "OPEN_MINDED",
       commitmentCycles: 0,
       dependsOn: dependsOn || null,
+      sequenceId: sequenceId || parentId || id,
+      sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
       attempts: 0,
       lastProgressVal: 0,
       lastProgressTime: Date.now(),
@@ -419,13 +425,25 @@ export class GoalManager {
       } else if (this.agent && this.agent.actionStream) {
         const grounded = this.agent.actionStream.groundGoalToAction(description, sdr);
         if (grounded && grounded.tool) {
-          this.enqueueTask(description, grounded.tool, grounded.args);
+          this.enqueueTask(description, grounded.tool, grounded.args, priority, {
+            goalId: id,
+            parentGoalId: parentId,
+            dependsOn: dependsOn || null,
+            sequenceId: sequenceId || parentId || id,
+            sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
+          });
         }
       }
-    } else if (parentId && this.agent && this.agent.actionStream) {
+    } else if (parentId && this.agent && this.agent.actionStream && !(delegatorId && reqId)) {
       const grounded = this.agent.actionStream.groundGoalToAction(description, sdr);
       if (grounded && grounded.tool) {
-        this.enqueueTask(description, grounded.tool, grounded.args);
+        this.enqueueTask(description, grounded.tool, grounded.args, priority, {
+          goalId: id,
+          parentGoalId: parentId,
+          dependsOn: dependsOn || null,
+          sequenceId: sequenceId || parentId || id,
+          sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : null,
+        });
       }
     }
 
@@ -1664,15 +1682,16 @@ export class GoalManager {
                 const sgId = await this.addGoal(
                   `[DELEGATED to ${expertPeerId.slice(0, 4)}] ${subTaskDesc}`,
                   goal.priority + 1,
-                  goalId,
-                  expertPeerId,
-                  reqId,
+                  {
+                    parentId: goalId,
+                    delegatorId: expertPeerId,
+                    reqId,
+                    dependsOn: prevSubGoalId,
+                    sequenceId: goalId,
+                    sequenceIndex: i,
+                  },
                 );
-                if (sgId) {
-                  const sg = this.goals.find((g) => g.id === sgId);
-                  if (sg) sg.dependsOn = prevSubGoalId;
-                  prevSubGoalId = sgId;
-                }
+                if (sgId) prevSubGoalId = sgId;
                 delegated = true;
               }
             }
@@ -1683,19 +1702,14 @@ export class GoalManager {
             const sgId = await this.addGoal(
               subTaskDesc,
               goal.priority + 1,
-              goalId,
+              {
+                parentId: goalId,
+                dependsOn: prevSubGoalId,
+                sequenceId: goalId,
+                sequenceIndex: i,
+              },
             );
-            if (sgId) {
-              const sg = this.goals.find((g) => g.id === sgId);
-              if (sg) sg.dependsOn = prevSubGoalId;
-              prevSubGoalId = sgId;
-            }
-            if (this.agent?.actionStream) {
-              const grounded = this.agent.actionStream.groundGoalToAction(subTaskDesc);
-              if (grounded && grounded.tool) {
-                this.enqueueTask(subTaskDesc, grounded.tool, grounded.args);
-              }
-            }
+            if (sgId) prevSubGoalId = sgId;
           }
         }
 
@@ -1712,7 +1726,11 @@ export class GoalManager {
         if (this.agent?.actionStream) {
           const grounded = this.agent.actionStream.groundGoalToAction(subTasks[0]);
           if (grounded && grounded.tool) {
-            this.enqueueTask(subTasks[0], grounded.tool, grounded.args);
+            this.enqueueTask(subTasks[0], grounded.tool, grounded.args, goal.priority, {
+              goalId: goal.id,
+              sequenceId: goal.id,
+              sequenceIndex: 0,
+            });
           }
         }
       }
@@ -2527,7 +2545,7 @@ export class GoalManager {
 
   // --- Task Queue Methods ---
 
-  enqueueTask(desc, tool, args, priority = 1.0) {
+  enqueueTask(desc, tool, args, priority = 1.0, metadata = {}) {
     if (!desc || typeof desc !== "string" || !tool || typeof tool !== "string") {
       return;
     }
@@ -2543,9 +2561,16 @@ export class GoalManager {
       (t) => t && t.tool === cleanTool && t.desc === cleanDesc && (t.args || "") === cleanArgs
     );
     if (existingIdx !== -1) {
-      // Update priority if new priority is higher
-      if (priority > (this.taskQueue[existingIdx].priority || 1.0)) {
-        this.taskQueue[existingIdx].priority = priority;
+      const existingTask = this.taskQueue[existingIdx];
+      // Update priority if new priority is higher and preserve planner metadata
+      // when multiple cognitive modules enqueue the same executable step.
+      if (priority > (existingTask.priority || 1.0)) {
+        existingTask.priority = priority;
+      }
+      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
+        if (Object.prototype.hasOwnProperty.call(metadata, key)) {
+          existingTask[key] = metadata[key];
+        }
       }
       return;
     }
@@ -2570,7 +2595,7 @@ export class GoalManager {
       }
     }
 
-    this.taskQueue.push({
+    const task = {
       sdr,
       desc: cleanDesc,
       tool: cleanTool,
@@ -2578,7 +2603,13 @@ export class GoalManager {
       priority,
       enqueuedAt: Date.now(),
       retryCount: 0
-    });
+    };
+    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
+      if (Object.prototype.hasOwnProperty.call(metadata, key)) {
+        task[key] = metadata[key];
+      }
+    }
+    this.taskQueue.push(task);
 
     bus.emit("SYS_LOG", {
       type: "GOAL",
@@ -2601,6 +2632,19 @@ export class GoalManager {
       const task = this.taskQueue[i];
       if (!task || !task.desc || !task.tool) continue;
 
+      const ownerGoal = task.goalId
+        ? this.goals.find(goal => goal.id === task.goalId)
+        : null;
+      if (ownerGoal?.suspended) continue;
+
+      // A subgoal's task is not executable until its prerequisite goal has
+      // actually left the active-goal set. Priority may rank ready work, but
+      // must never override a causal dependency.
+      const dependencyId = task.dependsOn ?? ownerGoal?.dependsOn ?? null;
+      if (dependencyId && this.goals.some(goal => goal.id === dependencyId)) {
+        continue;
+      }
+
       const basePriority = typeof task.priority === "number" ? task.priority : 1.0;
       const ageMs = now - (task.enqueuedAt || now);
       const agingBonus = Math.min(2.0, ageMs / 5000); // Starvation-free aging bonus
@@ -2622,6 +2666,15 @@ export class GoalManager {
 
   hasTasks() {
     return this.taskQueue.length > 0;
+  }
+
+  hasTasksForGoal(goalId) {
+    if (!goalId) return this.hasTasks();
+    // Unowned legacy tasks are conservatively treated as belonging to the
+    // active goal so old queue entries cannot cause premature completion.
+    return this.taskQueue.some(task =>
+      task && (!task.goalId || task.goalId === goalId)
+    );
   }
 
   clearTasks() {
