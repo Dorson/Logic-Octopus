@@ -5,9 +5,27 @@ const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
 
-const fact = "The zephyrite gauge measures pressure in kilopascals.";
-const distractor = "The fjord lantern emits amber light.";
-const question = "What does zephyrite gauge measure?";
+const assertions = [
+  "The zephyrite gauge measures pressure in kilopascals.",
+  "The fjord lantern emits amber light.",
+  "The zephyrite gauge records temperature in degrees Celsius."
+];
+const questions = [
+  { text: "What does zephyrite gauge measure?", expected: "pressure", excluded: "temperature" },
+  { text: "What does zephyrite gauge record?", expected: "temperature", excluded: "pressure" },
+  { text: "Where does zephyrite gauge measure pressure?", expected: "kilopascals", excluded: "degrees celsius" },
+  { text: "Where does zephyrite gauge record temperature?", expected: "degrees celsius", excluded: "kilopascals" }
+];
+
+const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+
+async function waitForAgent(page) {
+  await page.waitForFunction(
+    () => Boolean(window.Octopus && window.Octopus._booted),
+    null,
+    { timeout: 180000 }
+  );
+}
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -16,22 +34,15 @@ async function probeBuild(browser, build, url) {
   page.on("pageerror", error => pageErrors.push(error.message));
 
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await page.waitForFunction(
-    () => Boolean(window.Octopus && window.Octopus._booted),
-    null,
-    { timeout: 180000 }
-  );
+  await waitForAgent(page);
 
-  const result = await page.evaluate(async ({ fact, distractor, question }) => {
+  const ingestion = await page.evaluate(async assertions => {
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
     window.isPaused = true;
+    try { agent.workerBridge?.pause?.(); } catch (_) {}
 
-    const before = {
-      qaCalls: agent.qaEngine?.totalQueriesExecuted ?? null,
-      boundTensors: agent.tensorPathEngine?.boundTensorHistory?.length ?? null
-    };
-    const acceptedSpeechAct = agent.dialogue.classifySpeechAct(fact);
+    const acceptedSpeechActs = assertions.map(text => agent.dialogue.classifySpeechAct(text));
     const ingestedTexts = [];
     const originalIngest = agent.ingest.bind(agent);
     agent.ingest = (...args) => {
@@ -39,72 +50,130 @@ async function probeBuild(browser, build, url) {
       return originalIngest(...args);
     };
 
-    // Isolate declarative ingestion from the unrelated natural-language
-    // response path. handleUser() and the production ingest() path remain real.
+    // Isolate factual storage from free-form response generation while keeping
+    // AgentCore.handleUser(), dialogue classification and production ingestion real.
     const originalProcess = agent.reasoning.process.bind(agent.reasoning);
     agent.reasoning.process = async () => ({ text: "Acknowledged." });
-    await agent.handleUser(fact);
-    await agent.handleUser(distractor);
-    agent.reasoning.process = originalProcess;
+    try {
+      for (const assertion of assertions) await agent.handleUser(assertion);
+    } finally {
+      agent.reasoning.process = originalProcess;
+      agent.ingest = originalIngest;
+    }
 
-    const deadline = Date.now() + 30000;
-    let queueDepth = null;
+    const deadline = Date.now() + 20000;
+    let tokenPresence = {};
     while (Date.now() < deadline) {
-      queueDepth = window.BitIntel?.batcher?.queueDepth;
-      const labels = Array.from(agent.workingMemory.nodes.values()).map(node => String(node.lbl).toLowerCase());
-      if (labels.includes("zephyrite") && (queueDepth === 0 || queueDepth === undefined)) break;
+      const labels = new Set(
+        Array.from(agent.workingMemory.nodes.values()).map(node => normalize(node.lbl))
+      );
+      tokenPresence = Object.fromEntries(
+        ["zephyrite", "gauge", "measures", "pressure", "kilopascals", "records", "temperature"]
+          .map(label => [label, labels.has(label)])
+      );
+      if (tokenPresence.zephyrite && tokenPresence.kilopascals && tokenPresence.temperature) break;
       await new Promise(resolve => setTimeout(resolve, 50));
     }
 
-    const memoryNodes = Array.from(agent.workingMemory.nodes.values());
-    const byLabel = new Map(memoryNodes.map(node => [String(node.lbl).toLowerCase(), node]));
-    const targetLabels = ["zephyrite", "gauge", "measures", "pressure", "kilopascals"];
-    const tokenPresence = Object.fromEntries(targetLabels.map(label => [label, byLabel.has(label)]));
-    const factNodes = targetLabels.map(label => byLabel.get(label)).filter(Boolean);
-    const typedRelationFields = factNodes.filter(node =>
-      Array.isArray(node.oRels) && node.oRels.length > 0
-    ).length;
-    const genericNeighborLinks = factNodes.reduce((sum, node) => sum + (node.oIds?.length || 0), 0);
-
-    const afterIngestion = {
-      ingestedTexts: [...ingestedTexts],
-      queueDepth,
-      tokenPresence,
-      factNodesFound: factNodes.length,
-      typedRelationFields: typedRelationFields,
-      genericNeighborLinks,
-      qaCalls: agent.qaEngine?.totalQueriesExecuted ?? null,
-      boundTensors: agent.tensorPathEngine?.boundTensorHistory?.length ?? null
+    const graph = agent.graph;
+    const subjectNode = Array.from(graph.nodes.values()).find(
+      node => normalize(node.lbl) === "zephyrite gauge"
+    );
+    const readEdges = node => {
+      const edges = {};
+      if (!node) return edges;
+      for (let index = 0; index < (node.oIds || []).length; index++) {
+        const relation = normalize(node.oRels?.[index]);
+        if (!relation) continue;
+        const target = graph.nodes.get(node.oIds[index]);
+        edges[relation] = normalize(target?.lbl || node.oNames?.[index]);
+      }
+      return edges;
     };
+    const edgesBeforeReload = readEdges(subjectNode);
 
-    // Query the live application through the same AgentCore entry point used
-    // by the chat UI. No QA method is called by the test during this query.
-    const queryStarted = performance.now();
-    let normalReply = "";
-    let normalQueryError = null;
-    try {
-      normalReply = await Promise.race([
-        agent.handleUser(question),
-        new Promise((_, reject) => setTimeout(() => reject(new Error("normal chat query timed out after 45s")), 45000))
-      ]);
-    } catch (error) {
-      normalQueryError = error.message;
+    // Flush this subject and its relation targets to the same IndexedDB-backed
+    // persistence layer used by the app before a fresh boot.
+    const requiredIds = subjectNode
+      ? [subjectNode.id, ...(subjectNode.oIds || [])]
+      : [];
+    const dirtySet = graph.persistenceDirtySet || graph.dirtySet;
+    for (let attempt = 0; attempt < 12 && requiredIds.some(id => dirtySet?.has(id)); attempt++) {
+      await agent.persistence.saveDirty();
     }
-    const normalQueryMs = performance.now() - queryStarted;
-    const afterNormalQuery = {
-      qaCalls: agent.qaEngine?.totalQueriesExecuted ?? null,
-      boundTensors: agent.tensorPathEngine?.boundTensorHistory?.length ?? null
+    const unsavedRequiredIds = requiredIds.filter(id => dirtySet?.has(id));
+
+    return {
+      acceptedSpeechActs,
+      ingestedAssertions: ingestedTexts.length,
+      tokenPresence,
+      edgesBeforeReload,
+      requiredIdsFlushed: requiredIds.length > 0 && unsavedRequiredIds.length === 0,
+      unsavedRequiredIds
+    };
+  }, assertions);
+
+  // A new document must restore the typed relations from IndexedDB before
+  // normal chat can answer. This guards against a session-only memory fix.
+  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+  await waitForAgent(page);
+
+  const retrieval = await page.evaluate(async questions => {
+    const agent = window.Octopus;
+    if (!agent) throw new Error("AgentCore was not restored after page reload.");
+    window.isPaused = true;
+    try { agent.workerBridge?.pause?.(); } catch (_) {}
+
+    const graph = agent.graph;
+    const subjectNode = Array.from(graph.nodes.values()).find(
+      node => normalize(node.lbl) === "zephyrite gauge"
+    );
+    const edgesAfterReload = {};
+    if (subjectNode) {
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const relation = normalize(subjectNode.oRels?.[index]);
+        if (!relation) continue;
+        const target = graph.nodes.get(subjectNode.oIds[index]);
+        edgesAfterReload[relation] = normalize(target?.lbl || subjectNode.oNames?.[index]);
+      }
+    }
+
+    let reasoningCalls = 0;
+    const originalProcess = agent.reasoning.process.bind(agent.reasoning);
+    agent.reasoning.process = async (...args) => {
+      reasoningCalls++;
+      return originalProcess(...args);
     };
 
-    // Positive control: the pre-existing QA primitive can answer the same
-    // fact when the source sentence is handed to it directly. This does NOT
-    // count as memory retrieval; it demonstrates that the dormant primitive
-    // is capable of a narrow, exact subject/verb/object lookup.
+    const qaCallsBefore = agent.qaEngine?.totalQueriesExecuted ?? null;
+    const tensorsBefore = agent.tensorPathEngine?.boundTensorHistory?.length ?? null;
+    const queryResults = [];
+    try {
+      for (const query of questions) {
+        const startedAt = performance.now();
+        const reply = await agent.handleUser(query.text);
+        queryResults.push({
+          question: query.text,
+          expected: query.expected,
+          excluded: query.excluded,
+          reply: String(reply || ""),
+          elapsedMs: Number((performance.now() - startedAt).toFixed(2))
+        });
+      }
+    } finally {
+      agent.reasoning.process = originalProcess;
+    }
+
+    const qaCallsAfter = agent.qaEngine?.totalQueriesExecuted ?? null;
+    const tensorsAfter = agent.tensorPathEngine?.boundTensorHistory?.length ?? null;
+
+    // Separate positive control: the QA primitive receives the original sentence
+    // directly. Its result is not counted as retrieval from persisted graph memory.
     let directQa = null;
     try {
       directQa = agent.qaEngine.answerQuestion(
-        question,
-        fact,
+        questions[0].text,
+        "The zephyrite gauge measures pressure in kilopascals.",
         ["pressure", "kilopascals", "temperature", "voltage"]
       );
     } catch (error) {
@@ -112,67 +181,84 @@ async function probeBuild(browser, build, url) {
     }
 
     return {
-      acceptedSpeechAct,
-      before,
-      afterIngestion,
-      normalReply: String(normalReply || ""),
-      normalQueryError,
-      normalQueryMs,
-      afterNormalQuery,
-      normalQueryInvokedQa:
-        before.qaCalls !== null && afterNormalQuery.qaCalls !== before.qaCalls,
-      normalQueryBoundFactTensor:
-        before.boundTensors !== null && afterNormalQuery.boundTensors > before.boundTensors,
-      directQa
+      edgesAfterReload,
+      queryResults,
+      reasoningCalls,
+      qaCallDeltaDuringNormalChat:
+        qaCallsBefore === null || qaCallsAfter === null ? null : qaCallsAfter - qaCallsBefore,
+      tensorHistoryDeltaDuringNormalChat:
+        tensorsBefore === null || tensorsAfter === null ? null : tensorsAfter - tensorsBefore,
+      directQaAnswer: directQa?.bestMatchConcept || null,
+      directQaSimilarity: directQa?.similarity ?? null
     };
-  }, { fact, distractor, question });
+  }, questions);
 
   await page.close();
-  return { build, result, pageErrors };
+  return { build, ingestion, retrieval, pageErrors };
+}
+
+function summarize(run) {
+  const queryResults = run.retrieval.queryResults;
+  const exactAnswers = queryResults.map(item => {
+    const reply = normalize(item.reply);
+    return {
+      question: item.question,
+      reply: item.reply,
+      containsExpected: reply.includes(normalize(item.expected)),
+      excludesCompetingFact: !reply.includes(normalize(item.excluded)),
+      elapsedMs: item.elapsedMs
+    };
+  });
+
+  return {
+    acceptedSpeechActs: run.ingestion.acceptedSpeechActs,
+    ingestedAssertions: run.ingestion.ingestedAssertions,
+    tokenPresence: run.ingestion.tokenPresence,
+    edgesBeforeReload: run.ingestion.edgesBeforeReload,
+    requiredIdsFlushed: run.ingestion.requiredIdsFlushed,
+    unsavedRequiredIds: run.ingestion.unsavedRequiredIds,
+    edgesAfterReload: run.retrieval.edgesAfterReload,
+    exactAnswers,
+    exactAnswerCount: exactAnswers.filter(x => x.containsExpected && x.excludesCompetingFact).length,
+    reasoningCallsForFourQuestions: run.retrieval.reasoningCalls,
+    qaCallDeltaDuringNormalChat: run.retrieval.qaCallDeltaDuringNormalChat,
+    tensorHistoryDeltaDuringNormalChat: run.retrieval.tensorHistoryDeltaDuringNormalChat,
+    directQaAnswer: run.retrieval.directQaAnswer,
+    directQaSimilarity: run.retrieval.directQaSimilarity,
+    pageErrors: run.pageErrors
+  };
 }
 
 const browser = await chromium.launch({ headless: true });
 try {
   const baseline = await probeBuild(browser, "baseline", baselineUrl);
   const candidate = await probeBuild(browser, "candidate", candidateUrl);
-
-  const summarize = run => ({
-    acceptedSpeechAct: run.result.acceptedSpeechAct,
-    ingestedUserAssertions: run.result.afterIngestion.ingestedTexts.length,
-    tokenPresence: run.result.afterIngestion.tokenPresence,
-    factNodesFound: run.result.afterIngestion.factNodesFound,
-    typedRelationFields: run.result.afterIngestion.typedRelationFields,
-    genericNeighborLinks: run.result.afterIngestion.genericNeighborLinks,
-    boundTensorDeltaAfterIngestion:
-      run.result.afterIngestion.boundTensors - run.result.before.boundTensors,
-    qaCallDeltaThroughNormalChat:
-      run.result.afterNormalQuery.qaCalls - run.result.before.qaCalls,
-    normalQueryInvokedQa: run.result.normalQueryInvokedQa,
-    normalQueryBoundFactTensor: run.result.normalQueryBoundFactTensor,
-    normalReply: run.result.normalReply,
-    normalQueryError: run.result.normalQueryError,
-    normalQueryMs: Number(run.result.normalQueryMs.toFixed(1)),
-    directQaAnswer: run.result.directQa?.bestMatchConcept || null,
-    directQaSimilarity: run.result.directQa?.similarity ?? null,
-    pageErrors: run.pageErrors
-  });
-
   const baselineSummary = summarize(baseline);
   const candidateSummary = summarize(candidate);
-  const disconnected = summary =>
-    summary.acceptedSpeechAct === "ASSERTION" &&
-    summary.ingestedUserAssertions >= 2 &&
-    Object.values(summary.tokenPresence).every(Boolean) &&
-    summary.typedRelationFields === 0 &&
-    summary.boundTensorDeltaAfterIngestion === 0 &&
-    summary.qaCallDeltaThroughNormalChat === 0 &&
-    summary.normalQueryInvokedQa === false &&
-    summary.normalQueryBoundFactTensor === false;
+
+  const hasExpectedEdges = edges =>
+    edges.measures === "pressure" &&
+    edges.measures_in === "kilopascals" &&
+    edges.records === "temperature" &&
+    edges.records_in === "degrees celsius";
 
   const gates = {
-    baselineReproducesTokenOnlyFactIngestion: disconnected(baselineSummary),
-    candidateConfirmsStructuredQAIsNotConnectedToChat: disconnected(candidateSummary),
-    directQaPrimitivePassesPositiveControl:
+    baselineDoesNotStoreTypedAssertionEdges:
+      !hasExpectedEdges(baselineSummary.edgesBeforeReload),
+    candidateStoresBothPredicateAndLocatorEdges:
+      hasExpectedEdges(candidateSummary.edgesBeforeReload),
+    candidatePersistsTypedEdgesAcrossReload:
+      candidateSummary.requiredIdsFlushed &&
+      hasExpectedEdges(candidateSummary.edgesAfterReload),
+    candidateAnswersAllFourQueriesWithoutConfusingPredicates:
+      candidateSummary.exactAnswerCount === questions.length,
+    candidateUsesMemoryInsteadOfGeneralReasoner:
+      candidateSummary.reasoningCallsForFourQuestions === 0 &&
+      candidateSummary.qaCallDeltaDuringNormalChat === 0 &&
+      candidateSummary.tensorHistoryDeltaDuringNormalChat === 0,
+    baselineFallsBackToGeneralReasoning:
+      baselineSummary.reasoningCallsForFourQuestions === questions.length,
+    directQaPositiveControl:
       baselineSummary.directQaAnswer === "pressure" &&
       candidateSummary.directQaAnswer === "pressure",
     noBrowserPageErrors:
@@ -181,12 +267,12 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Diagnostic paired Chromium A/B using the full Vite application and booted AgentCore on both builds. A novel declarative fact and a distractor are submitted through AgentCore.handleUser() with only the response-generation method stubbed for those two turns; production dialogue classification and KnowledgeManager ingestion remain real. The test then asks the fact question through the real AgentCore.handleUser()/ReasoningEngine.process() route and records whether the compositional QA engine or semantic tensor encoder is called. A positive control passes the original source sentence directly to the existing QA primitive; that checks the primitive, not retrieval from memory. One isolated app session per build. This diagnoses the integration boundary and is not a broad language-quality benchmark.",
+    design: "Paired Chromium A/B of the full app on a pinned pre-fix baseline and candidate. Three declarative assertions (two sharing a subject but having different predicates, plus a distractor) are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. The candidate then flushes graph nodes to IndexedDB, reloads the full application, and asks four questions through normal AgentCore.handleUser(). The test requires exact predicate discrimination, correct locator retrieval, zero general-reasoner calls for exact matches, and restoration from IndexedDB. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval benchmark, not a general language-quality or intelligence benchmark.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
-    diagnosticReproduced: Object.values(gates).every(Boolean),
-    raw: { baseline: baseline.result, candidate: candidate.result }
+    promotionEligible: Object.values(gates).every(Boolean),
+    raw: { baseline: { ingestion: baseline.ingestion, retrieval: baseline.retrieval }, candidate: { ingestion: candidate.ingestion, retrieval: candidate.retrieval } }
   };
 
   const fs = await import("node:fs/promises");
@@ -197,11 +283,11 @@ try {
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
-    diagnosticReproduced: report.diagnosticReproduced,
+    promotionEligible: report.promotionEligible,
     report: reportPath
   }, null, 2));
 
-  if (!report.diagnosticReproduced) process.exitCode = 1;
+  if (!report.promotionEligible) process.exitCode = 1;
 } catch (error) {
   console.error("[fact-memory-ab] fatal:", error);
   process.exitCode = 1;
