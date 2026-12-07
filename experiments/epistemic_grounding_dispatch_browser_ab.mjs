@@ -99,6 +99,7 @@ async function probeBuild(browser, build, url) {
         const secondReport = thoughtChain.chainHistory.at(-1) || null;
         const secondStep = secondReport?.steps?.find(step => step.concept?.toLowerCase() === term);
 
+        const learningDesire = `Learn unknown concept: ${term}`;
         return {
           term,
           firstDispatchSucceeded: typeof firstResponse === "string" &&
@@ -107,10 +108,8 @@ async function probeBuild(browser, build, url) {
             secondResponse.includes("Infinite Thought Flow"),
           firstStepStage: firstReport?.steps?.find(step => step.concept?.toLowerCase() === term)?.stage ?? null,
           firstProtectedNodeCreated: Boolean(firstNode && (firstNode.flags & 32) !== 0),
+          firstLearningDesireScheduled: String(firstReport?.nextThoughtSeed || "").includes(learningDesire),
           secondStepStage: secondStep?.stage ?? null,
-          learningDesireRetained: thoughtChain.learningDesires.includes(
-            `Learn unknown concept: ${term}`
-          ),
           graphNodeCount: graph.nodes.size
         };
       } finally {
@@ -135,7 +134,7 @@ function summarize(result) {
     firstTurnProtectedNodes: result.results.filter(x => x.firstProtectedNodeCreated).length,
     secondTurnAxiomPromotions: result.results.filter(x => x.secondStepStage === "AXIOM").length,
     secondTurnNonAxiom: result.results.filter(x => x.secondStepStage && x.secondStepStage !== "AXIOM").length,
-    unresolvedLearningDesires: result.results.filter(x => x.learningDesireRetained).length,
+    learningDesireScheduledAsNextSeed: result.results.filter(x => x.firstLearningDesireScheduled).length,
     pageErrors: result.pageErrors
   };
 }
@@ -159,7 +158,7 @@ try {
       candidateSummary.firstTurnProtectedNodes === 0 &&
       candidateSummary.secondTurnAxiomPromotions === 0 &&
       candidateSummary.secondTurnNonAxiom === samples &&
-      candidateSummary.unresolvedLearningDesires === samples,
+      candidateSummary.learningDesireScheduledAsNextSeed === samples,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
