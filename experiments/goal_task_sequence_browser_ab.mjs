@@ -663,6 +663,15 @@ async function probeBuild(browser, build, url) {
       compoundPlan[1]?.argsTemplate === "{{PREVIOUS_RESULT}}" &&
       compoundPlan[2]?.tool === "fs_append" &&
       compoundPlan[2]?.argsTemplate === "/memory/scratchpad.txt | {{PREVIOUS_RESULT}}";
+    const noPunctuationCompoundPlan = affordanceEngine.planToolSequence(
+      "Research the zephyrite pump and then summarize the retrieved findings and save to /memory/scratchpad.txt"
+    );
+    const compoundPlanWithoutCommaCorrect =
+      noPunctuationCompoundPlan.length === 3 &&
+      noPunctuationCompoundPlan[0]?.tool === "web_search" &&
+      noPunctuationCompoundPlan[0]?.args === "zephyrite pump" &&
+      noPunctuationCompoundPlan[1]?.tool === "text_summarize" &&
+      noPunctuationCompoundPlan[2]?.tool === "fs_append";
 
     const summarizerRegistered = ToolForge.registry.has("text_summarize");
     let summaryToolSmoke = false;
@@ -836,6 +845,7 @@ async function probeBuild(browser, build, url) {
         tool: step.tool, args: step.args, argsTemplate: step.argsTemplate || null, desc: step.desc
       })),
       compoundPlanShapeCorrect,
+      compoundPlanWithoutCommaCorrect,
       summarizerRegistered,
       summaryToolSmoke,
       templateQueueMetadataPreserved,
@@ -895,6 +905,7 @@ function summarize(run) {
     completionCalled: run.completionCalled,
     compoundPlan: run.compoundPlan,
     compoundPlanShapeCorrect: run.compoundPlanShapeCorrect,
+    compoundPlanWithoutCommaCorrect: run.compoundPlanWithoutCommaCorrect,
     summarizerRegistered: run.summarizerRegistered,
     summaryToolSmoke: run.summaryToolSmoke,
     templateQueueMetadataPreserved: run.templateQueueMetadataPreserved,
@@ -937,6 +948,7 @@ try {
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
     actionStreamDoesNotCompleteParentWithActiveChild: candidate.completionBlockedByActiveChild,
     buildsResearchSummarizeSavePlan: candidate.compoundPlanShapeCorrect,
+    handlesUnpunctuatedSequentialInstructions: candidate.compoundPlanWithoutCommaCorrect,
     registersAndRunsSummarizer: candidate.summarizerRegistered && candidate.summaryToolSmoke,
     preservesArgumentTemplatesInQueue: candidate.templateQueueMetadataPreserved,
     passesActualResultsBetweenTools: candidate.sequenceResultHandoffCorrect,
