@@ -1527,6 +1527,9 @@ export class MetaprocessController {
                       sequenceId: this.lastExploitTask.sequenceId || retryGoal.sequenceId || retryGoal.id,
                       sequenceIndex: Number.isInteger(this.lastExploitTask.sequenceIndex) ? this.lastExploitTask.sequenceIndex : 0,
                       sequencePhase: Number.isFinite(this.lastExploitTask.sequencePhase) ? this.lastExploitTask.sequencePhase : 0,
+                      ...(typeof this.lastExploitTask.argsTemplate === "string"
+                        ? { argsTemplate: this.lastExploitTask.argsTemplate }
+                        : {}),
                     },
                   );
                   // Mark the retried task
