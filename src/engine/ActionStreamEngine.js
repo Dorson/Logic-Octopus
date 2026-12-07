@@ -537,9 +537,12 @@ export class ActionStreamEngine {
         const matchingFailure =
           sequenceFailure?.sequenceId === task.sequenceId &&
           sequenceFailure.sequenceIndex === sequenceIndex;
-        const recoveryAttemptCount = matchingFailure
-          ? (Number.isInteger(sequenceFailure.recoveryAttempts) ? sequenceFailure.recoveryAttempts : 0)
-          : (Number.isInteger(task.recoveryAttempts) ? task.recoveryAttempts : 0);
+        const recoveryAttemptCount = Math.max(
+          Number.isInteger(task.recoveryAttempts) ? task.recoveryAttempts : 0,
+          matchingFailure && Number.isInteger(sequenceFailure.recoveryAttempts)
+            ? sequenceFailure.recoveryAttempts
+            : 0
+        );
         const recoveryBudgetExhausted = recoveryAttemptCount >= 1;
 
         bus.emit("SYS_LOG", {
