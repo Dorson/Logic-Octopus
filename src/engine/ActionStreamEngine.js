@@ -91,15 +91,46 @@ export class ActionStreamEngine {
 
     // 2. High-Precision Operational Affordance Regex Matchers
     
-    // File reading / inspection
-    const readMatch = lower.match(/(?:read|examine|inspect|view|check content of|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/);
+    // Search the user's local knowledge store before considering a web search.
+    const localSearchMatch = text.match(/\b(?:search|find)\s+(?:(?:through|across)\s+)?(?:(?:my|the)\s+)?(?:(?:local|saved|existing|stored)\s+)?(?:notes|files|documents|memory|knowledge(?:\s+base)?|records)\s+(?:for|about|containing)\s+(.+)/i);
+    if (localSearchMatch && ToolForge.registry.has("fs_search")) {
+      const query = localSearchMatch[1].replace(/[.!?]+$/, "").trim();
+      return {
+        tool: "fs_search",
+        args: query,
+        confidence: 0.96,
+        rationale: "Grounded local VFS search directive"
+      };
+    }
+
+    // File reading / inspection. Do not mistake a URL path for a VFS path.
+    const urlTarget = /https?:\/\//i.test(text);
+    const localPath = text.match(/(?:^|\s)(\/[^\s,;|]+)/);
+    const readMatch = !urlTarget && localPath &&
+      /\b(?:read|examine|inspect|view|check content of|open file|review)\b/i.test(text)
+      ? [text, localPath[1].replace(/[).,!?]+$/, "")]
+      : null;
     if (readMatch && ToolForge.registry.has("fs_read")) {
       const targetPath = this._sanitizePath(readMatch[1]);
       return {
         tool: "fs_read",
         args: targetPath,
         confidence: 0.95,
-        rationale: `Grounded file read directive for ${targetPath}`
+        rationale: "Grounded file read directive for " + targetPath
+      };
+    }
+
+    // Prefer the explicit directory argument over the word "files".
+    const listPathMatch = text.match(/\b(?:list|catalog|show)\s+(?:all\s+)?(?:the\s+)?(?:files|contents|entries|items)\s+(?:under|in|within|at)\s+(\/[^\s,;]+)/i) ||
+      text.match(/\b(?:list|catalog|show)\s+(?:the\s+)?(?:directory|folder|dir)\s+(\/[^\s,;]+)/i) ||
+      text.match(/\b(?:list|catalog|show)\s+(?:under|in|within)\s+(\/[^\s,;]+)/i);
+    if (listPathMatch && ToolForge.registry.has("fs_list")) {
+      const targetDir = this._sanitizeDir(listPathMatch[1].replace(/[).,!?]+$/, ""));
+      return {
+        tool: "fs_list",
+        args: targetDir,
+        confidence: 0.96,
+        rationale: "Grounded directory listing directive for " + targetDir
       };
     }
 
@@ -112,7 +143,7 @@ export class ActionStreamEngine {
         tool: "fs_list",
         args: targetDir,
         confidence: 0.95,
-        rationale: `Grounded directory list directive for ${targetDir}`
+        rationale: "Grounded directory list directive for " + targetDir
       };
     }
 
@@ -128,15 +159,19 @@ export class ActionStreamEngine {
       };
     }
 
-    // Mathematical evaluation / calculation
-    const mathMatch = lower.match(/(?:calculate|compute|solve math|evaluate arithmetic|solve)\s+(.+)/);
+    // Mathematical evaluation / calculation. Strip later persistence instructions
+    // so the calculator receives only the expression, not the entire compound request.
+    const mathMatch = text.match(/(?:calculate|compute|solve math|evaluate arithmetic|solve)\s+(.+)/i);
     if (mathMatch && ToolForge.registry.has("math_eval")) {
-      const expr = mathMatch[1].replace(/^(?:the expression|the formula|math:)\s*/i, "").trim();
+      let expr = mathMatch[1].replace(/^(?:the expression|the formula|math:)\s*/i, "").trim();
+      const persistenceTail = expr.search(/\s+(?:and\s+(?:then\s+)?)?(?:write|save|append|store|record)\b/i);
+      if (persistenceTail >= 0) expr = expr.slice(0, persistenceTail).trim();
+      expr = expr.replace(/[.!?]+$/, "").trim();
       return {
         tool: "math_eval",
         args: expr,
         confidence: 0.92,
-        rationale: `Grounded math evaluation directive for ${expr}`
+        rationale: "Grounded math evaluation directive for " + expr
       };
     }
 
@@ -189,23 +224,28 @@ export class ActionStreamEngine {
     }
 
     // Web knowledge forage / fetch
-    const urlMatch = text.match(/https?:\/\/[^\s]+/);
+    const urlMatch = text.match(/https?:\/\/[^\s]+/i);
     if (urlMatch && ToolForge.registry.has("web_fetch")) {
+      const targetUrl = urlMatch[0].replace(/[),;.!?]+$/, "");
       return {
         tool: "web_fetch",
-        args: urlMatch[0],
+        args: targetUrl,
         confidence: 0.95,
-        rationale: `Grounded direct web fetch directive for ${urlMatch[0]}`
+        rationale: "Grounded direct web fetch directive for " + targetUrl
       };
     }
 
-    const searchMatch = lower.match(/(?:search|find out about|research|look up|inquire on)\s+(.+)/);
+    const searchMatch = text.match(/(?:search|find out about|research|look up|inquire on)\s+(.+)/i);
     if (searchMatch && ToolForge.registry.has("web_search")) {
+      let query = searchMatch[1].trim();
+      const actionTail = query.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\s+\b(?:and\s+(?:then\s+)?)?(?:summari[sz]e|summary|save|write|append|store)\b/i);
+      if (actionTail >= 0) query = query.slice(0, actionTail).trim();
+      query = query.replace(/[.!?]+$/, "").trim();
       return {
         tool: "web_search",
-        args: searchMatch[1].trim(),
-        confidence: 0.88,
-        rationale: `Grounded web search inquiry for ${searchMatch[1]}`
+        args: query,
+        confidence: 0.90,
+        rationale: "Grounded web search inquiry for " + query
       };
     }
 
