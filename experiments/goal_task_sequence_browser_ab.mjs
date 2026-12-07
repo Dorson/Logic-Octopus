@@ -91,6 +91,38 @@ async function probeBuild(browser, build, url) {
       manager.clearTasks();
     }
 
+    // Identical tool calls belonging to different goals must remain separate.
+    const dedupeManager = new GoalManager({});
+    dedupeManager.goals = [
+      { id: "dedupe-goal-a", desc: "first logical task" },
+      { id: "dedupe-goal-b", desc: "second logical task" }
+    ];
+    dedupeManager.enqueueTask("same executable action", "fs_read", "/memory/file.txt", 1, {
+      goalId: "dedupe-goal-a", sequenceId: "dedupe-a", sequenceIndex: 0
+    });
+    dedupeManager.enqueueTask("same executable action", "fs_read", "/memory/file.txt", 1, {
+      goalId: "dedupe-goal-b", sequenceId: "dedupe-b", sequenceIndex: 0
+    });
+    const identicalTasksKeepSeparateOwners =
+      dedupeManager.taskQueue.length === 2 &&
+      dedupeManager.taskQueue.some(task => task.goalId === "dedupe-goal-a") &&
+      dedupeManager.taskQueue.some(task => task.goalId === "dedupe-goal-b");
+    dedupeManager.clearTasks();
+
+    // A learned prerequisite phase must execute before a retry at the same
+    // sequence index even when its priority is lower.
+    const phaseManager = new GoalManager({});
+    phaseManager.goals = [{ id: "phase-owner", desc: "phase owner" }];
+    phaseManager.enqueueTask("retry original", "fs_read", "/memory/file.txt", 99, {
+      goalId: "phase-owner", sequenceId: "phase-chain", sequenceIndex: 0, sequencePhase: 0
+    });
+    phaseManager.enqueueTask("learn prerequisite", "web_search", "file prerequisite", 0.1, {
+      goalId: "phase-owner", sequenceId: "phase-chain", sequenceIndex: 0, sequencePhase: -1
+    });
+    const firstPhaseTask = phaseManager.dequeueTask();
+    const prerequisitePhaseOrdered = firstPhaseTask?.desc === "learn prerequisite";
+    phaseManager.clearTasks();
+
     // Exercise the real decomposition -> addGoal -> queue integration.
     // The test HTN is deterministic; execution still uses the production GoalManager.
     const plannedSteps = [
@@ -334,6 +366,8 @@ async function probeBuild(browser, build, url) {
       ).length,
       decompositionMetadataPreserved,
       decomposedTaskMetadata: integrationMetadata,
+      identicalTasksKeepSeparateOwners,
+      prerequisitePhaseOrdered,
       dispatchedGoalId,
       expectedDispatchedGoalId: taskOwner.id,
       ownerAttributionCorrect: dispatchedGoalId === taskOwner.id,
@@ -364,6 +398,8 @@ function summarize(run) {
     dependencyMetadataStored: run.dependencyMetadataStored,
     decompositionMetadataPreserved: run.decompositionMetadataPreserved,
     decomposedTaskMetadata: run.decomposedTaskMetadata,
+    identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
+    prerequisitePhaseOrdered: run.prerequisitePhaseOrdered,
     sequenceTrialsPassed: run.sequenceTrialsPassed,
     sequenceTrials: run.sequenceTrials,
     ownerAttributionCorrect: run.ownerAttributionCorrect,
@@ -397,6 +433,8 @@ try {
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
+    preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
+    runsPrerequisiteBeforeSameStepRetry: candidate.prerequisitePhaseOrdered,
     preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
     metaprocessDispatchesAndRecordsTaskOwner: candidate.metaprocessOwnerAttributionCorrect,
