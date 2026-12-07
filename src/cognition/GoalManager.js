@@ -2210,30 +2210,10 @@ export class GoalManager {
         // Avoid racing a second affordance plan against the HTN decomposition.
         // Atomic fallback steps retain ownership and sequence information.
         if (addedGoal && !this.hasTasksForGoal(addedGoal.id) && !requiresHierarchicalDecomposition) {
-          let tasksAdded = false;
-          if (agent.toolAffordances && typeof agent.toolAffordances.planToolSequence === "function") {
-            const sequence = agent.toolAffordances.planToolSequence(goalDesc, best.node.sdr);
-            if (sequence && sequence.length > 0) {
-              for (let sequenceIndex = 0; sequenceIndex < sequence.length; sequenceIndex++) {
-                const step = sequence[sequenceIndex];
-                let stepPriority = step.priority || 1.5;
-                if (agent.voi) {
-                  const stepVoI = agent.voi.computeTaskVoI(step.desc, step.tool, best.node.sdr);
-                  if (stepVoI && typeof stepVoI.priority === "number") {
-                    stepPriority = stepVoI.priority;
-                  }
-                }
-                this.enqueueTask(step.desc, step.tool, step.args, stepPriority, {
-                  goalId: addedGoal?.id || null,
-                  parentGoalId: addedGoal?.parentId || null,
-                  dependsOn: addedGoal?.dependsOn || null,
-                  sequenceId: addedGoal?.sequenceId || addedGoal?.id || null,
-                  sequenceIndex,
-                });
-                tasksAdded = true;
-              }
-            }
-          }
+          const sequence = agent.toolAffordances && typeof agent.toolAffordances.planToolSequence === "function"
+            ? agent.toolAffordances.planToolSequence(goalDesc, best.node.sdr)
+            : [];
+          const tasksAdded = this.enqueueGoalSequence(addedGoal, sequence, best.node.sdr) > 0;
           if (!tasksAdded && agent.actionStream) {
             const actionProposal = agent.actionStream.groundGoalToAction(goalDesc, best.node.sdr);
             if (actionProposal && actionProposal.tool) {
@@ -2585,6 +2565,40 @@ export class GoalManager {
   }
 
   // --- Task Queue Methods ---
+
+  enqueueGoalSequence(goal, sequence, contextSDR = null) {
+    if (!goal || !Array.isArray(sequence) || sequence.length === 0) return 0;
+
+    let tasksAdded = 0;
+    for (let sequenceIndex = 0; sequenceIndex < sequence.length; sequenceIndex++) {
+      const step = sequence[sequenceIndex];
+      if (!step || typeof step.tool !== "string" || !step.tool.trim()) continue;
+
+      let stepPriority = typeof step.priority === "number" ? step.priority : 1.5;
+      if (this.agent?.voi && typeof this.agent.voi.computeTaskVoI === "function") {
+        const stepVoI = this.agent.voi.computeTaskVoI(
+          step.desc || goal.desc,
+          step.tool,
+          contextSDR || goal.sdr
+        );
+        if (stepVoI && typeof stepVoI.priority === "number") {
+          stepPriority = stepVoI.priority;
+        }
+      }
+
+      this.enqueueTask(step.desc || goal.desc, step.tool, step.args, stepPriority, {
+        goalId: goal.id,
+        parentGoalId: goal.parentId || null,
+        dependsOn: goal.dependsOn || null,
+        sequenceId: goal.sequenceId || goal.id,
+        sequenceIndex,
+        sequencePhase: Number.isFinite(step.sequencePhase) ? step.sequencePhase : 0,
+      });
+      tasksAdded++;
+    }
+
+    return tasksAdded;
+  }
 
   enqueueTask(desc, tool, args, priority = 1.0, metadata = {}) {
     if (!desc || typeof desc !== "string" || !tool || typeof tool !== "string") {
