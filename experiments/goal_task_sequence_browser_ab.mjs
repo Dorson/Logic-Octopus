@@ -111,6 +111,27 @@ async function probeBuild(browser, build, url) {
       dedupeManager.taskQueue.some(task => task.goalId === "dedupe-goal-b");
     dedupeManager.clearTasks();
 
+    const ambiguousManager = new GoalManager({});
+    ambiguousManager.goals = [
+      { id: "ambiguous-owner-a", desc: "legacy task with shared description" },
+      { id: "ambiguous-owner-b", desc: "legacy task with shared description" }
+    ];
+    ambiguousManager.enqueueTask("legacy task with shared description", "env_explore", "", 1);
+    const ambiguityDetected = ambiguousManager.taskQueue[0]?.ownerAmbiguous === true;
+    const ambiguousTaskDropped =
+      ambiguousManager.dequeueTask() === null && ambiguousManager.taskQueue.length === 0;
+    ambiguousManager.clearTasks();
+
+    const staleManager = new GoalManager({});
+    staleManager.goals = [{ id: "still-active-dependency", desc: "live prerequisite" }];
+    staleManager.enqueueTask("orphaned owned task", "fs_read", "/memory/orphan.txt", 1, {
+      goalId: "removed-owner",
+      dependsOn: "still-active-dependency"
+    });
+    const staleTaskDropped =
+      staleManager.dequeueTask() === null && staleManager.taskQueue.length === 0;
+    staleManager.clearTasks();
+
     // Similar subgoals under different parents are not duplicates: each
     // parent needs its own dependency and completion lifecycle.
     const scopeManager = new GoalManager({});
@@ -290,10 +311,16 @@ async function probeBuild(browser, build, url) {
     const completionManager = new GoalManager({});
     const completingGoal = {
       id: "goal-to-complete", desc: "complete this goal",
-      lastProgressVal: 0, attempts: 0, sdr: null
+      lastProgressVal: 0, attempts: 0, sdr: null,
+      subGoals: ["active-child-of-completing-goal"]
+    };
+    const activeChildOfCompletingGoal = {
+      id: "active-child-of-completing-goal",
+      desc: "child still active",
+      subGoals: []
     };
     const otherGoal = { id: "other-goal", desc: "unrelated queued goal" };
-    completionManager.goals = [completingGoal, otherGoal];
+    completionManager.goals = [completingGoal, activeChildOfCompletingGoal, otherGoal];
     completionManager.getCurrentGoal = () => completingGoal;
     completionManager.enqueueTask("other goal task", "env_explore", "", 1, {
       goalId: otherGoal.id
@@ -309,7 +336,14 @@ async function probeBuild(browser, build, url) {
     completionStream._ingestEmpiricalActionOutcome = () => {};
     const originalToolUse = ToolForge.use;
     ToolForge.use = async () => "Successful benchmark tool output";
+    let completionBlockedByActiveChild = false;
     try {
+      await completionStream.executeActionStream(
+        { tool: "env_explore", args: "", desc: "complete this goal" },
+        completingGoal
+      );
+      completionBlockedByActiveChild = completed.length === 0;
+      completionManager.goals = [completingGoal, otherGoal];
       await completionStream.executeActionStream(
         { tool: "env_explore", args: "", desc: "complete this goal" },
         completingGoal
@@ -547,6 +581,118 @@ async function probeBuild(browser, build, url) {
     const compoundPlan = affordanceEngine.planToolSequence(
       "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
     );
+    const compoundPlanShapeCorrect =
+      compoundPlan.length === 3 &&
+      compoundPlan[0]?.tool === "web_search" &&
+      compoundPlan[0]?.args === "zephyrite pump" &&
+      compoundPlan[1]?.tool === "text_summarize" &&
+      compoundPlan[1]?.argsTemplate === "{{PREVIOUS_RESULT}}" &&
+      compoundPlan[2]?.tool === "fs_append" &&
+      compoundPlan[2]?.argsTemplate === "/memory/scratchpad.txt | {{PREVIOUS_RESULT}}";
+
+    const summarizerRegistered = ToolForge.registry.has("text_summarize");
+    let summaryToolSmoke = false;
+    if (summarizerRegistered) {
+      try {
+        const sampleText = [
+          "The zephyrite pump operates at a stable pressure under normal load.",
+          "The intake valve prevents reverse flow during the startup sequence.",
+          "A pressure sensor measures the output in kilopascals.",
+          "The control unit reduces speed when the output pressure rises.",
+          "A maintenance inspection found wear on the secondary bearing.",
+          "Replacing the bearing restored the measured pressure to its target range."
+        ].join(" ");
+        const summaryResult = await ToolForge.use("text_summarize", sampleText);
+        const summaryText = summaryResult && typeof summaryResult === "object" && summaryResult.result !== undefined
+          ? String(summaryResult.result)
+          : String(summaryResult || "");
+        summaryToolSmoke = summaryText.includes("TASK SUMMARY") && summaryText.length > 40;
+      } catch (_) {}
+    }
+
+    // Verify that the queue retains templates, then pass actual output through
+    // three production ActionStreamEngine calls on separate child goals.
+    const templateGoal = { id: "template-goal", desc: "compound research plan" };
+    const templateQueueManager = new GoalManager({});
+    templateQueueManager.goals = [templateGoal];
+    const templateTasksQueued = templateQueueManager.enqueueGoalSequence(templateGoal, compoundPlan);
+    const templateQueueMetadataPreserved =
+      templateTasksQueued === 3 &&
+      templateQueueManager.taskQueue[1]?.argsTemplate === "{{PREVIOUS_RESULT}}" &&
+      templateQueueManager.taskQueue[2]?.argsTemplate === "/memory/scratchpad.txt | {{PREVIOUS_RESULT}}";
+    templateQueueManager.clearTasks();
+
+    const pipelineManager = new GoalManager({});
+    const pipelineRoot = {
+      id: "research-pipeline-root",
+      desc: "research pipeline",
+      sdr: SDR.simHash("research pipeline"),
+      subGoals: [],
+      lastToolResult: null
+    };
+    const pipelineOwners = [0, 1, 2].map(index => ({
+      id: "research-pipeline-step-" + index,
+      desc: "research pipeline step " + index,
+      parentId: pipelineRoot.id,
+      sequenceId: pipelineRoot.id,
+      sequenceIndex: index,
+      sdr: SDR.simHash("research pipeline step " + index),
+      lastProgressVal: 0,
+      attempts: 0,
+      subGoals: []
+    }));
+    pipelineRoot.subGoals = pipelineOwners.map(goal => goal.id);
+    pipelineManager.goals = [pipelineRoot, ...pipelineOwners];
+    pipelineManager.hasTasksForGoal = () => true;
+    pipelineManager.completeGoal = async () => {};
+    const pipelineAgent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      metaprocess: { goalManager: pipelineManager },
+      ingest() {}
+    };
+    const pipelineStream = new ActionStreamEngine(pipelineAgent);
+    pipelineStream._produceGoalOutcomeArtifact = async () => {};
+    pipelineStream._ingestEmpiricalActionOutcome = () => {};
+    const pipelineCalls = [];
+    const originalPipelineToolUse = ToolForge.use;
+    ToolForge.use = async (tool, args) => {
+      pipelineCalls.push({ tool, args });
+      if (tool === "web_search") return "Raw research findings: the pump reaches 42 kilopascals at nominal load.";
+      if (tool === "text_summarize") return "Concise summary: nominal pump pressure is 42 kilopascals.";
+      if (tool === "fs_append") return { result: "Successfully appended summary to /memory/scratchpad.txt" };
+      return "Unexpected pipeline tool " + tool;
+    };
+    try {
+      if (compoundPlanShapeCorrect) {
+        for (let index = 0; index < compoundPlan.length; index++) {
+          const step = compoundPlan[index];
+          await pipelineStream.executeActionStream({
+            ...step,
+            goalId: pipelineOwners[index].id,
+            parentGoalId: pipelineRoot.id,
+            sequenceId: pipelineRoot.id,
+            sequenceIndex: index
+          }, pipelineOwners[index]);
+        }
+      }
+    } finally {
+      ToolForge.use = originalPipelineToolUse;
+      pipelineManager.clearTasks();
+      pipelineManager.goals.forEach(goal => {
+        if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+      });
+    }
+    const sequenceResultHandoffCorrect =
+      pipelineCalls.length === 3 &&
+      pipelineCalls[0].tool === "web_search" &&
+      pipelineCalls[0].args === "zephyrite pump" &&
+      pipelineCalls[1].tool === "text_summarize" &&
+      pipelineCalls[1].args === "Raw research findings: the pump reaches 42 kilopascals at nominal load." &&
+      pipelineCalls[2].tool === "fs_append" &&
+      pipelineCalls[2].args === "/memory/scratchpad.txt | Concise summary: nominal pump pressure is 42 kilopascals." &&
+      pipelineRoot.lastToolResult?.sequenceId === pipelineRoot.id;
+
     const toolRoutingCases = [
       { prompt: "read file /memory/scratchpad.txt", expected: "fs_read" },
       { prompt: "list directory /memory", expected: "fs_list" },
@@ -576,6 +722,9 @@ async function probeBuild(browser, build, url) {
       decompositionMetadataPreserved,
       decomposedTaskMetadata: integrationMetadata,
       identicalTasksKeepSeparateOwners,
+      ambiguityDetected,
+      ambiguousTaskDropped,
+      staleTaskDropped,
       sameSubtasksKeepDistinctParents,
       prerequisitePhaseOrdered,
       defaultActionWasDeferred,
@@ -602,10 +751,21 @@ async function probeBuild(browser, build, url) {
       progressGoalIds,
       completionCalled: completed.length > 0,
       completionArgs: completed,
-      goalLocalCompletionCorrect: completed.length > 0,
+      completionBlockedByActiveChild,
+      goalLocalCompletionCorrect:
+        completed.length > 0 && completed[0]?.[0] === completingGoal.id,
+      ambiguityDetected,
+      ambiguousTaskDropped,
+      staleTaskDropped,
       compoundPlan: compoundPlan.map(step => ({
-        tool: step.tool, args: step.args, desc: step.desc
+        tool: step.tool, args: step.args, argsTemplate: step.argsTemplate || null, desc: step.desc
       })),
+      compoundPlanShapeCorrect,
+      summarizerRegistered,
+      summaryToolSmoke,
+      templateQueueMetadataPreserved,
+      sequenceResultHandoffCorrect,
+      pipelineCalls,
       toolRouting,
       toolRoutingAccuracy: toolRouting.filter(item => item.correct).length / toolRouting.length
     };
@@ -621,6 +781,9 @@ function summarize(run) {
     decompositionMetadataPreserved: run.decompositionMetadataPreserved,
     decomposedTaskMetadata: run.decomposedTaskMetadata,
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
+    ambiguityDetected: run.ambiguityDetected,
+    ambiguousTaskDropped: run.ambiguousTaskDropped,
+    staleTaskDropped: run.staleTaskDropped,
     sameSubtasksKeepDistinctParents: run.sameSubtasksKeepDistinctParents,
     prerequisitePhaseOrdered: run.prerequisitePhaseOrdered,
     defaultActionWasDeferred: run.defaultActionWasDeferred,
@@ -650,8 +813,15 @@ function summarize(run) {
     dispatchedGoalId: run.dispatchedGoalId,
     expectedDispatchedGoalId: run.expectedDispatchedGoalId,
     goalLocalCompletionCorrect: run.goalLocalCompletionCorrect,
+    completionBlockedByActiveChild: run.completionBlockedByActiveChild,
     completionCalled: run.completionCalled,
     compoundPlan: run.compoundPlan,
+    compoundPlanShapeCorrect: run.compoundPlanShapeCorrect,
+    summarizerRegistered: run.summarizerRegistered,
+    summaryToolSmoke: run.summaryToolSmoke,
+    templateQueueMetadataPreserved: run.templateQueueMetadataPreserved,
+    sequenceResultHandoffCorrect: run.sequenceResultHandoffCorrect,
+    pipelineCalls: run.pipelineCalls,
     pageErrors: run.pageErrors
   };
 }
@@ -669,6 +839,8 @@ try {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
+    rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
+    discardsStaleOwnedTasks: candidate.staleTaskDropped,
     preservesIdenticalSubgoalsAcrossDifferentParents: candidate.sameSubtasksKeepDistinctParents,
     runsPrerequisiteBeforeSameStepRetry: candidate.prerequisitePhaseOrdered,
     defersOneStepFallbackUntilPlannerRuns: candidate.defaultActionWasDeferred,
@@ -682,12 +854,17 @@ try {
     ownedPlanKeepsExactToolPathUnderSwarmLoad: candidate.ownedPlanRemainsLocalUnderLoad,
     metaprocessSchedulesActiveChildBeforeParentCompletion: candidate.metaprocessDoesNotStarveActiveChild,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
+    actionStreamDoesNotCompleteParentWithActiveChild: candidate.completionBlockedByActiveChild,
+    buildsResearchSummarizeSavePlan: candidate.compoundPlanShapeCorrect,
+    registersAndRunsSummarizer: candidate.summarizerRegistered && candidate.summaryToolSmoke,
+    preservesArgumentTemplatesInQueue: candidate.templateQueueMetadataPreserved,
+    passesActualResultsBetweenTools: candidate.sequenceResultHandoffCorrect,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B. Exercises seven dependency-priority permutations, the real GoalManager decomposition handoff, ActionStreamEngine and MetaprocessController consumers, task-owner progress and recording, in-flight execution exclusion, goal-local completion, seven tool-routing prompts, and ToolAffordanceEngine compound-plan output.",
+    design: "Paired Chromium full-app A/B. Exercises dependency and sequence priority, real decomposition, owner isolation, both queue consumers, active-child completion safety, task data handoffs across separate child goals, compound research-summary-persistence planning, extractive-summary smoke, high-load swarm routing, and seven explicit tool-selection prompts.",
     baseline, candidate, baselineReproducesSequenceFailure, candidateGates,
     promotionEligible: baselineReproducesSequenceFailure &&
       Object.values(candidateGates).every(Boolean)
