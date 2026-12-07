@@ -12,7 +12,7 @@ const tasks = [
   {
     id: "valid_transitive_entailment",
     prompt: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
-    followup: "Given that all glarns are troves and all troves are quills, must all glarns be quills? Answer yes or no and explain briefly.",
+    followup: "Given that all glarns are troves and all troves are quills, are all glarns quills? Answer yes or no and explain briefly.",
     check: (text) => /therefore,\s*i can logically conclude that\s+yes,\s+all glarns are quills\b/i.test(text),
   },
   {
