@@ -109,6 +109,34 @@ async function probeBuild(browser, build, url) {
       dedupeManager.taskQueue.some(task => task.goalId === "dedupe-goal-b");
     dedupeManager.clearTasks();
 
+    // Similar subgoals under different parents are not duplicates: each
+    // parent needs its own dependency and completion lifecycle.
+    const scopeManager = new GoalManager({});
+    scopeManager.requestSave = () => {};
+    const parentA = {
+      id: "scope-parent-a", desc: "first parent",
+      sdr: SDR.simHash("first parent"), subGoals: []
+    };
+    const parentB = {
+      id: "scope-parent-b", desc: "second parent",
+      sdr: SDR.simHash("second parent"), subGoals: []
+    };
+    scopeManager.goals = [parentA, parentB];
+    const sharedSubgoalText = "verify the shared source document";
+    const scopedChildA = await scopeManager.addGoal(sharedSubgoalText, 0.7, {
+      parentId: parentA.id, sequenceId: parentA.id, sequenceIndex: 0
+    });
+    const scopedChildB = await scopeManager.addGoal(sharedSubgoalText, 0.7, {
+      parentId: parentB.id, sequenceId: parentB.id, sequenceIndex: 0
+    });
+    const sameSubtasksKeepDistinctParents =
+      scopedChildA !== scopedChildB &&
+      parentA.subGoals.includes(scopedChildA) &&
+      parentB.subGoals.includes(scopedChildB);
+    scopeManager.goals.forEach(goal => {
+      if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+    });
+
     // A learned prerequisite phase must execute before a retry at the same
     // sequence index even when its priority is lower.
     const phaseManager = new GoalManager({});
@@ -367,6 +395,7 @@ async function probeBuild(browser, build, url) {
       decompositionMetadataPreserved,
       decomposedTaskMetadata: integrationMetadata,
       identicalTasksKeepSeparateOwners,
+      sameSubtasksKeepDistinctParents,
       prerequisitePhaseOrdered,
       dispatchedGoalId,
       expectedDispatchedGoalId: taskOwner.id,
@@ -399,6 +428,7 @@ function summarize(run) {
     decompositionMetadataPreserved: run.decompositionMetadataPreserved,
     decomposedTaskMetadata: run.decomposedTaskMetadata,
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
+    sameSubtasksKeepDistinctParents: run.sameSubtasksKeepDistinctParents,
     prerequisitePhaseOrdered: run.prerequisitePhaseOrdered,
     sequenceTrialsPassed: run.sequenceTrialsPassed,
     sequenceTrials: run.sequenceTrials,
@@ -434,6 +464,7 @@ try {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
+    preservesIdenticalSubgoalsAcrossDifferentParents: candidate.sameSubtasksKeepDistinctParents,
     runsPrerequisiteBeforeSameStepRetry: candidate.prerequisitePhaseOrdered,
     preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
