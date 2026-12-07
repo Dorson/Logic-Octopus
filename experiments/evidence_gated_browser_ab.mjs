@@ -21,6 +21,16 @@ const prompts = [
     check: (reply) => /\byes\b/i.test(reply) && /glip|vell/i.test(reply),
   },
   {
+    id: "semicolon_deduction",
+    text: "All zargs are plims; all plims are draves; are all zargs draves? Answer yes or no and explain briefly.",
+    check: (reply) => /\byes\b/i.test(reply) && /zarg|drave/i.test(reply),
+  },
+  {
+    id: "conditional_deduction",
+    text: "Given that all glarns are troves and all troves are quills, are all glarns quills? Answer yes or no and explain briefly.",
+    check: (reply) => /\byes\b/i.test(reply) && /glarn|quill/i.test(reply),
+  },
+  {
     id: "uncertainty",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
     check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
