@@ -434,6 +434,65 @@ async function probeBuild(browser, build, url) {
       swarmExecutedTool === "fs_read" &&
       swarmExecutedArgs === "/memory/required.txt";
 
+    // A highly progressed parent must still schedule an active child goal.
+    const childManager = new GoalManager({});
+    const parentGoal = {
+      id: "parent-with-child", desc: "parent with an active child",
+      sdr: SDR.simHash("parent with an active child"),
+      subGoals: ["active-child"], actionHistory: []
+    };
+    const activeChild = {
+      id: "active-child", desc: "child task still needs execution",
+      sdr: SDR.simHash("child task still needs execution"),
+      parentId: parentGoal.id, subGoals: [], actionHistory: []
+    };
+    childManager.goals = [parentGoal, activeChild];
+    childManager.getCurrentGoal = () => parentGoal;
+    childManager.evaluateProgress = () => 0.9;
+    childManager.enqueueTask("execute active child", "fs_read", "/memory/child.txt", 1, {
+      goalId: activeChild.id, parentGoalId: parentGoal.id,
+      sequenceId: parentGoal.id, sequenceIndex: 0
+    });
+    let parentCompletionAttempts = 0;
+    childManager.completeGoal = async () => { parentCompletionAttempts++; };
+    let childTaskExecutionGoalId = null;
+    const childContextMask = BitIntel.adjMatrix.updateContextMask;
+    BitIntel.adjMatrix.updateContextMask = () => {};
+    const childController = Object.create(MetaprocessController.prototype);
+    childController.agent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      actionStream: {
+        _isExecutingStream: false,
+        executeActionStream: async (_task, goal) => {
+          childTaskExecutionGoalId = goal?.id || null;
+          return { success: true };
+        },
+        proposeNextAction: () => null
+      },
+      swarm: null,
+      emotions: null
+    };
+    childController.goalManager = childManager;
+    childController.metrics = { surprise: 0 };
+    childController.cognitiveMomentum = 0.5;
+    childController.lastExploitAction = null;
+    childController.lastExploitTask = null;
+    childController.updateStateReward = () => {};
+    childController.addToWorkingMemory = () => {};
+    try {
+      await childController._executeState("EXPLOIT", []);
+    } finally {
+      BitIntel.adjMatrix.updateContextMask = childContextMask;
+      childManager.clearTasks();
+      childManager.goals.forEach(goal => {
+        if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+      });
+    }
+    const metaprocessDoesNotStarveActiveChild =
+      childTaskExecutionGoalId === activeChild.id &&
+      parentCompletionAttempts === 0;
+
     const affordanceEngine = new ToolAffordanceEngine(window.Octopus);
     const compoundPlan = affordanceEngine.planToolSequence(
       "Research the zephyrite pump, summarize the findings, and save the summary to /memory/scratchpad.txt"
@@ -479,6 +538,9 @@ async function probeBuild(browser, build, url) {
       metaprocessInFlightGuardCorrect,
       metaprocessExecutionCount,
       ownedPlanRemainsLocalUnderLoad,
+      metaprocessDoesNotStarveActiveChild,
+      childTaskExecutionGoalId,
+      parentCompletionAttempts,
       swarmRequestCount,
       localSwarmPathExecutionCount,
       swarmExecutedTool,
@@ -517,6 +579,9 @@ function summarize(run) {
     metaprocessInFlightGuardCorrect: run.metaprocessInFlightGuardCorrect,
     metaprocessExecutionCount: run.metaprocessExecutionCount,
     ownedPlanRemainsLocalUnderLoad: run.ownedPlanRemainsLocalUnderLoad,
+    metaprocessDoesNotStarveActiveChild: run.metaprocessDoesNotStarveActiveChild,
+    childTaskExecutionGoalId: run.childTaskExecutionGoalId,
+    parentCompletionAttempts: run.parentCompletionAttempts,
     swarmRequestCount: run.swarmRequestCount,
     localSwarmPathExecutionCount: run.localSwarmPathExecutionCount,
     swarmExecutedTool: run.swarmExecutedTool,
@@ -554,6 +619,7 @@ try {
     metaprocessProgressTracksPreviousTaskOwner: candidate.metaprocessProgressTracksTaskOwner,
     metaprocessDoesNotOverlapInFlightAction: candidate.metaprocessInFlightGuardCorrect,
     ownedPlanKeepsExactToolPathUnderSwarmLoad: candidate.ownedPlanRemainsLocalUnderLoad,
+    metaprocessSchedulesActiveChildBeforeParentCompletion: candidate.metaprocessDoesNotStarveActiveChild,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
     toolRoutingNotRegressed: candidate.toolRoutingAccuracy >= baseline.toolRoutingAccuracy,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
