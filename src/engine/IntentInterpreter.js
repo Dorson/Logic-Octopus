@@ -279,8 +279,10 @@ export class IntentInterpreter {
       return singleStep("environment_status", "env_explore", "", 0.90, "Grounded environment exploration directive");
     }
 
+    const explicitScratchpadRead = lower.includes("scratchpad") &&
+      /\\b(?:read|inspect|review|open|examine|check|view)\\b/i.test(text);
     if (
-      lower.includes("scratchpad") ||
+      explicitScratchpadRead ||
       lower.includes("compact memory") ||
       lower.includes("condense memory") ||
       lower.includes("clean memory") ||
