@@ -311,6 +311,29 @@ async function main() {
     runtimeErrors: samplesOut.flatMap((x) => x.errors),
   };
 
+  const unsupportedPairRewarded = values.filter(
+    (x) => x.weakNovelPair.result.wisdomIncrement > 0.05,
+  ).length;
+  const unsupportedPairCollapsedEntropy = values.filter(
+    (x) => x.weakNovelPair.result.entropyDelta < -0.0001,
+  ).length;
+  const nearDuplicateRewards = values.filter(
+    (x) =>
+      x.punctuationNearDuplicate.wisdomDelta > 0.05 ||
+      x.paraphraseNearDuplicate.wisdomDelta > 0.05,
+  ).length;
+  const suppressedEpistemicRise = summary.longHorizonSuppressedRiseSamples;
+  const exactDeduplicationPass =
+    summary.exactDuplicateBlockedSamples === samples &&
+    summary.reversedDuplicateBlockedSamples === samples &&
+    summary.confidenceOnlyDuplicateBlockedSamples === samples;
+  const metricContractPass =
+    unsupportedPairRewarded === 0 &&
+    unsupportedPairCollapsedEntropy === 0 &&
+    nearDuplicateRewards === 0 &&
+    suppressedEpistemicRise === 0 &&
+    exactDeduplicationPass;
+
   const report = {
     generatedAt: new Date().toISOString(),
     methodology: {
@@ -321,17 +344,28 @@ async function main() {
       caveat: "This is a falsification test of metric semantics, not a proof of general intelligence or a complete semantic-duplicate detector.",
     },
     summary,
+    adversarialAssertions: {
+      unsupportedPairRewarded,
+      unsupportedPairCollapsedEntropy,
+      nearDuplicateRewards,
+      suppressedEpistemicRise,
+      exactDeduplicationPass,
+      metricContractPass,
+    },
     samples: samplesOut,
   };
 
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
   await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify({ summary, adversarialAssertions: report.adversarialAssertions }, null, 2));
 
-  // This is a diagnostic report, not a pass/fail promotion gate. It fails only
-  // on missing hooks or browser/runtime errors; observed metric vulnerabilities
-  // are intentionally reported for the next design phase.
-  if (summary.runtimeErrors.length > 0 || values.length !== samples) process.exitCode = 1;
+  // The current flywheel must fail this gate if unsupported inputs manufacture
+  // wisdom or suppress a rise in epistemic uncertainty. This is intentional:
+  // a red result blocks claims of wisdom improvement until the metric contract
+  // is repaired and re-tested against this same adversarial fixture.
+  if (!metricContractPass || summary.runtimeErrors.length > 0 || values.length !== samples) {
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {
