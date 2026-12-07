@@ -516,7 +516,7 @@ export class KnowledgeManager {
         ) continue;
 
         query = {
-          targetRole: "LOCATOR",
+          targetRole: "OBJECT",
           anchors: {
             subject: candidateSubject,
             verb: normalize(parts[split]),
