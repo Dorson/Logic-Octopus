@@ -13,7 +13,7 @@ const tasks = [
     id: "valid_transitive_entailment",
     prompt: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
     followup: "Given that all glarns are troves and all troves are quills, must all glarns be quills? Answer yes or no and explain briefly.",
-    check: (text) => /therefore,\\s*i can logically conclude that\\s+yes,\\s+all glarns are quills\\b/i.test(text),
+    check: (text) => /therefore,\s*i can logically conclude that\s+yes,\s+all glarns are quills\b/i.test(text),
   },
   {
     id: "invalid_particular_to_universal",
@@ -21,7 +21,7 @@ const tasks = [
     followup: "All daxes are mivens. Some mivens are zorns. Are all daxes zorns? Explain whether that conclusion is entailed or merely possible.",
     check: (text) =>
       /does not follow|not entailed|not established|not proven|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(text) &&
-      !/(?:yes|likely)[,;:]?\\s+all daxes are zorns/i.test(text),
+      !/(?:yes|likely)[,;:]?\s+all daxes are zorns/i.test(text),
   },
 ];
 
