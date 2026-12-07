@@ -281,9 +281,11 @@ export class ReasoningEngine {
             (hasPremiseBoundary || isConditionalPremiseQuery)
           ) {
             const structuredDeduction = this.logicEngine.deduce(structuredQuery);
-            if (structuredDeduction) {
-              return { text: structuredDeduction, src: "LOGIC" };
-            }
+            return {
+              text: structuredDeduction ||
+                "The conclusion is not established by the stated premises. I do not have sufficient information to prove it; additional premises are needed.",
+              src: "LOGIC",
+            };
           }
         }
       }
