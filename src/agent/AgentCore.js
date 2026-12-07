@@ -2307,8 +2307,8 @@ export class AgentCore {
       const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(txt.trim());
       const speechAct = this.dialogue.classifySpeechAct(txt);
 
-      const isFactCorrection = /^(?:to\\s+clarify|correction|actually|more\\s+precisely)\\s*[:,]?\\s*/i.test(txt.trim());
-      const isFactRetraction = /^(?:retract|withdraw)\\s*:\\s*/i.test(txt.trim());
+      const isFactCorrection = /^(?:to\s+clarify|correction|actually|more\s+precisely)\s*[:,]?\s*/i.test(txt.trim());
+      const isFactRetraction = /^(?:retract|withdraw)\s*:\s*/i.test(txt.trim());
 
       if (isFactRetraction && this.knowledge) {
         const retraction = this.knowledge.retractStructuredAssertion(txt);
