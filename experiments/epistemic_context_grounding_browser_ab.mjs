@@ -124,6 +124,7 @@ try {
     gates: {
       baselineReproducesPromptMentionDefect: baselineSummary.promptOnlyResolved === samples && baselineSummary.promptOnlyProtectedNodes === samples,
       candidateRejectsPromptOnlyGrounding: candidateSummary.promptOnlyResolved === 0 && candidateSummary.promptOnlyProtectedNodes === 0 && candidateSummary.promptOnlyLearningDesires === samples,
+      baselineReproducesFalseGapMetadata: baselineSummary.promptOnlyGapMetaResolved === samples,
       candidateReportsUnresolvedGapAccurately: candidateSummary.promptOnlyGapMetaResolved === 0,
       independentVfsGroundingPreserved: candidateSummary.vfsGroundingPreserved === samples,
       independentGraphGroundingPreserved: candidateSummary.graphGroundingPreserved === samples,
