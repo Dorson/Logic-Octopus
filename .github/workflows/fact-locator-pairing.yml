@@ -107,7 +107,7 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4183
           CANDIDATE_URL: http://127.0.0.1:4178
         run: node experiments/modal_negative_state_transitions_browser_ab.mjs
-      - name: Diagnose affirmative temporal fact handling (non-blocking)
+      - name: Gate historical assertions against timeless structured storage
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4183
