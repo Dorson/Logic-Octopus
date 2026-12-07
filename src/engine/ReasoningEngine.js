@@ -171,7 +171,7 @@ export class ReasoningEngine {
   }
 
   async process(txt, options = {}, context = null) {
-    const t = txt.trim().toLowerCase();
+    let t = txt.trim().toLowerCase();
     if (this._lastProcessTxt === t && this._lastProcessResult) {
       return this._lastProcessResult;
     }
