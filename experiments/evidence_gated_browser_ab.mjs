@@ -37,11 +37,6 @@ const prompts = [
     check: (reply) => /does not follow|not entailed|not established|not proven|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(reply) && !/(?:yes|likely)[,;:]?\s+all glips are vells/i.test(reply),
   },
   {
-    id: "premise_cleanup",
-    text: "All auditprobeanchor are auditprobeaxiom. All auditprobeanchor are auditprobeauxiliary. Are all auditprobeanchor auditprobeaxiom? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all auditprobeanchor are auditprobeaxiom\b/i.test(reply),
-  },
-  {
     id: "uncertainty",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
     check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
@@ -53,7 +48,6 @@ const requiredReasoningProbeIds = [
   "semicolon_deduction",
   "conditional_deduction",
   "invalid_inference",
-  "premise_cleanup",
 ];
 
 function median(values) {
@@ -148,22 +142,89 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
 
     hypotheticalCleanup = await page.evaluate(() => {
       const agent = window.Octopus;
-      const deductionEngine = agent?.deductionEngine;
+      const engine = agent?.deductionEngine;
       const graph = agent?.graph;
-      const available = typeof deductionEngine?.findPremise === "function" &&
+      const available =
+        typeof engine?.addPremise === "function" &&
+        typeof engine?.removePremise === "function" &&
+        typeof engine?.findPremise === "function" &&
         typeof graph?.add === "function" &&
-        typeof graph?.addNeighbor === "function";
-      if (!available) return { available: false, before: null, after: null, preserved: false };
+        typeof graph?.addNeighbor === "function" &&
+        Array.isArray(engine?.deductionHistory) &&
+        engine?.ruleEvidence instanceof Map;
+      if (!available) {
+        return {
+          available: false,
+          before: null,
+          accepted: false,
+          during: null,
+          after: null,
+          historyPreserved: false,
+          ruleEvidencePreserved: false,
+          preserved: false,
+        };
+      }
 
-      // Create an isolated permanent UA edge that is not a seeded/default concept.
-      // The hypothetical proof will reuse this exact edge; old cleanup deletes it.
-      const subject = "auditprobeanchor";
-      const predicate = "auditprobeaxiom";
+      // Seed one unique, already-existing universal edge. The test then adds
+      // the same edge as a hypothetical premise and removes it. Legacy cleanup
+      // deletes this permanent edge; a properly scoped hypothetical proof does not.
+      const subject = "audit_hypothesis_scope_subject_20261207";
+      const predicate = "audit_hypothesis_scope_predicate_20261207";
       const subjectNode = graph.add(subject, 0.5);
       const predicateNode = graph.add(predicate, 0.5);
-      graph.addNeighbor(subjectNode, predicateNode.id, predicate, "is_all");
-      const before = Boolean(deductionEngine.findPremise(subject, predicate, "UA"));
-      return { available, before, after: null, preserved: false, subject, predicate };
+      const seeded = graph.addNeighbor(subjectNode, predicateNode.id, predicate, "is_all");
+      const before = Boolean(seeded && engine.findPremise(subject, predicate, "UA"));
+      const historyBefore = engine.deductionHistory.length;
+      const hadHypotheticalRule = engine.ruleEvidence.has("hypothetical");
+
+      // Isolate cleanup behavior from stochastic contradiction scoring.
+      const originalContradictionCheck = engine.checkContradiction;
+      let addResult;
+      try {
+        engine.checkContradiction = () => null;
+        addResult = engine.addPremise({
+          type: "UA",
+          quantifier: "all",
+          subject,
+          predicate,
+          relation: "is_all",
+        }, "hypothetical");
+      } finally {
+        engine.checkContradiction = originalContradictionCheck;
+      }
+
+      const accepted = addResult !== false;
+      const during = Boolean(engine.findPremise(subject, predicate, "UA"));
+      engine.removePremise({
+        type: "UA",
+        quantifier: "all",
+        subject,
+        predicate,
+        relation: "is_all",
+      });
+
+      const after = Boolean(engine.findPremise(subject, predicate, "UA"));
+      const historyPreserved = engine.deductionHistory.length === historyBefore;
+      const ruleEvidencePreserved = engine.ruleEvidence.has("hypothetical") === hadHypotheticalRule;
+      const scopeCleared = engine._hypotheticalPremiseSnapshots instanceof Map
+        ? engine._hypotheticalPremiseSnapshots.size === 0
+        : false;
+      const preserved = before && accepted && during && after &&
+        historyPreserved && ruleEvidencePreserved && scopeCleared;
+
+      return {
+        available,
+        before,
+        accepted,
+        during,
+        after,
+        historyPreserved,
+        ruleEvidencePreserved,
+        scopeCleared,
+        preserved,
+        historyBefore,
+        historyAfter: engine.deductionHistory.length,
+      };
     });
 
     runtime = await page.evaluate(() => {
@@ -227,22 +288,6 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
         qualityCheckPassed: prompt.check(reply),
       });
 
-      if (prompt.id === "premise_cleanup") {
-        const after = await page.evaluate(({ subject, predicate }) => {
-          const deductionEngine = window.Octopus?.deductionEngine;
-          return typeof deductionEngine?.findPremise === "function"
-            ? Boolean(deductionEngine.findPremise(subject, predicate, "UA"))
-            : null;
-        }, {
-          subject: hypotheticalCleanup?.subject,
-          predicate: hypotheticalCleanup?.predicate,
-        });
-        hypotheticalCleanup = {
-          ...hypotheticalCleanup,
-          after,
-          preserved: hypotheticalCleanup?.before === true && after === true,
-        };
-      }
     }
 
     browserMetrics = await page.evaluate(() => {
