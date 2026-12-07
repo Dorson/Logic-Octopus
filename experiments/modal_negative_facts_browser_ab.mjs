@@ -36,6 +36,54 @@ const cases = [
     expectedObject: "current",
     expectedLocator: "amperes",
     question: "What does zephyrite meter measure?"
+  },
+  {
+    id: "past-do-support",
+    subject: "zephyrite probe",
+    statement: "The zephyrite probe did not measure pressure in kilopascals.",
+    expectedVerb: "measures",
+    expectedObject: "pressure",
+    expectedLocator: "kilopascals",
+    unsupportedStyle: "do",
+    relation: "not_do_measures",
+    question: "What does zephyrite probe measure?",
+    temporal: true
+  },
+  {
+    id: "past-do-contraction",
+    subject: "zephyrite transducer",
+    statement: "The zephyrite transducer didn't measure voltage in volts.",
+    expectedVerb: "measures",
+    expectedObject: "voltage",
+    expectedLocator: "volts",
+    unsupportedStyle: "do",
+    relation: "not_do_measures",
+    question: "What does zephyrite transducer measure?",
+    temporal: true
+  },
+  {
+    id: "past-copula",
+    subject: "zephyrite valve",
+    statement: "The zephyrite valve was not connected to the pump.",
+    expectedVerb: "connected",
+    expectedObject: "pump",
+    expectedLocator: "",
+    unsupportedStyle: "copula",
+    relation: "not_copula_connected",
+    question: "What is zephyrite valve connected to?",
+    temporal: true
+  },
+  {
+    id: "past-copula-contraction",
+    subject: "zephyrite relay",
+    statement: "The zephyrite relay wasn't connected to the control unit.",
+    expectedVerb: "connected",
+    expectedObject: "control unit",
+    expectedLocator: "",
+    unsupportedStyle: "copula",
+    relation: "not_copula_connected",
+    question: "What is zephyrite relay connected to?",
+    temporal: true
   }
 ];
 
@@ -201,8 +249,25 @@ function summarize(run) {
     };
   });
   const control = byText[cases[2].statement];
+  const temporalCases = cases.filter(item => item.temporal).map(item => {
+    const call = byText[item.statement];
+    const expectedTarget =
+      `fact_negation:${item.unsupportedStyle}:${item.expectedVerb}:${item.expectedObject}|${item.expectedLocator}`;
+    const edges = bySubject[item.subject] || [];
+    return {
+      id: item.id,
+      storedResult: call?.result || null,
+      negativeEdgeExists: edges.some(edge =>
+        edge.relation === item.relation && edge.target === expectedTarget
+      ),
+      wronglyStoredPositiveEdgeExists: edges.some(edge =>
+        edge.relation === item.expectedVerb && edge.target === item.expectedObject
+      )
+    };
+  });
   return {
     negativeCases: negative,
+    temporalCases,
     negativeStructuredFactsMisparsedPositive: negative.filter(item =>
       item.storedResult?.stored && item.storedResult?.polarity !== "negative"
     ),
@@ -224,12 +289,21 @@ const browser = await chromium.launch({ headless: true });
 try {
   const baseline = summarize(await probeBuild(browser, "pre-modal-negation main", baselineUrl));
   const candidate = summarize(await probeBuild(browser, "candidate", candidateUrl));
-  const negativeAnswers = candidate.retrieval.reads.filter(item => item.id !== "positive-control");
+  const negativeAnswers = candidate.retrieval.reads.filter(item =>
+    cases.some(testCase => testCase.id === item.id && testCase.style)
+  );
+  const temporalAnswers = candidate.retrieval.reads.filter(item =>
+    cases.some(testCase => testCase.id === item.id && testCase.temporal)
+  );
+  const supportedAnswers = candidate.retrieval.reads.filter(item =>
+    cases.some(testCase => testCase.id === item.id && !testCase.temporal)
+  );
   const gates = {
     baselineCannotRetrieveEitherModalDenial:
       negativeAnswers.length === 2 &&
-      baseline.retrieval.reads.filter(item => item.id !== "positive-control")
-        .every(item => !normalize(item.directAnswer).includes("stored denial")),
+      baseline.retrieval.reads.filter(item =>
+        cases.some(testCase => testCase.id === item.id && testCase.style)
+      ).every(item => !normalize(item.directAnswer).includes("stored denial")),
     candidateStoresBothModalDenials:
       candidate.negativeCases.length === 2 &&
       candidate.negativeCases.every(item =>
@@ -249,8 +323,32 @@ try {
       candidate.positiveControl.positiveEdgeExists &&
       normalize(candidate.retrieval.reads.find(item => item.id === "positive-control")?.reply)
         .includes("stored assertion"),
-    candidateUsesMemoryForAllQuestions:
-      candidate.reasoningCallsForRetrieval === 0 &&
+    baselineMisrepresentsPastDenialsAsCurrentFacts:
+      baseline.temporalCases.length === 4 &&
+      baseline.temporalCases.every(item =>
+        item.storedResult?.stored === true &&
+        item.storedResult?.polarity === "negative" &&
+        item.negativeEdgeExists
+      ),
+    candidateRejectsPastDenialsInsteadOfCreatingTimelessFacts:
+      candidate.temporalCases.length === 4 &&
+      candidate.temporalCases.every(item =>
+        item.storedResult === null &&
+        !item.negativeEdgeExists &&
+        !item.wronglyStoredPositiveEdgeExists
+      ),
+    candidateDoesNotRecallPastDenialsAsPresentFacts:
+      temporalAnswers.length === 4 &&
+      temporalAnswers.every(item =>
+        !item.directAnswer && normalize(item.reply) === "general_fallback"
+      ),
+    candidateUsesMemoryForSupportedFactsOnly:
+      supportedAnswers.every(item => {
+        const testCase = cases.find(entry => entry.id === item.id);
+        const expected = testCase.style ? "stored denial" : "stored assertion";
+        return normalize(item.directAnswer).includes(expected);
+      }) &&
+      candidate.reasoningCallsForRetrieval === temporalAnswers.length &&
       candidate.allRelevantNodesFlushed,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
@@ -258,7 +356,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before modal-negation support with the candidate. It submits two modal denials (cannot measure and can't measure) plus a positive control through real AgentCore.handleUser(), captures the actual grammar and structured-ingestion result, persists relevant graph nodes through production PersistenceManager, reloads IndexedDB, and asks positive-form questions through normal chat. The candidate must store explicit negative polarity, preserve the unit scope, retrieve both denials from memory after reload, and keep the positive control working.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before modal-negation support with the candidate. It submits two present modal denials (cannot measure and can't measure), four past-tense denials (did not/didn't measure; was not/wasn't connected), and a positive control through real AgentCore.handleUser(). It captures typed graph state and structured-ingestion results, persists nodes through production PersistenceManager, reloads IndexedDB, and queries through normal chat. Present-tense denials must be stored and recalled with unit scope; past-tense denials must not be rewritten into timeless current facts; the positive control must remain working.",
     baseline,
     candidate,
     gates,
