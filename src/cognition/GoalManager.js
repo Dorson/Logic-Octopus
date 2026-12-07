@@ -21,6 +21,7 @@ export class GoalManager {
     this.agent = agent;
     this.goals = []; // Stack of { id: string, sdr: SDR, priority: number, created: number, desc: string, subGoals: string[], parentId: string|null }
     this.taskQueue = []; // Queue of { sdr: SDR, desc: string, tool: string, args: string }
+    this.maxTasks = 32;
     this.maxGoals = 32;
     this._saveTimeout = null;
     this._goalsDirty = false;
@@ -2569,6 +2570,34 @@ export class GoalManager {
   enqueueGoalSequence(goal, sequence, contextSDR = null) {
     if (!goal || !Array.isArray(sequence) || sequence.length === 0) return 0;
 
+    const validSteps = sequence.filter(step =>
+      step && typeof step.tool === "string" && step.tool.trim()
+    );
+    const requiredSlots = validSteps.reduce((count, step, index) => {
+      const sequenceIndex = Number.isInteger(step.sequenceIndex) ? step.sequenceIndex : index;
+      const duplicate = this.taskQueue.some(task =>
+        task &&
+        task.tool === step.tool.trim() &&
+        task.desc === String(step.desc || goal.desc || "").trim() &&
+        (task.args || "") === (typeof step.args === "string" ? step.args.trim() : (step.args ? String(step.args) : "")) &&
+        (task.goalId || null) === (step.goalId || goal.id) &&
+        (task.sequenceId || null) === (step.sequenceId || goal.sequenceId || goal.id) &&
+        (Number.isInteger(task.sequenceIndex) ? task.sequenceIndex : null) === sequenceIndex
+      );
+      return count + (duplicate ? 0 : 1);
+    }, 0);
+
+    // Admit the sequence atomically. Partial admission can leave dependencies
+    // impossible to satisfy and make every downstream task wait forever.
+    const maxTasks = Number.isInteger(this.maxTasks) ? this.maxTasks : 32;
+    if (this.taskQueue.length + requiredSlots > maxTasks) {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `[Goal Queue] Rejected sequence "${goal.sequenceId || goal.id}" atomically: ${requiredSlots} slots required, ${Math.max(0, maxTasks - this.taskQueue.length)} available.`
+      });
+      return 0;
+    }
+
     let tasksAdded = 0;
     for (let sequenceIndex = 0; sequenceIndex < sequence.length; sequenceIndex++) {
       const step = sequence[sequenceIndex];
@@ -2587,11 +2616,11 @@ export class GoalManager {
       }
 
       this.enqueueTask(step.desc || goal.desc, step.tool, step.args, stepPriority, {
-        goalId: goal.id,
-        parentGoalId: goal.parentId || null,
-        dependsOn: goal.dependsOn || null,
-        sequenceId: goal.sequenceId || goal.id,
-        sequenceIndex,
+        goalId: step.goalId || goal.id,
+        parentGoalId: step.parentGoalId || goal.parentId || null,
+        dependsOn: step.dependsOn ?? goal.dependsOn ?? null,
+        sequenceId: step.sequenceId || goal.sequenceId || goal.id,
+        sequenceIndex: Number.isInteger(step.sequenceIndex) ? step.sequenceIndex : sequenceIndex,
         sequencePhase: Number.isFinite(step.sequencePhase) ? step.sequencePhase : 0,
         ...(typeof step.argsTemplate === "string" ? { argsTemplate: step.argsTemplate } : {}),
       });
@@ -2672,22 +2701,37 @@ export class GoalManager {
     }
 
     const sdr = SDR.simHash(cleanDesc);
-    if (this.taskQueue.length >= 32) {
-      // Evict lowest priority task
-      let lowestIdx = 0;
-      let lowestScore = Infinity;
+    const maxTasks = Number.isInteger(this.maxTasks) ? this.maxTasks : 32;
+    if (this.taskQueue.length >= maxTasks) {
+      // Evict the lowest-priority complete logical unit, never one step from
+      // the middle of an existing plan. A sequenceId defines one such unit.
+      const groups = new Map();
       for (let i = 0; i < this.taskQueue.length; i++) {
-        const p = this.taskQueue[i].priority || 1.0;
-        if (p < lowestScore) {
-          lowestScore = p;
-          lowestIdx = i;
-        }
+        const queued = this.taskQueue[i];
+        const key = queued.sequenceId || `__unsequenced_task_${i}`;
+        if (!groups.has(key)) groups.set(key, { key, indexes: [], priority: Infinity });
+        const group = groups.get(key);
+        group.indexes.push(i);
+        group.priority = Math.min(group.priority, Number.isFinite(queued.priority) ? queued.priority : 1.0);
       }
-      const evicted = this.taskQueue.splice(lowestIdx, 1)[0];
-      if (evicted && evicted.sdr) {
-        try {
-          SDR.release(evicted.sdr);
-        } catch (e) {}
+      const incomingSequence = taskMetadata.sequenceId || null;
+      const candidates = Array.from(groups.values())
+        .filter(group => group.key !== incomingSequence)
+        .sort((a, b) => a.priority - b.priority);
+      const evictGroup = candidates[0];
+      if (!evictGroup) {
+        SDR.release(sdr);
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: `[Goal Queue] Rejected task "${cleanDesc}": queue is full and no independent plan can be evicted safely.`
+        });
+        return;
+      }
+      for (const index of evictGroup.indexes.slice().reverse()) {
+        const [evicted] = this.taskQueue.splice(index, 1);
+        if (evicted?.sdr) {
+          try { SDR.release(evicted.sdr); } catch (_) {}
+        }
       }
     }
 
