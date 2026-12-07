@@ -36,6 +36,23 @@ async function probeBuild(browser, build, url) {
 
       const graph = {
         nodes: new Map(),
+        // Match GraphManager.findId semantics used by conclusion synthesis:
+        // accept a node ID, exact label, or a conservative substring label match.
+        findId(labelOrId) {
+          if (!labelOrId) return null;
+          if (this.nodes.has(labelOrId)) return labelOrId;
+          const target = String(labelOrId).toLowerCase().trim();
+          for (const [id, node] of this.nodes) {
+            if (node.lbl && node.lbl.toLowerCase() === target) return id;
+          }
+          for (const [id, node] of this.nodes) {
+            if (node.lbl && (
+              node.lbl.toLowerCase().includes(target) ||
+              target.includes(node.lbl.toLowerCase())
+            )) return id;
+          }
+          return null;
+        },
         add(label) {
           const id = Sys.hash(String(label).toLowerCase());
           const node = {
