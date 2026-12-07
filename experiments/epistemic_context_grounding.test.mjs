@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
+import { VFS } from "../src/vfs.js";
 
 test("a concept mentioned only in the user's prompt stays unresolved", async () => {
   const term = "xqzvplorimetry";
@@ -18,10 +19,20 @@ test("a concept mentioned only in the user's prompt stays unresolved", async () 
   };
   engine.learningDesires = [];
 
-  const [result] = await engine.forageUnknowns(
-    [{ word: term }],
-    `Please explain the meaning of ${term}.`,
-  );
+  const originalRead = VFS.read;
+  const originalWrite = VFS.write;
+  VFS.read = async () => null;
+  VFS.write = async () => true;
+  let result;
+  try {
+    [result] = await engine.forageUnknowns(
+      [{ word: term }],
+      `Please explain the meaning of ${term}.`,
+    );
+  } finally {
+    VFS.read = originalRead;
+    VFS.write = originalWrite;
+  }
 
   assert.equal(result.word, term);
   assert.equal(result.resolved, false);
@@ -46,7 +57,17 @@ test("mentioning a term without a definition does not create protected graph kno
   };
   engine.learningDesires = [];
 
-  const [result] = await engine.forageUnknowns([{ word: term }], term);
+  const originalRead = VFS.read;
+  const originalWrite = VFS.write;
+  VFS.read = async () => null;
+  VFS.write = async () => true;
+  let result;
+  try {
+    [result] = await engine.forageUnknowns([{ word: term }], term);
+  } finally {
+    VFS.read = originalRead;
+    VFS.write = originalWrite;
+  }
 
   assert.equal(result.resolved, false);
   assert.deepEqual(addedNodes, []);
