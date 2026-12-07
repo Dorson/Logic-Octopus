@@ -83,6 +83,14 @@ export class ToolAffordanceEngine {
       defaultArgs: "https://en.wikipedia.org"
     });
 
+    this.registerAffordance("text_summarize", {
+      category: "TEXT",
+      preconditions: ["source_text_available"],
+      postconditions: ["extractive_summary_generated"],
+      cost: 0.12,
+      defaultArgs: ""
+    });
+
     this.registerAffordance("env_explore", {
       category: "WEB",
       preconditions: [],
@@ -208,17 +216,64 @@ export class ToolAffordanceEngine {
       return sequence;
     }
 
-    // 2. Plan: Knowledge exploration and web search
-    if (lower.includes("search") || lower.includes("research") || lower.includes("investigate topic")) {
-      const queryMatch = text.replace(/^(?:search|research|investigate|explore)\s+(?:for|about|on)?\s*/i, "").trim();
-      const cleanQuery = queryMatch || "hyperdimensional computing";
+    // 2. Plan research/fetch -> optional summary -> optional persistence.
+    // Later steps consume the actual prior tool result through argsTemplate;
+    // they never receive a fabricated placeholder or repeat the original query.
+    const urlMatch = text.match(/https?:\/\/[^\s)]+/i);
+    const wantsFetch = Boolean(urlMatch && /\b(fetch|retrieve|open)\b/i.test(lower));
+    const wantsSearch = /\b(search|research|investigate|explore)\b/i.test(lower);
+    if (wantsSearch || wantsFetch) {
+      let cleanQuery = text
+        .replace(/^(?:search|research|investigate|explore)\s+(?:for|about|on)?\s*/i, "")
+        .trim();
+      const actionTail = cleanQuery.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\b(?:and then|then)\s+(?:summari[sz]e|save|write|append|store)\b/i);
+      if (actionTail >= 0) cleanQuery = cleanQuery.slice(0, actionTail);
+      cleanQuery = cleanQuery.replace(/[\\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\\s+/i, "").trim();
+      if (wantsFetch) cleanQuery = urlMatch[0];
 
+      const sourceTool = wantsFetch ? "web_fetch" : "web_search";
+      if (!ToolForge.registry.has(sourceTool)) return sequence;
       sequence.push({
-        tool: "web_search",
+        tool: sourceTool,
         args: cleanQuery,
-        desc: `Search encyclopedic knowledge and internal graph for "${cleanQuery}"`,
+        desc: wantsFetch
+          ? `Fetch source content from "${cleanQuery}"`
+          : `Search encyclopedic knowledge and internal graph for "${cleanQuery}"`,
         priority: 2.0
       });
+
+      const wantsSummary = /\\b(?:summari[sz]e|summary)\\b/i.test(lower);
+      const wantsPersistence = /\\b(save|write|append|store)\\b/i.test(lower);
+      const targetPathMatch = text.match(/\\/[^\\s,;|]+\\.[A-Za-z0-9]+/);
+      const targetPath = targetPathMatch ? targetPathMatch[0].replace(/[).]+$/, "") : "/memory/scratchpad.txt";
+      let hasPreviousResult = true;
+
+      if (wantsSummary) {
+        if (!ToolForge.registry.has("text_summarize")) {
+          hasPreviousResult = false;
+        } else {
+          sequence.push({
+            tool: "text_summarize",
+            args: "",
+            argsTemplate: "{{PREVIOUS_RESULT}}",
+            desc: "Summarize the retrieved source content",
+            priority: 1.8
+          });
+        }
+      }
+
+      if (wantsPersistence && hasPreviousResult) {
+        const saveTool = /\\b(write)\\b/i.test(lower) ? "fs_write" : "fs_append";
+        if (ToolForge.registry.has(saveTool)) {
+          sequence.push({
+            tool: saveTool,
+            args: "",
+            argsTemplate: `${targetPath} | {{PREVIOUS_RESULT}}`,
+            desc: `${saveTool === "fs_write" ? "Write" : "Append"} the research result to "${targetPath}"`,
+            priority: 1.6
+          });
+        }
+      }
 
       return sequence;
     }
