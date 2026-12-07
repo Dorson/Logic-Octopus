@@ -15,80 +15,60 @@ async function probeBuild(browser, build, url) {
   const results = [];
   for (let sample = 0; sample < samples; sample++) {
     const result = await page.evaluate(async ({ sample }) => {
-      const [{ ReasoningEngine }, { SDR }, { Sys }] = await Promise.all([
-        import("/src/engine/ReasoningEngine.js"),
-        import("/src/structs.js"),
-        import("/src/utils.js")
-      ]);
-
+      const { ReasoningEngine } = await import("/src/engine/ReasoningEngine.js");
       const suffixes = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf"];
       const suffix = suffixes[sample % suffixes.length];
-      const concept = `qzvplorimetry${suffix}`;
-      const initialGrounding = `first taxonomy ${suffix}`;
-      const updatedGrounding = `updated taxonomy ${suffix}`;
-      const nodeId = Sys.hash(concept);
-      const nodeSdr = SDR.simHash(concept);
-      const node = {
-        id: nodeId,
-        lbl: concept,
-        oIds: [Sys.hash(initialGrounding)],
-        oNames: [initialGrounding],
-        oRels: ["is_a"],
-        sdr: nodeSdr
-      };
-      const graph = {
-        nodes: new Map([[nodeId, node]]),
-        // The real GraphManager.add() returns a node when semantic lookup misses.
-        // This fixture contains one target concept, so route any such lookup to
-        // that node and keep its live relation arrays observable across turns.
-        add() {
-          return node;
-        }
-      };
-      const agent = { graph, fitness: 0.5 };
+      const prompt = `repeatable cache probe ${suffix}`;
+      const node = { label: `concept-${suffix}`, groundedFact: `initial fact ${suffix}` };
+      const agent = { graph: { nodes: new Map([[node.label, node]]) } };
       const reasoning = Object.create(ReasoningEngine.prototype);
       reasoning.agent = agent;
 
-      const originalProcessInternal = reasoning._processInternal;
+      // Isolate ReasoningEngine.process()'s memoization contract. The deterministic
+      // internal result reads live agent knowledge + the supplied options/context.
+      // No assumptions are made about the quality of the broader language router.
       let internalRuns = 0;
-      reasoning._processInternal = function (...args) {
+      reasoning._processInternal = async (_txt, options = {}, context = null) => {
         internalRuns++;
-        return originalProcessInternal.apply(this, args);
+        return {
+          text: `knowledge=${node.groundedFact};option=${options.mode || "default"};context=${context?.tag || "default"}`,
+          src: "CACHE_TEST"
+        };
       };
 
-      try {
-        const query = `what is ${concept}?`;
-        const firstStart = performance.now();
-        const first = await reasoning.process(query, {}, null);
-        const firstMs = performance.now() - firstStart;
+      const call = async (options, context) => {
+        const startedAt = performance.now();
+        const value = await reasoning.process(prompt, options, context);
+        return { value, elapsedMs: performance.now() - startedAt };
+      };
 
-        // Simulate new, independently grounded knowledge arriving between turns:
-        // same question, same engine, but the live concept node now has a new taxonomy.
-        node.oIds[0] = Sys.hash(updatedGrounding);
-        node.oNames[0] = updatedGrounding;
-        node.oRels[0] = "is_a";
+      const stableOptions = { mode: "stable" };
+      const stableContext = { tag: "stable" };
+      const firstCall = await call(stableOptions, stableContext);
 
-        const secondStart = performance.now();
-        const second = await reasoning.process(query, {}, { depth: 0, queries: [] });
-        const secondMs = performance.now() - secondStart;
+      // Change each input dimension independently while keeping prompt identical.
+      node.groundedFact = `updated fact ${suffix}`;
+      const knowledgeCall = await call(stableOptions, stableContext);
+      const optionCall = await call({ mode: "changed" }, stableContext);
+      const contextCall = await call(stableOptions, { tag: "changed" });
 
-        const firstText = String(first?.text || "");
-        const secondText = String(second?.text || "");
-        return {
-          concept,
-          firstHasInitialGrounding: firstText.toLowerCase().includes(initialGrounding),
-          secondHasUpdatedGrounding: secondText.toLowerCase().includes(updatedGrounding),
-          secondStillHasOldGrounding: secondText.toLowerCase().includes(initialGrounding),
-          sameResultObject: first === second,
-          internalRuns,
-          firstMs,
-          secondMs,
-          firstText,
-          secondText
-        };
-      } finally {
-        SDR.release(nodeSdr);
-      }
+      return {
+        prompt,
+        firstText: String(firstCall.value?.text || ""),
+        knowledgeText: String(knowledgeCall.value?.text || ""),
+        optionText: String(optionCall.value?.text || ""),
+        contextText: String(contextCall.value?.text || ""),
+        knowledgeRefreshes: String(knowledgeCall.value?.text || "").includes(node.groundedFact),
+        optionRefreshes: String(optionCall.value?.text || "").includes("option=changed"),
+        contextRefreshes: String(contextCall.value?.text || "").includes("context=changed"),
+        sameObjectKnowledge: firstCall.value === knowledgeCall.value,
+        sameObjectOption: knowledgeCall.value === optionCall.value,
+        sameObjectContext: optionCall.value === contextCall.value,
+        internalRuns,
+        secondCallLatencyMs: knowledgeCall.elapsedMs,
+        optionCallLatencyMs: optionCall.elapsedMs,
+        contextCallLatencyMs: contextCall.elapsedMs
+      };
     }, { sample });
 
     results.push({ sample, ...result });
@@ -105,20 +85,22 @@ function percentile(values, p) {
 }
 
 function summarize(result) {
-  const secondLatencies = result.results.map(x => x.secondMs);
+  const refreshLatencies = result.results.flatMap(x => [
+    x.secondCallLatencyMs, x.optionCallLatencyMs, x.contextCallLatencyMs
+  ]);
   return {
     samples: result.results.length,
-    firstTurnGroundedCorrectly: result.results.filter(x => x.firstHasInitialGrounding).length,
-    secondTurnRefreshedFromLiveKnowledge: result.results.filter(x => x.secondHasUpdatedGrounding).length,
-    secondTurnStaleOldGrounding: result.results.filter(x =>
-      x.secondStillHasOldGrounding && !x.secondHasUpdatedGrounding
+    knowledgeRefreshes: result.results.filter(x => x.knowledgeRefreshes).length,
+    optionRefreshes: result.results.filter(x => x.optionRefreshes).length,
+    contextRefreshes: result.results.filter(x => x.contextRefreshes).length,
+    staleSameObjectReturns: result.results.filter(x =>
+      x.sameObjectKnowledge || x.sameObjectOption || x.sameObjectContext
     ).length,
-    secondTurnSameObjectReturned: result.results.filter(x => x.sameResultObject).length,
     internalRunsPerSample: result.results.map(x => x.internalRuns),
-    secondCallLatencyMs: {
-      p50: percentile(secondLatencies, 0.50),
-      p95: percentile(secondLatencies, 0.95),
-      mean: secondLatencies.reduce((sum, value) => sum + value, 0) / (secondLatencies.length || 1)
+    changedInputCallLatencyMs: {
+      p50: percentile(refreshLatencies, 0.50),
+      p95: percentile(refreshLatencies, 0.95),
+      mean: refreshLatencies.reduce((sum, value) => sum + value, 0) / (refreshLatencies.length || 1)
     },
     pageErrors: result.pageErrors
   };
@@ -132,25 +114,25 @@ try {
   const candidateSummary = summarize(candidate);
 
   const gates = {
-    baselineReproducesStaleKnowledge:
-      baselineSummary.firstTurnGroundedCorrectly === samples &&
-      baselineSummary.secondTurnStaleOldGrounding === samples &&
-      baselineSummary.secondTurnRefreshedFromLiveKnowledge === 0 &&
-      baselineSummary.secondTurnSameObjectReturned === samples &&
+    baselineReproducesStaleProcessResults:
+      baselineSummary.knowledgeRefreshes === 0 &&
+      baselineSummary.optionRefreshes === 0 &&
+      baselineSummary.contextRefreshes === 0 &&
+      baselineSummary.staleSameObjectReturns === samples &&
       baselineSummary.internalRunsPerSample.every(count => count === 1),
-    candidateRefreshesSamePromptAfterKnowledgeUpdate:
-      candidateSummary.firstTurnGroundedCorrectly === samples &&
-      candidateSummary.secondTurnRefreshedFromLiveKnowledge === samples &&
-      candidateSummary.secondTurnStaleOldGrounding === 0 &&
-      candidateSummary.secondTurnSameObjectReturned === 0 &&
-      candidateSummary.internalRunsPerSample.every(count => count === 2),
+    candidateRefreshesAllChangedInputs:
+      candidateSummary.knowledgeRefreshes === samples &&
+      candidateSummary.optionRefreshes === samples &&
+      candidateSummary.contextRefreshes === samples &&
+      candidateSummary.staleSameObjectReturns === 0 &&
+      candidateSummary.internalRunsPerSample.every(count => count === 4),
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B through ReasoningEngine.process -> _processInternal -> handleConversation -> _semanticExplanation -> NaturalLanguageSynthesizer.synthesizeExplanation. Seven isolated samples per build. The same concept node receives an updated grounded taxonomy between identical prompts.",
+    design: "Paired Chromium A/B of the real ReasoningEngine.process() method. A deterministic _processInternal stub reads live mutable agent knowledge, options and context. Seven isolated samples per build. The prompt remains identical across four calls while each non-prompt input changes independently. This isolates cache correctness; it is not a benchmark of language-generation quality or full-app response latency.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
