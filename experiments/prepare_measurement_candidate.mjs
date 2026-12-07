@@ -56,16 +56,19 @@ if (source.includes("inferUncalibratedMeasurements")) {
 }
 source = source.replace(importAnchor, importPatch);
 
-const handlerAnchor = \`    if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {
-      return null;
-    }
-\`;
-const handlerPatch = handlerAnchor + \`
-    // Experimental route: explicitly unknown measurement calibration.
-    // This patch exists only in the disposable benchmark copy.
-    const measurementInference = inferUncalibratedMeasurements(text);
-    if (measurementInference) return measurementInference;
-\`;
+const handlerAnchor = [
+  '    if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {',
+  "      return null;",
+  "    }",
+  "",
+].join("\n");
+const handlerPatch = handlerAnchor + [
+  "    // Experimental route: explicitly unknown measurement calibration.",
+  "    // This patch exists only in the disposable benchmark copy.",
+  "    const measurementInference = inferUncalibratedMeasurements(text);",
+  "    if (measurementInference) return measurementInference;",
+  "",
+].join("\n");
 
 if (!source.includes(handlerAnchor)) {
   throw new Error("Candidate patch refused: handleConversation guard anchor not found.");
