@@ -36,7 +36,7 @@ async function probeBuild(browser, build, url) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const ingestion = await page.evaluate(async assertions => {
+  const ingestion = await page.evaluate(async ({ assertions, questions }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
@@ -129,7 +129,7 @@ async function probeBuild(browser, build, url) {
       unsavedRequiredIds,
       deferredDirtyCount: deferredDirtyIds.length
     };
-  }, assertions);
+  }, { assertions, questions });
 
   // A new document must restore the typed relations from IndexedDB before
   // normal chat can answer. This guards against a session-only memory fix.
