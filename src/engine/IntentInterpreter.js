@@ -280,7 +280,7 @@ export class IntentInterpreter {
     }
 
     const explicitScratchpadRead = lower.includes("scratchpad") &&
-      /\\b(?:read|inspect|review|open|examine|check|view)\\b/i.test(text);
+      /\b(?:read|inspect|review|open|examine|check|view)\b/i.test(text);
     if (
       explicitScratchpadRead ||
       lower.includes("compact memory") ||
