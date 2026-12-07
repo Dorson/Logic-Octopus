@@ -185,6 +185,8 @@ async function main() {
     }];
   }));
 
+  summaries["3"].correctnessImprovementFromZero = summaries["3"].passed - summaries["0"].passed;
+  summaries["7"].correctnessImprovementFromZero = summaries["7"].passed - summaries["0"].passed;
   const zeroPassRate = summaries["0"].passRate;
   const nonDegrading = ["3", "7"].every((key) => summaries[key].passRate >= zeroPassRate);
   const addedCyclesWorthwhile = ["3", "7"].some((key) =>
@@ -226,7 +228,7 @@ async function main() {
     report: reportPath,
   }, null, 2));
 
-  if (!nonDegrading || !allCycleHooksAvailable || !runtimeClean) process.exitCode = 1;
+  if (!nonDegrading || !addedCyclesWorthwhile || !allCycleHooksAvailable || !runtimeClean) process.exitCode = 1;
 }
 
 main().catch((error) => {
