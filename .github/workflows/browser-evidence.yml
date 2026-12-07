@@ -151,15 +151,15 @@ jobs:
             return Number.isInteger(value) ? value : null;
           };
           const extract = (file) => {
-            const raw = read(file).replace(/\\x1b\\[[0-9;]*m/g, "");
+            const raw = read(file).replace(/\x1b\[[0-9;]*m/g, "");
             const marker = "=== AUDIT INVARIANT FAILURES ===";
             const index = raw.indexOf(marker);
             if (index < 0) return [];
             return raw.slice(index + marker.length)
-              .split(/\\r?\\n/)
-              .map((line) => line.replace(/^\\d{4}-\\d{2}-\\d{2}T[^ ]+Z\\s*/, "").trim())
+              .split(/\r?\n/)
+              .map((line) => line.replace(/^\d{4}-\d{2}-\d{2}T[^ ]+Z\s*/, "").trim())
               .filter(Boolean)
-              .map((line) => line.replace(/\\d+(?:\\.\\d+)?/g, "#"));
+              .map((line) => line.replace(/\d+(?:\.\d+)?/g, "#"));
           };
           const baseline = extract("artifacts/browser-ab/existing-audit-baseline.log");
           const candidate = extract("artifacts/browser-ab/existing-audit-candidate.log");
