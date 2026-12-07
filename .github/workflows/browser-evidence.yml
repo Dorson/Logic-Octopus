@@ -3,8 +3,6 @@ name: Logic Octopus browser evidence
 on:
   pull_request:
     branches: [main, evidence/browser-ab-validation]
-  push:
-    branches: [experiment/measurement-uncertainty]
   workflow_dispatch:
 
 permissions:
@@ -29,7 +27,7 @@ jobs:
       - name: Checkout production baseline
         uses: actions/checkout@v6
         with:
-          ref: main
+          ref: evidence/browser-ab-validation
           path: baseline
           fetch-depth: 1
 
@@ -155,7 +153,7 @@ jobs:
         id: measurement-browser-evidence
         continue-on-error: true
         env:
-          MEASUREMENT_CONTROL_URL: http://127.0.0.1:4174
+          MEASUREMENT_CONTROL_URL: http://127.0.0.1:4173
           MEASUREMENT_CANDIDATE_URL: http://127.0.0.1:4177
           MEASUREMENT_AB_SAMPLES: "7"
           MEASUREMENT_AB_REPORT: artifacts/measurement-ab/report.json
@@ -333,6 +331,6 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: logic-octopus-browser-evidence
-          path: artifacts/browser-ab/
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 30
