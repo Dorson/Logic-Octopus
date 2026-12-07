@@ -321,8 +321,16 @@ function summarize(samples) {
   const functionalPass = samples.length === samplesPerBuild &&
     samples.every((sample) =>
       sample.booted &&
+      Number.isFinite(sample.bootTimeMs) &&
+      sample.bootTimeMs > 0 &&
       sample.prompts.length === prompts.length &&
-      sample.prompts.every((response) => response.nonEmpty) &&
+      sample.prompts.every((response) =>
+        response.nonEmpty &&
+        Number.isFinite(response.latencyMs) &&
+        response.latencyMs >= 0
+      ) &&
+      ["eventLoopGapP95Ms", "eventLoopGapMaxMs", "longTaskTotalMs", "usedHeapBytes"]
+        .every((field) => Number.isFinite(sample.browserMetrics?.[field]) && sample.browserMetrics[field] >= 0) &&
       sample.benchmark?.suiteCount === 23 &&
       sample.benchmark?.parityVerifiedCards === 23 &&
       sample.benchmark?.checksumFailureSuites === 0 &&
@@ -360,7 +368,9 @@ function summarize(samples) {
 function withinRegression(candidate, baseline, field, tolerance) {
   const base = baseline[field];
   const next = candidate[field];
-  if (!Number.isFinite(base) || !Number.isFinite(next) || base <= 0) return true;
+  // Missing or invalid measurements are unverified, never a pass.
+  if (!Number.isFinite(base) || !Number.isFinite(next) || base < 0 || next < 0) return false;
+  if (base === 0) return next === 0;
   return next <= base * (1 + tolerance);
 }
 
@@ -390,8 +400,19 @@ async function main() {
 
   const baseline = summarize(baselineSamples);
   const candidate = summarize(candidateSamples);
-  const requiredMetricsAvailable = ["bootTimeMedianMs", "responseLatencyMedianMs", "eventLoopGapP95MedianMs"]
-    .every((field) => Number.isFinite(baseline[field]) && Number.isFinite(candidate[field]));
+  const requiredMetricsAvailable = [
+    "bootTimeMedianMs",
+    "responseLatencyMedianMs",
+    "eventLoopGapP95MedianMs",
+    "eventLoopGapMaxMedianMs",
+    "longTaskTotalMedianMs",
+    "usedHeapMedianBytes",
+  ].every((field) =>
+    Number.isFinite(baseline[field]) &&
+    Number.isFinite(candidate[field]) &&
+    baseline[field] >= 0 &&
+    candidate[field] >= 0
+  );
   const baselineDiagnosticFailures = new Set(baseline.diagnosticFailedTests);
   const diagnosticNoRegression =
     Math.max(...candidate.diagnosticFailureCounts) <= Math.max(...baseline.diagnosticFailureCounts) &&
