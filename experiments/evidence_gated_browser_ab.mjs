@@ -5,7 +5,8 @@ import path from "node:path";
 const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const appCodeChanged = process.env.APPLICATION_CODE_CHANGED === "true";
-const samplesPerBuild = Math.max(3, Number(process.env.BROWSER_AB_SAMPLES || 3));
+const requestedSamples = Number(process.env.BROWSER_AB_SAMPLES || 5);
+const samplesPerBuild = Math.max(5, Number.isFinite(requestedSamples) ? Math.floor(requestedSamples) : 5);
 const outputPath = process.env.BROWSER_AB_REPORT || "artifacts/browser-ab/report.json";
 const timeoutMs = 120_000;
 
