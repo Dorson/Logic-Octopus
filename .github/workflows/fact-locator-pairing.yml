@@ -18,6 +18,11 @@ jobs:
         with:
           ref: 9f1332618f598dbbff558f38d24930dfd20efc18
           path: baseline
+      # Exact current main before the missing-locator diagnostic PR.
+      - uses: actions/checkout@v6
+        with:
+          ref: ac81a701c2460b5e490384d81661f53c7a416cda
+          path: missing-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -26,6 +31,9 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
+        run: npm install --no-audit --no-fund
+      - name: Install missing-locator baseline dependencies
+        working-directory: missing-baseline
         run: npm install --no-audit --no-fund
       - name: Install Chromium
         working-directory: candidate
@@ -40,14 +48,20 @@ jobs:
         run: |
           npx vite --host 127.0.0.1 --port 4178 --strictPort > /tmp/locator-candidate.log 2>&1 &
           echo $! > /tmp/locator-candidate.pid
+      - name: Start missing-locator baseline Vite server
+        working-directory: missing-baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4179 --strictPort > /tmp/missing-locator-baseline.log 2>&1 &
+          echo $! > /tmp/missing-locator-baseline.pid
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && exit 0
+            curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && curl -fsS http://127.0.0.1:4179/ >/dev/null && exit 0
             sleep 2
           done
           cat /tmp/locator-baseline.log
           cat /tmp/locator-candidate.log
+          cat /tmp/missing-locator-baseline.log
           exit 1
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
@@ -55,6 +69,12 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4177
           CANDIDATE_URL: http://127.0.0.1:4178
         run: node experiments/fact_locator_pairing_browser_ab.mjs
+      - name: Run missing-locator Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4179
+          CANDIDATE_URL: http://127.0.0.1:4178
+        run: node experiments/missing_locator_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -70,4 +90,5 @@ jobs:
             candidate/artifacts/fact-state/
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
+            /tmp/missing-locator-baseline.log
           if-no-files-found: warn
