@@ -38,8 +38,8 @@ const prompts = [
   },
   {
     id: "premise_cleanup",
-    text: "All humans are mortal. All humans are mammals. Are all humans mortal? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all humans are mortal\b/i.test(reply),
+    text: "All auditprobeanchor are auditprobeaxiom. All auditprobeanchor are auditprobeauxiliary. Are all auditprobeanchor auditprobeaxiom? Answer yes or no and explain briefly.",
+    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all auditprobeanchor are auditprobeaxiom\b/i.test(reply),
   },
   {
     id: "uncertainty",
@@ -147,12 +147,23 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     bootTimeMs = Date.now() - startedAt;
 
     hypotheticalCleanup = await page.evaluate(() => {
-      const deductionEngine = window.Octopus?.deductionEngine;
-      const available = typeof deductionEngine?.findPremise === "function";
-      const before = available
-        ? Boolean(deductionEngine.findPremise("humans", "mortal", "UA"))
-        : null;
-      return { available, before, after: null, preserved: false };
+      const agent = window.Octopus;
+      const deductionEngine = agent?.deductionEngine;
+      const graph = agent?.graph;
+      const available = typeof deductionEngine?.findPremise === "function" &&
+        typeof graph?.add === "function" &&
+        typeof graph?.addNeighbor === "function";
+      if (!available) return { available: false, before: null, after: null, preserved: false };
+
+      // Create an isolated permanent UA edge that is not a seeded/default concept.
+      // The hypothetical proof will reuse this exact edge; old cleanup deletes it.
+      const subject = "auditprobeanchor";
+      const predicate = "auditprobeaxiom";
+      const subjectNode = graph.add(subject, 0.5);
+      const predicateNode = graph.add(predicate, 0.5);
+      graph.addNeighbor(subjectNode, predicateNode.id, predicate, "is_all");
+      const before = Boolean(deductionEngine.findPremise(subject, predicate, "UA"));
+      return { available, before, after: null, preserved: false, subject, predicate };
     });
 
     runtime = await page.evaluate(() => {
@@ -217,11 +228,14 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
       });
 
       if (prompt.id === "premise_cleanup") {
-        const after = await page.evaluate(() => {
+        const after = await page.evaluate(({ subject, predicate }) => {
           const deductionEngine = window.Octopus?.deductionEngine;
           return typeof deductionEngine?.findPremise === "function"
-            ? Boolean(deductionEngine.findPremise("humans", "mortal", "UA"))
+            ? Boolean(deductionEngine.findPremise(subject, predicate, "UA"))
             : null;
+        }, {
+          subject: hypotheticalCleanup?.subject,
+          predicate: hypotheticalCleanup?.predicate,
         });
         hypotheticalCleanup = {
           ...hypotheticalCleanup,
