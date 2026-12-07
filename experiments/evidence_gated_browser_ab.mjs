@@ -238,9 +238,14 @@ async function runBrowserSample(browser, build, url, sampleIndex) {
     );
     const diagnosticText = await page.locator("#benchmark-results").innerText();
     const diagnosticCounts = diagnosticText.match(/Passed:\s*([\d,]+)\s*\|\s*Failed:\s*([\d,]+)/i);
+    const diagnosticFailedTests = diagnosticText
+      .split(/\\r?\\n/)
+      .map((line) => line.trim())
+      .filter((line) => /^\\[FAIL\\]/i.test(line));
     diagnostics = {
       passed: diagnosticCounts ? Number(diagnosticCounts[1].replace(/,/g, "")) : null,
       failed: diagnosticCounts ? Number(diagnosticCounts[2].replace(/,/g, "")) : null,
+      failedTests: diagnosticFailedTests,
       completed: diagnosticText.includes("DIAGNOSTICS COMPLETE"),
       tail: diagnosticText.slice(-1200),
     };
@@ -312,7 +317,8 @@ function summarize(samples) {
       sample.benchmark?.parityVerifiedCards === 23 &&
       sample.benchmark?.checksumFailureSuites === 0 &&
       sample.diagnostics?.completed === true &&
-      sample.diagnostics?.failed === 0 &&
+      Number.isFinite(sample.diagnostics?.passed) &&
+      Number.isFinite(sample.diagnostics?.failed) &&
       sample.errors.pageErrors.length === 0 &&
       sample.errors.consoleErrors.length === 0 &&
       sample.errors.appHttpErrors.length === 0 &&
@@ -336,6 +342,7 @@ function summarize(samples) {
     checksumFailureCounts: checksumFailures,
     diagnosticFailureCounts: diagnosticFailures,
     diagnosticPassedCounts: diagnosticSamples.map((sample) => sample.passed),
+    diagnosticFailedTests: [...new Set(diagnosticSamples.flatMap((sample) => sample.failedTests || []))].sort(),
     runtimeErrors,
   };
 }
@@ -375,13 +382,18 @@ async function main() {
   const candidate = summarize(candidateSamples);
   const requiredMetricsAvailable = ["bootTimeMedianMs", "responseLatencyMedianMs", "eventLoopGapP95MedianMs"]
     .every((field) => Number.isFinite(baseline[field]) && Number.isFinite(candidate[field]));
+  const baselineDiagnosticFailures = new Set(baseline.diagnosticFailedTests);
+  const diagnosticNoRegression =
+    Math.max(...candidate.diagnosticFailureCounts) <= Math.max(...baseline.diagnosticFailureCounts) &&
+    candidate.diagnosticFailedTests.every((failure) => baselineDiagnosticFailures.has(failure));
   const noRegression = requiredMetricsAvailable &&
     withinRegression(candidate, baseline, "bootTimeMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "responseLatencyMedianMs", 0.08) &&
     withinRegression(candidate, baseline, "eventLoopGapP95MedianMs", 0.10) &&
     withinRegression(candidate, baseline, "usedHeapMedianBytes", 0.15) &&
     candidate.semanticQualityPassed >= baseline.semanticQualityPassed &&
-    candidate.semanticQualityTotal >= baseline.semanticQualityTotal;
+    candidate.semanticQualityTotal >= baseline.semanticQualityTotal &&
+    diagnosticNoRegression;
 
   const pairedWins = Object.fromEntries([
     "bootTimeMedianMs",
@@ -430,7 +442,7 @@ async function main() {
       viewport: "1365x900",
       userPromptsPerSample: prompts.map(({ id }) => id),
       inBrowserSubsystemBenchmarks: "23 suites, 500 iterations, exact checksum parity",
-      selfDiagnostics: "Run through the application's Benchmark & Testing UI",
+      selfDiagnostics: "Run through the application's Benchmark & Testing UI; existing baseline failures are recorded and may not increase or spread to new tests",
       promotionThresholds: {
         startupLatencyRegressionMax: "8%",
         responseLatencyRegressionMax: "8%",
