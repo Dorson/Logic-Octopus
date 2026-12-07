@@ -385,16 +385,22 @@ async function probeBuild(browser, build, url) {
     });
     let swarmRequestCount = 0;
     let localSwarmPathExecutionCount = 0;
+    let swarmExecutedTool = null;
+    let swarmExecutedArgs = null;
     const originalProfilerGetMean = Profiler.getMean;
+    const originalSwarmContextMask = BitIntel.adjMatrix.updateContextMask;
     Profiler.getMean = () => 0.9;
+    BitIntel.adjMatrix.updateContextMask = () => {};
     const swarmController = Object.create(MetaprocessController.prototype);
     swarmController.agent = {
       ctxSDR: window.Octopus.ctxSDR,
       graph: window.Octopus.graph,
       actionStream: {
         _isExecutingStream: false,
-        executeActionStream: async () => {
+        executeActionStream: async task => {
           localSwarmPathExecutionCount++;
+          swarmExecutedTool = task?.tool || null;
+          swarmExecutedArgs = task?.args || null;
           return { success: true };
         },
         proposeNextAction: () => null
@@ -416,13 +422,17 @@ async function probeBuild(browser, build, url) {
       await swarmController._executeState("EXPLOIT", []);
     } finally {
       Profiler.getMean = originalProfilerGetMean;
+      BitIntel.adjMatrix.updateContextMask = originalSwarmContextMask;
       swarmManager.clearTasks();
       swarmManager.goals.forEach(goal => {
         if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
       });
     }
     const ownedPlanRemainsLocalUnderLoad =
-      swarmRequestCount === 0 && localSwarmPathExecutionCount === 1;
+      swarmRequestCount === 0 &&
+      localSwarmPathExecutionCount === 1 &&
+      swarmExecutedTool === "fs_read" &&
+      swarmExecutedArgs === "/memory/required.txt";
 
     const affordanceEngine = new ToolAffordanceEngine(window.Octopus);
     const compoundPlan = affordanceEngine.planToolSequence(
@@ -471,6 +481,8 @@ async function probeBuild(browser, build, url) {
       ownedPlanRemainsLocalUnderLoad,
       swarmRequestCount,
       localSwarmPathExecutionCount,
+      swarmExecutedTool,
+      swarmExecutedArgs,
       progressGoalIds,
       completionCalled: completed.length > 0,
       completionArgs: completed,
@@ -507,6 +519,8 @@ function summarize(run) {
     ownedPlanRemainsLocalUnderLoad: run.ownedPlanRemainsLocalUnderLoad,
     swarmRequestCount: run.swarmRequestCount,
     localSwarmPathExecutionCount: run.localSwarmPathExecutionCount,
+    swarmExecutedTool: run.swarmExecutedTool,
+    swarmExecutedArgs: run.swarmExecutedArgs,
     progressGoalIds: run.progressGoalIds,
     toolRouting: run.toolRouting,
     toolRoutingAccuracy: run.toolRoutingAccuracy,
