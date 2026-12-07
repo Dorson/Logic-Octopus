@@ -200,11 +200,10 @@ export class FocusedThoughtChainEngine {
         }
       }
 
-      // 4. Check contextText for contextual cues
-      if (!foundDefinition && contextText && contextText.toLowerCase().includes(word)) {
-        foundDefinition = `Contextually referenced in active inquiry: "${contextText.slice(0, 100)}"`;
-        source = "input_context";
-      }
+      // 4. A mention in the active prompt is context, not independent grounding.
+      // Do not turn the question's own vocabulary into a resolved definition or a
+      // protected knowledge-graph node. Leave it on the frontier unless another
+      // source above or the external lookup below supplies grounding.
 
       // 5. Fallback: Check public CORS-enabled Wikipedia OpenSearch if online and not in test/offline mode
       const isTestEnv = typeof process !== "undefined" && (process.env?.NODE_ENV === "test" || process.argv?.some(a => a.includes("benchmark") || a.includes("test")));
