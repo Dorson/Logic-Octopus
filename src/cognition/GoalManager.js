@@ -2849,6 +2849,23 @@ export class GoalManager {
 
       if (ownerGoal?.suspended) continue;
 
+      // A failed plan step blocks later steps until that exact step is
+      // successfully retried. Resolve state from the parent sequence owner
+      // because decomposed steps can execute under separate child goals.
+      const sequenceOwner = ownerGoal?.parentId
+        ? this.goals.find(goal => goal.id === ownerGoal.parentId) || null
+        : ownerGoal;
+      const sequenceFailure = sequenceOwner?.sequenceFailure;
+      if (
+        task.sequenceId &&
+        Number.isInteger(task.sequenceIndex) &&
+        sequenceFailure?.sequenceId === task.sequenceId &&
+        Number.isInteger(sequenceFailure.sequenceIndex) &&
+        task.sequenceIndex > sequenceFailure.sequenceIndex
+      ) {
+        continue;
+      }
+
       // A subgoal's task is not executable until its prerequisite goal has
       // actually left the active-goal set. Priority may rank ready work, but
       // must never override a causal dependency.
