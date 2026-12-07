@@ -113,6 +113,12 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4183
           CANDIDATE_URL: http://127.0.0.1:4178
         run: node experiments/affirmative_temporal_facts_browser_diagnostic.mjs
+      - name: Diagnose goal task ownership and dependency sequence (non-blocking)
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4183
+          CANDIDATE_URL: http://127.0.0.1:4178
+        run: node experiments/goal_task_sequence_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
         run: npm run lint
@@ -126,6 +132,7 @@ jobs:
           name: fact-locator-pairing-browser-ab
           path: |
             candidate/artifacts/fact-state/
+            candidate/artifacts/orchestration/
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
