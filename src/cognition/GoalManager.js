@@ -1516,8 +1516,8 @@ export class GoalManager {
     }
   }
 
-  evaluateProgress(currentSDR) {
-    const goal = this.getCurrentGoal();
+  evaluateProgress(currentSDR, goalOverride = null) {
+    const goal = goalOverride || this.getCurrentGoal();
     if (!goal) return 0;
 
     const calcGoalSim = (s1, s2) => {
@@ -2613,7 +2613,7 @@ export class GoalManager {
       if (priority > (existingTask.priority || 1.0)) {
         existingTask.priority = priority;
       }
-      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
+      for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase"]) {
         if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
           existingTask[key] = taskMetadata[key];
         }
@@ -2650,7 +2650,7 @@ export class GoalManager {
       enqueuedAt: Date.now(),
       retryCount: 0
     };
-    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex"]) {
+    for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase"]) {
       if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
         task[key] = taskMetadata[key];
       }
@@ -2697,13 +2697,19 @@ export class GoalManager {
       if (
         task.sequenceId &&
         Number.isInteger(task.sequenceIndex) &&
-        this.taskQueue.some((other, otherIdx) =>
-          otherIdx !== i &&
-          other &&
-          other.sequenceId === task.sequenceId &&
-          Number.isInteger(other.sequenceIndex) &&
-          other.sequenceIndex < task.sequenceIndex
-        )
+        this.taskQueue.some((other, otherIdx) => {
+          if (
+            otherIdx === i ||
+            !other ||
+            other.sequenceId !== task.sequenceId ||
+            !Number.isInteger(other.sequenceIndex)
+          ) return false;
+          if (other.sequenceIndex < task.sequenceIndex) return true;
+          if (other.sequenceIndex > task.sequenceIndex) return false;
+          const otherPhase = Number.isFinite(other.sequencePhase) ? other.sequencePhase : 0;
+          const taskPhase = Number.isFinite(task.sequencePhase) ? task.sequencePhase : 0;
+          return otherPhase < taskPhase;
+        })
       ) {
         continue;
       }
