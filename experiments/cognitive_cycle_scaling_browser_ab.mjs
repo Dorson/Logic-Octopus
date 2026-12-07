@@ -112,6 +112,11 @@ async function runArm(browser, task, cycles, sampleIndex) {
       entropy: Number(window.Octopus?.entropy ?? 0),
       coherence: Number(window.Octopus?.coherence ?? 0),
       graphNodes: window.Octopus?.graph?.nodes?.size ?? null,
+      dialecticWisdom: window.Octopus?.dialecticFlywheel?.getTelemetry?.().currentWisdomScore ?? null,
+      dialecticEntropy: window.Octopus?.dialecticFlywheel?.getTelemetry?.().currentEntropy ?? null,
+      longHorizonWisdom: window.Octopus?.flywheelEngine?.lastWisdom ?? null,
+      longHorizonEntropy: window.Octopus?.flywheelEngine?.lastEntropy ?? null,
+      longHorizonCycles: window.Octopus?.flywheelEngine?.cycleCount ?? null,
     }));
   } catch (error) {
     errors.push(String(error?.stack || error));
