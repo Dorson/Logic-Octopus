@@ -272,10 +272,10 @@ export class ReasoningEngine {
         const questionIndex = txt.lastIndexOf("?");
         if (questionIndex >= 0) {
           const structuredQuery = txt.slice(0, questionIndex + 1).trim();
-          const isConditionalPremiseQuery = /^(?:if|given that|suppose)\\b/i.test(structuredQuery);
-          const hasPremiseBoundary = /[.;\\n]/.test(structuredQuery.slice(0, questionIndex));
+          const isConditionalPremiseQuery = /^(?:if|given that|suppose)\b/i.test(structuredQuery);
+          const hasPremiseBoundary = /[.;\n]/.test(structuredQuery.slice(0, questionIndex));
           const hasQuantifiedClassRelation =
-            /\\b(?:all|some|no)\\s+[a-z0-9_-]+\\s+(?:is|are)\\s+/i.test(structuredQuery);
+            /\b(?:all|some|no)\s+[a-z0-9_-]+\s+(?:is|are)\s+/i.test(structuredQuery);
           if (
             hasQuantifiedClassRelation &&
             (hasPremiseBoundary || isConditionalPremiseQuery)
