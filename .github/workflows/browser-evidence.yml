@@ -113,7 +113,6 @@ jobs:
         run: node experiments/evidence_gated_browser_ab.mjs
 
       - name: Run existing live browser audit against baseline
-        if: always()
         env:
           LOCAL_APP_URL: http://127.0.0.1:4173
         run: |
@@ -126,7 +125,6 @@ jobs:
           exit 0
 
       - name: Run existing live browser audit against candidate
-        if: always()
         env:
           LOCAL_APP_URL: http://127.0.0.1:4174
         run: |
