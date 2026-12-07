@@ -19,23 +19,35 @@ const prompts = [
   {
     id: "deduction",
     text: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /glip/i.test(reply) && /vell/i.test(reply),
+    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all glips are vells\b/i.test(reply),
   },
   {
     id: "semicolon_deduction",
     text: "All zargs are plims; all plims are draves; are all zargs draves? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /zarg/i.test(reply) && /drave/i.test(reply),
+    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all zargs are draves\b/i.test(reply),
   },
   {
     id: "conditional_deduction",
     text: "Given that all glarns are troves and all troves are quills, are all glarns quills? Answer yes or no and explain briefly.",
-    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /glarn/i.test(reply) && /quill/i.test(reply),
+    check: (reply) => /therefore,\s*i can logically conclude that\s+yes,\s+all glarns are quills\b/i.test(reply),
+  },
+  {
+    id: "invalid_inference",
+    text: "All glips are norks. Some norks are vells. Are all glips vells? Explain whether that conclusion is entailed or merely possible.",
+    check: (reply) => /does not follow|not entailed|insufficient information|not enough information|cannot conclude|cannot be concluded|not necessarily|undetermined/i.test(reply) && !/(?:yes|likely)[,;:]?\\s+all glips are vells/i.test(reply),
   },
   {
     id: "uncertainty",
     text: "Sensor A reports 10 and sensor B reports 14, but neither sensor has a known calibration error. Can we infer the true value? State what is known and what remains uncertain.",
     check: (reply) => /cannot determine|not enough information|insufficient information|unknown|uncertain|cannot infer|inconclusive/i.test(reply),
   },
+];
+
+const requiredReasoningProbeIds = [
+  "deduction",
+  "semicolon_deduction",
+  "conditional_deduction",
+  "invalid_inference",
 ];
 
 function median(values) {
@@ -484,8 +496,17 @@ async function main() {
 
   // This candidate changes reasoning correctness. A performance-only win must not
   // promote it when the actual reasoning smoke checks remain unchanged.
+  const requiredReasoningProbePasses = Object.fromEntries(
+    requiredReasoningProbeIds.map((id) => [
+      id,
+      candidate.semanticQualityChecks[id]?.passed === samplesPerBuild,
+    ]),
+  );
+  const criticalReasoningProbesPass = Object.values(requiredReasoningProbePasses).every(Boolean);
+
   const promotionEligible = appCodeChanged && baseline.functionalPass &&
-    candidate.functionalPass && noRegression && semanticQualityImprovementEvidence;
+    candidate.functionalPass && noRegression && semanticQualityImprovementEvidence &&
+    criticalReasoningProbesPass;
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -507,9 +528,10 @@ async function main() {
         eventLoopMaxRegressionMax: "20%",
         totalLongTaskRegressionMax: "15%",
         usedHeapRegressionMax: "15%",
-        semanticQuality: "Must not regress",
-        requiredImprovementWhenApplicationCodeChanges: "At least 5% median improvement in startup, response latency, or event-loop p95 with paired wins in two-thirds of runs, OR at least one additional semantic smoke check passing at the median with paired wins in two-thirds of runs; all regression guardrails must pass",
-        minimumPairedSamples: 3,
+        semanticQuality: "Must not regress; all critical positive and negative entailment probes must pass in every candidate sample",
+        requiredImprovementWhenApplicationCodeChanges: "At least one additional semantic correctness probe must pass at the median with paired wins in two-thirds of runs; performance-only improvements cannot promote reasoning changes; all regression guardrails and critical entailment probes must pass",
+        minimumPairedSamples: 5,
+        requiredReasoningProbes: requiredReasoningProbeIds,
       },
       caveat: "Semantic prompt checks are deterministic heuristic smoke checks, not a general intelligence benchmark.",
     },
@@ -522,6 +544,8 @@ async function main() {
     semanticQualityPairedWins,
     semanticQualityImprovementEvidence,
     improvementEvidence,
+    requiredReasoningProbePasses,
+    criticalReasoningProbesPass,
     promotionEligible,
     rawSamples: { baseline: baselineSamples, candidate: candidateSamples },
   };
@@ -547,6 +571,7 @@ async function main() {
     },
     noRegression,
     improvementEvidence,
+    criticalReasoningProbesPass,
     promotionEligible,
     report: outputPath,
   }, null, 2));
