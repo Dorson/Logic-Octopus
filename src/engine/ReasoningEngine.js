@@ -642,6 +642,17 @@ export class ReasoningEngine {
           .filter(s => s.length > 2);
 
         if (potentialSentences.length > 1) {
+          // A compound message may contain declarative premises followed by a question.
+          // Let the existing hypothetical multi-premise solver answer that question before
+          // the statement-ingestion path can return "Premises accepted" prematurely.
+          const trailingSentence = potentialSentences[potentialSentences.length - 1];
+          if (/[?]\\s*$/.test(trailingSentence)) {
+            const multiPremiseAnswer = this.logicEngine.deduce(txt);
+            if (multiPremiseAnswer) {
+              return { text: multiPremiseAnswer, src: "LOGIC" };
+            }
+          }
+
           const added = [];
           for (const s of potentialSentences) {
             const p = this.logicEngine.parsePremise(s);
