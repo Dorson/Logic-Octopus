@@ -82,6 +82,9 @@ function summarize(result) {
   const latencies = result.results.map(x => x.totalMs);
   return {
     samples: result.results.length,
+    samplesWithOnlyFirstTurn: result.results.filter(x =>
+      x.processed.length === 1 && x.processed[0] === x.prompts[0] && x.replies.length === 1
+    ).length,
     samplesWithAllThreeTurns: result.results.filter(x => x.processed.length === 3).length,
     samplesWithCorrectOrder: result.results.filter(x => x.processedInOrder).length,
     samplesWithThreeReplies: result.results.filter(x => x.replies.length === 3).length,
@@ -113,8 +116,8 @@ try {
 
   const gates = {
     baselineReproducesLostTurns:
-      baselineSummary.samplesWithAllThreeTurns === 0 &&
-      baselineSummary.samplesWithCorrectOrder === 0,
+      baselineSummary.samplesWithOnlyFirstTurn === samples &&
+      baselineSummary.samplesWithAllThreeTurns === 0,
     candidateProcessesEveryTurnInOrder:
       candidateSummary.samplesWithAllThreeTurns === samples &&
       candidateSummary.samplesWithCorrectOrder === samples &&
