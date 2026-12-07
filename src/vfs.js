@@ -1,0 +1,740 @@
+import { UI } from "./UI.js";
+import { bus } from "./bus.js";
+import { VFS_IDB } from "./vfs_idb.js";
+import { SDR, BloomFilter } from "./core/structs.js";
+import { Bitwise, Sys, _SP_TMP0 } from "./core/utils.js";
+
+let VFS_MAX_BYTES = 100 * 1024 * 1024; // 100MB default hard cap
+const savedVfsLimit = typeof localStorage !== "undefined" ? localStorage.getItem("vfsLimit") : null;
+if (savedVfsLimit) {
+  VFS_MAX_BYTES = parseInt(savedVfsLimit, 10) * 1024 * 1024;
+}
+
+// Listen for config updates
+bus.on("SYS_CONFIG_UPDATE", (config) => {
+  if (config.vfsLimit) {
+    VFS_MAX_BYTES = config.vfsLimit * 1024 * 1024;
+  }
+});
+
+export const VFS = {
+  files: new Map(), // path -> { path, type, created, modified, size, content? }
+  _cacheQueue: [], // paths in LRU order
+  _cacheSize: 0,
+  MAX_CACHE_SIZE: 10 * 1024 * 1024, // 10MB default cache cap for contents
+  _saveTimeout: null,
+  _isSaving: false,
+  _totalSize: 0,
+  _dirtySet: new Set(), // QA-01 FIX: Track dirty files for incremental saves
+  semanticIndex: new Map(), // path -> array of chunks { text, sdr, bloom }
+
+  _detectType(path) {
+    const ext = path.split(".").pop().toLowerCase();
+    switch (ext) {
+      case "json":
+        return "structured/json";
+      case "csv":
+        return "structured/csv";
+      case "md":
+      case "txt":
+        return "text/plain";
+      case "js":
+      case "ts":
+        return "code/javascript";
+      case "png":
+      case "jpg":
+      case "jpeg":
+      case "gif":
+        return "image/binary";
+      case "mp3":
+      case "wav":
+        return "audio/binary";
+      case "bin":
+        return "application/binary";
+      default:
+        return "unknown";
+    }
+  },
+
+  _classifyFileOrigin(path, metadata = {}) {
+    if (metadata.origin) {
+      return {
+        origin: metadata.origin,
+        isScratchpad: metadata.isScratchpad !== undefined ? !!metadata.isScratchpad : (metadata.origin === 'self'),
+        generatedBySelf: metadata.generatedBySelf !== undefined ? !!metadata.generatedBySelf : (metadata.origin === 'self')
+      };
+    }
+    if (metadata.generatedBySelf !== undefined) {
+      return {
+        origin: metadata.generatedBySelf ? 'self' : 'external',
+        isScratchpad: !!metadata.isScratchpad,
+        generatedBySelf: !!metadata.generatedBySelf
+      };
+    }
+
+    const lowerPath = path.toLowerCase();
+    const isSelfDir = lowerPath.startsWith('/scratch/') ||
+                      lowerPath.startsWith('/tmp/') ||
+                      lowerPath.startsWith('/cache/') ||
+                      lowerPath.startsWith('/memory/') ||
+                      lowerPath.startsWith('/goals/') ||
+                      lowerPath.startsWith('/logs/') ||
+                      lowerPath.startsWith('/audits/') ||
+                      lowerPath.startsWith('/temp/');
+
+    const isSelfName = lowerPath.includes('scratch') ||
+                       lowerPath.includes('tmp') ||
+                       lowerPath.includes('temp') ||
+                       lowerPath.includes('self_') ||
+                       lowerPath.includes('tools_audit') ||
+                       lowerPath.includes('system_log') ||
+                       lowerPath.endsWith('.tmp') ||
+                       lowerPath.endsWith('.scratch');
+
+    const isSelfGenerated = isSelfDir || isSelfName;
+
+    return {
+      origin: isSelfGenerated ? 'self' : 'external',
+      isScratchpad: isSelfDir || lowerPath.includes('scratch') || lowerPath.includes('tmp'),
+      generatedBySelf: isSelfGenerated
+    };
+  },
+
+  getTotalSize() {
+    return this._totalSize;
+  },
+
+  async init() {
+    await VFS_IDB.init();
+    await this.load();
+    this.initExitHandler();
+
+    // Create default directories/files if empty
+    if (this.files.size === 0) {
+      await this.write("/memory/system_log.txt", "System initialized.\n");
+      await this.write(
+        "/goals/active.txt",
+        "Explore and understand the environment.\n",
+      );
+      await this.write("/cache/temp.txt", "");
+      await this.write(
+        "/projects/readme.md",
+        "# Logic Octopus VFS\n\nThis is the internal Virtual File System.",
+      );
+      await this.save(); // Save initial state
+    }
+  },
+
+  async load() {
+    try {
+      const idbMetadata = await VFS_IDB.getAllMetadata();
+      if (idbMetadata.length > 0) {
+        this._totalSize = 0;
+        for (const m of idbMetadata) {
+          this.files.set(m.path, { ...m, content: null });
+          this._totalSize += m.size;
+        }
+      } else {
+        // Fallback to legacy localStorage
+        const data = typeof localStorage !== "undefined" ? localStorage.getItem("vfs_data") : null;
+        if (data) {
+          const entries = JSON.parse(data);
+          for (const [path, f] of entries) {
+            const size = f.content?.length || 0;
+            this.files.set(path, { ...f, size, content: null });
+            this._totalSize += size;
+          }
+        }
+      }
+    } catch (e) {
+      console.error("VFS Load Error:", e);
+    }
+  },
+
+  _savePromise: Promise.resolve(),
+
+  async save() {
+    if (this._dirtySet.size === 0) return; // Nothing to save
+
+    // Queue the save operation
+    this._savePromise = this._savePromise.then(async () => {
+      if (this._dirtySet.size === 0) return;
+      this._isSaving = true;
+      const processedPaths = Array.from(this._dirtySet);
+      this._dirtySet.clear();
+
+      try {
+        const toSave = [];
+        const toDelete = [];
+
+        for (const path of processedPaths) {
+          const file = this.files.get(path);
+          if (file && file.content !== null) {
+            toSave.push([path, { ...file }]);
+          } else if (!file) {
+            toDelete.push(path);
+          }
+        }
+
+        if (toSave.length > 0) {
+          await VFS_IDB.writeMany(toSave);
+        }
+        if (toDelete.length > 0) {
+          for (const p of toDelete) {
+            await VFS_IDB.delete(p);
+          }
+        }
+
+      } catch (e) {
+        console.error("VFS Save Error:", e);
+        if (typeof window !== "undefined" && window.UI) window.UI.log("ERR", "VFS Save Failed");
+        // Restore failed paths back to dirty set
+        for (const path of processedPaths) {
+          this._dirtySet.add(path);
+        }
+      } finally {
+        this._isSaving = false;
+      }
+    });
+
+    return this._savePromise;
+  },
+
+  scheduleSave() {
+    if (this._saveTimeout) clearTimeout(this._saveTimeout);
+    this._saveTimeout = setTimeout(() => this.save(), 2000);
+  },
+
+  initExitHandler() {
+    if (typeof window !== "undefined") {
+      window.addEventListener("beforeunload", () => {
+        // We can't do much async here, and localStorage is too small for backup.
+        // Relying on scheduleSave and periodic saves.
+      });
+    }
+  },
+
+  _locks: new Map(), // path -> Promise (the current lock)
+
+  async _acquireLock(path) {
+    const currentLock = this._locks.get(path) || Promise.resolve();
+    let resolveNext;
+    const nextLock = new Promise((resolve) => {
+      resolveNext = resolve;
+    });
+    this._locks.set(path, nextLock);
+
+    await currentLock;
+    return () => {
+      resolveNext();
+      if (this._locks.get(path) === nextLock) {
+        this._locks.delete(path);
+      }
+    };
+  },
+
+  async write(path, content, metadata = {}) {
+    const release = await this._acquireLock(path);
+    try {
+      const oldFile = this.files.get(path);
+      const oldSize = oldFile ? oldFile.size : 0;
+      const newSize = content?.byteLength ?? content?.length ?? 0;
+
+      if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        if (typeof bus !== "undefined")
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: `VFS storage limit reached. Write to ${path} blocked. Run memory condensation.`,
+          });
+        return false;
+      }
+      const now = Date.now();
+      const exists = !!oldFile;
+
+      const originInfo = this._classifyFileOrigin(path, metadata);
+
+      const fileData = {
+        path,
+        content,
+        size: newSize,
+        type: this._detectType(path),
+        created: exists ? oldFile.created : now,
+        modified: now,
+        origin: originInfo.origin,
+        isScratchpad: originInfo.isScratchpad,
+        generatedBySelf: originInfo.generatedBySelf,
+        digested: metadata.digested || false,
+        digestedAt: metadata.digestedAt || null,
+      };
+
+      // Clean up previous semantic index chunks and SDRs
+      this._cleanSemanticIndex(path);
+
+      // Only index user knowledge documents; exclude scratchpad, system logs, cache, and internal files
+      const isInternalPath =
+        path.startsWith("/memory/") ||
+        path.startsWith("/scratch/") ||
+        path.startsWith("/cache/") ||
+        path.startsWith("/tmp/") ||
+        path.startsWith("/logs/") ||
+        path.startsWith("/audits/") ||
+        path.startsWith("/goals/") ||
+        originInfo.isScratchpad ||
+        originInfo.generatedBySelf;
+
+      if (!isInternalPath && typeof content === 'string' && fileData.type.startsWith('text')) {
+        this._scheduleSemanticIndex(path, content);
+      }
+
+      this.files.set(path, fileData);
+      this._totalSize = this._totalSize - oldSize + newSize;
+
+      // Update cache
+      this._addToCache(path, newSize);
+
+      this._dirtySet.add(path);
+      this.scheduleSave();
+      if (typeof bus !== "undefined") {
+        bus.emit("VFS_FILE_WRITTEN", {
+          path,
+          content,
+          size: newSize,
+          type: fileData.type,
+          origin: fileData.origin,
+          isScratchpad: fileData.isScratchpad,
+          generatedBySelf: fileData.generatedBySelf,
+        });
+      }
+      return true;
+    } finally {
+      release();
+    }
+  },
+
+  _cleanSemanticIndex(path) {
+    const oldChunks = this.semanticIndex.get(path);
+    if (oldChunks && Array.isArray(oldChunks)) {
+      for (const c of oldChunks) {
+        if (c && c.sdr) SDR.release(c.sdr);
+      }
+    }
+    this.semanticIndex.delete(path);
+  },
+
+  _scheduleSemanticIndex(path, content) {
+    // Non-blocking asynchronous incremental semantic indexing
+    const MAX_INDEXED_CHUNKS = 128;
+    const sentences = content.split(/(?<=[.!?\n])\s+/);
+    const validSentences = [];
+    for (let s of sentences) {
+      s = s.trim();
+      if (s.length >= 8 && s.length <= 1200) {
+        validSentences.push(s);
+        if (validSentences.length >= MAX_INDEXED_CHUNKS) break;
+      }
+    }
+
+    if (validSentences.length === 0) return;
+
+    // Small files can be indexed immediately; larger files sliced across microtasks
+    if (validSentences.length <= 16) {
+      const chunks = [];
+      for (const s of validSentences) {
+        const sdr = SDR.simHash(s);
+        const bloom = new BloomFilter(512);
+        const words = Sys.tokenize(s);
+        for (const w of words) if (w.length > 2) bloom.add(w);
+        chunks.push({ text: s, sdr, bloom });
+      }
+      this.semanticIndex.set(path, chunks);
+      return;
+    }
+
+    // Cooperative background indexing slicing
+    const chunks = [];
+    let idx = 0;
+    const BATCH_SIZE = 12;
+
+    const processSlice = () => {
+      // Ensure file wasn't deleted while indexing
+      if (!this.files.has(path)) {
+        for (const c of chunks) {
+          if (c && c.sdr) SDR.release(c.sdr);
+        }
+        return;
+      }
+
+      const end = Math.min(idx + BATCH_SIZE, validSentences.length);
+      for (let i = idx; i < end; i++) {
+        const s = validSentences[i];
+        const sdr = SDR.simHash(s);
+        const bloom = new BloomFilter(512);
+        const words = Sys.tokenize(s);
+        for (const w of words) if (w.length > 2) bloom.add(w);
+        chunks.push({ text: s, sdr, bloom });
+      }
+      idx = end;
+
+      if (idx < validSentences.length) {
+        if (typeof MessageChannel !== "undefined") {
+          const ch = new MessageChannel();
+          ch.port1.onmessage = () => processSlice();
+          ch.port2.postMessage(null);
+        } else {
+          setTimeout(processSlice, 0);
+        }
+      } else {
+        this.semanticIndex.set(path, chunks);
+      }
+    };
+
+    processSlice();
+  },
+
+  async retrieve(query, topK = 5) {
+    const qSdr = SDR.simHash(query);
+    const qWords = Sys.tokenize(query).filter(w => w.length > 2);
+    const results = [];
+    for(const [path, chunks] of this.semanticIndex.entries()) {
+      for(const chunk of chunks) {
+        let bloomScore = 0;
+        for(const w of qWords) {
+          if(chunk.bloom.has(w)) bloomScore++;
+        }
+        const sim = qSdr.hybridSimilarity(chunk.sdr);
+        const totalScore = sim + (bloomScore / Math.max(1, qWords.length));
+        if(totalScore > 0.3) {
+          results.push({ path, text: chunk.text, score: totalScore });
+        }
+      }
+    }
+    results.sort((a,b) => b.score - a.score);
+    SDR.release(qSdr);
+    return results.slice(0, topK);
+  },
+
+  bitapSearch(text, pattern) {
+    const m = pattern.length;
+    if (m === 0) return text;
+    if (m > 31) return text.includes(pattern) ? text : null;
+    const patternMask = new Uint32Array(256);
+    patternMask.fill(~0);
+    for (let i = 0; i < m; ++i) patternMask[pattern.charCodeAt(i)] &= ~(1 << i);
+    let R = ~1;
+    for (let i = 0; i < text.length; ++i) {
+      R |= patternMask[text.charCodeAt(i)];
+      R <<= 1;
+      if ((R & (1 << m)) === 0) return text.substring(Math.max(0, i - m + 1), i + 1);
+    }
+    return null;
+  },
+
+  myersBitParallelLevenshtein256(text, pattern, maxErrors=2) {
+     // A bit-parallel approximate string matcher (simplified bitap with errors)
+     const m = pattern.length;
+     if (m === 0) return true;
+     if (m > 31) return text.includes(pattern);
+     const peq = new Uint32Array(256);
+     for (let i = 0; i < m; i++) peq[pattern.charCodeAt(i)] |= (1 << i);
+     let Pv = ~0 >>> 0, Mv = 0;
+     let score = m;
+     for (let i = 0; i < text.length; i++) {
+         let Eq = peq[text.charCodeAt(i)];
+         let Xv = Eq | Mv;
+         let Xh = (((Eq & Pv) + Pv) ^ Pv) | Eq;
+         let Ph = Mv | ~(Xh | Pv);
+         let Mh = Pv & Xh;
+         if ((Ph & (1 << (m - 1))) !== 0) score++;
+         else if ((Mh & (1 << (m - 1))) !== 0) score--;
+         Ph <<= 1; Mh <<= 1;
+         Pv = Mh | ~(Xv | Ph);
+         Mv = Ph & Xv;
+         if (score <= maxErrors) return true;
+     }
+     return false;
+  },
+
+  shiftOrSearch(text, pattern) {
+     return this.bitapSearch(text, pattern);
+  },
+
+  _addToCache(path, size) {
+    // Remove from queue if already there
+    const idx = this._cacheQueue.indexOf(path);
+    if (idx !== -1) {
+      this._cacheQueue.splice(idx, 1);
+    } else {
+      this._cacheSize += size;
+    }
+    this._cacheQueue.push(path);
+
+    // Evict if over limit
+    let attempts = this._cacheQueue.length;
+    while (
+      this._cacheSize > this.MAX_CACHE_SIZE &&
+      this._cacheQueue.length > 1 &&
+      attempts > 0
+    ) {
+      attempts--;
+      const oldestPath = this._cacheQueue.shift();
+      if (oldestPath === path) {
+        // Don't evict the one we just added if it's the only one
+        this._cacheQueue.push(oldestPath);
+        break;
+      }
+      if (this._dirtySet.has(oldestPath)) {
+        // If it's dirty, don't evict it yet. Re-queue it to the end.
+        this._cacheQueue.push(oldestPath);
+        continue;
+      }
+      const oldestFile = this.files.get(oldestPath);
+      if (oldestFile) {
+        this._cacheSize -= oldestFile.size;
+        oldestFile.content = null;
+      }
+    }
+  },
+
+  async read(path) {
+    const file = this.files.get(path);
+    if (!file) return null;
+
+    if (file.content === null) {
+      // Load from IDB
+      const data = await VFS_IDB.read(path);
+      if (this.files.get(path) === file && data) {
+        file.content = data.content;
+        this._addToCache(path, file.size);
+      }
+    } else {
+      // Update LRU
+      this._addToCache(path, 0); // size 0 because it's already accounted for
+    }
+
+    const currentFile = this.files.get(path);
+    return currentFile ? currentFile.content : null;
+  },
+
+  async append(path, content, metadata = {}) {
+    const release = await this._acquireLock(path);
+    try {
+      const current = await this.read(path);
+      let newContent;
+      if (current instanceof ArrayBuffer || content instanceof ArrayBuffer) {
+        newContent = current !== null ? current + content : content;
+      } else {
+        newContent = current !== null ? current + content : content;
+      }
+
+      const oldFile = this.files.get(path);
+      const oldSize = oldFile ? oldFile.size : 0;
+      const newSize = newContent?.byteLength ?? newContent?.length ?? 0;
+
+      if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        if (typeof bus !== "undefined")
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: `VFS storage limit reached. Write to ${path} blocked. Run memory condensation.`,
+          });
+        return false;
+      }
+      const now = Date.now();
+      const exists = !!oldFile;
+
+      const originInfo = this._classifyFileOrigin(path, metadata);
+
+      const fileData = {
+        path,
+        content: newContent,
+        size: newSize,
+        type: this._detectType(path),
+        created: exists ? oldFile.created : now,
+        modified: now,
+        origin: originInfo.origin,
+        isScratchpad: originInfo.isScratchpad,
+        generatedBySelf: originInfo.generatedBySelf,
+      };
+
+      this.files.set(path, fileData);
+      this._totalSize = this._totalSize - oldSize + newSize;
+
+      this._addToCache(path, newSize);
+      this._dirtySet.add(path);
+      this.scheduleSave();
+
+      if (typeof bus !== "undefined") {
+        bus.emit("VFS_FILE_WRITTEN", {
+          path,
+          content: newContent,
+          size: newSize,
+          type: fileData.type,
+          origin: fileData.origin,
+          isScratchpad: fileData.isScratchpad,
+          generatedBySelf: fileData.generatedBySelf,
+        });
+      }
+      return true;
+    } finally {
+      release();
+    }
+  },
+
+  async delete(path) {
+    let deletedAny = false;
+    if (path.endsWith("/")) {
+      // Delete all files in directory
+      const toDelete = [];
+      for (const [key, file] of this.files.entries()) {
+        if (key.startsWith(path)) {
+          toDelete.push({ key, size: file.size });
+        }
+      }
+      for (const item of toDelete) {
+        const release = await this._acquireLock(item.key);
+        try {
+          if (this.files.delete(item.key)) {
+            this._totalSize -= item.size;
+            // Remove from cache
+            const idx = this._cacheQueue.indexOf(item.key);
+            if (idx !== -1) {
+              this._cacheQueue.splice(idx, 1);
+              this._cacheSize -= item.size;
+            }
+            this._cleanSemanticIndex(item.key);
+            this._dirtySet.add(item.key);
+            deletedAny = true;
+          }
+        } finally {
+          release();
+        }
+      }
+    } else {
+      // Delete single file
+      const release = await this._acquireLock(path);
+      try {
+        const file = this.files.get(path);
+        if (file) {
+          const size = file.size;
+          deletedAny = this.files.delete(path);
+          if (deletedAny) {
+            this._totalSize -= size;
+            // Remove from cache
+            const idx = this._cacheQueue.indexOf(path);
+            if (idx !== -1) {
+              this._cacheQueue.splice(idx, 1);
+              this._cacheSize -= size;
+            }
+            this._cleanSemanticIndex(path);
+            this._dirtySet.add(path);
+          }
+        }
+      } finally {
+        release();
+      }
+    }
+
+    if (deletedAny) {
+      this.scheduleSave();
+    }
+    return deletedAny;
+  },
+
+  list(prefix = "/") {
+    const results = [];
+    for (const path of this.files.keys()) {
+      if (path.startsWith(prefix)) {
+        results.push(path);
+      }
+    }
+    return results.sort();
+  },
+
+  async search(query) {
+    const results = [];
+    const q = query.toLowerCase();
+    for (const [path, file] of this.files.entries()) {
+      const content = await this.read(path);
+      if (content && content.toLowerCase().includes(q)) {
+        // Extract a snippet
+        const idx = content.toLowerCase().indexOf(q);
+        const start = Math.max(0, idx - 40);
+        const end = Math.min(content.length, idx + query.length + 40);
+        let snippet = content.substring(start, end).replace(/\n/g, " ");
+        if (start > 0) snippet = "..." + snippet;
+        if (end < content.length) snippet = snippet + "...";
+
+        results.push({ path, snippet });
+      }
+    }
+    return results;
+  },
+
+  getDir(path) {
+    if (!path.endsWith("/")) path += "/";
+    const contents = [];
+    const seen = new Set();
+
+    for (const key of this.files.keys()) {
+      if (key.startsWith(path)) {
+        const sub = key.slice(path.length);
+        const slashIdx = sub.indexOf("/");
+
+        if (slashIdx === -1) {
+          // File
+          contents.push({
+            type: "file",
+            name: sub,
+            path: key,
+            meta: this.files.get(key),
+          });
+        } else {
+          // Directory
+          const dirName = sub.slice(0, slashIdx);
+          if (!seen.has(dirName)) {
+            seen.add(dirName);
+            contents.push({
+              type: "dir",
+              name: dirName,
+              path: path + dirName + "/",
+            });
+          }
+        }
+      }
+    }
+    return contents.sort((a, b) => {
+      if (a.type !== b.type) return a.type === "dir" ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  },
+
+  async exportArchive(path) {
+    let JSZipLib = typeof window !== "undefined" ? window.JSZip : null;
+    if (!JSZipLib) {
+      try {
+        const mod = await import("jszip");
+        JSZipLib = mod.default || mod;
+      } catch (e) {
+        throw new Error("JSZip library unavailable");
+      }
+    }
+    const zip = new JSZipLib();
+
+    // If path is a file
+    if (this.files.has(path)) {
+      const content = await this.read(path);
+      zip.file(path.split("/").pop(), content);
+    } else {
+      // If path is a directory (or root)
+      if (!path.endsWith("/")) path += "/";
+      for (const [key, file] of this.files.entries()) {
+        if (key.startsWith(path)) {
+          const relPath = key.slice(path.length);
+          const content = await this.read(key);
+          zip.file(relPath, content);
+        }
+      }
+    }
+
+    return await zip.generateAsync({ type: "blob" });
+  },
+};

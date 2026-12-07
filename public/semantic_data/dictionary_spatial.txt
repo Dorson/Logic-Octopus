@@ -1,0 +1,17 @@
+# Spatial Dynamics, Topology, Geometrics & Cartography
+# Format: primary_word,synonym1,synonym2,...
+spatial_above,over,higher,overhead,top,elevated,superior,upward,atop,surmounting,superjacent
+spatial_below,under,beneath,lower,bottom,underneath,submerged,basal,inferior,downward,subjacent
+proximity,nearness,closeness,contiguity,adjacency,vicinity,propinquity,juxtaposition,next_to,bordering
+distance,remoteness,farness,separation,interval,gap,span,range,reach,length,disparity
+boundary,border,frontier,edge,margin,perimeter,limitation,demarcation,threshold,enclosure,circumference
+volume,capacity,bulk,size,cubage,dimensions,amplitude,extent,space,magnitude
+orientation,heading,bearing,alignment,direction,aspect,cardinal_points,latitude,longitude,azimuth
+geometry,shape,form,contour,configuration,profile,figure,morphology,topology,symmetry
+cartography,mapping,projection,scale,topography,gis,coordinates,grid,meridian,equator
+enclosure,receptacle,chamber,compartment,cell,cavity,vault,interior,containment,envelope
+center,core,nucleus,hub,focal_point,epicenter,centroid,middle,midpoint,heart
+periphery,outskirts,borderland,margin,rim,fringe,verge,boundary,outlying_area,skirt
+extension,expansion,spread,reach,breadth,width,span,elongation,stretching,dilation
+network_topology,mesh,star,bus,ring,tree,hybrid,point_to_point,peer_to_peer,interconnection
+lattice_space,grid,matrix,array,tessellation,tiling,checkerboard,raster,mesh_grid

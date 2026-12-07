@@ -1,0 +1,775 @@
+import { SDR } from "../core/structs.js";
+import { Bitwise, Sys, RNG } from "../core/utils.js";
+import { bus } from "../bus.js";
+import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
+import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
+import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
+
+/**
+ * AutonomousThoughtSelector
+ * 
+ * Implements high-quality autonomous thought and inquiry selection:
+ * 1. Distinguishes worthwhile new inquiries from superficial associations that merely look interesting.
+ * 2. Computes Information-Theoretic Expected Evidence Gain (Shannon entropy reduction + epistemic uncertainty).
+ * 3. Tracks Historical Verification Yield across inquiry types (Laplace-calibrated verification rates).
+ * 4. Damps Circular Exploration / Rumination via a decaying FIFO buffer of visited semantic signatures.
+ * 5. Useful Work Gating: Keeps the mind actively engaged when useful work exists, while transitioning to
+ *    quiescent consolidation when no worthwhile inquiry above the evidence threshold is available.
+ * 6. Step-by-Step Epistemic Maturation: Allows the entity to start as a nascent/tabula rasa entity and
+ *    organically grow its wisdom, mental model, and logical core with each verified thought and conclusion.
+ */
+export class AutonomousThoughtSelector {
+  /**
+   * @param {object} agent AgentCore instance
+   * @param {object} [config] Configuration options
+   */
+  constructor(agent, config = {}) {
+    this.agent = agent;
+    
+    // Multi-Scale Temporal Hierarchy: Fast spikes vs Slow invariant attractors
+    this.temporalEngine = new MultiScaleTemporalEngine();
+    
+    // Bounded FIFO buffer of recently visited thought semantic signatures (SDR hashes and vectors)
+    // Used for anti-rumination and cycle-breaking. Max 32 entries.
+    this.visitedSignatures = [];
+    this.maxVisitedSignatures = 32;
+
+    // Historical record of inquiries and their actual verified yields
+    this.inquiryHistory = [];
+    this.maxInquiryHistory = 100;
+
+    // Empirical Verification Yield per inquiry pattern (Laplace smoothed)
+    // type -> { total: number, verified: number, revised: number, disproven: number, meanEvidenceGain: number }
+    this.yieldByType = new Map([
+      ["CAUSAL_TEST", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.65 }],
+      ["EMPIRICAL_GROUNDING", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
+      ["DEDUCTIVE_ENTAILMENT", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
+      ["FRONTIER_EXPLORATION", { total: 3, verified: 2, revised: 1, disproven: 0, meanEvidenceGain: 0.55 }],
+      ["TAXONOMY_AXIOM", { total: 3, verified: 2, revised: 0, disproven: 1, meanEvidenceGain: 0.50 }],
+      ["ANALOGICAL_MAPPING", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.45 }],
+      ["TOPOLOGICAL_VOID", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
+      ["DIALECTIC_SYNTHESIS", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.75 }],
+      ["COUNTERFACTUAL_PROBE", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
+      ["CURRICULUM_PERTURBATION", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.72 }],
+    ]);
+
+    // Useful work gating threshold: minimum Q-utility required to warrant active exploration
+    this.minUsefulWorkThreshold = config.minUsefulWorkThreshold !== undefined ? config.minUsefulWorkThreshold : 0.32;
+    this.consecutiveQuiescentSteps = 0;
+    this.hasUsefulWork = true;
+    this.lastSelectedInquiry = null;
+
+    // Epistemic Maturity & Wisdom Progression: Starts as a child / nascent entity (0.05)
+    // and compounds step-by-step with every verified thought conclusion and core update.
+    this.epistemicMaturity = 0.05; // [0.0, 1.0]
+    this.wisdomScore = 0;         // Integer counter of verified advancements
+    this.wisdomTitle = "Level 0: Tabula Rasa (Nascent Entity)";
+
+    // Weights for composite epistemic utility evaluation
+    this.weights = {
+      evidenceGain: 1.45,       // High weight on actual information gain / entropy drop
+      verificationYield: 1.20,  // Reward patterns that reliably yield verified truths
+      goalAlignment: 0.75,      // Synergy with active operational goals
+      circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
+      superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
+      complexityCost: 0.30      // Minor penalty for over-convoluted inquiries
+    };
+  }
+
+  /**
+   * Computes the bitwise Shannon entropy of an SDR state vector (in bits).
+   * @param {SDR} sdr
+   * @returns {number}
+   */
+  calculateEntropy(sdr) {
+    if (!sdr || !sdr.b) return 0;
+    const pop = typeof sdr.popcount === "function" ? sdr.popcount() : Bitwise.popcount256(sdr.b, 0);
+    const totalBits = 256;
+    if (pop === 0 || pop === totalBits) return 0;
+    const p1 = pop / totalBits;
+    const p0 = 1 - p1;
+    return -(p1 * Math.log2(p1) + p0 * Math.log2(p0));
+  }
+
+  /**
+   * Evaluates candidate inquiries and scores them on evidence gain, verification yield, and circularity.
+   * Explicitly separates worthwhile inquiries from associations that merely look interesting.
+   * 
+   * @param {Array<object>} candidates Raw inquiry candidate specifications
+   * @param {SDR|null} [activeContextSDR] Current semantic context
+   * @returns {Array<object>} Evaluated candidates sorted descending by composite utility Q
+   */
+  evaluateCandidateInquiries(candidates, activeContextSDR = null) {
+    if (!Array.isArray(candidates) || candidates.length === 0) return [];
+
+    const ctx = activeContextSDR || this.agent?.ctxSDR || null;
+    const ctxEntropy = ctx ? this.calculateEntropy(ctx) : 0.5;
+    const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal() || null;
+    const activeGoalSDR = activeGoal?.sdr || null;
+
+    const evaluated = [];
+
+    for (const cand of candidates) {
+      if (!cand || (!cand.seed && !cand.concept && !cand.text)) continue;
+
+      const seedText = (cand.seed || cand.concept || cand.text || "").trim();
+      if (seedText.length === 0) continue;
+
+      const candSDR = cand.sdr || SDR.simHash(seedText);
+      const isCandTempSDR = !cand.sdr;
+
+      // 1. Target Concept Uncertainty & Epistemic Gap Analysis
+      const targetWord = cand.concept || cand.targetWord || seedText.split(" ")[0];
+      const targetNode = cand.node || (this.agent?.graph?.nodes?.get(Sys.hash(targetWord.toLowerCase())) || null);
+
+      let familiarity = 0.5;
+      let belief = 0.5;
+      let curiosity = typeof this.agent?.curiosity === "number" ? this.agent.curiosity : 0.7;
+
+      if (targetNode) {
+        familiarity = (typeof targetNode.fam === "number" ? targetNode.fam : 128) / 255;
+        belief = typeof targetNode.blf === "number" ? targetNode.blf : 0.5;
+        if (typeof targetNode.curiosity === "number") {
+          curiosity = Math.max(curiosity, targetNode.curiosity);
+        }
+      } else {
+        // Concept is unmapped / unknown: maximum uncertainty
+        familiarity = 0.05;
+        belief = 0.20;
+      }
+
+      // Epistemic Uncertainty = high when belief is uncertain (away from 1.0) and entity is curious
+      const epistemicUncertainty = Math.max(0.1, (1.0 - belief) * 0.7 + (1.0 - familiarity) * 0.3);
+
+      // 2. Expected Evidence Gain (Shannon Entropy Reduction Delta)
+      let entropyDelta = 0.4;
+      if (ctx) {
+        const jointPop = Bitwise.popcountOr(ctx.b, candSDR.b);
+        const p1 = jointPop / 256;
+        const p0 = 1 - p1;
+        const jointEntropy = (p1 > 0 && p1 < 1) ? -(p1 * Math.log2(p1) + p0 * Math.log2(p0)) : 0;
+        entropyDelta = Math.max(0.1, Math.min(1.0, Math.abs(jointEntropy - ctxEntropy) * 2.2));
+      }
+
+      const expectedEvidenceGain = Number((entropyDelta * 0.6 + epistemicUncertainty * 0.4).toFixed(3));
+
+      // 3. Detection of "Merely Interesting Associations" (Superficial Connections)
+      // A concept has high surface similarity / co-occurrence, but ZERO uncertainty and zero gap.
+      // E.g. Rehashing two well-known axioms that share cosine similarity without unresolved tension.
+      let isMerelyInterestingAssociation = false;
+      let associationQualityNote = "Worthwhile new inquiry";
+
+      if (familiarity > 0.85 && belief > 0.85 && epistemicUncertainty < 0.25) {
+        // Well-known concepts with no open questions or falsifiable hypotheses
+        isMerelyInterestingAssociation = true;
+        associationQualityNote = "Superficial association: high familiarity with negligible evidence gain";
+      }
+
+      // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
+      const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
+      const yieldStat = this.yieldByType.get(inqType) || { total: 2, verified: 1, revised: 0, disproven: 0 };
+      const verificationRate = (yieldStat.verified + 1) / (yieldStat.total + 2); // Laplace smoothing
+      const revisionRate = (yieldStat.revised || 0) / (yieldStat.total + 2);
+      const compositeYieldScore = Number((verificationRate * 0.8 + revisionRate * 0.4).toFixed(3));
+
+      // 5. Circularity / Rumination Damping (Loop Detection via visited signatures)
+      let maxCircularity = 0.0;
+      const now = Date.now();
+
+      for (let i = this.visitedSignatures.length - 1; i >= 0; i--) {
+        const item = this.visitedSignatures[i];
+        if (!item || !item.sdr) continue;
+
+        // Exponential time-decay on visited penalty: recent steps penalized harder
+        const ageSteps = this.visitedSignatures.length - 1 - i;
+        const decayFactor = Math.pow(0.88, ageSteps);
+
+        let sim = 0;
+        try {
+          sim = Bitwise.cosine(candSDR.b, item.sdr.b);
+        } catch (e) {
+          sim = 0;
+        }
+
+        const discountedSim = sim * decayFactor;
+        if (discountedSim > maxCircularity) {
+          maxCircularity = discountedSim;
+        }
+
+        // Direct seed string match check
+        if (item.seed && item.seed.toLowerCase() === seedText.toLowerCase()) {
+          maxCircularity = Math.max(maxCircularity, 0.95 * decayFactor);
+        }
+      }
+
+      const circularityPenalty = Number((maxCircularity > 0.65 ? (maxCircularity - 0.5) * 2.5 : 0.0).toFixed(3));
+
+      // 6. Active Goal Alignment
+      let goalAlignment = 0.2;
+      if (activeGoalSDR) {
+        try {
+          goalAlignment = Bitwise.cosine(candSDR.b, activeGoalSDR.b);
+        } catch (e) {}
+      } else if (activeGoal && activeGoal.desc && seedText.toLowerCase().includes(activeGoal.desc.toLowerCase())) {
+        goalAlignment = 0.85;
+      }
+
+      // 7. Complexity / Execution Cost
+      const wordCount = seedText.split(/\s+/).length;
+      const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
+
+      // 8. Epistemic UCB-Bayes Scoring (Upper Confidence Bound + Shannon Mutual Information Gain)
+      // Formally balances empirical verification yield with UCB exploration radius and epistemic information gain:
+      // Q*(a) = mu(a) + c * sqrt(ln(N) / n_a) + 0.5 * I(Evidence_a; LatentHypotheses)
+      const totalInquiries = Math.max(1, this.inquiryHistory.length || 10);
+      const typeStats = this.yieldByType.get(inqType) || { total: 1, meanEvidenceGain: 0.5 };
+      const ucbRadius = 0.8 * Math.sqrt(Math.log(totalInquiries) / Math.max(1, typeStats.total));
+      const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
+
+      // Active Inference Expected Free Energy (EFE) with Minimum Description Length (MDL)
+      const mdlEval = BitwiseActiveInference.evaluateMDLExpression(seedText);
+      const mdlPenalty = mdlEval.efe > 0 ? mdlEval.efe * 0.25 : 0.0;
+      const mdlReward = mdlEval.compressionRatioPct > 20 ? (mdlEval.compressionRatioPct / 100) * 0.20 : 0.0;
+      const gapBonus = cand.gapTension ? cand.gapTension * 1.6 : 0.0;
+
+      const rawQ =
+        (this.weights.verificationYield * compositeYieldScore) +
+        ucbRadius +
+        (epistemicInfoGain * 0.5) +
+        (this.weights.goalAlignment * goalAlignment) +
+        gapBonus +
+        mdlReward -
+        mdlPenalty -
+        (this.weights.circularityPenalty * circularityPenalty) -
+        (isMerelyInterestingAssociation ? this.weights.superficialPenalty : 0.0) -
+        (this.weights.complexityCost * complexityCost);
+
+      const compositeScore = Number(Math.max(-1.0, Math.min(3.5, rawQ)).toFixed(3));
+
+      evaluated.push({
+        ...cand,
+        seed: seedText,
+        type: inqType,
+        expectedEvidenceGain,
+        epistemicUncertainty,
+        verificationYield: compositeYieldScore,
+        circularityScore: maxCircularity,
+        circularityPenalty,
+        goalAlignment,
+        mdlEval,
+        isMerelyInterestingAssociation,
+        associationQualityNote,
+        compositeScore,
+        sdr: candSDR,
+        isTempSDR: isCandTempSDR
+      });
+    }
+
+    // Sort descending by composite score
+    evaluated.sort((a, b) => b.compositeScore - a.compositeScore);
+
+    return evaluated;
+  }
+
+  /**
+   * Sources candidate inquiries from multiple active epistemic generators in the digital entity:
+   * - Frontier inquiries suggested by previous thought outputs
+   * - Knowledge gap desires (/memory/learning_desires.json)
+   * - Topological Betti-1 structural voids
+   * - Unproven hypotheses from LogicEngine / EpistemicEngine
+   * - Active goals from GoalManager
+   * - High-uncertainty nodes from Graph lattice
+   * @param {object} [previousOutputParams]
+   * @returns {Array<object>}
+   */
+  gatherCandidateInquiries(previousOutputParams = null) {
+    const candidates = [];
+    const seenSeeds = new Set();
+
+    const addCand = (cand) => {
+      const s = (cand.seed || cand.concept || "").trim().toLowerCase();
+      if (s.length > 3 && !seenSeeds.has(s)) {
+        seenSeeds.add(s);
+        candidates.push(cand);
+      }
+    };
+
+    // 1. Direct suggestions from the previous thought's output parameters
+    if (previousOutputParams) {
+      if (Array.isArray(previousOutputParams.suggestedNextInquiries)) {
+        for (const sug of previousOutputParams.suggestedNextInquiries) {
+          addCand(typeof sug === "string" ? { seed: sug, type: "FRONTIER_EXPLORATION" } : sug);
+        }
+      }
+      if (Array.isArray(previousOutputParams.unresolvedFrontiers)) {
+        for (const f of previousOutputParams.unresolvedFrontiers) {
+          const cleanF = String(f || "").trim();
+          if (cleanF.length > 2 && !/^(?:could|would|should|can|does|do|did|what|how|why)\b/i.test(cleanF) && !/^(?:allow|allows|modulate|constrain|dissolve|preserve|epistemic)$/i.test(cleanF)) {
+            addCand({
+              seed: `Resolve empirical boundaries of frontier concept ${cleanF}`,
+              concept: cleanF,
+              type: "FRONTIER_EXPLORATION"
+            });
+          }
+        }
+      }
+    }
+
+    // 2. Learning desires from FocusedThoughtChainEngine
+    const thoughtChain = this.agent?.thoughtChain || this.agent?.focusedThoughtChain;
+    if (thoughtChain && Array.isArray(thoughtChain.learningDesires) && thoughtChain.learningDesires.length > 0) {
+      const topDesire = thoughtChain.learningDesires[0];
+      addCand({
+        seed: topDesire,
+        type: "EMPIRICAL_GROUNDING"
+      });
+    }
+
+    // 3. Active Goal from GoalManager
+    const currentGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal();
+    if (currentGoal && currentGoal.desc) {
+      addCand({
+        seed: `Investigate core operational mechanism for goal: ${currentGoal.desc}`,
+        concept: currentGoal.desc,
+        type: "EMPIRICAL_GROUNDING",
+        sdr: currentGoal.sdr
+      });
+    }
+
+    // 4. Topological Betti-1 Structural Voids
+    const ph = this.agent?.persistentHomology;
+    if (ph && Array.isArray(ph.recentHoles) && ph.recentHoles.length > 0) {
+      const topHole = ph.recentHoles[0];
+      if (topHole && topHole.nodes && topHole.nodes[0]) {
+        const voidNode = topHole.nodes[0];
+        addCand({
+          seed: `Investigate topological Betti-1 structural void surrounding ${voidNode.lbl || "concept"}`,
+          concept: voidNode.lbl,
+          node: voidNode,
+          type: "TOPOLOGICAL_VOID",
+          sdr: voidNode.sdr
+        });
+      }
+    }
+
+    // 5. Unproven Hypotheses from LogicEngine
+    const logicEngine = this.agent?.reasoning?.logicEngine || this.agent?.logicEngine;
+    if (logicEngine && Array.isArray(logicEngine.unprovenHypotheses) && logicEngine.unprovenHypotheses.length > 0) {
+      const topHypo = logicEngine.unprovenHypotheses[0];
+      if (topHypo) {
+        addCand({
+          seed: `Verify deductive certainty of hypothesis: ${topHypo.text || topHypo}`,
+          type: "DEDUCTIVE_ENTAILMENT"
+        });
+      }
+    }
+
+    // 6. High-Uncertainty / High-Curiosity nodes from Graph
+    if (this.agent?.graph?.nodes && this.agent.graph.nodes.size > 0) {
+      let scanned = 0;
+      const sourcePool = this.agent.graph.activeNodeSet?.size > 0
+        ? this.agent.graph.activeNodeSet
+        : this.agent.graph.nodes.keys();
+
+      for (const id of sourcePool) {
+        if (++scanned > 40) break;
+        const n = this.agent.graph.nodes.get(id);
+        if (!n || !n.lbl || n.lbl.startsWith("tool:") || n.lbl.startsWith("file:")) continue;
+        const blf = typeof n.blf === "number" ? n.blf : 0.5;
+        const cur = typeof n.curiosity === "number" ? n.curiosity : 0.3;
+
+        if (blf < 0.65 || cur > 0.45) {
+          addCand({
+            seed: `Deduce relational principles and causal constraints of ${n.lbl}`,
+            concept: n.lbl,
+            node: n,
+            type: "CAUSAL_TEST",
+            sdr: n.sdr
+          });
+        }
+      }
+    }
+
+    // 7. Recent User Dialogue Inquiries (Responsive Grounding)
+    if (this.agent?.dialogue && Array.isArray(this.agent.dialogue.history) && this.agent.dialogue.history.length > 0) {
+      const recentUserTurns = this.agent.dialogue.history.filter(t => t.role === "USER" || t.speaker === "USER").slice(-2);
+      for (const turn of recentUserTurns) {
+        if (turn.text && turn.text.length > 5 && !turn.text.startsWith("/")) {
+          addCand({
+            seed: `Investigate foundational epistemic premises of user inquiry: "${turn.text.slice(0, 60)}"`,
+            concept: turn.text.slice(0, 40),
+            type: "EMPIRICAL_GROUNDING"
+          });
+        }
+      }
+    }
+
+    // 8. Recent Peer Swarm Natural Language Gossip (BFT Semantic Debate & Epistemic Verification)
+    if (this.agent?.swarm && Array.isArray(this.agent.swarm._gossipHistory) && this.agent.swarm._gossipHistory.length > 0) {
+      const lastGossip = this.agent.swarm._gossipHistory[this.agent.swarm._gossipHistory.length - 1];
+      if (lastGossip && typeof lastGossip === "string" && lastGossip.length > 10) {
+        addCand({
+          seed: `Subject peer swarm gossip to empirical deduction: "${lastGossip.slice(0, 60)}"`,
+          concept: lastGossip.slice(0, 40),
+          type: "DEDUCTIVE_ENTAILMENT"
+        });
+      }
+    }
+
+    // 9. Dialectic Synthesis Candidates (Resolving Unresolved Frontiers & Epistemic Tensions)
+    if (previousOutputParams && Array.isArray(previousOutputParams.unresolvedFrontiers)) {
+      for (const f of previousOutputParams.unresolvedFrontiers.slice(0, 2)) {
+        addCand({
+          seed: `Reconcile dialectic tension between ${f} and foundational constraints via higher-order synthesis`,
+          concept: f,
+          type: "DIALECTIC_SYNTHESIS"
+        });
+      }
+    }
+
+    // 10. Multi-Scale Temporal Epistemic Boundary Gaps (Frontier between fast spikes & slow attractors)
+    if (this.temporalEngine) {
+      const gaps = this.temporalEngine.detectEpistemicBoundaryGaps(this.agent?.graph, 3);
+      for (const gap of gaps) {
+        if (gap.gapTension >= 0.10 && gap.concept) {
+          const capConcept = NaturalLanguageSynthesizer.capitalize(gap.concept);
+          addCand({
+            seed: `Resolve empirical boundaries of frontier concept ${capConcept}`,
+            concept: gap.concept,
+            type: "FRONTIER_EXPLORATION",
+            expectedEvidenceGain: Math.min(0.95, 0.65 + gap.gapTension * 0.5),
+            gapTension: gap.gapTension
+          });
+        }
+      }
+    }
+
+    // 11. Epistemic Meta-Curiosity & Self-Directed Curriculum Probes (Phase 650)
+    const curriculum = this.agent?.curriculumEngine || this.agent?.metaCuriosityCurriculumEngine;
+    if (curriculum) {
+      try {
+        const voids = curriculum.scanHighEntropyVoids();
+        if (voids && voids.length > 0) {
+          const topVoid = voids[0];
+          const probe = curriculum.generateCuriosityProbe(topVoid.node);
+          if (probe && probe.query && probe.targetNode) {
+            addCand({
+              seed: probe.query,
+              concept: probe.targetNode,
+              type: "COUNTERFACTUAL_PROBE",
+              expectedEvidenceGain: probe.expectedInfoGain || 0.70,
+              gapReduction: probe.projectedGapReduction
+            });
+          }
+        }
+      } catch (e) {}
+    }
+
+    return candidates;
+  }
+
+  /**
+   * Primary Selection Engine: Evaluates candidate inquiries, filters out superficial associations,
+   * damps circular exploration, and selects the highest-yield inquiry or declares quiescence.
+   * 
+   * @param {object} [options]
+   * @returns {{ hasUsefulWork: boolean, inquiry: object|null, reason: string, topScore: number, wisdomStatus: object }}
+   */
+  selectNextInquiry(options = {}) {
+    const previousOutput = options.previousOutputParams || this.agent?.thoughtChain?.lastOutputParams || null;
+    const candidates = this.gatherCandidateInquiries(previousOutput);
+
+    if (candidates.length === 0) {
+      this.hasUsefulWork = false;
+      this.consecutiveQuiescentSteps++;
+      return {
+        hasUsefulWork: false,
+        inquiry: null,
+        reason: "NO_CANDIDATE_INQUIRIES",
+        topScore: 0,
+        wisdomStatus: this.getWisdomStatus()
+      };
+    }
+
+    const evaluated = this.evaluateCandidateInquiries(candidates, options.contextSDR);
+
+    // Release any temporary candidate SDRs that won't be used
+    const topCandidate = evaluated[0];
+    for (let i = 1; i < evaluated.length; i++) {
+      if (evaluated[i].isTempSDR && evaluated[i].sdr) {
+        SDR.release(evaluated[i].sdr);
+      }
+    }
+
+    if (!topCandidate) {
+      this.hasUsefulWork = false;
+      this.consecutiveQuiescentSteps++;
+      return {
+        hasUsefulWork: false,
+        inquiry: null,
+        reason: "EVALUATION_EMPTY",
+        topScore: 0,
+        wisdomStatus: this.getWisdomStatus()
+      };
+    }
+
+    // Check if the top candidate meets the Useful Work Threshold (self-adjusting via DynamicMetaTuner & AffectiveHomeostasisEngine)
+    let activeThreshold = this.agent?.metaLearner?.dynamicMetaTuner?.params?.usefulWorkThreshold ?? this.minUsefulWorkThreshold;
+    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    if (homeostasis) {
+      if (homeostasis.mode === "RESTORATIVE_QUIESCENCE" || homeostasis.metabolicEnergy < 15.0) {
+        activeThreshold += 0.50; // Heavily penalize exploration during fatigue
+      } else {
+        const radiusMult = homeostasis.getSearchRadiusMultiplier();
+        activeThreshold = activeThreshold / Math.max(0.4, radiusMult);
+      }
+    }
+
+    if (topCandidate.compositeScore < activeThreshold || topCandidate.circularityPenalty > 0.8) {
+      this.hasUsefulWork = false;
+      this.consecutiveQuiescentSteps++;
+
+      bus.emit("SYS_LOG", {
+        type: "THK_SELECT",
+        msg: `[Autonomous Thought Selector] Quiescence detected: Top candidate "${topCandidate.seed}" scored ${topCandidate.compositeScore.toFixed(2)} (below dynamic threshold ${activeThreshold.toFixed(2)} or circular: ${topCandidate.circularityScore.toFixed(2)}). Preserving energy and avoiding circular rumination.`
+      });
+
+      if (topCandidate.isTempSDR && topCandidate.sdr) {
+        SDR.release(topCandidate.sdr);
+      }
+
+      return {
+        hasUsefulWork: false,
+        inquiry: null,
+        reason: topCandidate.circularityPenalty > 0.8 ? "CIRCULAR_RUMINATION_AVOIDED" : "BELOW_EVIDENCE_THRESHOLD",
+        topScore: topCandidate.compositeScore,
+        wisdomStatus: this.getWisdomStatus()
+      };
+    }
+
+    // Worthwhile Inquiry Selected!
+    this.hasUsefulWork = true;
+    this.consecutiveQuiescentSteps = 0;
+    this.lastSelectedInquiry = topCandidate;
+
+    // Active Inference MDL Parataxis Compaction: Produce dense, high-information-density natural language expression
+    const mdlComp = BitwiseActiveInference.evaluateMDLExpression(topCandidate.seed);
+    const finalizedSeed = (mdlComp.policyId === "MDL_PARATAXIS" && mdlComp.semanticFidelityPct >= 90)
+      ? mdlComp.selectedText
+      : topCandidate.seed;
+
+    // Package parameter inputs for the next thought
+    const inputParams = {
+      source: "AUTONOMOUS_THOUGHT_SELECTOR",
+      inquiryType: topCandidate.type,
+      targetConcept: topCandidate.concept || finalizedSeed,
+      expectedEvidenceGain: topCandidate.expectedEvidenceGain,
+      verificationYield: topCandidate.verificationYield,
+      epistemicUncertainty: topCandidate.epistemicUncertainty,
+      activeInferenceEFE: mdlComp.efe,
+      mdlCompressionRatio: mdlComp.compressionRatioPct,
+      antecedentOutput: previousOutput,
+      timestamp: Date.now()
+    };
+
+    const finalInquiry = {
+      seed: finalizedSeed,
+      rawSeed: topCandidate.seed,
+      type: topCandidate.type,
+      concept: topCandidate.concept,
+      expectedEvidenceGain: topCandidate.expectedEvidenceGain,
+      compositeScore: topCandidate.compositeScore,
+      inputParams,
+      sdr: topCandidate.sdr,
+      isTempSDR: topCandidate.isTempSDR
+    };
+
+    bus.emit("SYS_LOG", {
+      type: "THK_SELECT",
+      msg: `[Autonomous Thought Selector] Selected worthwhile inquiry (EFE: ${mdlComp.efe.toFixed(2)}, MDL Red: ${mdlComp.compressionRatioPct.toFixed(1)}%): "${finalizedSeed}" [${topCandidate.type}] (Expected Evidence Gain: ${topCandidate.expectedEvidenceGain.toFixed(2)}, Score: ${topCandidate.compositeScore.toFixed(2)}).`
+    });
+
+    return {
+      hasUsefulWork: true,
+      inquiry: finalInquiry,
+      reason: "HIGH_EVIDENCE_INQUIRY_SELECTED",
+      topScore: topCandidate.compositeScore,
+      wisdomStatus: this.getWisdomStatus()
+    };
+  }
+
+  /**
+   * Feedback & Verification Update:
+   * Records the actual outcome of an executed thought, updates empirical yields,
+   * adds to the visited anti-circularity signatures, and advances the entity's epistemic maturity.
+   * 
+   * @param {object} inquiry The executed inquiry object
+   * @param {object} outcome The outcome report from ThoughtChainEngine
+   */
+  recordInquiryOutcome(inquiry, outcome = {}) {
+    if (!inquiry) return;
+
+    const inqType = inquiry.type || "FRONTIER_EXPLORATION";
+    const status = outcome.verificationStatus || outcome.status || "FRONTIER";
+    const actualEvidenceGain = typeof outcome.evidenceGainActual === "number" ? outcome.evidenceGainActual : 0.5;
+    const coreUpdates = outcome.coreUpdatesApplied || {};
+
+    // 1. Update Empirical Verification Yield for this pattern
+    let stat = this.yieldByType.get(inqType);
+    if (!stat) {
+      stat = { total: 0, verified: 0, revised: 0, disproven: 0, meanEvidenceGain: 0.5 };
+      this.yieldByType.set(inqType, stat);
+    }
+
+    stat.total++;
+    if (status === "PROVEN" || status === "VERIFIED") stat.verified++;
+    else if (status === "REVISED" || status === "TENSION_RESOLVED") stat.revised++;
+    else if (status === "DISPROVEN") stat.disproven++;
+
+    stat.meanEvidenceGain = Number((stat.meanEvidenceGain * 0.85 + actualEvidenceGain * 0.15).toFixed(3));
+
+    // 2. Add to Visited Signatures FIFO buffer (anti-circularity tracking)
+    const visitedSDR = inquiry.sdr ? inquiry.sdr.clone() : SDR.simHash(inquiry.seed || "");
+    this.visitedSignatures.push({
+      seed: inquiry.seed || "",
+      type: inqType,
+      sdr: visitedSDR,
+      timestamp: Date.now()
+    });
+
+    if (this.visitedSignatures.length > this.maxVisitedSignatures) {
+      const removed = this.visitedSignatures.shift();
+      if (removed && removed.sdr) {
+        try { SDR.release(removed.sdr); } catch (e) {}
+      }
+    }
+
+    // 3. Step-by-Step Epistemic Maturity & Wisdom Progression
+    // Every verified conclusion, resolved contradiction, or core update advances wisdom
+    let wisdomDelta = 0;
+    if (status === "PROVEN" || status === "VERIFIED") wisdomDelta += 2;
+    if (status === "REVISED") wisdomDelta += 3; // Learning from error is doubly informative!
+    if (status === "TENSION_RESOLVED") wisdomDelta += 4; // Dialectic resolution of contradiction is maximally informative!
+    if (Array.isArray(outcome.dialecticTriads) && outcome.dialecticTriads.length > 0) wisdomDelta += 2;
+    if (coreUpdates.logicCore) wisdomDelta += 1;
+    if (coreUpdates.worldModelCore) wisdomDelta += 1;
+    if (coreUpdates.memoryCore) wisdomDelta += 1;
+    if (coreUpdates.languageCore) wisdomDelta += 1;
+    if (coreUpdates.dynamicCortices) wisdomDelta += 1;
+
+    this.wisdomScore += wisdomDelta;
+
+    // Epistemic Maturity Curve: smooth logistic progression from nascent 0.05 to 1.0
+    // At ~150 wisdom points, entity reaches mature level
+    const progress = this.wisdomScore / 150.0;
+    this.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
+
+    this.wisdomTitle = this.getMaturityTitle();
+
+    // Sync to AgentCore
+    if (this.agent) {
+      this.agent.epistemicMaturity = this.epistemicMaturity;
+      this.agent.wisdomScore = this.wisdomScore;
+      this.agent.wisdomTitle = this.wisdomTitle;
+    }
+
+    // 4. Record to inquiry history
+    this.inquiryHistory.push({
+      seed: inquiry.seed,
+      type: inqType,
+      status,
+      actualEvidenceGain,
+      wisdomDelta,
+      timestamp: Date.now()
+    });
+
+    if (this.inquiryHistory.length > this.maxInquiryHistory) {
+      this.inquiryHistory.shift();
+    }
+
+    // 5. Multi-Scale Temporal Attractor Dynamics Update
+    if (this.temporalEngine) {
+      const coreConcept = inquiry.concept || (typeof this.agent?.thoughtChain?.constructor?.distillCoreConcept === "function" 
+        ? this.agent.thoughtChain.constructor.distillCoreConcept(inquiry.seed) 
+        : inquiry.seed);
+      if (coreConcept) {
+        const isVerified = status === "PROVEN" || status === "VERIFIED" || status === "TENSION_RESOLVED";
+        this.temporalEngine.recordActivation(coreConcept, isVerified ? 0.9 : 0.45);
+        this.temporalEngine.stepTemporalDynamics();
+      }
+    }
+
+    // 6. Dynamic Meta-Tuner Multi-Objective Gradient Adaptation
+    if (this.agent?.metaLearner && typeof this.agent.metaLearner.recordEpistemicOutcome === "function") {
+      const entropyDelta = (status === "PROVEN" || status === "VERIFIED")
+        ? -0.045
+        : (status === "REVISED" || status === "TENSION_RESOLVED")
+        ? -0.055
+        : (status === "DISPROVEN")
+        ? -0.020
+        : 0.002;
+      this.agent.metaLearner.recordEpistemicOutcome(actualEvidenceGain, entropyDelta, {
+        seed: inquiry.seed,
+        type: inqType,
+        status
+      });
+    }
+
+    bus.emit("SYS_LOG", {
+      type: "WISDOM",
+      msg: `[Wisdom Advancement] Thought outcome: ${status} (+${wisdomDelta} wisdom pts, Total: ${this.wisdomScore}). Maturity: ${this.wisdomTitle} (${Math.round(this.epistemicMaturity * 100)}%).`
+    });
+  }
+
+  /**
+   * Human-readable title for current epistemic maturity level.
+   * @returns {string}
+   */
+  getMaturityTitle() {
+    const m = this.epistemicMaturity;
+    if (m < 0.15) return "Level 0: Tabula Rasa (Nascent Inquirer)";
+    if (m < 0.35) return "Level 1: Empirical Observer (Foundational)";
+    if (m < 0.55) return "Level 2: Structured Deductive Reasoner";
+    if (m < 0.75) return "Level 3: Dialectic & Causal Synthesizer";
+    if (m < 0.90) return "Level 4: Adaptive World Modeler";
+    return "Level 5: Integrated Epistemic Mind";
+  }
+
+  /**
+   * Global status report on thought selection, wisdom, and verification yields.
+   * @returns {object}
+   */
+  getWisdomStatus() {
+    let totalInquiries = 0;
+    let totalVerified = 0;
+    for (const stat of this.yieldByType.values()) {
+      totalInquiries += stat.total;
+      totalVerified += stat.verified;
+    }
+    const globalVerifiedRate = totalInquiries > 0 ? (totalVerified / totalInquiries) : 0.5;
+
+    return {
+      epistemicMaturity: this.epistemicMaturity,
+      maturityPct: Math.round(this.epistemicMaturity * 100),
+      wisdomScore: this.wisdomScore,
+      wisdomTitle: this.wisdomTitle,
+      hasUsefulWork: this.hasUsefulWork,
+      consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
+      globalVerifiedRate: Number(globalVerifiedRate.toFixed(3)),
+      visitedSignaturesCount: this.visitedSignatures.length,
+      historyCount: this.inquiryHistory.length
+    };
+  }
+
+  destroy() {
+    for (const item of this.visitedSignatures) {
+      if (item && item.sdr) {
+        try { SDR.release(item.sdr); } catch (e) {}
+      }
+    }
+    this.visitedSignatures = [];
+    this.inquiryHistory = [];
+    this.yieldByType.clear();
+    this.agent = null;
+  }
+}

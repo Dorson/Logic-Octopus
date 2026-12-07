@@ -1,0 +1,18 @@
+# Emotions, Affective States & Psychological Dispositions
+# Format: primary_word,synonym1,synonym2,...
+fear,anxiety,apprehension,dread,terror,trepidation,consternation,panic,fright,alarm,disquiet,unease,misgiving,phobia
+anger,fury,rage,wrath,resentment,indignation,outrage,exasperation,animosity,hostility,irritation,choleric,fuming
+joy,happiness,delight,elation,euphoria,ecstasy,jubilation,bliss,exultation,glee,contentment,rapture,thrill
+sadness,grief,sorrow,melancholy,despair,despondency,dejection,heartache,woe,mourning,anguish,dismay,gloomb
+surprise,astonishment,amazement,wonder,bewilderment,stupefaction,startle,awe,flabbergasted,dumbfounded
+disgust,repulsion,revulsion,abhorrence,loathing,aversion,detestation,distaste,nausea,antipathy
+love,affection,adoration,devotion,tenderness,attachment,passion,fondness,infatuation,warmth,amity,compassion
+empathy,compassion,sympathy,attunement,resonance,commiseration,understanding,fellow_feeling,emotional_contagion
+shame,guilt,embarrassment,mortification,humiliation,remorse,contrition,compunction,self_reproach,chagrin
+pride,satisfaction,self_esteem,dignity,gratification,fulfillment,self_respect,triumph,hubris,arrogance
+hope,optimism,expectation,aspiration,confidence,trust,anticipation,sanguine,encouragement,faith
+envy,jealousy,covetousness,resentment,begrudging,bitterness,rivalry,spite,malice
+calmness,serenity,tranquility,composure,equanimity,placidity,peacefulness,unruffled,halcyon,repose
+curiosity,wonder,inquisitiveness,interest,fascination,intrigued,eagerness,inquiry,enthusiasm
+boredom,apathy,lethargy,ennui,listlessness,weariness,indifference,monotony,dullness,passivity
+disposition,temperament,character,mood,inclination,propensity,tendency,outlook,affect,constitution

@@ -1,0 +1,17 @@
+# Operating Systems Kernels, Memory Management & Low-Level Systems
+# Format: primary_word,synonym1,synonym2,...
+virtual_memory,page_table,tlb,translation_lookaside_buffer,page_fault,demand_paging,page_replacement,lru_page,dirty_bit
+context_switch,register_state,program_counter,process_control_block,pcb,kernel_stack,user_stack,cpu_state,save_restore
+interrupt_handling,interrupt_vector_table,ivt,interrupt_service_routine,isr,irq,apic,top_half_bottom_half,softirq,tasklet
+system_calls,sys_enter,sys_exit,syscall_table,user_space,kernel_space,privilege_level,ring_0,ring_3,trap
+process_scheduling,cfs,completely_fair_scheduler,round_robin,multilevel_feedback_queue,priority_preemption,cpu_affinity,time_slice
+ebpf,extended_berkeley_packet_filter,kernel_tracing,kprobe,uprobe,tracepoint,bpf_verifier,jit_compiler_kernel
+memory_management_unit,mmu,page_table_walk,huge_pages,numa,non_uniform_memory_access,slab_allocator,buddy_allocator,kmalloc
+kernel_synchronization,mutex,spinlock,semaphore,rw_semaphore,rcu,read_copy_update,memory_barrier,atomic_operations
+containers_isolation,cgroups,control_groups,namespaces,pid_namespace,net_namespace,chroot,containerd,kernel_namespaces
+ipc_mechanisms,inter_process_communication,pipe,named_pipe,shared_memory,message_queue,unix_domain_socket,futex
+file_system_internals,inode,dentry,vfs,virtual_file_system,ext4,btrfs,zfs,journaling,block_allocation,page_cache
+device_drivers,character_device,block_device,major_minor_number,dma,direct_memory_access,memory_mapped_io,mmio,pci_driver
+kernel_security,seccomp,selinux,apparmor,capabilities,aslr,kernel_address_space_layout_randomization,smep,smap
+boot_process,uefi,bios,bootloader,grub,initrd,initramfs,systemd,pid_1,kernel_initialization
+kernel_profiling,perf_events,ftrace,valgrind,ebpf_profiling,lockdep,kasan,kernel_address_sanitizer

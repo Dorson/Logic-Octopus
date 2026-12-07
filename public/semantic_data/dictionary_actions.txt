@@ -1,0 +1,22 @@
+# Actions, Transformations, Verbs & Cognitive Dynamics
+# Format: primary_word,synonym1,synonym2,...
+observe,examine,inspect,survey,scrutinize,analyze,monitor,view,perceive,discern,witness,notice,regard,study,scan
+synthesize,combine,integrate,amalgamate,fuse,blend,merge,consolidate,unify,harmonize,compose,aggregate,synthesise
+execute,perform,implement,enact,fulfill,conduct,transact,discharge,prosecute,operate,administer,accomplish,achieve
+evaluate,assess,appraise,judge,gauge,rate,estimate,calculate,measure,benchmark,weigh,critique,review
+transform,alter,modify,convert,metamorphose,transmute,reorganize,reshape,restructure,adapt,transfigure,remake
+deconstruct,disassemble,dismantle,dissect,decompose,break_down,analyze,unpack,deconstruct,delineate
+communicate,transmit,convey,express,impart,articulate,disclose,relay,promulgate,divulge,broadcast,disseminate
+create,generate,produce,originate,invent,fabricate,devise,construct,forge,fashion,author,pioneer,formulate
+destroy,annihilate,demolish,dismantle,eradicate,obliterate,extinguish,raze,nullify,quash,wreck
+inquire,investigate,probe,query,interrogate,explore,search,scrutinize,examine,sift,canvas,audit
+verify,validate,confirm,corroborate,substantiate,authenticate,attest,certify,ratify,endorse,vouch
+refute,disprove,rebut,invalidate,gainsay,contest,contradict,counter,repudiate,debunk,confute
+negotiate,bargain,deliberate,arbitrate,mediate,confer,parley,reconcile,settle,compromise
+accelerate,expedite,hasten,speed,advance,precipitate,galvanize,quicken,boost,spur,stimulate
+decelerate,retard,delay,slackened,slow,dampen,check,curtail,brake,restrain,inhibit
+strengthen,fortify,reinforce,consolidate,buttress,toughen,bolster,stiffen,brace,potentiate
+weaken,attenuate,undermine,subvert,enfeeble,debilitate,sap,dampen,impair,dilute
+collaborate,cooperate,partner,coalesce,federate,ally,conspire,league,unite,conjoin
+optimize,refine,enhance,perfect,streamline,tune,maximize,calibrate,prune,polish
+navigate,traverse,steer,maneuver,guide,direct,pilot,chart,route,orient

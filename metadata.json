@@ -1,0 +1,9 @@
+{
+  "name": "V9 Logic Octopus Ai entity with efficient CPU Bit Logic.",
+  "description": "Autonomous AI entity using bitwise logic, fuzzy logic, and clever computer science to create a digital mind that can operate on any CPU.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "Autonomous learning, acting, reasoning and creating.",
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

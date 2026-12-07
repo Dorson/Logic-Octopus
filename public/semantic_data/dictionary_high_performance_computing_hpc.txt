@@ -1,0 +1,17 @@
+# High-Performance Computing, Parallel Architectures & Supercomputing
+# Format: primary_word,synonym1,synonym2,...
+message_passing_interface,mpi,mpi_send,mpi_recv,mpi_bcast,mpi_reduce,mpi_allreduce,non_blocking_mpi,mpi_comm
+openmp,omp_parallel,omp_for,omp_barrier,thread_private,reduction_clause,omp_critical,task_parallelism
+cuda_programming,cuda_kernel,thread_block,grid_dim,block_dim,shared_memory_cuda,warp_divergence,coalesced_memory
+rocm_hip,hip_kernel,amd_gpu,rocm_stack,hip_malloc,hip_launch_kernel,mi300,cdna_architecture
+simd_vectorization,avx_512,avx2,neon_arm,vector_registers,auto_vectorization,loop_vectorization,simd_width
+roofline_model,arithmetic_intensity,memory_bandwidth,peak_performance,flop_per_byte,memory_bound,compute_bound
+interconnect_hpc,infiniband,roce,rdma,remote_direct_memory_access,slurm,pbs_pro,fat_tree_topology,dragonfly_topology
+scaling_metrics,weak_scaling,strong_scaling,amdahl_law,gustafson_law,speedup_efficiency,parallel_overhead
+cache_coherence,mesi_protocol,moesi_protocol,snooping_cache,directory_based_coherence,false_sharing,cache_line_flush
+numa_architecture,numa_node,first_touch_policy,non_uniform_memory,socket_affinity,thread_pinning
+gpfu_acceleration,tensor_cores,matrix_core,fp16_fp32_mixed_precision,bf16,tf32,fp8,hbm3,high_bandwidth_memory
+supercomputer_benchmarks,linpack,hpcg,hpl_benchmark,top500,petaflops,exaflops,green500
+parallel_file_systems,lustre,gpfs,beegfs,pvfs,stripe_count,ost,mdt,parallel_io,hdf5,netcdf
+distributed_shared_memory,upc,coarray_fortran,shmem,pgas,partitioned_global_address_space,gasnet
+profiling_hpc,scalasca,vampir,vtune,nsight_systems,nsight_compute,tau_profiler,score_p

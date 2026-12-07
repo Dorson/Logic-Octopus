@@ -1,0 +1,1000 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0a0a0f">
+<title>V9 Logic Octopus Ai entity with efficient CPU Bit Logic.</title>
+<meta name="description" content="Autonomous AI entity using bitwise logic, fuzzy logic, and clever computer science to create a digital mind that can operate on any CPU.">
+<meta property="og:title" content="V9 Logic Octopus Ai entity with efficient CPU Bit Logic.">
+<meta property="og:description" content="Autonomous AI entity using bitwise logic, fuzzy logic, and clever computer science to create a digital mind that can operate on any CPU.">
+<link rel="manifest" href="./manifest.json">
+<link rel="stylesheet" href="./index.css?v=16.2">
+</head>
+<body>
+
+<!-- HTML TEMPLATES -->
+<div id="templates" style="display:none;">
+ <template id="tpl-msg">
+ <div class="msg flex-col gap-sm bg-surface border rounded-sm p-md shrink-0 leading-relaxed text-md transition-all">
+ <div class="flex items-center gap-sm mb-xs">
+ <span class="msg-sender text-xs font-bold uppercase opacity-75"></span>
+ <span class="msg-tag badge badge-cyan" style="display:none"></span>
+ <span class="msg-time text-xs text-fg3 ml-auto"></span>
+ </div>
+ <div class="msg-body whitespace-pre-wrap break-word text-fg"></div>
+ </div>
+ </template>
+
+ <template id="tpl-term-row">
+ <div class="flex flex-col gap-xs leading-relaxed break-word hover:bg-surface2 rounded-sm px-sm py-xs transition-all border-b border-border">
+ <span class="t-ts text-fg3 text-xs whitespace-nowrap select-none shrink-0 pt-xs"></span>
+ <span class="t-msg text-sm flex-1"></span>
+ </div>
+ </template>
+
+ <template id="tpl-gossip">
+ <div class="flex-col gap-sm bg-surface border rounded-sm p-md shrink-0">
+ <div class="flex items-center gap-sm mb-xs">
+ <span class="g-from text-xs font-bold uppercase"></span>
+ <span class="g-type badge badge-cyan"></span>
+ <span class="g-ts text-xs text-fg3 ml-auto"></span>
+ </div>
+ <div class="g-body text-sm text-fg break-word leading-relaxed"></div>
+ </div>
+ </template>
+
+ <template id="tpl-tool">
+ <div class="card flex-col gap-sm">
+ <div class="flex justify-between items-start gap-sm mb-xs">
+ <div class="tool-fn font-bold text-sm"></div>
+ <span class="tool-badge badge shrink-0"></span>
+ </div>
+ <div class="tool-desc text-xs text-fg3 leading-relaxed mb-xs"></div>
+ <div class="tool-code text-xs text-purple bg-bg p-sm rounded-sm font-mono overflow-y-auto max-h-[60px] whitespace-pre-wrap border border-border"></div>
+ <div class="tool-uses text-xs text-fg3 mt-xs"></div>
+ </div>
+ </template>
+
+ <template id="tpl-evo">
+ <div class="flex gap-sm py-sm border-b border-border items-start">
+ <div class="evo-icon w-[24px] h-[24px] rounded-full flex items-center justify-center text-sm shrink-0"></div>
+ <div class="flex flex-col flex-1 gap-xs">
+ <div class="evo-title text-sm font-bold"></div>
+ <div class="evo-desc text-xs text-fg3 leading-relaxed"></div>
+ </div>
+ <div class="evo-ts text-xs text-fg3 whitespace-nowrap"></div>
+ </div>
+ </template>
+
+ <template id="tpl-vfs-card">
+ <div class="card flex-col gap-sm">
+ <div class="flex justify-between items-center">
+ <span class="vfs-title font-bold text-sm text-fg truncate flex-1 pr-sm"></span>
+ <span class="vfs-badge badge badge-purple"></span>
+ </div>
+ <div class="vfs-status text-xs text-fg3"></div>
+ <div class="vfs-chunks flex flex-wrap gap-[2px] mt-xs"></div>
+ </div>
+ </template>
+
+ <template id="tpl-modal">
+ <div class="modal-overlay fixed inset-0 z-[100] flex items-center justify-center bg-black/80 backdrop-blur-sm p-md">
+ <div class="modal-content bg-surface border rounded-md p-lg flex-col gap-md max-w-[400px] w-full shadow-xl animate-in fade-in zoom-in duration-200">
+ <div class="modal-header font-bold text-lg text-fg">Confirmation</div>
+ <div class="modal-body text-md text-fg2 leading-relaxed"></div>
+ <div class="modal-footer flex justify-end gap-sm mt-md">
+ <button class="modal-cancel btn btn-ghost px-md py-sm rounded-sm text-sm">Cancel</button>
+ <button class="modal-confirm btn btn-red px-md py-sm rounded-sm text-sm">Confirm</button>
+ </div>
+ </div>
+ </div>
+ </template>
+</div>
+
+<!-- GENETIC MEMORY -->
+<script id="genetic-memory" type="application/json">{}</script>
+
+<!-- GLOBALS & SHIELDS -->
+<script>
+window.togglePause = function() {
+    console.warn("togglePause called before main.js loaded");
+};
+window.addEventListener('error', e => { 
+    if (window.UI) window.UI.log('ERR', `Global Exception: ${e.message}`); 
+    else document.getElementById('ui-sys-text') && (document.getElementById('ui-sys-text').innerHTML = `<span style="color:red">Fatal Error: ${e.message}</span>`);
+});
+window.addEventListener('unhandledrejection', e => { 
+    if (e.reason && e.reason.message && e.reason.message.includes('WebSocket closed without opened')) return;
+    if (window.UI) window.UI.log('ERR', `Unhandled Promise: ${e.reason?.message || e.reason}`); 
+    else document.getElementById('ui-sys-text') && (document.getElementById('ui-sys-text').innerHTML = `<span style="color:red">Fatal Promise: ${e.reason?.message || e.reason}</span>`);
+});
+</script>
+<!-- CDN LOADS -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+
+<!-- TOP STATUS BAR -->
+<div id="topbar" class="flex items-center px-md shrink-0 z-20 bg-bg border-b h-[40px] gap-sm flex-wrap">
+ <button class="mobile-toggle" onclick="document.getElementById('sidebar').classList.toggle('mobile-open')">☰</button>
+ <div class="flex items-center gap-sm text-sm font-black text-fg tracking-wide mr-xs">
+ <div class="w-[20px] h-[20px] rounded-sm flex items-center justify-center text-xs bg-surface2" style="background:linear-gradient(135deg,var(--gold),var(--orange))">🐙</div>
+ <span class="hide-mobile">Logic Octopus Digital Entity</span>
+ </div>
+ <div class="tb-pill"><div class="tb-dot pulse" id="sys-dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></div><span id="ui-sys-text" class="text-fg2">Booting…</span></div>
+ <div id="compute-tier-badge" class="flex items-center gap-1.5 px-2 py-0.5 rounded text-xs font-mono font-medium hide-mobile" style="background: rgba(16, 185, 129, 0.08); color: var(--emerald); border: 1px solid rgba(16, 185, 129, 0.25);">
+  <span id="compute-tier-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;box-shadow:0 0 6px #10b981"></span>
+  <span id="compute-tier-text">TIER: AUTO</span>
+  <span style="opacity:0.4">·</span>
+  <span id="compute-budget-text">RAF: 8.0ms</span>
+ </div>
+ <div class="ml-auto flex items-center gap-sm">
+ <button id="btn-pause-resume" class="btn sm btn-orange" onclick="window.togglePause()">⏸️ Pause</button>
+ </div>
+</div>
+
+<!-- SHELL -->
+<div id="shell">
+
+<!-- SIDEBAR -->
+<aside id="sidebar">
+ <nav class="flex flex-col flex-1 overflow-y-auto py-sm">
+ <div class="sb-group-label">Interaction</div>
+ <div class="sb-item active" data-view="view-dialogue">
+ <div class="sb-item-icon">💬</div><span class="sb-label">Dialogue</span><span class="badge badge-solid-red" id="badge-dialogue" style="display:none">!</span>
+ </div>
+ 
+ <div class="sb-group-label">Data</div>
+ <div class="sb-item" data-view="view-explorer">
+ <div class="sb-item-icon">📁</div><span class="sb-label">File Explorer</span>
+ </div>
+ <div class="sb-item" data-view="view-ingestion">
+ <div class="sb-item-icon">📂</div><span class="sb-label">Data Ingestion</span><span class="badge badge-solid-blue" id="badge-ingestion" style="display:none">0</span>
+ </div>
+
+ <div class="sb-group-label">Cognition</div>
+ <div class="sb-item" data-view="view-mind">
+ <div class="sb-item-icon">🧠</div><span class="sb-label">Mind &amp; Drives</span>
+ </div>
+
+ <div class="sb-item" data-view="view-lattice">
+ <div class="sb-item-icon">🕸️</div><span class="sb-label">Semantic Neighbor Network</span><span class="badge badge-solid-gold" id="badge-nodes">0</span>
+ </div>
+
+
+ <div class="sb-group-label">Intelligence</div>
+ <div class="sb-item" data-view="view-bitintel">
+ <div class="sb-item-icon">⚡</div><span class="sb-label">BitIntel Engine</span><span class="badge badge-solid-teal" id="badge-bitintel">HDC</span>
+ </div>
+ <div class="sb-item" data-view="view-forge">
+ <div class="sb-item-icon">🛠️</div><span class="sb-label">Tool Forge</span><span class="badge badge-solid-gold" id="badge-tools">0</span>
+ </div>
+
+ <div class="sb-group-label">Network</div>
+ <div class="sb-item" data-view="view-swarm">
+ <div class="sb-item-icon">📡</div><span class="sb-label">Hive Swarm</span><span class="badge badge-solid-blue" id="badge-swarm">0</span>
+ </div>
+
+ <div class="sb-group-label">System</div>
+ <div class="sb-item" data-view="view-backup">
+ <div class="sb-item-icon">💾</div><span class="sb-label">Backup &amp; Restore</span>
+ </div>
+ <div class="sb-item" data-view="view-terminal">
+ <div class="sb-item-icon">⚙️</div><span class="sb-label">Terminal Feed</span>
+ </div>
+ <div class="sb-item" data-view="view-benchmark">
+ <div class="sb-item-icon">🧪</div><span class="sb-label">Benchmark &amp; Testing</span>
+ </div>
+ <div class="sb-item" data-view="view-profiler">
+ <div class="sb-item-icon">⏱️</div><span class="sb-label">Process Monitor</span>
+ </div>
+ <div class="sb-item" data-view="view-settings">
+ <div class="sb-item-icon">🛠️</div><span class="sb-label">Settings</span>
+ </div>
+ <div class="sb-item" data-view="view-about">
+ <div class="sb-item-icon">ℹ️</div><span class="sb-label">About</span>
+ </div>
+ </nav>
+
+ <div class="p-md border-t flex flex-col gap-sm shrink-0 hide-mobile">
+ </div>
+</aside>
+
+<!-- MAIN CONTENT -->
+<main>
+
+ <!-- V1: DIALOGUE -->
+ <section id="view-dialogue" class="view active flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Dialogue</span>
+ <div class="flex flex-wrap gap-sm">
+ <button id="btn-mute" class="btn sm">🔊 Voice</button>
+ <button id="btn-clear-dlg" class="btn sm">Clear</button>
+ </div>
+ </div>
+ <span class="text-xs text-fg3" id="dlg-provider-lbl">Autonomous Proactive Sentence-Synthesizing VSA Engine</span>
+ </div>
+ <div class="help-banner" id="dlg-help">
+ <strong>Holographic Sentences Upgrade</strong> — The AI now natively thinks, constructs, and responds in logically generated sentences using Markov-Bitwise directed logic. Infinite nested dimensionality supported via VSA circular shifted vectors.<br>
+ <code>swarm_delta [concept]</code> · <code>bit_holographic_compress [sentence]</code> · <code>causalbridge A | B</code> · <code>project_thought</code>
+ <button class="btn xs mt-xs block" onclick="this.closest('.help-banner').style.display='none'">Dismiss</button>
+ </div>
+ <div id="dialogue-log" class="flex-1 overflow-y-auto flex flex-col gap-sm mb-md pr-xs"></div>
+ <div class="flex flex-col sm:flex-row gap-sm shrink-0">
+ <input type="text" id="user-input" placeholder="Transmit thought, question, or command…" autocomplete="off" class="flex-1 text-md py-sm px-md">
+ <button id="btn-send" class="btn btn-blue py-sm">Transmit</button>
+ </div>
+ </section>
+ 
+ <!-- V2: FILE EXPLORER -->
+ <section id="view-explorer" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex items-center justify-between">
+ <span class="text-lg font-black text-fg tracking-tight">File Explorer</span>
+ </div>
+ <span class="text-xs text-fg3">Virtual File System</span>
+ </div>
+ 
+ <div id="vfs-explorer" class="flex-1 flex flex-col gap-md overflow-hidden"></div>
+ </section>
+
+ <!-- V2.1: DATA INGESTION -->
+ <section id="view-ingestion" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Data Ingestion</span>
+ <div class="flex items-center gap-xs flex-wrap">
+ <button id="btn-reload-semantic-data" class="btn sm btn-purple flex items-center gap-xs" onclick="window.DataIngestor.reloadSemanticData()" title="Force re-read and re-ingest all semantic dictionary files from /public/semantic_data"><span>🔄</span> <span>Force Re-read Semantic Data</span></button>
+ <button id="btn-clear-completed-vfs" class="btn sm btn-subtle" onclick="window.DataIngestor.clearCompleted()">Clear Completed</button>
+ <button id="btn-clear-vfs" class="btn sm btn-red" onclick="window.DataIngestor.clear()">Clear All RAM Queue</button>
+ </div>
+ </div>
+ <span class="text-xs text-fg3">Asynchronous Studying Engine</span>
+ </div>
+ 
+ <div id="vfs-ingestion" class="flex-1 flex flex-col gap-md overflow-y-auto">
+ <div class="help-banner">
+ Loads massive dictionaries & textual logic safely. Now explicitly learns <strong>Sentence Syntax and Deep Concepts</strong> (Bigrams/Trigrams) dynamically mapping complex topological concepts.
+ </div>
+ <div class="border-2 border-dashed border-border2 rounded-lg p-lg text-center text-fg2 cursor-pointer transition-all shrink-0 hover:border-blue hover:bg-surface hover:text-fg" id="vfs-dropzone">
+ <div class="text-2xl mb-sm">📦</div>
+ <strong>Drag &amp; Drop ZIP or Text files here</strong><br>
+ <span class="text-sm opacity-75">or click to browse local files</span>
+ </div>
+ <input type="file" id="vfs-file-input" multiple accept=".zip,.txt,.md,.json,.csv,.js,.html" style="display:none">
+ <div class="flex flex-col gap-sm overflow-y-auto flex-1" id="vfs-file-list"></div>
+ </div>
+ </section>
+
+ <!-- V3: MIND & DRIVES -->
+ <section id="view-mind" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <span class="text-lg font-black text-fg tracking-tight">Mind &amp; Drives</span>
+ <span class="text-xs text-fg3">Autonomic metabolism monitor</span>
+ </div>
+ 
+ <div class="flex flex-col gap-md overflow-y-auto flex-1 pr-xs">
+ <div class="card flex flex-col">
+ <div class="card-title">Active State & HDC Context</div>
+ <div class="flex flex-col gap-xs text-sm text-fg3 mt-sm mb-sm bg-surface2 p-sm rounded-sm border border-border2">
+    <div class="flex justify-between"><span>Current Goal:</span> <strong id="ui-current-goal" class="text-gold truncate max-w-[70%]">None</strong></div>
+    <div class="flex justify-between"><span>Active Tool:</span> <strong id="ui-active-tool" class="text-pink">None</strong></div>
+    <div class="flex justify-between"><span>Interplay Consensus:</span> <strong id="ui-interplay-consensus" class="text-teal truncate max-w-[70%]">Neutral</strong></div>
+    <div class="flex justify-between"><span>Thought Flow:</span> <strong id="ui-thought-flow" class="text-purple truncate max-w-[70%]">Active Flow</strong></div>
+    <div class="flex justify-between"><span>Epistemic Maturity:</span> <strong id="ui-wisdom-level" class="text-gold truncate max-w-[70%]">Level 0: Tabula Rasa</strong></div>
+    <div class="flex justify-between"><span>Thought Selection Mode:</span> <strong id="ui-thought-selection-mode" class="text-green truncate max-w-[70%]">Active Inquiring</strong></div>
+    <div class="flex justify-between"><span>Latest Artifact:</span> <strong id="ui-latest-artifact" class="text-teal truncate max-w-[70%]">None</strong></div>
+ </div>
+ <div class="flex items-center gap-md mt-sm flex-wrap">
+ <div class="w-[60px] h-[60px] rounded-full border-[3px] border-border2 flex flex-col items-center justify-center text-xs text-fg3 shrink-0" id="state-ring">
+ <div class="text-lg font-black text-fg" id="state-ring-val">—</div>
+ </div>
+ <div class="flex flex-col gap-xs text-sm text-fg3 flex-1 min-w-[120px]">
+ <div>Generation: <strong id="ui-gen" class="text-purple">1</strong></div>
+ <div>Memory Nodes: <strong id="ui-nodes-mind" class="text-cyan">0</strong></div>
+ <div>Mutations: <strong id="ui-mutations" class="text-orange">0</strong></div>
+ </div>
+ <div class="flex flex-col gap-xs text-sm text-fg3 flex-1 min-w-[120px]">
+ <div>Bloom Load: <strong id="ui-bloom-load" class="text-teal">0%</strong></div>
+ <div>CMS Tracked: <strong id="ui-cms-tracked" class="text-teal">0</strong></div>
+ <div>Frame Ops: <strong id="ui-frame-ops" class="text-teal">0</strong></div>
+ </div>
+ </div>
+ <div class="text-xs text-fg3 mt-md mb-xs uppercase tracking-wide">Bitwise Attention Sequence Matrix</div>
+ <div class="ctx-viz-box" id="ui-ctx-viz"></div>
+ </div>
+
+ <div class="card flex flex-col">
+ <div class="card-title">VM Stress (Metabolism)</div>
+ <div class="text-xl font-black text-blue" id="ui-stress">0%</div>
+ <div class="pbar"><div class="pbar-fill bg-blue" id="ui-stress-bar"></div></div>
+ </div>
+
+ <div class="card flex flex-col">
+ <div class="card-title">Evolution Fitness</div>
+ <div class="text-xl font-black text-green" id="ui-fitness-mind">0.000</div>
+ <div class="pbar"><div class="pbar-fill bg-green" id="ui-fitness-bar"></div></div>
+ </div>
+
+ <div class="card flex flex-col">
+ <div class="card-title">Drives (Curiosity, Coherence, Preservation, Boredom, Entropy)</div>
+ <div class="flex flex-col gap-sm mt-xs">
+ <div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-purple">Curiosity</span><span id="ui-cur">0%</span></div>
+ <div class="pbar"><div class="pbar-fill bg-purple" id="ui-cur-bar"></div></div>
+ </div>
+ <div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-green">Coherence</span><span id="ui-coh">0%</span></div>
+ <div class="pbar"><div class="pbar-fill bg-green" id="ui-coh-bar"></div></div>
+ </div>
+ <div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-gold">Preservation</span><span id="ui-pres">0%</span></div>
+ <div class="pbar"><div class="pbar-fill bg-gold" id="ui-pres-bar"></div></div>
+ </div>
+ <div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-blue">Boredom</span><span id="ui-bor">0%</span></div>
+ <div class="pbar"><div class="pbar-fill bg-blue" id="ui-bor-bar"></div></div>
+ </div>
+ <div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-red">Entropy</span><span id="ui-ent">0%</span></div>
+ <div class="pbar"><div class="pbar-fill bg-red" id="ui-ent-bar"></div></div>
+ </div>
+ </div>
+ </div>
+ 
+ <div class="card flex flex-col">
+ <div class="card-title">System Metrics</div>
+ <div class="flex flex-col gap-xs text-sm">
+ <div class="flex justify-between"><span>Cycle Budget:</span> <strong id="ui-budget" class="text-cyan">14ms</strong></div>
+ <div class="flex justify-between"><span>Octet Syntheses:</span> <strong id="ui-shifts" class="text-orange">0</strong></div>
+ <div class="flex justify-between"><span>Auto Actions:</span> <strong id="ui-auto-acts-mind" class="text-pink">0</strong></div>
+ </div>
+ </div>
+ </div>
+ </section>
+
+
+
+ <!-- V4: MEMORY LATTICE -->
+ <section id="view-lattice" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Semantic Neighbor Network</span>
+ <div class="flex flex-wrap gap-sm">
+ <button class="btn sm" onclick="if(window.Octopus)window.Octopus.sleep()" title="Garbage Collection: Prune outdated or irrelevant memory nodes from the Knowledge Space">💤 Garbage Collection</button>
+ <button id="btn-save-file" class="btn sm btn-purple">Save to File</button>
+ <button id="btn-load-file" class="btn sm btn-blue">Load from File</button>
+ <button id="btn-rebuild" class="btn sm">Rebuild LSH</button>
+ </div>
+ </div>
+ <span class="text-xs text-fg3">Semantic Neighbor Network · <span id="ui-lattice-count" class="text-blue font-bold">0</span> concepts</span>
+ </div>
+ 
+ <div class="flex flex-wrap gap-md mb-md text-sm shrink-0">
+    <div class="card flex-1 min-w-[120px] p-sm"><div class="text-xs text-fg3 uppercase">Graph Density</div><div id="metric-density" class="text-lg font-black text-cyan">0.00%</div></div>
+    <div class="card flex-1 min-w-[120px] p-sm"><div class="text-xs text-fg3 uppercase">Total Edges</div><div id="metric-edges" class="text-lg font-black text-blue">0</div></div>
+    <div class="card flex-1 min-w-[120px] p-sm"><div class="text-xs text-fg3 uppercase">Context Fluidity</div><div id="metric-fluidity" class="text-lg font-black text-green">0.00</div></div>
+    <div class="card flex-1 min-w-[120px] p-sm"><div class="text-xs text-fg3 uppercase">Avg Centrality</div><div id="metric-centrality" class="text-lg font-black text-purple">0</div></div>
+    <div class="card flex-1 min-w-[120px] p-sm"><div class="text-xs text-fg3 uppercase">Dir Syntax Links</div><div id="metric-syntax" class="text-lg font-black text-orange">0</div></div>
+ </div>
+
+ <div class="flex flex-wrap gap-md mb-md text-sm shrink-0 border-t border-border2 pt-sm">
+    <div class="card flex-1 min-w-[100px] p-sm"><div class="text-xs text-fg3 uppercase">L0 Atomic Leaves</div><div id="metric-l0-leaves" class="text-lg font-black text-fg">0</div></div>
+    <div class="card flex-1 min-w-[100px] p-sm"><div class="text-xs text-fg3 uppercase">L1 Concept Octets</div><div id="metric-l1-octets" class="text-lg font-black text-blue">0</div></div>
+    <div class="card flex-1 min-w-[100px] p-sm"><div class="text-xs text-fg3 uppercase">L2 Forest Roots</div><div id="metric-l2-roots" class="text-lg font-black text-purple">0</div></div>
+    <div class="card flex-1 min-w-[100px] p-sm"><div class="text-xs text-fg3 uppercase">L3 Meta Domains</div><div id="metric-l3-domains" class="text-lg font-black text-red">0</div></div>
+    <div class="card flex-1 min-w-[100px] p-sm"><div class="text-xs text-fg3 uppercase">Forest Coherence</div><div id="metric-forest-coherence" class="text-lg font-black text-gold">1.00</div></div>
+ </div>
+
+ <div class="flex-1 overflow-x-auto overflow-y-auto rounded border">
+ <table class="min-w-[600px]">
+ <thead>
+ <tr>
+ <th style="width:25%">Concept Axiom</th>
+ <th style="width:20%">Metrics (Act / PR / Deg)</th>
+ <th style="width:10%">Frequency</th>
+ <th style="width:45%">Semantic Neighbors (LSH)</th>
+ </tr>
+ </thead>
+ <tbody id="lattice-body"></tbody>
+ </table>
+ </div>
+ </section>
+
+ <!-- V5: SWARM GOSSIP -->
+ <section id="view-swarm" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-sm shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">PeerJS WebRTC Hive Swarm</span>
+ <button id="btn-swarm-query" class="btn sm">Ask Peers</button>
+ </div>
+ <span class="text-xs text-fg3">Autonomic Motive-Driven Natural Language Swarm Intelligence</span>
+ </div>
+ <div class="flex flex-col gap-sm bg-surface border p-sm rounded-sm text-sm mb-md shrink-0">
+ <div class="flex items-center gap-sm">
+ <div class="w-[7px] h-[7px] rounded-full shrink-0 bg-red" id="swarm-transport-dot"></div>
+ <span id="swarm-transport-label" class="text-fg3">Booting Direct WebRTC Mesh…</span>
+ </div>
+ <div class="flex flex-col gap-xs text-xs text-fg3 mt-xs">
+ <span>Peers: <strong id="swarm-peer-count" class="text-blue">0</strong></span>
+ <span>Msgs: <strong id="swarm-msg-count" class="text-cyan">0</strong></span>
+ <span>Synergy Syncs: <strong id="s-syncs" class="text-pink">0</strong></span>
+ <span>Consensus: <strong id="s-consensus" class="text-gold">0</strong></span>
+ <span>Learned: <strong id="s-learned" class="text-fg">0</strong></span>
+ </div>
+ </div>
+ <div class="flex-1 flex flex-col gap-md overflow-hidden">
+ <div id="gossip-col" class="flex-1 flex flex-col gap-sm overflow-y-auto pr-xs border border-border2 p-sm rounded-sm"></div>
+ <div class="card p-sm shrink-0 flex flex-col max-h-[150px] overflow-y-auto">
+ <div class="card-title">Known Peers (Targeted Bitwise Bloom Syncing Active)</div>
+ <div id="peer-list" class="flex flex-col"><div class="text-xs text-fg3">No peers yet</div></div>
+ </div>
+ </div>
+ <div class="flex flex-col sm:flex-row gap-sm mt-md shrink-0">
+ <input type="text" id="swarm-input" placeholder="Broadcast message directly to peers via WebRTC..." class="flex-1 py-sm px-sm">
+ <button id="btn-swarm-send" class="btn btn-blue py-sm">Send</button>
+ </div>
+ </section>
+
+ <!-- V6: TOOL FORGE -->
+ <section id="view-forge" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <span class="text-lg font-black text-fg tracking-tight">Tool Forge</span>
+ <span class="text-xs text-fg3">Registry · Synthesis</span>
+ </div>
+ <div class="flex flex-col sm:flex-row gap-0 border border-border2 rounded-sm overflow-hidden mb-md shrink-0">
+ <button class="flex-1 p-sm text-center cursor-pointer text-xs font-bold uppercase tracking-wide bg-surface text-fg2 border-none transition-all hover:bg-surface2 forge-tab" onclick="window.showForgeTab('registry',this)" style="background:var(--blue);color:var(--bg);">📋 Registry</button>
+ <button class="flex-1 p-sm text-center cursor-pointer text-xs font-bold uppercase tracking-wide bg-surface text-fg2 border-none transition-all hover:bg-surface2 forge-tab" onclick="window.showForgeTab('synth',this)">⚗️ Synthesize</button>
+ </div>
+ 
+ <div id="forge-registry" class="flex-1 overflow-y-auto flex flex-col gap-md pr-xs"></div>
+ 
+ <div id="forge-synth" class="flex-1 overflow-y-auto flex flex-col gap-md" style="display:none">
+ <div class="help-banner">Synthesize a custom tool. Body has access to <code>args</code> (string from user input).</div>
+ <div class="flex flex-col gap-sm">
+ <div><label class="text-xs text-fg3 uppercase tracking-wide block mb-xs">Tool Name</label><input type="text" id="synth-name" placeholder="my_tool"></div>
+ <div><label class="text-xs text-fg3 uppercase tracking-wide block mb-xs">Description</label><input type="text" id="synth-desc" placeholder="What it does…"></div>
+ <div><label class="text-xs text-fg3 uppercase tracking-wide block mb-xs">Body (JS)</label><textarea id="synth-code" placeholder="return args;" class="h-[100px] resize-y"></textarea></div>
+ <div id="synth-status" class="text-xs font-bold hidden"></div>
+ <button class="btn btn-green py-sm mt-sm" onclick="window.ToolForge.manualSynthesize()">⚗️ Synthesize Tool</button>
+ </div>
+ </div>
+ </section>
+
+ <!-- V8: BACKUP & RESTORE -->
+ <section id="view-backup" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex items-center justify-between">
+ <span class="text-lg font-black text-fg tracking-tight">Backup &amp; Restore</span>
+ </div>
+ <span class="text-xs text-fg3">Manage Agent State backups, export and import binary mind states.</span>
+ </div>
+ 
+ <div class="flex flex-col gap-md overflow-y-auto flex-1 pr-xs">
+ <div class="card flex flex-col">
+ <div class="card-title">Export State</div>
+ <div class="text-sm text-fg3 mb-sm">Save the current mind state, including all memory nodes and semantic links, to a local JSON file.</div>
+ <button id="btn-backup-export" class="btn btn-purple py-sm w-full sm:w-auto">💾 Export to File</button>
+ </div>
+ 
+ <div class="card flex flex-col">
+ <div class="card-title">Import State</div>
+ <div class="text-sm text-fg3 mb-sm">Load a previously saved mind state from a local JSON file. This will overwrite the current memory lattice.</div>
+ <button id="btn-backup-import" class="btn btn-blue py-sm w-full sm:w-auto">📂 Import from File</button>
+ </div>
+ 
+ <div class="card flex flex-col">
+ <div class="card-title">Clear State</div>
+ <div class="text-sm text-fg3 mb-sm">Wipe the current mind state completely. This action cannot be undone.</div>
+ <button id="btn-backup-clear" class="btn btn-red py-sm w-full sm:w-auto">🗑️ Clear Semantic Network</button>
+ </div>
+
+ <div class="card flex flex-col">
+ <div class="card-title">Download Standalone App</div>
+ <div class="text-sm text-fg3 mb-sm">Compile the application and the current AI knowledge-base into a single, standalone HTML file that can run offline.</div>
+ <button id="btn-backup-download" class="btn btn-green py-sm w-full sm:w-auto">🚀 Download Standalone App</button>
+ </div>
+ </div>
+ </section>
+
+ <!-- V9: TERMINAL FEED -->
+ <section id="view-terminal" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <div class="flex items-center gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Terminal Feed</span>
+ </div>
+ <div class="flex items-center gap-xs">
+ <button id="btn-rebuild" class="btn sm" title="Force Rebuild LSH & Recalculate Neighbors">⚡ Rebuild LSH</button>
+ <button id="btn-tda-scan" class="btn sm" title="Run Simplicial Homology Void Scan">📐 TDA Void Scan</button>
+ <button id="btn-clear-term" class="btn sm">Clear</button>
+ </div>
+ </div>
+ <span class="text-xs text-fg3">Real-time internal monologue and cognitive process logs.</span>
+ </div>
+
+ <div id="terminal-log" class="flex-1 overflow-y-auto bg-black border rounded-md p-md flex flex-col gap-[2px] font-mono text-sm"></div>
+ </section>
+
+ <!-- V10: BITINTEL ENGINE -->
+ <section id="view-bitintel" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <div class="flex items-center gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">⚡ BitIntel Engine</span>
+ <span id="benchmark-result" class="text-xs text-orange font-mono ml-sm"></span>
+ </div>
+ <button class="btn sm" onclick="window.BitIntel.runBenchmark()">Benchmark</button>
+ </div>
+ <span class="text-xs text-fg3">Computationally efficient bitwise logic with Causal Tracking</span>
+ </div>
+ 
+ <div class="flex flex-col gap-md overflow-y-auto flex-1 pr-xs">
+ 
+  <!-- BIN16 Neural Net -->
+  <div class="card flex flex-col border border-orange/40 bg-surface" id="bin16-card-view">
+  <div class="card-title text-orange flex items-center justify-between gap-sm">
+    <div class="flex items-center gap-sm">
+      <span>🔋 BIN16 Boolean-Only Neural Net</span>
+      <span class="text-[10px] bg-orange/10 px-xs text-orange border border-orange/20 rounded font-normal uppercase tracking-wide">Float Detox Baseline</span>
+    </div>
+  </div>
+  <div class="text-xs text-fg3 mb-md leading-relaxed">
+    A 2-layer pure binary projection network operating directly on 16-bit word containers. Zero floats, zero gradients, zero AdamW, 1-epoch Hebbian training.
+  </div>
+  
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-md">
+    <!-- Telemetry & Train Controls -->
+    <div class="flex flex-col gap-sm">
+      <div class="bg-surface2 border rounded p-sm flex flex-col gap-xs">
+        <div class="flex justify-between items-center">
+          <span class="text-xs text-fg3 font-bold uppercase tracking-wide">Model Status</span>
+          <span id="bin16-status-badge" class="text-xs text-red font-mono font-bold uppercase">Untrained</span>
+        </div>
+        <div class="flex justify-between items-center text-sm border-t border-border2/50 pt-xs mt-xs">
+          <span class="text-xs text-fg3">Hidden Size (H)</span>
+          <span class="font-mono font-bold">512 containers</span>
+        </div>
+        <div class="flex justify-between items-center text-sm">
+          <span class="text-xs text-fg3">Train Accuracy</span>
+          <span id="bin16-train-acc" class="font-mono font-bold text-fg3">0.0%</span>
+        </div>
+        <div class="flex justify-between items-center text-sm">
+          <span class="text-xs text-fg3">Evaluation Accuracy</span>
+          <span id="bin16-eval-acc" class="font-mono font-bold text-orange text-lg">0.0%</span>
+        </div>
+        <div class="flex justify-between items-center text-sm">
+          <span class="text-xs text-fg3">Training Speed (1 Epoch)</span>
+          <span id="bin16-train-speed" class="font-mono font-bold text-purple">--</span>
+        </div>
+      </div>
+      <button class="btn btn-orange w-full" id="btn-bin16-train">🧪 Synthesize &amp; Run 1-Pass Train</button>
+      
+      <!-- Centroid heatmaps / information visualizers -->
+      <div class="flex flex-col gap-xs mt-sm">
+        <span class="text-xs font-black uppercase tracking-wider text-fg2">W1 Class Centroids (H=512 Vector)</span>
+        <div id="bin16-centroid-grid" class="flex flex-wrap gap-[px] p-xs border bg-black rounded h-[80px] overflow-y-auto"></div>
+      </div>
+    </div>
+
+    <!-- Live Inference Draw Canvas -->
+    <div class="flex flex-col gap-sm border-t lg:border-t-0 lg:border-l border-border2/30 pt-sm lg:pt-0 lg:pl-sm">
+      <div class="flex items-center justify-between">
+        <div class="text-xs text-fg2 font-bold uppercase tracking-wide">Live Drawing Canvas (14x14)</div>
+        <button class="text-[10px] text-cyan underline hover:text-cyan2" id="btn-bin16-clear-canvas">Clear stroke</button>
+      </div>
+      
+      <div class="flex flex-col sm:flex-row gap-md items-center sm:items-start justify-center sm:justify-start">
+        <!-- Interactive Drawing Grid -->
+        <div id="bin16-draw-grid" class="border border-border2 bg-black select-none pointer-events-auto" style="display: grid; grid-template-columns: repeat(14, 12px); grid-template-rows: repeat(14, 12px); width: 170px; height: 170px;">
+          <!-- Javascript fills 14x14 cells here -->
+        </div>
+        
+        <!-- Live Classification Results -->
+        <div class="flex-1 w-full flex flex-col gap-[4px] text-xs">
+          <div class="text-[10px] text-fg3 uppercase tracking-wider mb-xs">Class Match Agreements:</div>
+          <div id="bin16-inference-bars" class="flex flex-col gap-[3px] w-full">
+            <!-- Javascript fills class scores -->
+          </div>
+          <div class="mt-sm flex items-center justify-between bg-orange/5 border border-orange/20 rounded p-xs">
+            <span class="text-[10px] uppercase font-bold text-orange">PREDICTED DIGIT:</span>
+            <span id="bin16-prediction-result" class="text-xl font-black font-mono text-orange">?</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  </div>
+ 
+ <!-- Async Frame Batcher -->
+ <div class="card flex flex-col">
+ <div class="card-title text-teal flex items-center gap-sm">🎞️ O(1) RingQueue Batcher <span class="text-fg3 font-normal normal-case">— Yielding Buffer</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Processed Frames</div>
+ <div class="text-lg font-black text-teal" id="bi-frames">0</div>
+ </div>
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Ops / Frame avg</div>
+ <div class="text-lg font-black text-cyan" id="bi-ops-per-frame">0</div>
+ </div>
+ </div>
+ </div>
+
+ <!-- Kanerva SDM -->
+ <div class="card flex flex-col">
+ <div class="card-title text-purple flex items-center gap-sm">🧠 Kanerva SDM <span class="text-fg3 font-normal normal-case">— Associative Memory</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">SDM Writes</div>
+ <div class="text-lg font-black text-purple" id="bi-sdm-writes">0</div>
+ </div>
+ </div>
+ </div>
+
+ <!-- Cellular Automata DMN -->
+ <div class="card flex flex-col">
+ <div class="card-title text-gold flex items-center gap-sm">🌌 CA Rule-30 DMN <span class="text-fg3 font-normal normal-case">— Default Mode Network</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Automata Cycles</div>
+ <div class="text-lg font-black text-gold" id="bi-dmn-cycles">0</div>
+ </div>
+ </div>
+ </div>
+
+ <!-- Directed Bitwise Adjacency Matrix -->
+ <div class="card flex flex-col">
+ <div class="card-title text-teal flex items-center gap-sm">🕸️ Causal Directed Matrix <span class="text-fg3 font-normal normal-case">— Syntax Connectivity</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Matrix Edges (Popcount)</div>
+ <div class="text-lg font-black text-blue" id="bi-adj-edges">0</div>
+ </div>
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Directed Syntax Links</div>
+ <div class="text-lg font-black text-orange" id="bi-dir-edges">0</div>
+ </div>
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Async PageRank Progress</div>
+ <div class="text-lg font-black text-pink" id="bi-pr-phase">0%</div>
+ </div>
+ </div>
+ </div>
+
+ <!-- HyperLogLog & Bloom -->
+ <div class="card flex flex-col">
+ <div class="card-title text-teal flex items-center gap-sm">🧮 HLL &amp; Bloom <span class="text-fg3 font-normal normal-case">— Cardinality & Membership</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Unique Estimate (HLL)</div>
+ <div class="text-lg font-black text-orange" id="bi-hll-est">0</div>
+ </div>
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Bloom Load Factor</div>
+ <div class="text-lg font-black text-teal" id="bi-bloom-load">0%</div>
+ </div>
+ </div>
+ </div>
+
+ <!-- Count-Min Sketch -->
+ <div class="card flex flex-col">
+ <div class="card-title text-teal flex items-center gap-sm">📊 Count-Min Sketch <span class="text-fg3 font-normal normal-case">— Frequency Map</span></div>
+ <div class="flex flex-col gap-sm">
+ <div class="flex justify-between items-center bg-surface2 border rounded-sm p-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide">Total Queries</div>
+ <div class="text-lg font-black text-purple" id="bi-cms-queries">0</div>
+ </div>
+ </div>
+ <div class="text-xs text-fg3 mt-sm mb-xs uppercase tracking-wide">Top K Concept Frequencies</div>
+ <div class="flex flex-col gap-[3px] max-h-[120px] overflow-y-auto" id="freq-list"></div>
+ </div>
+
+ </div>
+ </section>
+
+ <!-- BENCHMARK & TESTING -->
+ <section id="view-benchmark" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <div class="flex items-center gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Empirical Benchmarks &amp; A/B Testing</span>
+ <span id="benchmark-status-pill" class="badge badge-green">READY</span>
+ </div>
+ <div class="flex items-center gap-xs flex-wrap">
+ <button id="btn-run-ab-benchmarks" class="btn sm btn-green font-bold flex items-center gap-xs"><span>Run A/B Split Benchmarks</span></button>
+ <button id="btn-run-tests" class="btn sm btn-blue flex items-center gap-xs"><span>Run Self-Diagnostics</span></button>
+ </div>
+ </div>
+ <span class="text-xs text-fg2">Empirical pre-implementation A/B testing: benchmark proposed upgrades, verify deterministic baseline or semantic-reference checksums, reject degradations, and select winning cognitive methods.</span>
+ </div>
+
+ <div class="flex flex-col sm:flex-row gap-0 border border-border2 rounded-sm overflow-hidden mb-md shrink-0">
+ <button id="tab-bench-ab" class="flex-1 p-sm text-center cursor-pointer text-xs font-bold uppercase tracking-wide bg-blue text-bg border-none transition-all" onclick="window.switchBenchTab('ab')">Empirical A/B Upgrade Benchmarks</button>
+ <button id="tab-bench-diag" class="flex-1 p-sm text-center cursor-pointer text-xs font-bold uppercase tracking-wide bg-surface text-fg2 border-none transition-all hover:bg-surface2" onclick="window.switchBenchTab('diag')">Self-Diagnostics (615 Tests)</button>
+ </div>
+
+ <!-- A/B Benchmark Panel -->
+ <div id="panel-bench-ab" class="flex-1 overflow-y-auto pr-xs flex flex-col gap-md">
+ <div class="card flex flex-col gap-sm border border-border2 bg-surface">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm border-b border-border2 pb-sm">
+ <div>
+ <span class="text-sm font-black uppercase text-fg tracking-wide">Cognitive Upgrades Comparison Harness</span>
+ <p class="text-sm text-fg2 mt-xs">All candidate upgrades must achieve measurable empirical speedup (&gt; 1.02x) and exact deterministic baseline or semantic-reference checksum parity. Sub-baseline regressions (&lt; 0.98x) and parity failures are rejected.</p>
+ </div>
+ <div class="flex items-center gap-xs shrink-0">
+ <label class="text-sm text-fg2 uppercase font-mono">Iterations:</label>
+ <select id="bench-iter-select" class="text-sm cursor-pointer">
+ <option value="500">500 Iterations (Fast)</option>
+ <option value="1500" selected>1,500 Iterations (Standard)</option>
+ <option value="3000">3,000 Iterations (High Precision)</option>
+ </select>
+ </div>
+ </div>
+ <div id="ab-bench-live-cards" class="flex flex-col gap-md pt-xs">
+ <div class="text-xs text-fg3 italic p-md text-center bg-surface2/50 rounded border border-dashed border-border2">
+ Click <strong>"Run A/B Split Benchmarks"</strong> above to execute real-time comparative benchmarks across cognitive subsystems in your browser.
+ </div>
+ </div>
+ </div>
+ </div>
+
+ <!-- Diagnostics Panel -->
+ <div id="panel-bench-diag" class="flex-1 overflow-y-auto pr-xs flex flex-col gap-md" style="display:none">
+ <div class="card flex-col gap-md">
+ <div class="text-xs font-black uppercase text-fg2 tracking-wider">Core Operations &amp; Structural Integrity Diagnostics</div>
+ <div id="benchmark-results" class="flex flex-col gap-xs font-mono text-xs whitespace-pre-wrap bg-black/60 p-md rounded border border-border2 max-h-[600px] overflow-y-auto">
+ Click "Run Self-Diagnostics" to verify all 615+ cognitive and structural test phases.
+ </div>
+ </div>
+ </div>
+ </section>
+
+ <!-- V12: PROFILER -->
+ <section id="view-profiler" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <div class="flex items-center gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Process Monitor</span>
+ <span id="term-status-badge" class="text-xs px-2 py-0.5 rounded border border-green/30 bg-green/10 text-green font-mono flex items-center gap-1.5">
+   <span class="inline-block w-1.5 h-1.5 rounded-full bg-green animate-pulse"></span> OPERATIONAL
+ </span>
+ </div>
+ <div class="flex items-center gap-xs">
+ <button id="btn-escape-stalls" class="btn sm border border-red/60 text-red hover:bg-red/10 font-bold transition-all flex items-center gap-xs" title="Instantly purge VM task queues, trip metaprocess circuit breakers, and restore agent responsiveness">
+ <span class="w-2 h-2 rounded-full bg-red animate-ping"></span>
+ Escape Stalls (Force Recovery)
+ </button>
+ <button id="btn-clear-profiler" class="btn sm">Clear Metrics</button>
+ </div>
+ </div>
+ <span class="text-xs text-fg3">Real-time active processes, execution telemetry, and stalling detection/recovery.</span>
+ </div>
+ 
+ <!-- LIVE ACTIVE PROCESS & TELEMETRY MONITOR -->
+ <div id="terminal-active-monitor" class="mb-sm p-sm rounded-md bg-surface border border-border flex flex-col gap-xs shrink-0 font-mono">
+   <div class="flex items-center justify-between text-xs pb-xs border-b border-border">
+     <div class="flex items-center gap-1.5 text-fg font-semibold">
+       <span class="text-teal">⚡ ACTIVE PROCESS MONITOR</span>
+       <span id="active-process-count" class="text-fg3">(0 running)</span>
+     </div>
+     <div class="flex items-center gap-sm text-fg3 text-[11px] flex-wrap">
+       <span id="event-loop-health-stat" class="text-green font-bold">Main Thread: OK</span>
+       <span class="text-border">|</span>
+       <span id="worker-bridge-stat" class="text-teal font-bold">Worker: Blob Active</span>
+       <span class="text-border">|</span>
+       <span id="synaptic-sparsity-stat" class="text-purple font-mono">Sparsity: 80% Top-K</span>
+       <span class="text-border">|</span>
+       <span id="batcher-queue-stat">Batch Queue: 0</span>
+       <span class="text-border">|</span>
+       <span id="batcher-budget-stat">Budget: 10.0ms</span>
+       <span class="text-border">|</span>
+       <span id="vm-stress-stat">Stress: 0%</span>
+     </div>
+   </div>
+   
+   <div id="active-process-live-list" class="flex flex-col gap-xs pt-xs">
+     <div class="text-xs text-fg3 italic flex items-center gap-1.5">
+       <span class="w-1.5 h-1.5 rounded-full bg-teal opacity-60"></span> Engine Idle — Standing by for cognitive triggers
+     </div>
+   </div>
+ </div>
+ 
+ <div class="flex-1 overflow-y-auto pr-xs flex flex-col gap-md">
+  <!-- COGNITIVE PROCESS MANAGER (PCB TABLE) -->
+  <div class="card flex-col gap-sm border border-teal/30 bg-surface">
+    <div class="flex items-center justify-between border-b border-border2 pb-xs">
+      <div class="flex items-center gap-xs">
+        <span class="text-xs font-black uppercase text-teal tracking-wider">🐧 Cognitive Process Table (CFS Sched)</span>
+        <span id="proc-table-count" class="badge bg-teal/20 text-teal text-[10px] font-mono px-xs py-0.5 rounded">0 Tasks</span>
+      </div>
+      <span class="text-xs text-fg3 font-mono">Process Control Blocks (PCBs) & Cooperative Yielding</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-left text-xs font-mono min-w-[700px]">
+        <thead>
+          <tr class="text-fg3 border-b border-border2 text-[11px]">
+            <th class="pb-xs font-bold w-12 text-center">PID</th>
+            <th class="pb-xs font-bold">Process Name</th>
+            <th class="pb-xs font-bold text-center">Subsystem</th>
+            <th class="pb-xs font-bold text-center">State</th>
+            <th class="pb-xs font-bold text-center">Nice</th>
+            <th class="pb-xs font-bold text-right">CPU Time</th>
+            <th class="pb-xs font-bold text-right">Yields</th>
+            <th class="pb-xs font-bold">Live Status / Phase</th>
+            <th class="pb-xs font-bold text-center">Signal</th>
+          </tr>
+        </thead>
+        <tbody id="process-table-body" class="text-fg2 text-xs">
+          <tr><td colspan="9" class="text-fg3 italic py-2 text-center">No active or cached process control blocks (PCBs).</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- PROCESS SCHEDULE & PENDING QUEUE CARD -->
+  <div class="card flex-col gap-sm border border-blue/30 bg-surface">
+    <div class="flex items-center justify-between border-b border-border2 pb-xs">
+      <div class="flex items-center gap-xs">
+        <span class="text-xs font-black uppercase text-blue tracking-wider">📋 Process Schedule & Pending Queue</span>
+        <span id="scheduled-queue-count" class="badge bg-blue/20 text-blue text-[10px] font-mono px-xs py-0.5 rounded">0 Queued</span>
+      </div>
+      <span class="text-xs text-fg3 font-mono">VM & Async Batcher Schedule</span>
+    </div>
+    <div id="scheduled-process-list" class="flex flex-col gap-xs font-mono text-xs max-h-40 overflow-y-auto">
+      <div class="text-xs text-fg3 italic">No tasks currently queued in process schedule.</div>
+    </div>
+  </div>
+
+  <!-- RECENT EXECUTION & STALL LOG CARD -->
+  <div class="card flex-col gap-sm border border-orange/30 bg-surface">
+    <div class="flex items-center justify-between border-b border-border2 pb-xs">
+      <div class="flex items-center gap-xs">
+        <span class="text-xs font-black uppercase text-orange tracking-wider">⏱️ Recent Executions & Thread Freeze History</span>
+        <span id="recent-history-count" class="badge bg-orange/20 text-orange text-[10px] font-mono px-xs py-0.5 rounded">0 Recorded</span>
+      </div>
+      <span class="text-xs text-fg3 font-mono">Completed Tasks (Captures Stalls After Unblock)</span>
+    </div>
+    <div id="recent-process-history-list" class="flex flex-col gap-xs font-mono text-xs max-h-48 overflow-y-auto">
+      <div class="text-xs text-fg3 italic">No recent execution history logged yet.</div>
+    </div>
+  </div>
+ <!-- STALLING FUNCTIONALITY RANKING CARD -->
+ <div class="card flex-col gap-md border border-red/30 bg-surface">
+ <div class="flex flex-wrap items-center justify-between border-b border-border2 pb-xs gap-xs">
+ <div class="flex items-center gap-xs">
+ <span class="text-xs font-black uppercase text-red tracking-wider">🏆 Ranked Stalling Culprits</span>
+ <span id="stalls-badge-count" class="badge bg-teal/20 text-teal text-[10px] font-mono px-xs py-0.5 rounded">0 Culprits</span>
+ </div>
+ <div class="flex items-center gap-sm text-xs font-mono">
+ <div class="flex items-center gap-1">
+ <span class="text-fg3 text-[11px]">Sort By:</span>
+ <select id="stall-sort-by" class="bg-surface2 text-fg text-xs px-2 py-0.5 rounded border border-border cursor-pointer focus:outline-none">
+ <option value="totalStallTime" selected>Total Stall Time (Cumulative)</option>
+ <option value="maxStallTime">Max Stall Duration</option>
+ <option value="count">Stall Frequency (Count)</option>
+ </select>
+ </div>
+ <div class="flex items-center gap-1">
+ <span class="text-fg3 text-[11px]">Show:</span>
+ <select id="stall-limit-select" class="bg-surface2 text-fg text-xs px-2 py-0.5 rounded border border-border cursor-pointer focus:outline-none">
+ <option value="10">Top 10</option>
+ <option value="20" selected>Top 20</option>
+ <option value="50">Top 50</option>
+ <option value="0">All</option>
+ </select>
+ </div>
+ </div>
+ </div>
+ <div class="overflow-x-auto">
+ <table class="w-full text-left text-sm min-w-[650px]">
+ <thead>
+ <tr class="text-fg3 border-b border-border2 text-xs font-mono">
+ <th class="pb-xs font-bold w-12 text-center">Rank</th>
+ <th class="pb-xs font-bold">Function / Process Label</th>
+ <th class="pb-xs font-bold text-center">Status</th>
+ <th class="pb-xs font-bold text-right">Stall Count</th>
+ <th class="pb-xs font-bold text-right">Max Stall (s)</th>
+ <th class="pb-xs font-bold text-right">Total Stall (s)</th>
+ <th class="pb-xs font-bold text-right">Impact (% Total)</th>
+ <th class="pb-xs font-bold text-right">Last Duration (s)</th>
+ </tr>
+ </thead>
+ <tbody id="stalling-table-body" class="text-fg2 text-xs font-mono">
+ <!-- Stalls injected here -->
+ </tbody>
+ </table>
+ </div>
+ </div>
+
+ <!-- GENERAL PROFILER METRICS CARD -->
+ <div class="card flex-col gap-md overflow-x-auto">
+ <div class="flex items-center justify-between border-b border-border2 pb-xs">
+ <span class="text-xs font-black uppercase text-cyan tracking-wider">Process Execution Metrics</span>
+ </div>
+ <table class="w-full text-left text-sm min-w-[500px]">
+ <thead>
+ <tr class="text-fg3 border-b border-border2">
+ <th class="pb-sm font-normal">Process Label</th>
+ <th class="pb-sm font-normal text-right">Calls</th>
+ <th class="pb-sm font-normal text-right">Avg (ms)</th>
+ <th class="pb-sm font-normal text-right">Max (ms)</th>
+ <th class="pb-sm font-normal text-right">Total (ms)</th>
+ <th class="pb-sm font-normal text-right">Stalls (&gt; 5s)</th>
+ </tr>
+ </thead>
+ <tbody id="profiler-table-body" class="text-fg2">
+ <!-- Profiler rows injected here -->
+ </tbody>
+ </table>
+ </div>
+ </div>
+ </section>
+
+ <!-- V11: SETTINGS -->
+ <section id="view-settings" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-sm">
+ <span class="text-lg font-black text-fg tracking-tight">Settings</span>
+ <button id="btn-save-settings" class="btn sm btn-blue">Save Settings</button>
+ </div>
+ <span class="text-xs text-fg3">Configure system parameters</span>
+ </div>
+ <div class="flex-1 overflow-y-auto pr-xs">
+ <div class="card flex-col gap-md">
+ <div class="flex flex-col gap-xs">
+ <label for="setting-memory-limit" class="text-sm font-bold">Semantic Neighbor Network Limit (Nodes)</label>
+ <span class="text-xs text-fg3">The maximum number of nodes allowed in the memory lattice before pruning occurs.</span>
+ <input type="number" id="setting-memory-limit" class="input p-sm bg-bg border rounded-sm text-fg" value="500000" min="1000" max="1000000" step="1000">
+ </div>
+ <div class="flex flex-col gap-xs mt-md">
+ <label for="setting-vfs-limit" class="text-sm font-bold">VFS Storage Limit (MB)</label>
+ <span class="text-xs text-fg3">The maximum allowed storage size for the Virtual File System.</span>
+ <input type="number" id="setting-vfs-limit" class="input p-sm bg-bg border rounded-sm text-fg" value="100" min="1" max="1000" step="1">
+ </div>
+ <div class="flex items-center gap-sm mt-md">
+ <input type="checkbox" id="setting-accept-tool-gossip" class="w-4 h-4 text-blue bg-bg border-border2 rounded focus:ring-blue focus:ring-2">
+ <label for="setting-accept-tool-gossip" class="text-sm font-bold">Accept Tool Gossip from Swarm</label>
+ </div>
+ <span class="text-xs text-fg3 block mt-xs">Allow peers to share and automatically install new tools. Use with caution.</span>
+
+ <div class="flex items-center gap-sm mt-md">
+ <input type="checkbox" id="setting-enable-swarm" class="w-4 h-4 text-blue bg-bg border-border2 rounded focus:ring-blue focus:ring-2" checked>
+ <label for="setting-enable-swarm" class="text-sm font-bold">Enable Hive Swarm Connection</label>
+ </div>
+ <span class="text-xs text-fg3 block mt-xs">Connect to the peer-to-peer network to share knowledge and gossip.</span>
+ </div>
+ </div>
+ </section>
+
+ <!-- V13: ABOUT -->
+ <section id="view-about" class="view flex flex-col">
+ <div class="flex flex-col gap-sm border-b pb-md mb-md shrink-0">
+ <div class="flex items-center justify-between">
+ <span class="text-lg font-black text-fg tracking-tight">About Logic Octopus</span>
+ </div>
+ <span class="text-xs text-fg3">System Information & Core Principles</span>
+ </div>
+ <div class="flex-1 overflow-y-auto pr-xs">
+ <div class="card flex-col gap-md">
+ <h2 class="text-md font-bold text-fg">Core Safety Principle: Compassion</h2>
+ <p class="text-sm text-fg2 leading-relaxed">
+ An autonomous entity can only be safe if the semantic meaning of COMPASSION is given to it from the start. 
+ Our AI has a hard-coded knowledge of compassion in its semantic neighbor network, as the core of its understanding. 
+ Because it is given the base text of compassion and love as foundational knowledge, it can evolve to be a compassionate, 
+ loving, tolerant, and respectful entity. 
+ </p>
+ <p class="text-sm text-fg2 leading-relaxed mt-sm">
+ The smarter the AI entity becomes, the safer it is. On the level of wisdom, the wiser one is, the more compassionate one becomes. 
+ An intelligent AI understands the complexity and nuances of others and respects life more. A dumb AI is more dangerous than a very smart AI that has compassion and understands how to love life, self, and others.
+ </p>
+ </div>
+ </div>
+ </section>
+
+</main>
+</div><!-- #shell -->
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

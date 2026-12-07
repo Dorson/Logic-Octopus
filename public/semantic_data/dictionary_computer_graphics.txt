@@ -1,0 +1,17 @@
+# Computer Graphics, Rendering, Shaders & 3D Spatial Systems
+# Format: primary_word,synonym1,synonym2,...
+rendering_pipeline,graphics_pipeline,rasterization,ray_tracing,geometry_stage,raster_stage,pixel_stage,framebuffer,swap_chain
+ray_tracing,path_tracing,ray_casting,bvh,bounding_volume_hierarchy,primary_ray,shadow_ray,reflection_ray,diffuse_bounce,monte_carlo_rendering
+shader,vertex_shader,fragment_shader,pixel_shader,compute_shader,geometry_shader,mesh_shader,glsl,hlsl,wgsl,spirv
+global_illumination,radiosity,ambient_occlusion,ssao,gtao,screen_space_reflection,photon_mapping,irradiance_cache,lightprobe
+texture_mapping,uv_mapping,diffuse_map,normal_map,bump_map,roughness_map,metallic_map,specular_map,displacement_map,albedo,mipmap
+3d_mesh,vertex,edge,face,polygon,triangle_mesh,quad_mesh,vertex_buffer,index_buffer,meshlet,subdivision_surface
+voxel_graphics,voxel,marching_cubes,signed_distance_field,sdf,octree,sparse_voxel_octree,volumetric_rendering
+3d_math,quaternion,rotation_matrix,euler_angles,translation_vector,view_matrix,projection_matrix,model_matrix,frustum_culling
+post_processing,bloom,depth_of_field,motion_blur,tone_mapping,color_grading,anti_aliasing,fxaa,taaa,dlss,fsr
+shading_model,phong,blinn_phong,pbr,physically_based_rendering,cook_torrance,fresnel,microfacet,lambertian
+web_graphics,webgl,webgpu,three_js,babylon_js,canvas2d,canvas3d,shader_material,gpu_buffer,render_pass
+shadow_mapping,shadow_map,cascaded_shadow_maps,csm,shadow_acne,peter_panning,variance_shadow_maps,soft_shadows
+particle_system,emitter,particle,gpu_particles,billboard,sprite,volumetric_smoke,fluid_simulation,cloth_simulation
+animation,rigging,armature,bone,skinning,forward_kinematics,inverse_kinematics,keyframe,blend_shape,morph_target
+gltf,obj,fbx,usd,usda,usdc,asset_format,scene_graph,node_hierarchy,3d_model_format

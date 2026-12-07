@@ -1,0 +1,285 @@
+import { bus } from "../bus.js";
+import { SDR } from "../core/structs.js";
+import { Sys } from "../utils.js";
+import { ToolForge } from "../ToolForge.js";
+
+/**
+ * ToolAffordanceEngine
+ * 
+ * Models causal preconditions, postconditions, and empirical affordance chains
+ * for all registered tools. Enables the digital entity to dynamically compose
+ * multi-step operational plans and learn tool capabilities from real execution outcomes.
+ */
+export class ToolAffordanceEngine {
+  /**
+   * @param {object} agent AgentCore instance
+   */
+  constructor(agent) {
+    this.agent = agent;
+    this.affordanceRegistry = new Map();
+    this.totalPlansFormulated = 0;
+    this.totalExecutionsTracked = 0;
+
+    this._initializeBaseAffordances();
+  }
+
+  /**
+   * Initializes declarative causal models for built-in tools.
+   */
+  _initializeBaseAffordances() {
+    this.registerAffordance("fs_read", {
+      category: "VFS",
+      preconditions: ["file_exists", "valid_path"],
+      postconditions: ["file_content_loaded", "empirical_data_available"],
+      cost: 0.1,
+      defaultArgs: "/memory/scratchpad.txt"
+    });
+
+    this.registerAffordance("fs_write", {
+      category: "VFS",
+      preconditions: ["valid_path", "content_provided"],
+      postconditions: ["file_persisted", "file_exists", "vfs_updated"],
+      cost: 0.2,
+      defaultArgs: "/memory/scratchpad.txt | # Initialized Memory"
+    });
+
+    this.registerAffordance("fs_append", {
+      category: "VFS",
+      preconditions: ["file_exists", "content_provided"],
+      postconditions: ["file_extended", "vfs_updated"],
+      cost: 0.15,
+      defaultArgs: "/memory/scratchpad.txt | Updated finding"
+    });
+
+    this.registerAffordance("fs_list", {
+      category: "VFS",
+      preconditions: ["valid_directory_prefix"],
+      postconditions: ["directory_cataloged", "available_paths_discovered"],
+      cost: 0.08,
+      defaultArgs: "/"
+    });
+
+    this.registerAffordance("math_eval", {
+      category: "MATH",
+      preconditions: ["valid_math_expression"],
+      postconditions: ["mathematical_proof_derived", "numerical_result_computed"],
+      cost: 0.05,
+      defaultArgs: "2 + 2"
+    });
+
+    this.registerAffordance("web_search", {
+      category: "WEB",
+      preconditions: ["search_query_defined"],
+      postconditions: ["encyclopedic_entities_discovered", "urls_available"],
+      cost: 0.25,
+      defaultArgs: "hyperdimensional computing"
+    });
+
+    this.registerAffordance("web_fetch", {
+      category: "WEB",
+      preconditions: ["valid_http_url"],
+      postconditions: ["web_content_extracted", "external_knowledge_ingested"],
+      cost: 0.4,
+      defaultArgs: "https://en.wikipedia.org"
+    });
+
+    this.registerAffordance("env_explore", {
+      category: "WEB",
+      preconditions: [],
+      postconditions: ["system_metrics_measured", "environment_surveyed"],
+      cost: 0.05,
+      defaultArgs: ""
+    });
+
+    this.registerAffordance("self_test_run", {
+      category: "TEST",
+      preconditions: [],
+      postconditions: ["system_diagnostics_verified", "subsystem_integrity_confirmed"],
+      cost: 0.3,
+      defaultArgs: "fast"
+    });
+  }
+
+  /**
+   * Registers or updates a tool affordance model.
+   * @param {string} toolName
+   * @param {object} model
+   */
+  registerAffordance(toolName, model = {}) {
+    const existing = this.affordanceRegistry.get(toolName) || {
+      name: toolName,
+      category: model.category || "GENERAL",
+      preconditions: [],
+      postconditions: [],
+      cost: 0.1,
+      successes: 0,
+      failures: 0,
+      successRate: 1.0,
+      totalExecutions: 0,
+      defaultArgs: ""
+    };
+
+    const updated = {
+      ...existing,
+      ...model,
+      preconditions: Array.from(new Set([...(existing.preconditions || []), ...(model.preconditions || [])])),
+      postconditions: Array.from(new Set([...(existing.postconditions || []), ...(model.postconditions || [])])),
+    };
+
+    this.affordanceRegistry.set(toolName, updated);
+  }
+
+  /**
+   * Updates empirical success statistics after tool execution.
+   * @param {string} toolName
+   * @param {boolean} success
+   * @param {number} [durationMs]
+   */
+  recordExecution(toolName, success, durationMs = 0) {
+    this.totalExecutionsTracked++;
+    const model = this.affordanceRegistry.get(toolName);
+    if (!model) return;
+
+    model.totalExecutions++;
+    if (success) model.successes++;
+    else model.failures++;
+
+    model.successRate = model.successes / Math.max(1, model.totalExecutions);
+  }
+
+  /**
+   * Finds tools whose postconditions match a desired effect.
+   * @param {string} desiredEffect
+   * @returns {Array<object>} Matching affordance models
+   */
+  findAffordingTools(desiredEffect) {
+    if (!desiredEffect) return [];
+    const normalized = desiredEffect.toLowerCase().trim();
+    const matches = [];
+
+    for (const model of this.affordanceRegistry.values()) {
+      if (!ToolForge.registry.has(model.name)) continue;
+
+      const hasDirectPost = model.postconditions.some(p => p.toLowerCase().includes(normalized) || normalized.includes(p.toLowerCase()));
+      if (hasDirectPost) {
+        matches.push(model);
+      }
+    }
+
+    return matches.sort((a, b) => b.successRate - a.successRate);
+  }
+
+  /**
+   * Formulates an ordered causal chain of executable steps to achieve a goal.
+   * @param {string} goalDesc
+   * @param {SDR|null} [contextSDR]
+   * @returns {Array<{ tool: string, args: string, desc: string, priority: number }>}
+   */
+  planToolSequence(goalDesc, contextSDR = null) {
+    this.totalPlansFormulated++;
+    if (!goalDesc || typeof goalDesc !== "string") return [];
+
+    const text = goalDesc.trim();
+    const lower = text.toLowerCase();
+    const sequence = [];
+
+    // 1. Plan: Inspect and populate missing file
+    if (lower.includes("read") || lower.includes("inspect") || lower.includes("examine file")) {
+      const pathMatch = text.match(/([/\w.-]+\.\w+)/);
+      const targetPath = pathMatch ? pathMatch[1] : "/memory/scratchpad.txt";
+      const dirPath = targetPath.includes("/") ? targetPath.substring(0, targetPath.lastIndexOf("/")) || "/" : "/";
+
+      // Step 1: Catalog directory to verify file existence
+      sequence.push({
+        tool: "fs_list",
+        args: dirPath,
+        desc: `Discover available files in directory "${dirPath}"`,
+        priority: 2.5
+      });
+
+      // Step 2: Read target file
+      sequence.push({
+        tool: "fs_read",
+        args: targetPath,
+        desc: `Read contents of file "${targetPath}"`,
+        priority: 2.0
+      });
+
+      return sequence;
+    }
+
+    // 2. Plan: Knowledge exploration and web search
+    if (lower.includes("search") || lower.includes("research") || lower.includes("investigate topic")) {
+      const queryMatch = text.replace(/^(?:search|research|investigate|explore)\s+(?:for|about|on)?\s*/i, "").trim();
+      const cleanQuery = queryMatch || "hyperdimensional computing";
+
+      sequence.push({
+        tool: "web_search",
+        args: cleanQuery,
+        desc: `Search encyclopedic knowledge and internal graph for "${cleanQuery}"`,
+        priority: 2.0
+      });
+
+      return sequence;
+    }
+
+    // 3. Plan: System diagnostics and environment verification
+    if (lower.includes("diagnost") || lower.includes("health") || lower.includes("integrity") || lower.includes("self test")) {
+      sequence.push({
+        tool: "env_explore",
+        args: "",
+        desc: "Survey environmental parameters and memory limit",
+        priority: 2.0
+      });
+
+      sequence.push({
+        tool: "self_test_run",
+        args: "fast",
+        desc: "Verify subsystem integrity and execute diagnostics",
+        priority: 2.2
+      });
+
+      return sequence;
+    }
+
+    // 4. Default: Ground single tool step via ActionStreamEngine
+    if (this.agent?.actionStream) {
+      const grounded = this.agent.actionStream.groundGoalToAction(goalDesc, contextSDR);
+      if (grounded && grounded.tool) {
+        sequence.push({
+          tool: grounded.tool,
+          args: grounded.args,
+          desc: goalDesc,
+          priority: 1.5
+        });
+      }
+    }
+
+    return sequence;
+  }
+
+  /**
+   * Returns current affordance statistics and telemetry.
+   */
+  getStatus() {
+    return {
+      totalRegisteredTools: this.affordanceRegistry.size,
+      totalPlansFormulated: this.totalPlansFormulated,
+      totalExecutionsTracked: this.totalExecutionsTracked,
+      tools: Array.from(this.affordanceRegistry.values()).map(m => ({
+        name: m.name,
+        category: m.category,
+        successRate: Number(m.successRate.toFixed(2)),
+        totalExecutions: m.totalExecutions
+      }))
+    };
+  }
+
+  /**
+   * Cleanup and teardown.
+   */
+  destroy() {
+    this.affordanceRegistry.clear();
+    this.agent = null;
+  }
+}

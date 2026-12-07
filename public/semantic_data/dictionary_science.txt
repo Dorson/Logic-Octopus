@@ -1,0 +1,22 @@
+# Physical, Natural & Earth Sciences
+# Format: primary_word,synonym1,synonym2,...
+physics,mechanics,thermodynamics,electromagnetism,optics,acoustics,kinematics,dynamics,statics,relativity,quantum,astrophysics,particle_physics,condensed_matter,plasma
+chemistry,reaction,stoichiometry,molarity,catalysis,enthalpy,entropy,valence,oxidation,reduction,crystallography,polymer,biochemistry,electrochemistry,spectroscopy
+biology,genetics,genomics,evolution,ecology,physiology,anatomy,microbiology,cytology,histology,taxonomy,morphology,endocrinology,neurobiology,symbiosis
+astronomy,cosmology,astrophysics,galaxy,nebula,supernova,black_hole,pulsar,quasaron,exoplanet,constellation,parallax,redshift,dark_matter,dark_energy
+particle,atom,proton,neutron,electron,quark,lepton,boson,gluon,photon,neutrino,hadron,meson,baryon,higgs_boson,anti_matter,singularity
+energy,kinetic,potential,thermal,chemical,nuclear,radiant,electrical,mechanical,enthalpy,gibbs_free_energy,work,joule,power,entropy
+thermodynamics,isothermal,adiabatic,isobaric,isochoric,carnot_cycle,heat_capacity,phase_transition,latent_heat,entropy,enthalpy,zeroth_law,second_law,irreversibility
+optics,refraction,diffraction,reflection,dispersion,polarization,interference,laser,photonics,spectrum,wavelength,frequency,focal_length,lens,prism
+genetics,dna,rna,chromosome,gene,allele,genome,transcription,translation,mutation,epigenetics,recombination,heredity,phenotype,genotype,plasmid
+cell_biology,membrane,mitochondria,ribosome,nucleus,cytoplasm,endoplasmic_reticulum,golgi_apparatus,lysosome,vacuole,cytoskeleton,mitosis,meiosis,apoptosis
+ecology,ecosystem,biome,biodiversity,niche,trophic_level,food_web,biosphere,habitat,succession,carrying_capacity,symbiosis,mutualism,parasitism
+geology,plate_tectonics,mantle,crust,magma,sediment,metamorphism,fault_line,seismology,volcanism,stratigraphy,erosion,weathering,petrology
+neuroscience,neuron,dendrite,axon,synapse,neurotransmitter,action_potential,myelin,cortex,hippocampus,amygdala,neuroplasticity,synaptic_pruning,glial_cell
+biochemistry,protein,amino_acid,enzyme,substrate,lipid,carbohydrate,nucleic_acid,atp,metabolism,glycolysis,krebs_cycle,phosphorylation
+spectroscopy,absorption,emission,fluorescence,nmr,mass_spectrometry,infrared,ultraviolet,raman,spectral_lines,luminescence,chromatography
+relativity,spacetime,equivalence_principle,gravitational_lensing,time_dilation,length_contraction,geodesic,schwarzschild_metric,frame_dragging,gravitational_wave
+microbiology,bacteria,virus,bacteriophage,archaea,fungus,pathogen,antigen,antibody,microbiome,binary_fission,spore,sterilization
+fluid_dynamics,viscosity,turbulence,laminar_flow,bernoulli_principle,navier_stokes,reynolds_number,buoyancy,surface_tension,cavitation,compressibility
+organic_chemistry,hydrocarbon,alkane,alkene,alkyne,aromatic,functional_group,stereochemistry,isomer,nucleophile,electrophile,polymerization,esterification
+evolution,natural_selection,adaptation,speciation,phylogeny,homology,convergent_evolution,genetic_drift,gene_flow,adaptive_radiation,cladistics

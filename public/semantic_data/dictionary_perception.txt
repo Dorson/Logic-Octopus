@@ -1,0 +1,17 @@
+# Perception, Sensory Dynamics & Psychophysics
+# Format: primary_word,synonym1,synonym2,...
+perceive,discern,observe,notice,detect,apprehend,glimpse,spot,behold,witness,descry,register,intuit,sensation
+see,view,visualize,gaze,peer,examine,inspect,survey,scan,scrutinize,regard,behold,glance,discern_visually
+hear,listen,hearken,audition,overhear,eavesdrop,attend,discern_sound,acoustic_perception,auditory_reception
+feel,sense,touch,palpate,experience,undergo,savor,intuit,tactile_sensation,somatic_perception,proprioception
+manifest,appear,emerge,materialize,surface,arise,transpire,unfold,evince,display,exhibit,disclose
+proprioception,kinesthesia,bodily_awareness,spatial_sense,motor_feedback,vestibular_sense,postural_control,somatosensation
+synesthesia,cross_modal,sensory_blending,sensorimotor,perceptual_integration,multimodal_perception,cross_talk
+illusion,hallucination,pareidolia,delusion,mirage,perceptual_distortion,sensory_deception,afterimage,gestalt
+gestalt,figure_ground,proximity_grouping,similarity_grouping,closure,continuity,perceptual_organization,wholeness
+psychophysics,absolute_threshold,just_noticeable_difference,weber_fechner,stevens_law,signal_detection_theory,sensitivity,criterion
+olfaction,odor,scent,aroma,fragrance,smell,olfactory_reception,pungency,bouquet,redolence
+gustation,taste,flavor,savor,sweet,sour,salty,bitter,umami,taste_bud,palate,gustatory_perception
+chronoception,time_perception,duration_judgment,subjective_time,interval_timing,circadian_rhythm,temporal_bisection
+depth_perception,binocular_parallax,stereopsis,monocular_cue,motion_parallax,visual_cliff,occlusion,perspective
+sensory_adaptation,habituation,desensitization,accommodation,sensory_fatigue,perceptual_learning,neural_adaptation

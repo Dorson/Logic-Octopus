@@ -1,0 +1,558 @@
+import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { SDR } from "../structs.js";
+import { BitIntel } from "../BitIntel.js";
+import { ToolForge } from "../ToolForge.js";
+import { Sys, RNG, Bitwise, Profiler } from "../utils.js";
+import { VM } from "../VM.js";
+import { HierarchicalBinder } from "../HierarchicalBinder.js";
+import { KnowledgeAbstraction } from "./KnowledgeAbstraction.js";
+import { bus } from "../bus.js";
+import { BitwiseAttention } from "../memory/BitwiseAttention.js";
+import { semanticSpace } from "../core/SemanticSpace.js";
+import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
+
+const UI = {
+  log: (type, msg) => bus.emit("SYS_LOG", { type, msg }),
+};
+
+const FLAG_PROTECTED = 32;
+const FLAG_TECHNICAL_ARTIFACT = 64;
+
+export class KnowledgeManager {
+  constructor(agent) {
+    this.agent = agent;
+    this.abstraction = new KnowledgeAbstraction(agent);
+    this._recentIngestHashes = new Uint32Array(64);
+    this._recentIngestHead = 0;
+  }
+
+  clusterKnowledge() {
+    this.abstraction.abstract();
+  }
+
+  trackSequence(node) {
+    if (!node || !node.sdr) return;
+
+    const a = this.agent;
+    if (a.ctxWindow.length > 0) {
+      const isNovelConcept = BitIntel.isNovel(node.lbl);
+      if (!isNovelConcept && RNG.next() > 0.15) {
+        // Skip transformer learning for well-known concepts
+        // Still update ctxSDR and temporal.learn() — those are cheap
+        const oldCtx = a.ctxSDR;
+        const permutedCtx = a.ctxSDR.permute();
+        a.ctxSDR = permutedCtx.bind(node.sdr);
+        // Synergistic Intelligence Application: Bitwise Layer Norm
+        // Context SDRs slowly densify into pure 1s after enough overlapping additions.
+        // Bitwise Layer Norm rescales the sparsity and eliminates dimensional saturation.
+        Bitwise.bitwiseLayerNorm(a.ctxSDR.b, a.ctxSDR.b);
+        Bitwise.bitwiseSwiGLU(a.ctxSDR.b, a.ctxSDR.b);
+        SDR.release(permutedCtx);
+        SDR.release(oldCtx);
+        BitIntel.temporal.learn(a.ctxSDR, node.sdr);
+        a.ctxWindow.push(node);
+        const maxWindow = Math.max(
+          2,
+          8 - Math.floor(VM.stress * 4) + Math.floor(a.coherence * 4),
+        );
+        if (a.ctxWindow.length > maxWindow) a.ctxWindow.shift();
+        return;
+      }
+
+      BitIntel.temporal.learn(a.ctxSDR, node.sdr);
+      // Step 115: Train Bitwise Transformer (BitNet 1.58b logic)
+      if (BitIntel.transformer.learn) {
+        SDR.withTemp((contextSDR) => {
+          SDR.withTemp((tempSDR) => {
+            let headIdx = 0;
+            for (let head of BitIntel.transformer.attentionHeads) {
+              for (let j = 0; j < 8; j++) {
+                tempSDR.b[j] = head.mask[j];
+                tempSDR.i[j] = head.inhibitoryMask[j];
+              }
+              Bitwise.bitwiseRoPE(tempSDR.b, headIdx + 1, tempSDR.b);
+              Bitwise.bitwiseRoPE(tempSDR.i, headIdx + 1, tempSDR.i);
+              for (let j = 0; j < 8; j++) {
+                contextSDR.b[j] |= tempSDR.b[j];
+                contextSDR.i[j] |= tempSDR.i[j];
+              }
+              headIdx++;
+            }
+            // Sparsify to maintain dimensional stability
+            contextSDR.sparsify(48);
+            BitIntel.transformer.learn(
+              contextSDR,
+              node.sdr,
+              a.emotions ? a.emotions.state : null,
+            );
+          });
+        });
+      }
+
+      if (a.swarm && RNG.next() < 0.15) {
+        // Natural language translation of Markov sequences for P2P gossip
+        const ctxNodes = BitIntel.lsh.query(a.ctxSDR, 2);
+        const ctxTokens = ctxNodes.map(id => a.graph.nodes.get(id)?.lbl).filter(Boolean);
+        if (ctxTokens.length > 0) {
+           const ctxClause = ctxTokens.length > 1
+             ? (NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(ctxTokens[0], a.graph, { contextTokens: ctxTokens }) || ctxTokens.join(" and "))
+             : (NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(ctxTokens[0], a.graph) || ctxTokens[0]);
+           const ruleText = `In temporal observation, when ${ctxClause.toLowerCase().replace(/\.$/, "")}, it regularly transitions into and reinforces ${node.lbl}.`;
+           if (a.swarm.gossip) a.swarm.gossip(ruleText);
+           if (a.graph) {
+             NaturalLanguageSynthesizer.crystallizeSentenceToLattice(ruleText, a.graph, { blf: 0.88, transition: true });
+           }
+        }
+      }
+    }
+
+    a.ctxWindow.push(node);
+    BitIntel.attention.push(node.sdr);
+    if (BitIntel.transformer.attentionHeads) {
+      for (let head of BitIntel.transformer.attentionHeads) {
+        head.push(node.sdr);
+      }
+    }
+    const oldCtxOuter = a.ctxSDR;
+    const permutedCtx = a.ctxSDR.permute();
+    a.ctxSDR = permutedCtx.bind(node.sdr);
+
+    // Synergistic Intelligence Application: Bitwise Layer Norm & SwiGLU
+    // Eliminates dimensional saturation of the context SDR across long sequences.
+    Bitwise.bitwiseLayerNorm(a.ctxSDR.b, a.ctxSDR.b);
+    Bitwise.bitwiseSwiGLU(a.ctxSDR.b, a.ctxSDR.b);
+
+    SDR.release(permutedCtx);
+    SDR.release(oldCtxOuter);
+
+    const maxWindow = Math.max(
+      2,
+      8 - Math.floor(VM.stress * 4) + Math.floor(a.coherence * 4),
+    );
+    if (a.ctxWindow.length > maxWindow) a.ctxWindow.shift();
+
+    // Interconnect all nodes in the context window to form a cohesive semantic web
+    for (let i = 0; i < a.ctxWindow.length - 1; i++) {
+      const pastNode = a.ctxWindow[i];
+      if (pastNode && node && pastNode.id !== node.id) {
+        BitIntel.adjMatrix.addDirectedEdge(pastNode.id, node.id, true);
+        if (pastNode.lbl && node.lbl) {
+          a.workingMemory.addNeighbor(pastNode, node.id, node.lbl);
+        }
+      }
+    }
+  }
+
+  ingest(txt, blf = 0.5, flags = 0) {
+    if (!txt || typeof txt !== "string") return;
+
+    const contentHash = Sys.murmur32(txt.slice(0, 128));
+    for (let i = 0; i < 64; i++) {
+      if (this._recentIngestHashes[i] === contentHash) return;
+    }
+    this._recentIngestHashes[this._recentIngestHead] = contentHash;
+    this._recentIngestHead = (this._recentIngestHead + 1) & 63;
+
+    Profiler.start("KnowledgeManager.ingest", {
+      detail: `Ingesting: "${txt.slice(0, 40)}${txt.length > 40 ? "..." : ""}"`,
+    });
+
+    const a = this.agent;
+    const tks = Sys.tokenize(txt);
+    const chunkSz = 24;
+
+    if (tks.length <= 48) {
+      for (let i = 0; i < tks.length; i += chunkSz) {
+        const chunk = tks.slice(i, i + chunkSz);
+        BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags));
+      }
+      Profiler.end("KnowledgeManager.ingest");
+      return;
+    }
+
+    // For larger texts, stream asynchronously with cooperative backpressure to avoid freezing
+    this.ingestAsync(txt, blf, flags).catch((err) => {
+      console.error("KnowledgeManager.ingestAsync error:", err);
+    });
+    Profiler.end("KnowledgeManager.ingest");
+  }
+
+  async ingestAsync(txt, blf = 0.5, flags = 0, onProgress = null) {
+    if (!txt || typeof txt !== "string") return;
+    const tks = Sys.tokenize(txt);
+    const chunkSz = 24;
+    const totalChunks = Math.ceil(tks.length / chunkSz);
+
+    for (let cIdx = 0; cIdx < totalChunks; cIdx++) {
+      // Dynamic backpressure: wait cooperatively if batcher is under heavy load
+      while (BitIntel.batcher && BitIntel.batcher.queueDepth > 80) {
+        await Sys.yield();
+      }
+
+      const start = cIdx * chunkSz;
+      const chunk = tks.slice(start, start + chunkSz);
+      BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags));
+
+      // Cooperative time-slicing every 3 chunks
+      if (cIdx % 3 === 0) {
+        if (onProgress) onProgress((cIdx + 1) / totalChunks);
+        await Sys.yield();
+      }
+    }
+
+    if (onProgress) onProgress(1.0);
+  }
+
+  _processChunk(chunk, blf = 0.5, flags = 0) {
+    const a = this.agent;
+    if (!chunk || chunk.length === 0) return;
+
+    // Step 145: Bitwise Syntax Parsing
+    const sentence = chunk.join(" ");
+    const syntaxSDR = BitIntel.grammar.parse(sentence);
+    if (syntaxSDR.popcount() > 0) {
+      a.ctxSDR.bindMut(syntaxSDR);
+    }
+
+    // Phase 10: Ensure learning cycle updates the semantic web with clean natural language tokens & global context
+    const validTokens = Sys.filterNaturalLanguageTokens(chunk);
+    if (validTokens.length > 0) {
+      semanticSpace.observe(validTokens, a.ctxSDR);
+    }
+
+    let nov = 0;
+    const sentenceNodes = [];
+
+    chunk.forEach((t) => {
+      if (t.match(/^[.!?\n;]$/)) {
+        a.hierarchical.ingest(t, null);
+        return;
+      }
+
+      // Numeral and Number Cognition: Route pure numeric literals to mathematical reasoning
+      if (NumeralArithmeticCognition.isNumericLiteral(t)) {
+        const numSdr = NumeralArithmeticCognition.encodeNumberSDR(t);
+        if (a.ctxSDR) a.ctxSDR.bindMut(numSdr);
+        SDR.release(numSdr);
+        return;
+      }
+
+      const isNatural = Sys.isNaturalLanguageToken(t);
+      let itemFlags = flags;
+      if (!isNatural) {
+        itemFlags |= FLAG_TECHNICAL_ARTIFACT;
+      }
+
+      const sdr = SDR.simHash(t);
+      a.hierarchical.ingest(t, sdr);
+
+      if (t.length > 3 && isNatural) {
+        const isNew = BitIntel.isNovel(t);
+        if (isNew) nov++;
+        BitIntel.trackConcept(t);
+
+        let node;
+        if ((itemFlags & FLAG_PROTECTED) !== 0) {
+          node = a.graph.add(t, blf, true);
+          if (node) node.flags |= itemFlags;
+        } else {
+          node = a.workingMemory.add(t, blf);
+          if (node) node.flags |= itemFlags;
+        }
+
+        if (node) {
+          this.trackSequence(node);
+          sentenceNodes.push({ node, flags: itemFlags });
+        }
+      }
+    });
+
+    // Interconnect concept nodes in the sentence into a structured semantic web (bounded window)
+    if (sentenceNodes.length > 1) {
+      const maxDist = 12;
+      for (let uIdx = 0; uIdx < sentenceNodes.length; uIdx++) {
+        const u = sentenceNodes[uIdx];
+        const startV = Math.max(0, uIdx - maxDist);
+        const endV = Math.min(sentenceNodes.length - 1, uIdx + maxDist);
+
+        for (let vIdx = startV; vIdx <= endV; vIdx++) {
+          if (uIdx === vIdx) continue;
+          const v = sentenceNodes[vIdx];
+          const dist = Math.abs(uIdx - vIdx);
+
+          if ((u.flags & FLAG_PROTECTED) !== 0 || (v.flags & FLAG_PROTECTED) !== 0) {
+            BitIntel.adjMatrix.addDirectedEdge(u.node.id, v.node.id, dist <= 4);
+            a.graph.addNeighbor(u.node, v.node.id, v.node.lbl, (uIdx < vIdx && dist <= 6) ? "causes" : "assoc");
+          } else {
+            a.workingMemory.addNeighbor(u.node, v.node.id, v.node.lbl);
+          }
+        }
+      }
+    }
+
+    if (nov > 0) {
+      if ((flags & FLAG_PROTECTED) !== 0) {
+        a.coherence = Math.min(1, a.coherence + 0.01);
+      } else if (nov > 4) {
+        a.coherence = Math.max(0.30, a.coherence - 0.01);
+      }
+      a.preservation = Math.min(1, a.preservation + nov * 0.04);
+    }
+    if (nov > 3) UI.log("LRN", `+${nov} novel concepts encoded in semantic web.`);
+
+    Profiler.end("KnowledgeManager.ingest");
+  }
+
+  generateSentence(startNodeId, maxLen = 12) {
+    const a = this.agent;
+    let curr = startNodeId;
+    let pathNodes = [];
+    let pathRelations = [];
+    let lastRel = null;
+
+    if (
+      !this._genVisitedMask ||
+      this._genVisitedMask.length !== BitIntel.adjMatrix.wordsPerRow
+    ) {
+      this._genVisitedMask = new Uint32Array(BitIntel.adjMatrix.wordsPerRow);
+    }
+    let visitedMask = this._genVisitedMask;
+    let visitedIndices = [];
+
+    let localAttentionHeads = [];
+    const transformer = BitIntel.transformer;
+    if (transformer) {
+      for (let head of transformer.attentionHeads) {
+        localAttentionHeads.push(head.clone());
+      }
+    }
+
+    for (let step = 0; step < maxLen; step++) {
+      let node = a.graph.nodes.get(curr);
+      if (!node) break;
+
+      pathNodes.push(node.lbl);
+      if (lastRel) pathRelations.push(lastRel);
+
+      let cIdx = BitIntel.adjMatrix.idMap.get(curr);
+      if (cIdx === undefined) break;
+
+      let wordIdx = cIdx >> 5;
+      visitedMask[wordIdx] |= 1 << (cIdx & 31);
+      visitedIndices.push(wordIdx);
+
+      let predictedSDR = null;
+      if (transformer) {
+        SDR.withTemp((contextSDR) => {
+          SDR.withTemp((tempSDR) => {
+            let headIdx = 0;
+            for (let head of localAttentionHeads) {
+              head.push(node.sdr);
+              for (let j = 0; j < 8; j++) {
+                tempSDR.b[j] = head.mask[j];
+                tempSDR.i[j] = head.inhibitoryMask[j];
+              }
+              Bitwise.bitwiseRoPE(tempSDR.b, headIdx + 1, tempSDR.b);
+              Bitwise.bitwiseRoPE(tempSDR.i, headIdx + 1, tempSDR.i);
+              for (let j = 0; j < 8; j++) {
+                contextSDR.b[j] |= tempSDR.b[j];
+                contextSDR.i[j] |= tempSDR.i[j];
+              }
+              headIdx++;
+            }
+            contextSDR.sparsify(48);
+            predictedSDR = transformer.predict(
+              contextSDR,
+              0.0,
+              this.agent.emotions ? this.agent.emotions.state : null,
+            );
+          });
+        });
+      }
+
+      let bestNext = -1;
+      let bestRel = null;
+      let maxScore = -1;
+
+      const rowDir = BitIntel.adjMatrix.dirMatrix.rows.get(cIdx);
+      const rowMat = BitIntel.adjMatrix.matrix.rows.get(cIdx);
+      const rowCond = BitIntel.adjMatrix.condMatrix.rows.get(cIdx);
+      const keys = new Set();
+      if (rowDir) { for (const k of rowDir.keys()) keys.add(k); }
+      if (rowMat) { for (const k of rowMat.keys()) keys.add(k); }
+
+      for (let i of keys) {
+        let w = ((rowDir ? rowDir.get(i) || 0 : 0) & ~visitedMask[i]) >>> 0;
+        if (w === 0)
+          w = ((rowMat ? rowMat.get(i) || 0 : 0) & ~visitedMask[i]) >>> 0;
+
+        let condW = rowCond ? rowCond.get(i) || 0 : 0;
+
+        while (w !== 0) {
+          let bit = Sys.ctz32(w);
+          let isProbable = (condW & (1 << bit)) !== 0;
+          let candIdx = (i << 5) + bit;
+
+          let nId = BitIntel.adjMatrix.reverseMap[candIdx];
+          let nNode = a.graph.nodes.get(nId);
+          if (nNode) {
+            // Skip technical artifacts, file paths, code symbols, terminal logs
+            if ((nNode.flags & FLAG_TECHNICAL_ARTIFACT) !== 0 || !Sys.isNaturalLanguageToken(nNode.lbl)) {
+              w &= ~(1 << bit);
+              continue;
+            }
+            // Find the relation between node and nNode
+            let rel = "assoc";
+            const idx = (node && node.oIds) ? node.oIds.indexOf(nId) : -1;
+            if (idx !== -1 && node.oRels) rel = node.oRels[idx];
+
+            let prScore = BitIntel.adjMatrix.prScores[candIdx] || 1024;
+            let attn = BitIntel.attention.resonance(nNode.sdr);
+
+            let temp = VM.stress > 0.5 ? 4 : 1.5;
+            let probBonus = isProbable ? 5 : 0;
+            let fuzzyBonus =
+              ((nNode.ft || 128) / 255) * 3 + ((nNode.fp || 255) / 255) * 2;
+
+            let score =
+              prScore / 1000 +
+              attn * 2 +
+              probBonus +
+              fuzzyBonus +
+              RNG.next() * temp;
+
+            if (predictedSDR) {
+              let semanticScore = predictedSDR.hybridSimilarity(nNode.sdr);
+              score += semanticScore * 15.0;
+            }
+
+            // Prefer structured relations over associations for sentence generation
+            if (rel !== "assoc") score += 5.0;
+
+            if (score > maxScore) {
+              maxScore = score;
+              bestNext = nId;
+              bestRel = rel;
+            }
+          }
+          w = (w & (w - 1)) >>> 0;
+        }
+      }
+
+      if (predictedSDR) {
+        SDR.release(predictedSDR);
+        predictedSDR = null;
+      }
+
+      if (bestNext === -1) break;
+      curr = bestNext;
+      lastRel = bestRel;
+    }
+
+    // Cleanup local attention heads to prevent memory pressure
+    for (let head of localAttentionHeads) head.clear();
+    localAttentionHeads = [];
+
+    for (let idx of visitedIndices) visitedMask[idx] = 0;
+    if (pathNodes.length === 0) return "";
+    return NaturalLanguageSynthesizer.realizeGraphTraversal(pathNodes, pathRelations);
+  }
+
+  autonomousWebForage(topic) {
+    const a = this.agent;
+    if (a.graph.nodes.size > 15000) return;
+
+    // Prevent searching for file names or code snippets
+    if (
+      topic.match(
+        /\.(js|txt|html|css|json|md|py|java|c|cpp|h|cs|php|rb|go|rs|ts|jsx|tsx)$/i,
+      )
+    )
+      return;
+    if (topic.match(/[\{\}\[\]\(\)\=\+\-\*\/\<\>]/)) return;
+
+    // Only allow single natural language words
+    const trimmed = topic.trim();
+    if (trimmed.includes(" ")) return; // Not a single word
+
+    // Extract words by splitting on non-alphabetic characters
+    // This prevents file names (like my_file.js) from becoming concatenated (myfilejs)
+    const words = trimmed
+      .toLowerCase()
+      .split(/[^a-z]+/)
+      .filter((w) => {
+        if (w.length <= 2 || w.length > 20 || Sys.stopWords.has(w))
+          return false;
+        // Basic gibberish filter: must have at least one vowel
+        if (!/[aeiouy]/.test(w)) return false;
+        // Basic gibberish filter: no more than 3 consecutive consonants
+        if (/[^aeiouy]{4,}/.test(w)) return false;
+        return true;
+      });
+
+    // Use only the first significant natural language word
+    const searchConcept = words.length > 0 ? words[0] : null;
+
+    if (!searchConcept) return;
+
+    // Instead of hardcoding external fetch points, we rely strictly on the system's native WebTools.
+    ToolForge.use("web_search", searchConcept).then((res) => {
+      if (res && typeof res === "string" && res.length > 10 && !res.startsWith("Fault:")) {
+        UI.log("LRN", `Autonomous Web Discovery on [${searchConcept}]: ${res.slice(0, 100)}...`);
+        a.ingest(`Autonomous Web Knowledge on ${searchConcept}: ${res.slice(0, 300)}`, 0.85);
+        if (a.actionStream && typeof a.actionStream._ingestEmpiricalActionOutcome === "function") {
+          a.actionStream._ingestEmpiricalActionOutcome({ tool: "web_search", args: searchConcept, desc: `Web search for ${searchConcept}` }, res, true, null);
+        }
+        a.curiosity = Math.max(0, a.curiosity - 0.2); // satiated curiosity via internal loop
+        a.coherence = Math.min(1, a.coherence + 0.1);
+      }
+    });
+  }
+
+  synthesizeSkills() {
+    const sequences = BitIntel.inference.temporalSequences;
+    if (!sequences || sequences.size === 0) return;
+
+    // Fast O(1) hash lookup map
+    const toolHashMap = new Map();
+    if (ToolForge && ToolForge.registry) {
+      for (const name of ToolForge.registry.keys()) {
+        toolHashMap.set(Sys.hash(name), name);
+      }
+    }
+
+    for (const [hashA, subMap] of sequences.entries()) {
+      if (!(subMap instanceof Map)) continue;
+      const toolA = toolHashMap.get(hashA);
+      if (!toolA) continue;
+
+      for (const [hashB, entry] of subMap.entries()) {
+        if (entry && entry.count > 5) {
+          // Reliability threshold
+          const toolB = toolHashMap.get(hashB);
+
+          if (toolA && toolB) {
+            const macro = {
+              id: `seq_${hashA}_${hashB}`,
+              toolSequence: [
+                { toolName: toolA, args: "" },
+                { toolName: toolB, args: "" },
+              ],
+              reward: entry.count * 0.1, // Simple reward heuristic
+            };
+            ToolForge.registerMacroAction(macro);
+          }
+        }
+      }
+    }
+
+    // Step 108: Logical Rule Chunking
+    const chunkedCount = BitIntel.inference.chunkRules();
+    if (chunkedCount > 0) {
+      UI.log(
+        "SYS",
+        `Synthesized ${chunkedCount} chunked logical rules (Reasoning Compression).`,
+      );
+    }
+  }
+}

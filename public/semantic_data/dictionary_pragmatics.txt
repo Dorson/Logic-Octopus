@@ -1,0 +1,17 @@
+# Pragmatics, Speech Act Theory & Conversational Implicature
+# Format: primary_word,synonym1,synonym2,...
+inquire,ask,question,interrogate,query,probe,examine,investigate,solicit,request,seek,interview
+assert,declare,state,affirm,proclaim,avow,maintain,contend,allege,insist,profess,testify,claim
+suggest,propose,recommend,advise,submit,advocate,tender,table,exhort,hint,insinuate,intimate
+command,instruct,direct,order,mandate,decree,enjoin,charge,ordain,require,dictate,prescribe
+clarify,explain,elucidate,expound,demystify,unravel,illuminate,interpret,simplify,decipher
+agree,concede,concur,assent,acquiesce,endorse,validate,acknowledge,ratify,comply,sanction
+refute,disagree,dissent,oppose,gainsay,contest,challenge,dispute,contradict,reject,repudiate
+illocutionary_force,intention,speech_act_type,communicative_intent,pragmatic_force,perlocutionary_effect,performative
+conversational_implicature,gricean_maxim,maxim_of_quantity,maxim_of_quality,maxim_of_relation,maxim_of_manner,flouting,implication
+deixis,indexicality,pointing,context_dependency,anaphora,cataphora,person_deixis,spatial_deixis,temporal_deixis
+politeness_theory,face_saving,negative_face,positive_face,mitigation,hedging,honorific,deference,courtesy
+presupposition,accommodation,pragmatic_background,common_ground,shared_knowledge,presupposition_trigger,entailment
+performative,declaration,verdictive,exercitive,commissive,behabitive,expositive,illocutionary_verb
+register,formality,slang,jargon,argot,cant,vernacular,colloquialism,honorific_language,code_switching
+relevance_theory,explicature,cognitive_effort,contextual_effect,ostensive_communication,relevance

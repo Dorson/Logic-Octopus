@@ -1,0 +1,35 @@
+# Core Vocabulary, Physical Attributes, Emotions & General Descriptors
+# Format: primary_word,synonym1,synonym2,...
+happy,pleased,blissful,content,glad,contented,joyful,euphoric,joyous,fortunate,felicitous,cheerful,delighted,jubilant,ecstatic,elated,exultant,thrilled,radiant,merry,sunny,buoyant,gleeful,lighthearted
+sad,sadden,doleful,sorrowful,tragic,mournful,melancholic,depressing,depressive,miserable,gloomy,wretched,unhappy,disconsolate,despondent,crestfallen,downcast,woeful,heartbroken,desolate,blue
+fast,quick,swift,rapid,speedy,hasty,fleet,expeditious,accelerated,brisk,prompt,nimble,hurried,instantaneous,alacritous,breakneck,headlong,precipitate
+slow,sluggish,tardily,dawdling,dilatory,slack,decelerate,laggard,unhurried,gradual,measured,plodding,leisurely,belated,tardy,slothful,lagging
+good,excellent,reputable,virtuous,worthy,estimable,satisfactory,advantageous,beneficial,admirable,praiseworthy,exemplary,splendid,sterling,noble,meritorious,honorable,impeccable,superb
+bad,unfavorable,defective,unsatisfactory,immoral,abominable,awful,deplorable,evil,miserable,substandard,detrimental,harmful,reprehensible,vile,wicked,nefarious,atrocious,heinous
+big,gigantic,huge,immense,colossal,massive,vast,large,gargantuan,enormous,tremendous,monumental,prodigious,substantial,spacious,boundless,titan,mammoth
+small,puny,petite,minuscule,tiny,diminutive,compact,slight,infinitesimal,pocket,modest,microscopic,miniature,teensy,scant,paltry,meager,slender
+hot,scorching,torrid,burning,scalding,sweltering,warm,fiery,sizzling,boiling,calefactory,fervent,blazing,tropical,searing,sultry,feverish
+cold,frigid,freezing,icy,frozen,chilled,frosty,gelid,wintry,glacial,polar,cutting,biting,raw,nippy,chill,bleak,arctic
+smart,intelligent,clever,shrewd,astute,canny,bright,sharp,sagacious,discerning,brainy,insightful,perceptive,ingenious,witty,acute,penetrating
+stupid,foolish,dense,ignorant,moronic,doltish,obtuse,mindless,nonsensical,unwise,witless,vacuous,brainless,gullible,daft,asinine,dull
+rich,wealthy,affluent,prosperous,opulent,moneyed,loaded,well_off,flourishing,substantial,solvent,flush,privileged,thriving,lavish,plentiful
+poor,impoverished,destitute,penniless,indigent,needy,insolvent,impecunious,privated,bankrupt,deprived,strapped,beggared,skint
+strong,powerful,robust,potent,mighty,sturdy,tough,resilient,vigorous,forceful,muscular,durable,unyielding,formidable,stalwart,rugged,brawny
+weak,feeble,frail,powerless,faint,wimpy,debilitated,delicate,vulnerable,fragile,enervated,flimsy,impotent,slender,faltering,puny,decrepit
+brave,courageous,valiant,fearless,intrepid,bold,heroic,dauntless,gallant,stalwart,unflinching,audacious,daring,resolute,lionhearted,valorous
+cowardly,timid,fearful,fainthearted,pusillanimous,craven,spineless,yellow,cringing,gutless,recreant,dastardly,skittish,frightened,timorous
+beautiful,gorgeous,lovely,stunning,attractive,exquisite,comely,handsome,radiant,picturesque,fair,charming,ravishing,sublime,captivating,splendid
+ugly,unsightly,repulsive,hideous,grotesque,unattractive,ghastly,unpleasant,frightful,deformed,monstrous,repellant
+calm,tranquil,serene,peaceful,placid,composed,unruffled,quiet,still,halcyon,unagitated,restful,soothing,sedate
+angry,furious,enraged,incensed,irate,indignant,infuriated,wrathful,choleric,livid,exasperated,outraged,fuming,irascible
+spatial_above,over,higher,overhead,top,elevated,superior,upward,atop,surmounting
+spatial_below,under,beneath,lower,bottom,underneath,submerged,basal,inferior,downward
+temporal_now,present,currently,at_present,today,momentarily,contemporaneous,instantaneous
+temporal_past,former,historical,previous,prior,ancient,bygone,antecedent,preceding,yesteryear
+temporal_future,subsequent,upcoming,prospective,eventual,later,forthcoming,impending,approaching
+relationship,friendship,kinship,alliance,companionship,fraternity,affinity,bond,association,partnership,comradeship
+conflict,discord,strife,friction,hostility,antagonism,contention,dispute,skirmish,altercation,clash
+growth,expansion,development,maturation,evolution,flourishing,proliferation,progress,advancement,augmentation
+decay,deterioration,degradation,decline,atrophy,decomposition,rot,degeneration,dilapidation,wasting
+complex,intricate,convoluted,elaborate,labyrinthine,involved,perplexing,multifaceted,tangled,sophisticated
+simple,elementary,uncomplicated,straightforward,lucid,plain,bare,fundamental,basic,direct

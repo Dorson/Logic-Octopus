@@ -1,0 +1,17 @@
+# Medicine, Medical Pathology, Pharmacology & Anatomy
+# Format: primary_word,synonym1,synonym2,...
+anatomy,organ,tissue,epithelium,endothelium,skeletal,muscular,cardiovascular,respiratory,nervous,gastrointestinal,endocrine
+physiology,homeostasis,metabolism,perfusion,respiration,excretion,circulation,secretion,digestion,thermoregulation,osmoregulation
+pathology,disease,etiology,pathogenesis,lesion,inflammation,necrosis,infarction,ischemia,neoplasm,hypertrophy,atrophy,dysplasia
+pharmacology,pharmacokinetics,pharmacodynamics,agonist,antagonist,clearance,half_life,bioavailability,potency,efficacy,toxicity,dosage
+immunology,pathogen,antigen,antibody,lymphocyte,macrophage,neutrophil,cytokine,interferon,adaptive_immunity,innate_immunity,vaccine
+diagnostics,biopsy,endoscopy,ultrasound,radiography,mri,ct_scan,blood_test,electrocardiogram,symptom,syndrome,biomarker
+therapeutics,pharmacotherapy,surgery,radiotherapy,chemotherapy,immunotherapy,rehabilitation,palliative_care,intervention,prophylaxis
+cardiology,myocardium,artery,vein,capillary,systole,diastole,arrhythmia,ischemia,infarction,hypertension,cardiac_output
+pulmonology,lung,bronchus,alveoli,ventilation,gas_exchange,hypoxia,asthma,pneumonia,copd,pleura,surfactant
+neurology,cerebrum,cerebellum,brainstem,spinal_cord,cranial_nerve,synapse,neurodegeneration,neuropathy,stroke,encephalopathy
+oncology,tumor,malignancy,benign,metastasis,carcinoma,sarcoma,leukemia,lymphoma,oncogene,tumor_suppressor,angiogenesis
+gastrointestinal,stomach,intestine,colon,liver,pancreas,gallbladder,peristalsis,bile,enzyme,microbiome,mucosa
+endocrinology,hormone,pituitary,thyroid,adrenal,pancreas,insulin,glucagon,cortisol,feedback_loop,receptor,homeostasis
+hematology,erythrocyte,leukocyte,platelet,hemoglobin,coagulation,hemostasis,anemia,leukemia,plasma,bone_marrow
+infectious_disease,virus,bacterium,fungus,parasite,infection,sepsis,contagion,epidemic,pandemic,virulence,antimicrobial_resistance

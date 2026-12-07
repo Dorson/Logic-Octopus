@@ -1,0 +1,17 @@
+# Temporal Mechanics, Chronology, Periodicity & Temporal Logic
+# Format: primary_word,synonym1,synonym2,...
+temporal_now,present,currently,at_present,today,momentarily,contemporaneous,instantaneous,here_and_now
+temporal_past,former,historical,previous,prior,ancient,bygone,antecedent,preceding,yesteryear,prehistoric
+temporal_future,subsequent,upcoming,prospective,eventual,later,forthcoming,impending,approaching,hereafter
+duration,span,interval,period,term,tenure,continuance,persistence,permanence,ephemerality,lifetime
+chronology,timeline,sequence,succession,series,progression,annals,chronicle,order_of_events
+simultaneity,cooccurrence,concurrency,coexistence,synchrony,coincidence,contemporaneity,parallelism
+frequency,periodicity,rate,regularity,recurrence,rhythm,cadence,oscillation,interval_cycle
+epoch,era,age,period,eon,epochal_event,milestone,turning_point,watershed,juncture
+delay,lag,latency,postponement,deferral,hesitation,retardation,pause,hiatus,adjournment
+instant,moment,juncture,second,split_second,jiffy,flash,tick,point_in_time,now
+transience,ephemerality,evanescence,impermanence,fleetingness,transitoriness,short_lived,fugitive
+permanence,durability,perpetuity,eternity,endurance,immutability,everlasting,constancy
+temporal_logic,linear_temporal_logic,computation_tree_logic,interval_temporal_logic,branching_time,until_operator,next_operator
+synchronization,alignment,coordination,clock_skew,phase_lock,pTP,time_stamping,consensus_time
+historical_periodization,antiquity,middle_ages,renaissance,enlightenment,modernity,postmodernity,industrial_era,information_age

@@ -1,0 +1,17 @@
+# Discourse Markers, Rhetoric, Connectives & Cohesion
+# Format: primary_word,synonym1,synonym2,...
+because,since,as,inasmuch,considering,owing_to,due_to,on_account_of,forasmuch_as,hereby,by_reason_of,in_virtue_of
+therefore,thus,hence,consequently,wherefore,accordingly,ergo,so,then,as_a_result,therefrom,thereby
+however,nevertheless,nonetheless,yet,still,notwithstanding,conversely,contrariwise,on_the_other_hand,whereas,albeit,although
+addition,furthermore,moreover,besides,additionally,likewise,similarly,in_addition,alongside,also,as_well,to_boot
+condition,provision,stipulation,prerequisite,qualification,clause,contingency,reservation,requirement,caveat,provided_that
+example,illustration,instance,case,exemplar,prototype,paradigm,sample,specimen,precedent,case_in_point
+clarification,explanation,elucidation,exposition,interpretation,exegesis,simplification,paraphrase,clarity,reiteration,in_other_words
+summary,recapitulation,synopsis,resume,abstract,overview,compendium,digest,precis,in_sum,to_conclude
+contrast,divergence,discrepancy,disparity,contradiction,antithesis,opposition,counterpoint,dichotomy,in_contrast
+emphasis,highlight,underscore,accentuate,stress,intensify,feature,spotlight,notably,above_all,in_particular
+concession,acknowledgment,admission,yielding,granting,allowance,granted,admittedly,even_so,notwithstanding
+sequence,subsequently,afterwards,thereafter,next,following,chronologically,in_turn,successively,eventually
+rhetorical_device,hyperbole,irony,litotes,oxymoron,paradox,personification,alliteration,anaphora,chiasmus,synecdoche
+argumentation,premise,warrant,backing,rebuttal,claim,enthymeme,dialectic,refutation,substantiation
+cohesion,anaphora,cataphora,referential_chain,lexical_cohesion,ellipsis,substitution,discourse_marker,transitional_phrase

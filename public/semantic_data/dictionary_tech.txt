@@ -1,0 +1,22 @@
+# Computer Science, AI & Software Architecture
+# Format: primary_word,synonym1,synonym2,...
+algorithm,heuristic,procedure,methodology,computation,stepwise,logic,routine,protocol,subroutine,paradigm,flowchart,program,script,recipe,tactics,mechanism,solver,process
+compiler,interpreter,transpiler,assembler,lexer,parser,bytecode,abstractsyntaxtree,optimization,linker,jit,codegen,syntax,semantics,intermediate_representation,typechecker,decompiler
+concurrency,thread,process,semaphore,mutex,deadlock,asynchronous,eventloop,promise,future,coroutine,parallelism,multithreading,nonblocking,atomicity,race_condition,barrier,goroutine,actor_model
+network,socket,tcp,udp,http,websocket,protocol,bandwidth,latency,packet,router,gateway,dns,proxy,subnet,ethernet,firewall,topology,mesh,backbone,multiplexing,quic
+database,schema,table,index,query,transaction,acid,join,relational,nosql,firestore,postgres,sharding,replication,persistence,orm,key_value,columnar,vector_database,wal,b_tree
+security,encryption,decryption,cipher,hash,signature,certificate,token,authentication,authorization,firewall,vulnerability,exploit,crypto,pki,zero_knowledge,oauth,jwt,sanitization,mitm
+neural,transformer,backpropagation,gradient,embedding,tensor,attention,perceptron,overfitting,hyperparameter,quantization,distillation,loss,weights,activation,convolution,recurrent,diffusion,mixture_of_experts,autoencoder
+data_structure,array,linkedlist,stack,queue,tree,graph,heap,trie,hashtable,bloomfilter,sparsematrix,ringbuffer,b_tree,avl,red_black_tree,skip_list,disjoint_set,quadtree
+virtualization,container,docker,kubernetes,microservice,hypervisor,cloud,serverless,datacenter,orchestration,deployment,cluster,pod,virtual_machine,cgroups,namespaces,bare_metal
+architecture,monolith,eventdriven,restful,graphql,grpc,messagebroker,pubsub,pipeline,middleware,servicemesh,loadbalancer,api,cqrs,domain_driven_design,hexagonal_architecture
+memory,heap,stack,cache,buffer,pointer,allocation,garbagecollection,defragmentation,pagefile,virtualmemory,registers,bus,mmu,cache_coherence,tlb,numa,stack_overflow,memory_leak
+hyperdimensional,vector_symbolic_architecture,sparse_distributed_representation,kanerva,sdr,circular_convolution,resonator_network,binding,unbinding,permute,superposition,hamming_distance,similarity_search
+cryptography,public_key,private_key,elliptic_curve,rsa,diffie_hellman,symmetric_encryption,hash_function,merkle_tree,zero_knowledge_proof,homomorphic_encryption,quantum_resistant,mac,nonce
+machine_learning,supervised,unsupervised,reinforcement_learning,clustering,classification,regression,feature_engineering,cross_validation,ensemble,random_forest,xgboost,principal_component_analysis,support_vector_machine
+cloud_computing,iaas,paas,saas,serverless,edge_computing,auto_scaling,load_balancing,multi_tenant,disaster_recovery,high_availability,region,availability_zone,object_storage
+devops,ci_cd,continuous_integration,continuous_deployment,infrastructure_as_code,terraform,ansible,monitoring,observability,telemetry,tracing,alerting,gitops,pipeline
+software_testing,unit_testing,integration_testing,end_to_end,fuzzing,mocking,stubbing,code_coverage,regression_testing,assertion,test_driven_development,behavior_driven_development
+web_development,frontend,backend,dom,css,html,javascript,typescript,react,vue,angular,vite,ssr,csr,pwa,web_assembly,webgl,cors,cookie,session
+distributed_systems,consensus,paxos,raft,byzantine_fault_tolerance,cap_theorem,eventual_consistency,vector_clocks,distributed_hash_table,gossip_protocol,partitioning,replication_factor
+quantum_computing,qubit,superposition,entanglement,quantum_gate,quantum_circuit,decoherence,hadamard,phase_kickback,shor_algorithm,grover_algorithm,quantum_annealing,fault_tolerant_quantum

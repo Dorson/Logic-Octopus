@@ -1,0 +1,708 @@
+{
+  "updatedAt": "2026-10-04T21:17:20.736Z",
+  "totalFiles": 100,
+  "totalClusters": 2269,
+  "totalSynonyms": 30402,
+  "files": [
+    {
+      "name": "dictionary_actions.txt",
+      "sizeBytes": 2021,
+      "linesCount": 20,
+      "synonymsCount": 228,
+      "mtimeMs": 1791145420866.606
+    },
+    {
+      "name": "dictionary_additive_manufacturing_3d_printing.txt",
+      "sizeBytes": 1856,
+      "linesCount": 15,
+      "synonymsCount": 109,
+      "mtimeMs": 1791147617113.6724
+    },
+    {
+      "name": "dictionary_advanced_database_internals.txt",
+      "sizeBytes": 1694,
+      "linesCount": 15,
+      "synonymsCount": 109,
+      "mtimeMs": 1791147451193.222
+    },
+    {
+      "name": "dictionary_architecture_urbanism.txt",
+      "sizeBytes": 2057,
+      "linesCount": 15,
+      "synonymsCount": 143,
+      "mtimeMs": 1791145420790.3452
+    },
+    {
+      "name": "dictionary_artificial_intelligence.txt",
+      "sizeBytes": 2091,
+      "linesCount": 15,
+      "synonymsCount": 139,
+      "mtimeMs": 1791145420835.7727
+    },
+    {
+      "name": "dictionary_astrobiology_exoplanets.txt",
+      "sizeBytes": 1830,
+      "linesCount": 15,
+      "synonymsCount": 101,
+      "mtimeMs": 1791147440957.7742
+    },
+    {
+      "name": "dictionary_astronomy_radio_interferometry.txt",
+      "sizeBytes": 1883,
+      "linesCount": 15,
+      "synonymsCount": 107,
+      "mtimeMs": 1791146043671.3674
+    },
+    {
+      "name": "dictionary_astrophysics_space.txt",
+      "sizeBytes": 1960,
+      "linesCount": 15,
+      "synonymsCount": 132,
+      "mtimeMs": 1791145420892.5703
+    },
+    {
+      "name": "dictionary_autonomous_driving_perception.txt",
+      "sizeBytes": 1788,
+      "linesCount": 15,
+      "synonymsCount": 101,
+      "mtimeMs": 1791147456543.8972
+    },
+    {
+      "name": "dictionary_behavioral_economics_nudge.txt",
+      "sizeBytes": 1813,
+      "linesCount": 15,
+      "synonymsCount": 95,
+      "mtimeMs": 1791147629060.5586
+    },
+    {
+      "name": "dictionary_bioinformatics_phylogenetics.txt",
+      "sizeBytes": 1830,
+      "linesCount": 15,
+      "synonymsCount": 108,
+      "mtimeMs": 1791148632341.996
+    },
+    {
+      "name": "dictionary_causality.txt",
+      "sizeBytes": 1557,
+      "linesCount": 12,
+      "synonymsCount": 113,
+      "mtimeMs": 1791145420816.7393
+    },
+    {
+      "name": "dictionary_cellular_immunology_immunotherapy.txt",
+      "sizeBytes": 1875,
+      "linesCount": 15,
+      "synonymsCount": 106,
+      "mtimeMs": 1791148597309.0925
+    },
+    {
+      "name": "dictionary_cognitive_architecture_soar_actr.txt",
+      "sizeBytes": 1953,
+      "linesCount": 15,
+      "synonymsCount": 92,
+      "mtimeMs": 1791147611258.0012
+    },
+    {
+      "name": "dictionary_cognitive_linguistics.txt",
+      "sizeBytes": 1812,
+      "linesCount": 15,
+      "synonymsCount": 111,
+      "mtimeMs": 1791145473880.4775
+    },
+    {
+      "name": "dictionary_cognitive_neuroscience.txt",
+      "sizeBytes": 1891,
+      "linesCount": 15,
+      "synonymsCount": 107,
+      "mtimeMs": 1791145889647.842
+    },
+    {
+      "name": "dictionary_cognitive_psychology_memory.txt",
+      "sizeBytes": 1991,
+      "linesCount": 15,
+      "synonymsCount": 100,
+      "mtimeMs": 1791147466660.621
+    },
+    {
+      "name": "dictionary_cognitive_robotics_affective.txt",
+      "sizeBytes": 1973,
+      "linesCount": 15,
+      "synonymsCount": 102,
+      "mtimeMs": 1791146050006.9197
+    },
+    {
+      "name": "dictionary_cognitive_science.txt",
+      "sizeBytes": 1995,
+      "linesCount": 15,
+      "synonymsCount": 118,
+      "mtimeMs": 1791145420838.2952
+    },
+    {
+      "name": "dictionary_compiler_design_ir.txt",
+      "sizeBytes": 1880,
+      "linesCount": 15,
+      "synonymsCount": 121,
+      "mtimeMs": 1791146059840.5479
+    },
+    {
+      "name": "dictionary_computational_fluid_dynamics.txt",
+      "sizeBytes": 2022,
+      "linesCount": 15,
+      "synonymsCount": 118,
+      "mtimeMs": 1791146038455.7437
+    },
+    {
+      "name": "dictionary_computational_geometry_mesh.txt",
+      "sizeBytes": 1724,
+      "linesCount": 15,
+      "synonymsCount": 97,
+      "mtimeMs": 1791147640795.0815
+    },
+    {
+      "name": "dictionary_computational_linguistics_nlp.txt",
+      "sizeBytes": 1684,
+      "linesCount": 15,
+      "synonymsCount": 93,
+      "mtimeMs": 1791147600507.5178
+    },
+    {
+      "name": "dictionary_computational_neuroscience_models.txt",
+      "sizeBytes": 1966,
+      "linesCount": 15,
+      "synonymsCount": 96,
+      "mtimeMs": 1791147446559.2827
+    },
+    {
+      "name": "dictionary_computer_graphics.txt",
+      "sizeBytes": 1832,
+      "linesCount": 15,
+      "synonymsCount": 145,
+      "mtimeMs": 1791145420856.3247
+    },
+    {
+      "name": "dictionary_core.txt",
+      "sizeBytes": 4376,
+      "linesCount": 33,
+      "synonymsCount": 483,
+      "mtimeMs": 1791145420789.5662
+    },
+    {
+      "name": "dictionary_cryptography_post_quantum.txt",
+      "sizeBytes": 1695,
+      "linesCount": 15,
+      "synonymsCount": 104,
+      "mtimeMs": 1791145894419.206
+    },
+    {
+      "name": "dictionary_cyber_physical_systems_iot.txt",
+      "sizeBytes": 1734,
+      "linesCount": 15,
+      "synonymsCount": 106,
+      "mtimeMs": 1791147623123.5266
+    },
+    {
+      "name": "dictionary_cybernetics_systems.txt",
+      "sizeBytes": 2069,
+      "linesCount": 15,
+      "synonymsCount": 143,
+      "mtimeMs": 1791145420837.5337
+    },
+    {
+      "name": "dictionary_cybersecurity_cryptanalysis.txt",
+      "sizeBytes": 2055,
+      "linesCount": 15,
+      "synonymsCount": 143,
+      "mtimeMs": 1791145420872.7417
+    },
+    {
+      "name": "dictionary_deep_reinforcement_learning.txt",
+      "sizeBytes": 1985,
+      "linesCount": 15,
+      "synonymsCount": 121,
+      "mtimeMs": 1791145864327.6099
+    },
+    {
+      "name": "dictionary_discourse.txt",
+      "sizeBytes": 1784,
+      "linesCount": 15,
+      "synonymsCount": 163,
+      "mtimeMs": 1791145420837.149
+    },
+    {
+      "name": "dictionary_distributed_systems_consensus.txt",
+      "sizeBytes": 1920,
+      "linesCount": 15,
+      "synonymsCount": 122,
+      "mtimeMs": 1791146026670.7664
+    },
+    {
+      "name": "dictionary_economics.txt",
+      "sizeBytes": 2244,
+      "linesCount": 15,
+      "synonymsCount": 164,
+      "mtimeMs": 1791145420774.1216
+    },
+    {
+      "name": "dictionary_emotions.txt",
+      "sizeBytes": 1736,
+      "linesCount": 16,
+      "synonymsCount": 172,
+      "mtimeMs": 1791145420880.8342
+    },
+    {
+      "name": "dictionary_energy_power_systems.txt",
+      "sizeBytes": 1944,
+      "linesCount": 15,
+      "synonymsCount": 128,
+      "mtimeMs": 1791145468357.7212
+    },
+    {
+      "name": "dictionary_environmental_climate.txt",
+      "sizeBytes": 1832,
+      "linesCount": 15,
+      "synonymsCount": 128,
+      "mtimeMs": 1791145420769.65
+    },
+    {
+      "name": "dictionary_epigenetics_chromatin_biology.txt",
+      "sizeBytes": 1764,
+      "linesCount": 15,
+      "synonymsCount": 106,
+      "mtimeMs": 1791147595344.0103
+    },
+    {
+      "name": "dictionary_epistemics.txt",
+      "sizeBytes": 1851,
+      "linesCount": 14,
+      "synonymsCount": 137,
+      "mtimeMs": 1791145420815.8545
+    },
+    {
+      "name": "dictionary_finance_fintech.txt",
+      "sizeBytes": 1938,
+      "linesCount": 15,
+      "synonymsCount": 134,
+      "mtimeMs": 1791145456161.6846
+    },
+    {
+      "name": "dictionary_full.txt",
+      "sizeBytes": 3433,
+      "linesCount": 27,
+      "synonymsCount": 393,
+      "mtimeMs": 1791145420825.2668
+    },
+    {
+      "name": "dictionary_game_design_mechanics.txt",
+      "sizeBytes": 1838,
+      "linesCount": 15,
+      "synonymsCount": 125,
+      "mtimeMs": 1791145869833.8674
+    },
+    {
+      "name": "dictionary_genomics_biotechnology.txt",
+      "sizeBytes": 1932,
+      "linesCount": 15,
+      "synonymsCount": 131,
+      "mtimeMs": 1791145420803.3313
+    },
+    {
+      "name": "dictionary_geophysics_seismology.txt",
+      "sizeBytes": 1977,
+      "linesCount": 15,
+      "synonymsCount": 126,
+      "mtimeMs": 1791146071067.2988
+    },
+    {
+      "name": "dictionary_glaciology_cryosphere.txt",
+      "sizeBytes": 1774,
+      "linesCount": 15,
+      "synonymsCount": 104,
+      "mtimeMs": 1791147635291.2654
+    },
+    {
+      "name": "dictionary_hierarchies.txt",
+      "sizeBytes": 1648,
+      "linesCount": 15,
+      "synonymsCount": 143,
+      "mtimeMs": 1791145420831.328
+    },
+    {
+      "name": "dictionary_high_performance_computing_hpc.txt",
+      "sizeBytes": 1658,
+      "linesCount": 15,
+      "synonymsCount": 120,
+      "mtimeMs": 1791147461748.048
+    },
+    {
+      "name": "dictionary_history_archaeology.txt",
+      "sizeBytes": 1694,
+      "linesCount": 15,
+      "synonymsCount": 139,
+      "mtimeMs": 1791145420845.4795
+    },
+    {
+      "name": "dictionary_hydrodynamics_coastal_engineering.txt",
+      "sizeBytes": 1778,
+      "linesCount": 15,
+      "synonymsCount": 105,
+      "mtimeMs": 1791147471581.139
+    },
+    {
+      "name": "dictionary_law_governance.txt",
+      "sizeBytes": 2093,
+      "linesCount": 15,
+      "synonymsCount": 163,
+      "mtimeMs": 1791145420824.9663
+    },
+    {
+      "name": "dictionary_linguistic_pragmatics_rhetoric.txt",
+      "sizeBytes": 1795,
+      "linesCount": 15,
+      "synonymsCount": 132,
+      "mtimeMs": 1791145420894.9543
+    },
+    {
+      "name": "dictionary_linguistics.txt",
+      "sizeBytes": 1869,
+      "linesCount": 15,
+      "synonymsCount": 167,
+      "mtimeMs": 1791145420781.8098
+    },
+    {
+      "name": "dictionary_logic_proof.txt",
+      "sizeBytes": 1969,
+      "linesCount": 15,
+      "synonymsCount": 120,
+      "mtimeMs": 1791145420857.1277
+    },
+    {
+      "name": "dictionary_marine_oceanography.txt",
+      "sizeBytes": 1796,
+      "linesCount": 15,
+      "synonymsCount": 133,
+      "mtimeMs": 1791145439328.5972
+    },
+    {
+      "name": "dictionary_materials_characterization.txt",
+      "sizeBytes": 2059,
+      "linesCount": 15,
+      "synonymsCount": 115,
+      "mtimeMs": 1791145880313.097
+    },
+    {
+      "name": "dictionary_mathematics.txt",
+      "sizeBytes": 3295,
+      "linesCount": 20,
+      "synonymsCount": 253,
+      "mtimeMs": 1791145420843.864
+    },
+    {
+      "name": "dictionary_medicine_health.txt",
+      "sizeBytes": 1942,
+      "linesCount": 15,
+      "synonymsCount": 176,
+      "mtimeMs": 1791145420875.1396
+    },
+    {
+      "name": "dictionary_meteorology_atmosphere.txt",
+      "sizeBytes": 1780,
+      "linesCount": 15,
+      "synonymsCount": 120,
+      "mtimeMs": 1791145479499.335
+    },
+    {
+      "name": "dictionary_microbiology_virology.txt",
+      "sizeBytes": 1850,
+      "linesCount": 15,
+      "synonymsCount": 129,
+      "mtimeMs": 1791145484850.993
+    },
+    {
+      "name": "dictionary_microfluidics_lab_on_a_chip.txt",
+      "sizeBytes": 1952,
+      "linesCount": 15,
+      "synonymsCount": 96,
+      "mtimeMs": 1791148627455.0127
+    },
+    {
+      "name": "dictionary_molecular_biology_biophysics.txt",
+      "sizeBytes": 2227,
+      "linesCount": 15,
+      "synonymsCount": 114,
+      "mtimeMs": 1791146032610.1292
+    },
+    {
+      "name": "dictionary_music_acoustics.txt",
+      "sizeBytes": 1919,
+      "linesCount": 15,
+      "synonymsCount": 154,
+      "mtimeMs": 1791145420868.1226
+    },
+    {
+      "name": "dictionary_nanotechnology_materials.txt",
+      "sizeBytes": 1904,
+      "linesCount": 15,
+      "synonymsCount": 124,
+      "mtimeMs": 1791145420835.5415
+    },
+    {
+      "name": "dictionary_network_science_graph_theory.txt",
+      "sizeBytes": 1803,
+      "linesCount": 15,
+      "synonymsCount": 92,
+      "mtimeMs": 1791148617115.7192
+    },
+    {
+      "name": "dictionary_neuroengineering_bci.txt",
+      "sizeBytes": 2077,
+      "linesCount": 15,
+      "synonymsCount": 116,
+      "mtimeMs": 1791145461904.3738
+    },
+    {
+      "name": "dictionary_neuroscience.txt",
+      "sizeBytes": 2411,
+      "linesCount": 15,
+      "synonymsCount": 156,
+      "mtimeMs": 1791145420806.662
+    },
+    {
+      "name": "dictionary_non_linear_dynamics_chaos.txt",
+      "sizeBytes": 1763,
+      "linesCount": 15,
+      "synonymsCount": 88,
+      "mtimeMs": 1791148602549.6487
+    },
+    {
+      "name": "dictionary_ocean_circulation_climate_dynamics.txt",
+      "sizeBytes": 1814,
+      "linesCount": 15,
+      "synonymsCount": 95,
+      "mtimeMs": 1791148612650.3962
+    },
+    {
+      "name": "dictionary_operating_systems_kernel.txt",
+      "sizeBytes": 1826,
+      "linesCount": 15,
+      "synonymsCount": 136,
+      "mtimeMs": 1791146054875.0146
+    },
+    {
+      "name": "dictionary_optics_photonics.txt",
+      "sizeBytes": 1938,
+      "linesCount": 15,
+      "synonymsCount": 120,
+      "mtimeMs": 1791145432436.8967
+    },
+    {
+      "name": "dictionary_paleontology_evolution.txt",
+      "sizeBytes": 1832,
+      "linesCount": 15,
+      "synonymsCount": 124,
+      "mtimeMs": 1791145445561.0264
+    },
+    {
+      "name": "dictionary_particle_physics_accelerators.txt",
+      "sizeBytes": 1906,
+      "linesCount": 15,
+      "synonymsCount": 121,
+      "mtimeMs": 1791146065007.821
+    },
+    {
+      "name": "dictionary_perception.txt",
+      "sizeBytes": 1741,
+      "linesCount": 15,
+      "synonymsCount": 145,
+      "mtimeMs": 1791145420872.0122
+    },
+    {
+      "name": "dictionary_pharmacology_drug_discovery.txt",
+      "sizeBytes": 2038,
+      "linesCount": 15,
+      "synonymsCount": 120,
+      "mtimeMs": 1791146075736.3486
+    },
+    {
+      "name": "dictionary_philosophy.txt",
+      "sizeBytes": 3093,
+      "linesCount": 20,
+      "synonymsCount": 245,
+      "mtimeMs": 1791145420812.7263
+    },
+    {
+      "name": "dictionary_planetary_geology_geomorphology.txt",
+      "sizeBytes": 1895,
+      "linesCount": 15,
+      "synonymsCount": 98,
+      "mtimeMs": 1791148608005.8462
+    },
+    {
+      "name": "dictionary_pragmatics.txt",
+      "sizeBytes": 1637,
+      "linesCount": 15,
+      "synonymsCount": 145,
+      "mtimeMs": 1791145420888.844
+    },
+    {
+      "name": "dictionary_psychology_mental_health.txt",
+      "sizeBytes": 1951,
+      "linesCount": 15,
+      "synonymsCount": 128,
+      "mtimeMs": 1791145420822.9683
+    },
+    {
+      "name": "dictionary_quantum_computing_algorithms.txt",
+      "sizeBytes": 1890,
+      "linesCount": 15,
+      "synonymsCount": 113,
+      "mtimeMs": 1791145852943.718
+    },
+    {
+      "name": "dictionary_quantum_electrodynamics_field_theory.txt",
+      "sizeBytes": 1819,
+      "linesCount": 15,
+      "synonymsCount": 102,
+      "mtimeMs": 1791147424089.8672
+    },
+    {
+      "name": "dictionary_quantum_gravity_string_theory.txt",
+      "sizeBytes": 1783,
+      "linesCount": 15,
+      "synonymsCount": 94,
+      "mtimeMs": 1791148591081.765
+    },
+    {
+      "name": "dictionary_quantum_optics_cavity_qed.txt",
+      "sizeBytes": 1808,
+      "linesCount": 15,
+      "synonymsCount": 92,
+      "mtimeMs": 1791148622402.2825
+    },
+    {
+      "name": "dictionary_quantum_physics.txt",
+      "sizeBytes": 1976,
+      "linesCount": 15,
+      "synonymsCount": 128,
+      "mtimeMs": 1791145420803.088
+    },
+    {
+      "name": "dictionary_quantum_thermodynamics_information.txt",
+      "sizeBytes": 1827,
+      "linesCount": 15,
+      "synonymsCount": 84,
+      "mtimeMs": 1791147588557.073
+    },
+    {
+      "name": "dictionary_renewable_battery_chemistry.txt",
+      "sizeBytes": 1908,
+      "linesCount": 15,
+      "synonymsCount": 100,
+      "mtimeMs": 1791145899325.3386
+    },
+    {
+      "name": "dictionary_robotics_control.txt",
+      "sizeBytes": 1914,
+      "linesCount": 15,
+      "synonymsCount": 132,
+      "mtimeMs": 1791145420787.9688
+    },
+    {
+      "name": "dictionary_robotics_kinematics.txt",
+      "sizeBytes": 1940,
+      "linesCount": 15,
+      "synonymsCount": 113,
+      "mtimeMs": 1791145451146.612
+    },
+    {
+      "name": "dictionary_science.txt",
+      "sizeBytes": 3049,
+      "linesCount": 20,
+      "synonymsCount": 276,
+      "mtimeMs": 1791145420845.3032
+    },
+    {
+      "name": "dictionary_society.txt",
+      "sizeBytes": 1712,
+      "linesCount": 15,
+      "synonymsCount": 149,
+      "mtimeMs": 1791145420800.1099
+    },
+    {
+      "name": "dictionary_space_plasma_heliophysics.txt",
+      "sizeBytes": 1706,
+      "linesCount": 15,
+      "synonymsCount": 96,
+      "mtimeMs": 1791147605478.971
+    },
+    {
+      "name": "dictionary_spatial.txt",
+      "sizeBytes": 1436,
+      "linesCount": 15,
+      "synonymsCount": 153,
+      "mtimeMs": 1791145420894.7
+    },
+    {
+      "name": "dictionary_spatial_computing_xr.txt",
+      "sizeBytes": 1815,
+      "linesCount": 15,
+      "synonymsCount": 110,
+      "mtimeMs": 1791145875486.1438
+    },
+    {
+      "name": "dictionary_structural_biology_protein_folding.txt",
+      "sizeBytes": 1898,
+      "linesCount": 15,
+      "synonymsCount": 102,
+      "mtimeMs": 1791147435390.7314
+    },
+    {
+      "name": "dictionary_structural_geology_tectonics.txt",
+      "sizeBytes": 1863,
+      "linesCount": 15,
+      "synonymsCount": 103,
+      "mtimeMs": 1791148637820.4268
+    },
+    {
+      "name": "dictionary_synthetic_biology_genomics.txt",
+      "sizeBytes": 1954,
+      "linesCount": 15,
+      "synonymsCount": 107,
+      "mtimeMs": 1791145858642.4556
+    },
+    {
+      "name": "dictionary_tech.txt",
+      "sizeBytes": 3737,
+      "linesCount": 20,
+      "synonymsCount": 335,
+      "mtimeMs": 1791145420850.7014
+    },
+    {
+      "name": "dictionary_temporal.txt",
+      "sizeBytes": 1590,
+      "linesCount": 15,
+      "synonymsCount": 137,
+      "mtimeMs": 1791145420858.5164
+    },
+    {
+      "name": "dictionary_theoretical_computer_science.txt",
+      "sizeBytes": 1875,
+      "linesCount": 15,
+      "synonymsCount": 107,
+      "mtimeMs": 1791145885110.4316
+    },
+    {
+      "name": "dictionary_topology_differential_geometry.txt",
+      "sizeBytes": 1881,
+      "linesCount": 15,
+      "synonymsCount": 105,
+      "mtimeMs": 1791147429324.8389
+    },
+    {
+      "name": "synonyms_generated.txt",
+      "sizeBytes": 147912,
+      "linesCount": 732,
+      "synonymsCount": 17108,
+      "mtimeMs": 1791145420779.05
+    }
+  ]
+}

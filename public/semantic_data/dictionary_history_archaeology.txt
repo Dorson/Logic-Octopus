@@ -1,0 +1,17 @@
+# History, Historiography, Archaeology & Material Culture
+# Format: primary_word,synonym1,synonym2,...
+historiography,historical_method,source_criticism,primary_source,secondary_source,hermeneutics,periodization,annales_school
+archaeology,stratigraphy,excavation,artifact,ecofact,feature,site,radiocarbon_dating,dendrochronology,stratum
+civilization,culture,empire,dynasty,kingdom,city_state,chiefdom,nomadism,state_formation,urbanization
+paleography,epigraphy,diplomatics,manuscript,codex,papyrus,inscription,cuneiform,hieroglyph,decipherment
+chronology,timeline,regnal_years,calendar,era,epoch,epochal,period,carbon_dating,stratigraphic_sequence
+material_culture,assemblage,lithics,ceramics,pottery,metallurgy,architecture,grave_goods,monument,provenance
+genealogy,lineage,pedigree,ancestry,kinship_tree,descent,dynastic_line,matrilineal,patrilineal
+archive,repository,fonds,record_office,manuscript_collection,primary_records,preservation,archival_fonds
+historical_narrative,chronicle,annals,biography,monograph,historiographical_essay,revisionism,counterfactual_history
+prehistory,paleolithic,mesolithic,neolithic,bronze_age,iron_age,megalith,hunter_gatherer,agricultural_revolution
+diplomacy,treaty,alliance,sovereignty,hegemony,tribute,emissary,ambassador,suzerainty,detente
+conflict_history,warfare,siege,battle,campaign,conquest,rebellion,revolution,insurgency,pacification
+trade_history,silk_road,maritime_trade,guild,mercantilism,caravan,commercial_revolution,barter,currency_history
+monument,megalith,pyramid,stela,arch,temple,citadel,amphitheater,mausoleum,obelisk
+conservation,preservation,restoration,heritage_management,curation,museology,archaeological_ethics,cultural_property

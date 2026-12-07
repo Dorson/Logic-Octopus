@@ -1,0 +1,17 @@
+# Hierarchies, Ontologies, Subsumption & Structural Trees
+# Format: primary_word,synonym1,synonym2,...
+hierarchy,taxonomy,ontology,tree,structure,ranking,stratification,classification,pyramid,ordering,tier,pecking_order,nesting
+category,class,genus,species,family,order,phylum,domain,type,kind,sort,group,taxon,rubric
+hypernym,superordinate,parent_concept,umbrella_term,broader_term,genus,container_type,generalization,class_name
+hyponym,subordinate,child_concept,narrower_term,species,instance_type,specialization,subclass,sub_concept
+meronym,part_concept,component,constituent,element,member,segment,portion,fragment,sub_part,ingredient
+holonym,whole_concept,aggregate,composite,assembly,system,container,entirety,totality,whole
+subsumption,inclusion,containment,subclass_relation,is_a,inheritance,specialization_hierarchy,encapsulation
+lattice,poset,partially_ordered_set,galois_lattice,concept_lattice,directed_acyclic_graph,covering_relation,hasse_diagram
+node,leaf,root,branch,parent,child,sibling,ancestor,descendant,internal_node,vertex
+partition,segmentation,decomposition,disjoint_sets,equivalence_classes,clustering,slicing,division,factorization
+nesting,recursion,encapsulation,embedding,hierarchical_levels,concentric_layers,matryoshka,sub_level
+dominance,precedence,superiority,subordination,primacy,priority,rank_order,dominance_hierarchy
+modularity,subsystem,module,component,block,unit,partition,encapsulated_part,building_block
+scale,level_of_abstraction,granularity,resolution,coarse_grained,fine_grained,multiscale,hierarchical_scale
+systematics,cladistics,phylogeny,taxonomic_key,dichotomous_key,phenetics,cladogram,dendrogram

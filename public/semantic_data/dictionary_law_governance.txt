@@ -1,0 +1,17 @@
+# Law, Jurisprudence, Governance & Institutional Systems
+# Format: primary_word,synonym1,synonym2,...
+law,jurisprudence,statute,statutory_law,common_law,civil_law,precedent,stare_decisis,ordinance,regulation,code,codification
+constitution,charter,fundamental_law,constitutionalism,bill_of_rights,separation_of_powers,federalism,sovereignty,amendment,judicial_review
+adjudication,litigation,arbitration,mediation,lawsuit,court,trial,hearing,appeal,jurisdiction,venue,standing,pleading,docket
+contract,covenant,agreement,stipulation,pact,treaty,indenture,consideration,breach,performance,indemnification,liability,warranty
+tort,negligence,liability,strict_liability,defamation,trespass,nuisance,conversion,damages,injunction,remedy,tortfeasor
+property,real_estate,personal_property,intellectual_property,patent,trademark,copyright,trade_secret,easement,tenancy,possession,title
+criminal_law,felony,misdemeanor,indictment,prosecution,defendant,mens_rea,actus_reus,acquittal,conviction,sentencing,parole,probation
+governance,administration,bureaucracy,policy,regulation,compliance,executive,legislative,judicial,statutory_authority,accountability
+international_law,treaty,convention,diplomacy,sovereign_immunity,extradition,human_rights,sanctions,jurisdiction,customary_law,united_nations
+corporate_law,fiduciary_duty,incorporation,shareholder,board_of_directors,mergers_and_acquisitions,bylaws,corporate_governance,shareholder_derivative
+evidence,testimony,affidavit,subpoena,admissibility,hearsay,burden_of_proof,preponderance,beyond_a_reasonable_doubt,exhibit,discovery
+dispute_resolution,alternative_dispute_resolution,settlement,compromise,conciliation,ombudsman,tribunal,adjudicator,neutral_evaluation
+human_rights,due_process,equal_protection,habeas_corpus,civil_liberties,non_discrimination,asylum,franchise,self_determination
+statutory_interpretation,plain_meaning,legislative_intent,textualism,purposivism,canons_of_construction,ejusdem_generis,expressio_unius
+administrative_law,rulemaking,adjudication,administrative_procedure,deference,chevrons,delegation,ultra_vires,judicial_review

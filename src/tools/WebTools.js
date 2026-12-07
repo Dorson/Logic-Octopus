@@ -1,0 +1,253 @@
+import { VFS } from "../vfs.js";
+import { UI } from "../UI.js";
+export function registerWebTools(forge) {
+  forge._nat(
+    "env_explore",
+    (args) => {
+      let res = [];
+      res.push(`Time: ${new Date().toISOString()}`);
+      res.push(`UserAgent: ${navigator.userAgent}`);
+      res.push(
+        `Memory Limit: ${UI.memoryLimit}`,
+      );
+      res.push(`Swarm Peers: ${forge.agent?.swarm?.peers?.size || 0}`);
+      res.push(`Graph Nodes: ${forge.agent?.graph?.nodes?.size || 0}`);
+      res.push(`VFS Files: ${VFS.files.size || 0}`);
+      return res.join("\n");
+    },
+    "Explores the current execution environment and returns system metrics.",
+    [],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "web_search",
+    async (args) => {
+      try {
+        const query = args.trim();
+        if (!query) return "Error: Must provide a search query.";
+
+        const results = [];
+
+        // 1. Try public CORS-enabled Wikipedia OpenSearch API
+        try {
+          const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=4&namespace=0&format=json&origin=*`;
+          const resp = await fetch(wikiUrl, { signal: AbortSignal.timeout(4000) });
+          if (resp.ok) {
+            const data = await resp.json();
+            // Format: [query, [titles], [descriptions], [urls]]
+            if (Array.isArray(data) && data[1] && data[1].length > 0) {
+              const titles = data[1];
+              const descs = data[2] || [];
+              const urls = data[3] || [];
+              for (let i = 0; i < titles.length; i++) {
+                results.push(`- [Wikipedia] "${titles[i]}": ${descs[i] || "Article entry"} (${urls[i] || ""})`);
+              }
+            }
+          }
+        } catch (netErr) {
+          // Network / offline fallback
+        }
+
+        // 2. Search internal Knowledge Graph
+        if (forge.agent?.graph?.nodes) {
+          const queryTokens = query.toLowerCase().split(/\W+/).filter(t => t.length > 2);
+          const matchedNodes = [];
+          for (const node of forge.agent.graph.nodes.values()) {
+            if (!node || !node.lbl) continue;
+            const lbl = node.lbl.toLowerCase();
+            const matchCount = queryTokens.filter(t => lbl.includes(t)).length;
+            if (matchCount > 0) {
+              matchedNodes.push({ lbl: node.lbl, act: node.act || 0, blf: node.blf || 0, matchCount });
+            }
+            if (matchedNodes.length >= 8) break;
+          }
+          if (matchedNodes.length > 0) {
+            matchedNodes.sort((a, b) => (b.matchCount - a.matchCount) || (b.act - a.act));
+            const topMatches = matchedNodes.slice(0, 3).map(m => `[${m.lbl}] (Belief: ${(m.blf*100).toFixed(0)}%)`).join(", ");
+            results.push(`- [Internal Graph Knowledge]: ${topMatches}`);
+          }
+        }
+
+        // 3. Search VFS Files
+        try {
+          const vfsFiles = VFS.list("/");
+          const matchingFiles = vfsFiles.filter(f => f.toLowerCase().includes(query.toLowerCase()));
+          if (matchingFiles.length > 0) {
+            results.push(`- [VFS Storage Files]: ${matchingFiles.slice(0, 4).join(", ")}`);
+          }
+        } catch (vfsErr) {}
+
+        if (results.length > 0) {
+          return `[Search Results for "${query}"]:\n` + results.join("\n");
+        }
+
+        return `[Search Results for "${query}"]:\nNo direct matches found in knowledge graph or encyclopedic index. Try querying related concepts or inspecting "/memory/scratchpad.txt".`;
+      } catch (e) {
+        return `Search Error: ${e.message}`;
+      }
+    },
+    "Searches encyclopedic knowledge, internal cognitive graph, and virtual filesystem for relevant topics.",
+    [{ name: "query", type: "string", desc: "The search query" }],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "web_fetch",
+    async (args) => {
+      try {
+        const url = args.trim();
+        if (!url.startsWith("http"))
+          return "Error: Must provide a valid HTTP/HTTPS URL.";
+
+        // Native fetch (without proxy) + DOMParser with 8s timeout
+        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        if (!response.ok) return `HTTP Error: ${response.status}`;
+        const html = await response.text();
+
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, "text/html");
+
+        // Remove scripts and styles for clean semantic text
+        const noisyElements = doc.querySelectorAll(
+          "script, style, nav, footer, iframe, noscript",
+        );
+        noisyElements.forEach((el) => el.remove());
+
+        // Extract semantic content: headings, paragraphs, and lists
+        const semanticTags = Array.from(
+          doc.querySelectorAll("h1, h2, h3, p, li"),
+        );
+        let text = semanticTags
+          .map((el) => el.innerText.trim())
+          .filter((t) => t.length > 5)
+          .join("\n");
+        if (!text) {
+          // Fallback if no clean semantic tags
+          text = doc.body.innerText.replace(/\s+/g, " ");
+        }
+
+        text = text.trim().substring(0, 3000);
+        return `[Extracted Semantic Content from ${url}]:\n${text}...`;
+      } catch (e) {
+        return `Fetch Error: ${e.message} (Note: Direct native fetch may be blocked by CORS unless the target server allows it)`;
+      }
+    },
+    "Fetches and extracts semantic text content from a public URL using native DOMParser.",
+    [{ name: "url", type: "string", desc: "The HTTP/HTTPS URL to fetch" }],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "UI_inspect",
+    (args) => {
+      const elements = document.querySelectorAll(
+        "h1, h2, h3, button, .metric-value, .status-badge",
+      );
+      const res = Array.from(elements).map((el) => {
+        const id = el.id ? ` (#${el.id})` : "";
+        const cls = el.className ? ` [${el.className}]` : "";
+        const text = el.innerText.trim().substring(0, 50);
+        return `- ${el.tagName}${id}${cls}: "${text}"`;
+      });
+      return `Current UI Inspection:\n${res.join("\n")}`;
+    },
+    "Inspects the current state of the application UI (DOM) and returns a list of key elements and their content.",
+    [],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "bit_sensory_sweep",
+    (args) => {
+      let res = [];
+      res.push(`Time: ${new Date().toISOString()}`);
+      res.push(
+        `Memory Usage: ${performance && performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(2) + " MB" : UI.memoryLimit}`,
+      );
+      res.push(`Swarm Peers: ${forge.agent?.swarm?.peers?.size || 0}`);
+      res.push(`Graph Nodes: ${forge.agent?.graph?.nodes?.size || 0}`);
+      res.push(
+        `Current Goal: ${forge.agent?.metaprocess?.goalManager?.getCurrentGoal()?.desc || "None"}`,
+      );
+      res.push(
+        `Cognitive State: ${forge.agent?.metaprocess?.currentState || "UNKNOWN"}`,
+      );
+      return `Sensory Sweep:\n${res.join("\n")}`;
+    },
+    "Performs a rapid sensory sweep of the internal and external environment.",
+    [],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "bit_browser_audit",
+    (args) => {
+      const path = args.trim() || "window";
+      try {
+        let obj = window;
+        if (path !== "window") {
+          const parts = path.split(".");
+          for (const part of parts) {
+            obj = obj[part];
+            if (!obj) break;
+          }
+        }
+
+        if (!obj)
+          return `Error: Property path [${path}] resolves to null/undefined.`;
+
+        const keys = Object.keys(obj).filter((k) => !k.startsWith("_"));
+        const funcs = keys
+          .filter((k) => typeof obj[k] === "function")
+          .slice(0, 20);
+        const props = keys
+          .filter((k) => typeof obj[k] !== "function")
+          .slice(0, 20);
+
+        let res = [`Browser Audit of [${path}]:`];
+        res.push(`- Total Keys: ${keys.length}`);
+        res.push(`- Sample Functions: ${funcs.join(", ")}`);
+        res.push(
+          `- Sample Properties: ${props
+            .map((p) => {
+              let v = obj[p];
+              if (typeof v === "string") return `${p}=${v.substring(0, 20)}`;
+              return `${p}=${v}`;
+            })
+            .join(", ")}`,
+        );
+
+        if (forge.agent && path !== "window") {
+          const summary = `Property ${path} in browser context has children: ${funcs.concat(props).join(", ")}`;
+          forge.agent.ingest(summary, 0.4);
+        }
+
+        return res.join("\n");
+      } catch (e) {
+        return `Audit Error at [${path}]: ${e.message}`;
+      }
+    },
+    "Performs a deep inspection of browser global objects and APIs to discover environment capabilities.",
+    [
+      {
+        name: "path",
+        type: "string",
+        desc: 'The property path to audit (e.g., "navigator" or "document.body")',
+      },
+    ],
+    null,
+    null,
+    "WEB",
+  );
+}

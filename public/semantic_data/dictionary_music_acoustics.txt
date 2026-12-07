@@ -1,0 +1,17 @@
+# Music Theory, Acoustics, Audio Signal Processing & Psychoacoustics
+# Format: primary_word,synonym1,synonym2,...
+harmony,chord,triad,arpeggio,tonality,key_signature,chord_progression,cadence,consonance,dissonance,modulation,voice_leading
+counterpoint,polyphony,fugue,canon,imitative_counterpoint,species_counterpoint,contrapuntal,subject,countersubject,inversion
+timbre,harmonic_content,overtone,partial,fundamental_frequency,spectral_envelope,formant,attack_decay_sustain_release,adsr
+acoustics,reverberation,reflection,absorption,standing_wave,resonance,acoustic_shadow,diffraction,sound_pressure_level,decibel
+psychoacoustics,fletcher_munson,equal_loudness_contour,auditory_masking,critical_band,pitch_perception,binaural_hearing,sound_localization
+audio_synthesis,subtractive_synthesis,additive_synthesis,fm_synthesis,wavetable,granular_synthesis,physical_modeling,oscillator,filter,lfo
+digital_audio,sampling_rate,bit_depth,nyquist_shannon,aliasing,pulse_code_modulation,pcm,dac,adc,dither,buffer_size
+audio_effects,reverb,delay,chorus,flanger,phaser,compression,equalization,distortion,limiter,noise_gate,spatializer
+rhythm,meter,tempo,bpm,syncopation,polyrhythm,groove,time_signature,measure,downbeat,rubato,swing
+scale,diatonic,pentatonic,chromatic,whole_tone,modal,ionian,dorian,phrygian,lydian,mixolydian,aeolian,locrian
+orchestration,instrumentation,timbre_blending,dynamic_range,crescendo,diminuendo,articulation,staccato,legato,pizzicato
+acoustical_engineering,soundproofing,diffuser,bass_trap,anechoic_chamber,reverberation_time,rt60,acoustic_treatment
+audio_codecs,mp3,aac,flac,wav,alac,ogg_vorbis,lossy_compression,lossless_compression,bitrate,psychoacoustic_model
+spatial_audio,binaural_rendering,ambisonics,dolby_atmos,binaural_beats,head_related_transfer_function,hrtf,spatial_panning
+musical_form,sonata_allegro,rondo,theme_and_variations,strophic,binary_form,ternary_form,verse_chorus,fugue,suite

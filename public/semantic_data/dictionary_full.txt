@@ -1,0 +1,29 @@
+# General Core English Dictionary
+# Format: primary_word,synonym1,synonym2,...
+happy,pleased,blissful,content,glad,contented,joyful,euphoric,joyous,fortunate,felicitous,cheerful,delighted,jubilant,ecstatic
+sad,sadden,doleful,sorrowful,tragic,mournful,melancholic,depressing,depressive,miserable,gloomy,wretched,unhappy,disconsolate,despondent
+fast,quick,swift,rapid,speedy,hasty,fleet,expeditious,accelerated,brisk,prompt,nimble,hurried,instantaneous,alacritous
+slow,sluggish,tardily,dawdling,dilatory,slack,decelerate,laggard,unhurried,gradual,measured,plodding,leisurely,belated
+good,excellent,reputable,virtuous,worthy,estimable,satisfactory,advantageous,beneficial,admirable,praiseworthy,exemplary,splendid,sterling
+bad,unfavorable,defective,unsatisfactory,immoral,abominable,awful,deplorable,evil,miserable,substandard,detrimental,harmful,reprehensible
+big,gigantic,huge,immense,colossal,massive,vast,large,gargantuan,enormous,tremendous,monumental,prodigious,substantial,spacious
+small,puny,petite,minuscule,tiny,diminutive,compact,slight,infinitesimal,pocket,modest,microscopic,miniature,teensy,scant
+hot,scorching,torrid,burning,scalding,sweltering,warm,fiery,sizzling,boiling,calefactory,fervent,blazing,tropical,searing
+cold,frigid,freezing,icy,frozen,chilled,frosty,gelid,wintry,glacial,polar,cutting,biting,raw,nippy,chill
+smart,intelligent,clever,shrewd,astute,canny,bright,sharp,sagacious,discerning,brainy,insightful,perceptive,ingenious,witty
+stupid,foolish,dense,ignorant,moronic,doltish,obtuse,mindless,nonsensical,unwise,witless,vacuous,brainless,gullible,daft
+rich,wealthy,affluent,prosperous,opulent,moneyed,loaded,well-off,flourishing,substantial,solvent,flush,privileged,thriving
+poor,impoverished,destitute,penniless,indigent,needy,insolvent,impecunious,privated,bankrupt,deprived,strapped,beggared
+strong,powerful,robust,potent,mighty,sturdy,tough,resilient,vigorous,forceful,muscular,durable,unyielding,formidable,stalwart
+weak,feeble,frail,powerless,faint,wimpy,debilitated,delicate,vulnerable,fragile,enervated,flimsy,impotent,slender,faltering
+brave,courageous,valiant,fearless,intrepid,bold,heroic,dauntless,gallant,stalwart,unflinching,audacious,daring,resolute
+cowardly,timid,fearful,fainthearted,pusillanimous,craven,spineless,yellow,cringing,gutless,recreant,dastardly,skittish,frightened
+beautiful,gorgeous,lovely,stunning,attrative,exquisite,comely,handsome,radiant,picturesque,fair,charming,ravishing,sublime,captivating
+ugly,unsightly,repulsive,hideous,grotesque,unattractive,ghastly,unpleasant,frightful,deformed,unsightly,monstrous,repellant
+create,produce,generate,construct,forge,build,invent,originate,formulate,devise,fabricate,author,design,initiate,instigate
+destroy,demolish,annihilate,ruin,dismantle,devastate,extinguish,wreck,obliterate,raze,shatter,eradicate,pulverize,nullify
+think,ponder,contemplate,deliberate,meditate,reflect,reason,cogitate,ruminate,speculate,analyze,evaluate,consider,brainstorm
+speak,talk,converse,articulate,utter,verbalize,express,declare,pronounce,communicate,discourse,state,voice,assert,proclaim
+know,understand,comprehend,grasp,fathom,perceive,discern,realize,recognize,apprehend,ascertain,master,fathom,differentiate
+love,adore,cherish,treasure,value,idolize,venerate,admire,worship,fancy,esteem,revere,affection,attachment,devotion
+hate,detest,abhor,loathe,despise,dislike,execrate,disdain,scorn,spurn,abominate,revolted,antipathy,resentment,animosity

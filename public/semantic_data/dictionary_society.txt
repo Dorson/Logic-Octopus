@@ -1,0 +1,17 @@
+# Society, Culture, Anthropology & Sociology
+# Format: primary_word,synonym1,synonym2,...
+culture,heritage,tradition,customs,folklore,ethos,civilization,way_of_life,values,beliefs,mores,conventions,rituals
+society,community,population,public,social_fabric,collectivity,populace,fellowship,civilization,social_system
+institution,establishment,foundation,organization,system,structure,bureaucracy,agency,order,academy,guild
+norm,convention,rule,standard,expectation,custom,code,etiquette,benchmark,taboo,social_norm,prescription
+stratification,hierarchy,class,caste,status,prestige,inequality,rank,socioeconomic_tier,social_mobility,bourgeoisie,proletariat
+demographics,population_density,census,fertility_rate,mortality_rate,migration,urbanization,age_distribution,demography
+kinship,lineage,descent,filiation,clan,tribe,family,ancestry,pedigree,consanguinity,affinity,clan_structure
+ritual,ceremony,rite,liturgy,custom,observance,sacrament,pageant,solemnity,tradition,rite_of_passage
+socialization,enculturation,acculturation,assimilation,internalization,social_conditioning,indoctrination,education
+ethnicity,race,nationality,cultural_identity,heritage,tribe,ethnos,indigenous,ethnicity_group
+social_network,community_ties,social_capital,bonding,bridging,clique,social_cohesion,interpersonal_bonds
+urbanology,metropolis,conurbation,suburb,ghetto,gentrification,urban_sprawl,megalopolis,urban_planning
+ideology,worldview,weltanschauung,creed,doctrine,dogma,political_philosophy,belief_system,paradigm
+subculture,counterculture,underground,micro_community,niche_culture,subgroup,alternative_scene
+social_change,revolution,reform,evolution,modernization,globalization,secularization,cultural_drift,social_movement

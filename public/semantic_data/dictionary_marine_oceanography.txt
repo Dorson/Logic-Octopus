@@ -1,0 +1,17 @@
+# Marine Biology, Oceanography, Bathymetry & Pelagic Ecosystems
+# Format: primary_word,synonym1,synonym2,...
+ocean_currents,gulf_stream,thermohaline_circulation,kuroshio_current,antarctic_circumpolar,gyre,upwelling,downwelling,ekman_transport
+pelagic_zones,epipelagic,mesopelagic,bathypelagic,abyssopelagic,hadalpelagic,photic_zone,aphotic_zone,twilight_zone
+marine_ecosystems,coral_reef,kelp_forest,mangrove,seagrass_meadow,estuary,intertidal_zone,continental_shelf,abyssal_plain
+hydrothermal_vents,black_smoker,white_smoker,chemosynthesis,vent_fauna,extremophile,methane_seep,serpentinization
+bathymetry,sonar,multibeam,altimetry,continental_slope,trench,seamount,guyot,mid_ocean_ridge,submarine_canyon
+ocean_acidification,carbonic_acid,calcium_carbonate,calcification,ph_decline,aragonite_saturation,coral_bleaching,pteropod
+plankton,phytoplankton,zooplankton,bacterioplankton,diatom,dinoflagellate,copepod,krill,primary_production
+benthic_organisms,benthos,demersal,meiofauna,epifauna,infauna,sea_anemone,echinoderm,polychaete,benthic_boundary_layer
+marine_conservation,marine_protected_area,overfishing,bycatch,ghost_nets,microplastics,marine_debris,sustainable_fisheries
+ocean_waves,wind_wave,swell,tsunami,internal_wave,wave_breaking,shoaling,crest,trough,wave_period
+tides,spring_tide,neap_tide,semidiurnal,diurnal,tidal_range,tidal_current,tidal_bore,amphidromic_point
+marine_biogeochemistry,biological_pump,microbial_loop,marine_snow,dissolved_organic_carbon,doc,hypoxia,dead_zone
+marine_mammals,cetacean,whale,dolphin,porpoise,pinniped,seal,sea_lion,walrus,echolocation,baleen
+marine_genomics,environmental_dna,edna,marine_metagenomics,bioprospecting,microbial_diversity,marine_enzymes
+polar_oceanography,sea_ice,polynya,ice_shelf,fast_ice,brine_rejection,cryosphere,marginal_ice_zone

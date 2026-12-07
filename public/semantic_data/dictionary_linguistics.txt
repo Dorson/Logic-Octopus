@@ -1,0 +1,17 @@
+# Linguistics, Grammar, Lexicography & Semiotics
+# Format: primary_word,synonym1,synonym2,...
+semantics,meaning,signification,denotation,connotation,sense,import,gist,substance,intension,extension,reference,compositionality
+syntax,grammar,structure,arrangement,word_order,parsing,composition,construction,constituency,tree_structure,transformational_grammar
+lexicon,vocabulary,glossary,terminology,parlance,verbiage,dictionary,jargon,thesaurus,lexeme,morpheme,vocabulary_store
+metaphor,analogy,allegory,trope,parable,simile,symbolism,figurative,representation,metonymy,synecdoche,hyperbole,idiom
+discourse,dialogue,conversation,colloquy,dialectic,parley,interchange,communication,narrative,textuality,cohesion,coherence
+phonology,phonetics,phoneme,allophone,accent,intonation,prosody,syllable,stress,articulation,vocalization,acoustics
+morphology,morpheme,affix,prefix,suffix,inflection,derivation,compounding,root,stem,allomorph,etymology
+pragmatics,implicature,speech_act,deixis,presupposition,context,performative,illocution,perlocution,politeness,register
+semiotics,sign,signifier,signified,icon,index,symbol,semiosis,meaning_making,code,representation,symbology
+sociolinguistics,dialect,sociolect,register,code_switching,diglossia,language_variation,bilingualism,vernacular,jargon
+psycholinguistics,language_acquisition,mental_lexicon,speech_production,sentence_processing,aphasia,linguistic_relativity,anaphora
+translation,transliteration,localization,interpretation,paraphrase,adaptation,gloss,fidelity,equivalence,target_language
+orthography,spelling,grapheme,alphabet,script,typography,punctuation,diacritic,calligraphy,transcription
+grammar,morphosyntax,declension,conjugation,agreement,case,aspect,tense,mood,valency,transitivity,syntax
+linguistic_typology,analytic,synthetic,agglutinative,fusional,polysynthetic,word_order,universal_grammar,language_family

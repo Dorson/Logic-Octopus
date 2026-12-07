@@ -1,0 +1,337 @@
+import { bus } from "../bus.js";
+import { Bitwise, RNG } from "../utils.js";
+import { SDR } from "../structs.js";
+import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
+
+/**
+ * SelfAwarenessEngine
+ * Continuously monitors the OctetMentalSpace and automatically prunes hallucinated 
+ * or logically contradictory states using bitwiseContradictionDetection.
+ * 
+ * Upgrades:
+ * 1. Active Octet Forest Hierarchy synchronization after surgical contradiction repair and sparsification.
+ * 2. Sliding-window Cognitive Perseveration & Attractor Trap Detection.
+ * 3. Orthogonal lateral inhibition de-trapping kick to restore exploratory dynamics during thought loops.
+ */
+export class SelfAwarenessEngine {
+  _bindInterplay() {
+    this._unsubs = [];
+    this._unsubs.push(
+      bus.on("SYS_THOUGHT_PROPOSAL", ({ id, sdr, origin, description }) => {
+        if (origin === "Meta") return;
+
+        let resonance = 0.5;
+        if (this.agent && this.agent.workingMemory && this.agent.workingMemory.contextSDR) {
+          resonance = Bitwise.bitwiseMetacognitiveResonance(this.agent.workingMemory.contextSDR.b, sdr.b);
+        }
+
+        if (resonance > 0.8) {
+          bus.emit("CORTEX_OPINION", {
+            id,
+            sdr,
+            source: "Decision",
+            confidence: 0.9,
+            message: "High metacognitive resonance. State aligns with goal."
+          });
+        } else if (resonance < 0.3) {
+          bus.emit("CORTEX_OPINION", {
+            id,
+            sdr,
+            source: "Decision",
+            confidence: 0.2,
+            message: "Low metacognitive resonance. Possible hallucination or divergence."
+          });
+        } else {
+          // Medium confidence - ask Logic Cortex!
+          bus.emit("CORTEX_QUESTION", {
+            id,
+            sdr,
+            source: "Decision",
+            target: "Logic",
+            questionType: "contradiction",
+            message: "Metacognitive resonance is neutral. Logic, does this have logical consistency with our context?"
+          });
+        }
+      })
+    );
+
+    // Listen to questions targeting Decision
+    this._unsubs.push(
+      bus.on("CORTEX_QUESTION", ({ id, sdr, source, target, questionType, message }) => {
+        if (target !== "Decision") return;
+
+        let resonance = 0.5;
+        if (this.agent && this.agent.workingMemory && this.agent.workingMemory.contextSDR) {
+          resonance = Bitwise.bitwiseMetacognitiveResonance(this.agent.workingMemory.contextSDR.b, sdr.b);
+        }
+
+        let answer = "Neutral metacognitive alignment.";
+        if (resonance > 0.7) {
+          answer = "Strong alignment with active cognitive goals.";
+        } else if (resonance < 0.3) {
+          answer = "Weak alignment; potential goal divergence.";
+        }
+
+        bus.emit("CORTEX_ANSWER", {
+          id,
+          sdr,
+          source: "Decision",
+          target: source,
+          score: resonance,
+          answer
+        });
+      })
+    );
+
+    // Listen to answers addressing Decision's questions
+    this._unsubs.push(
+      bus.on("CORTEX_ANSWER", ({ id, sdr, source, target, score, answer }) => {
+        if (target !== "Decision") return;
+
+        if (source === "Logic") {
+          let confidence = 0.5;
+          let message = `Metacognitive resonance is neutral. Logic responded: "${answer}"`;
+
+          if (score > 0.7) {
+            confidence = 0.8;
+            message = "Metacognitive resonance is neutral, but Logic confirms structural consistency.";
+          } else if (score < 0.3) {
+            confidence = 0.1; // Highly critical contradiction!
+            message = "Neutral resonance combined with logical inconsistency detected. Critical warning.";
+          }
+
+          bus.emit("CORTEX_OPINION", {
+            id,
+            sdr,
+            source: "Decision",
+            confidence,
+            message
+          });
+        }
+      })
+    );
+  }
+
+  destroy() {
+    if (this._unsubs) {
+      this._unsubs.forEach((unsub) => {
+        try {
+          unsub();
+        } catch (e) {}
+      });
+    }
+    if (this.recentAttractors) {
+      for (const att of this.recentAttractors) {
+        if (att) {
+          try { SDR.release(att); } catch (e) {}
+        }
+      }
+      this.recentAttractors = [];
+    }
+  }
+
+  constructor(agent) {
+    this._bindInterplay();
+    this.agent = agent;
+    this.contradictionThreshold = 0.7; // Sensitivity to contradictions
+    this.metacognitiveResonanceThreshold = 0.8;
+
+    // Sliding window of recent workspace attractors for perseveration detection
+    this.recentAttractors = [];
+    this.maxAttractorHistory = 8;
+    this.perseverationThreshold = 0.88;
+    this.lastPerseverationTime = 0;
+    this.lastTrendAnalysisTime = 0;
+  }
+
+  tick() {
+    if (!this.agent || !this.agent.workingMemory || !this.agent.workingMemory.octetSpace) return;
+    
+    // Convert current Octet workspace to SDR
+    const octetSpaceSDR = this.agent.workingMemory.octetSpace.broadcast();
+    if (octetSpaceSDR.popcount() > 0) {
+      this.evaluateWorkspace(octetSpaceSDR);
+    }
+    SDR.release(octetSpaceSDR);
+
+    // Periodic autonomous thought trend analysis across rolling FIFO 1000 thoughts
+    const now = Date.now();
+    if (now - (this.lastTrendAnalysisTime || 0) > 30000) {
+      this.lastTrendAnalysisTime = now;
+      ThoughtLogger.analyzeThoughtTrends({ graph: this.agent?.graph })
+        .then((trendReport) => {
+          if (trendReport && trendReport.analyzedWindow > 0) {
+            this.lastTrendReport = trendReport;
+            this.entropyRegime = trendReport.entropyRegime;
+            // Feed forward into agent context if significant focus shift detected
+            if (trendReport.surgingTopics && trendReport.surgingTopics.length > 0) {
+              const topSurging = trendReport.surgingTopics[0].topic;
+              if (this.agent && this.agent.ctxSDR) {
+                const surgingSDR = SDR.simHash(topSurging);
+                this.agent.ctxSDR.blendMut(surgingSDR, 0.15);
+                SDR.release(surgingSDR);
+              }
+            }
+          }
+        })
+        .catch(() => {});
+    }
+  }
+
+  /**
+   * Evaluates the current state of the Octet Mental Space and the reasoning context
+   * to detect contradictions, hallucinations, or creative divergence.
+   */
+  evaluateWorkspace(octetSpaceSDR) {
+    if (!this.agent || !this.agent.workingMemory || !this.agent.workingMemory.octetSpace) return;
+    
+    // Q: Intended Goal / Current Task Context
+    // V: Actual Synthesis Output (Octet Mental Space SDR)
+    
+    const contextSDR = this.agent.workingMemory.contextSDR;
+    if (!contextSDR) return;
+
+    // 1. Multi-metric Manifold & Resonance Diagnostics
+    
+    // Dynamic Thresholds based on Epistemic Uncertainty and Cognitive Stress
+    let dynamicResonanceThreshold = this.metacognitiveResonanceThreshold;
+    let dynamicContradictionThreshold = this.contradictionThreshold;
+
+    if (this.agent.reasoning && this.agent.reasoning.metacognitiveEngine) {
+       const uncertainty = this.agent.reasoning.metacognitiveEngine.calculateEpistemicUncertainty();
+       // When uncertainty is high, we lower the resonance threshold (allow broader thinking)
+       dynamicResonanceThreshold = Math.max(0.4, this.metacognitiveResonanceThreshold - (uncertainty * 0.3));
+       // When uncertainty is high, we tolerate more contradiction before panic repairing
+       dynamicContradictionThreshold = Math.min(0.9, this.contradictionThreshold + (uncertainty * 0.2));
+    }
+
+    if (this.agent.stress > 0.6) {
+       // High stress forces tighter bounds on thoughts
+       dynamicResonanceThreshold = Math.min(0.95, dynamicResonanceThreshold + 0.1);
+       dynamicContradictionThreshold = Math.max(0.4, dynamicContradictionThreshold - 0.15);
+    }
+
+    const resonance = Bitwise.bitwiseMetacognitiveResonance(contextSDR.b, octetSpaceSDR.b);
+    const poincareDist = Bitwise.poincareDistance(contextSDR.b, octetSpaceSDR.b);
+    const coherence = this.agent.workingMemory.octetSpace.lastCoherence || 0.5;
+    const entropy = this.agent.workingMemory.octetSpace.lastEntropy || 0.5;
+    
+    if (resonance < dynamicResonanceThreshold) {
+       let msg = `SelfAwareness: Metacognitive resonance is ${(resonance || 0).toFixed(2)} (Geodesic divergence: ${(poincareDist || 0).toFixed(2)}).`;
+       if (coherence > 0.75 && poincareDist < 2.5) {
+         msg += ` High structural coherence (${coherence.toFixed(2)}) indicates valid creative divergent reasoning.`;
+       } else {
+         msg += ` Trajectory diverges from active goal context.`;
+       }
+       bus.emit("SYS_LOG", {
+          type: "META",
+          msg
+       });
+    } else if (entropy > 0.85) {
+       bus.emit("SYS_LOG", {
+          type: "META",
+          msg: `SelfAwareness: High Octet Forest Entropy (${entropy.toFixed(2)}). Cognitive state is fragmented; applying lateral sparsification.`
+       });
+       octetSpaceSDR.sparsify(32);
+       // Commit sparsified state back to Octet Mental Space
+       this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
+    }
+
+    // 2. Contradiction Detection against core beliefs / semantic baseline
+    const semanticBase = this.agent.workingMemory.sdm.read(contextSDR);
+    if (semanticBase) {
+      const contradiction = Bitwise.bitwiseContradictionDetection(octetSpaceSDR.b, contextSDR.b, semanticBase.b);
+      
+      if (contradiction > dynamicContradictionThreshold) {
+         bus.emit("SYS_LOG", {
+            type: "META",
+            msg: `SelfAwareness: Logical Contradiction Detected (Severity: ${contradiction.toFixed(2)}). Executing targeted sub-pattern repair.`
+         });
+         
+         // Targeted Sub-Pattern Repair:
+         // Instead of wiping the entire working memory, isolate and excise conflicting bits
+         let repaired = false;
+         for (let i = 0; i < 8; i++) {
+           const conflictingBits = octetSpaceSDR.b[i] & (~semanticBase.b[i]) & contextSDR.b[i];
+           if (conflictingBits !== 0) {
+             octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~conflictingBits) >>> 0;
+             repaired = true;
+           }
+         }
+
+         if (octetSpaceSDR.popcount() < 8) {
+           // If surgical repair left insufficient signal, reset Octet space safely
+           this.agent.workingMemory.octetSpace.clear();
+         } else {
+           octetSpaceSDR.sparsify(28);
+           // Crucial CS upgrade: write repaired SDR back into 4-tier Octet Forest hierarchy
+           this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
+         }
+      }
+      SDR.release(semanticBase);
+    }
+
+    // 3. Cognitive Perseveration & Attractor Trap Diagnostics
+    // Detects when the cognitive agent is trapped in cyclic attractor basins
+    let maxRecurrence = 0;
+    let perseveratingCount = 0;
+    for (const prev of this.recentAttractors) {
+      const sim = octetSpaceSDR.hybridSimilarity(prev);
+      if (sim > maxRecurrence) maxRecurrence = sim;
+      if (sim >= this.perseverationThreshold) perseveratingCount++;
+    }
+
+    this.recentAttractors.push(octetSpaceSDR.clone());
+    if (this.recentAttractors.length > this.maxAttractorHistory) {
+      const oldest = this.recentAttractors.shift();
+      if (oldest) SDR.release(oldest);
+    }
+
+    const now = Date.now();
+    if (perseveratingCount >= 3 && (now - this.lastPerseverationTime) > 3000) {
+      this.lastPerseverationTime = now;
+      const awarenessSentence = `Self-Awareness Metacognitive Resolution: Detected and resolved cognitive perseveration loop (Recurrence: ${maxRecurrence.toFixed(2)}, Iterations: ${perseveratingCount}) via orthogonal lateral inhibition de-trapping.`;
+
+      bus.emit("SYS_LOG", {
+        type: "META",
+        msg: `SelfAwareness: Cognitive Perseveration Detected (Recurrence: ${maxRecurrence.toFixed(2)}, Recurrence Count: ${perseveratingCount}). Applying orthogonal lateral inhibition de-trapping kick.`
+      });
+
+      if (this.agent?.graph) {
+        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
+          awarenessSentence,
+          this.agent.graph,
+          { blf: 0.96, selfAwareness: true }
+        );
+      }
+
+      // Find perseverating overlapping subspace across recent attractors
+      const mask = SDR.acquire();
+      mask.copyFrom(octetSpaceSDR);
+      for (const prev of this.recentAttractors) {
+        for (let i = 0; i < 8; i++) {
+          mask.b[i] = (mask.b[i] & prev.b[i]) >>> 0;
+        }
+      }
+
+      // Orthogonal lateral inhibition: excise trapped subspace, inject exploratory perturbation
+      for (let i = 0; i < 8; i++) {
+        const trapped = mask.b[i];
+        octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~trapped) >>> 0;
+        // Inject sparse exploratory bit-flips using true 32-bit unsigned PRNG
+        octetSpaceSDR.b[i] ^= (RNG.nextUint32() & 0x07070707) >>> 0;
+      }
+      octetSpaceSDR.sparsify(28);
+      SDR.release(mask);
+
+      // Re-load de-trapped dynamic exploratory state into OctetMentalSpace and agent context
+      this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
+      if (this.agent?.ctxSDR) {
+        this.agent.ctxSDR.blendMut(octetSpaceSDR, 0.45);
+        this.agent.ctxSDR.sparsify(30);
+      }
+    }
+  }
+}
+

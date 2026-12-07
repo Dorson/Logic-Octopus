@@ -1,0 +1,14 @@
+# Causality, Causal Mechanisms & Systemic Interventions
+# Format: primary_word,synonym1,synonym2,...
+cause,reason,motive,origin,source,catalyst,derivation,agent,instrumentality,etiology,provenance,root,genesis,driver,determinant
+effect,consequence,outcome,result,aftermath,upshot,implication,ramification,product,issue,sequel,payoff,fallout,derivative
+causal_mechanism,pathway,transduction,process,mediator,chain,cascade,sequence,linkage,interaction,feedback,coupling
+necessity,sine_qua_non,prerequisite,essential_condition,indispensability,requirement,compulsion,inevitability
+sufficiency,adequate_cause,sufficient_condition,determinative,capability,completeness,satisfaction
+counterfactual,potential_outcome,what_if,alternative_state,hypothetical,counterfactual_inference,do_calculus,intervention
+intervention,manipulation,treatment,do_operator,perturbation,exogenous_shock,action,experimental_control,structural_mod
+causal_graph,directed_acyclic_graph,dag,causal_network,path_diagram,structural_equation_model,sem,bayesian_network,collider,confounder
+confounding,spurious_correlation,omitted_variable,third_variable,selection_bias,common_cause,backdoor_path,instrumental_variable
+feedback_loop,circular_causality,reciprocal_causality,autocatalysis,reinforcing_feedback,balancing_feedback,closed_loop,recursion
+latent_cause,unobserved_confounder,hidden_variable,underlying_driver,implicit_factor,proximate_cause,ultimate_cause
+emergent_causality,downward_causality,macro_causality,systemic_effect,collective_causality,holistic_driver,structural_causality
