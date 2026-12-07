@@ -236,7 +236,7 @@ try {
       normalize(correctedRead.reply).includes("stored assertion"),
     candidateUsesMemoryOnlyForTheCorrectedFact:
       candidate.retrieval.reasoningCalls === 1 &&
-      candidate.ingestion.allRelevantNodesFlushed,
+      candidate.allRelevantNodesFlushed,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
