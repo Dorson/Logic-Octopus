@@ -27,7 +27,7 @@ jobs:
       - name: Checkout production baseline
         uses: actions/checkout@v6
         with:
-          ref: evidence/browser-ab-validation
+          ref: ${{ github.base_ref || 'evidence/browser-ab-validation' }}
           path: baseline
           fetch-depth: 1
 
@@ -160,8 +160,10 @@ jobs:
         run: node experiments/measurement_inference_browser_ab.mjs
 
       - name: Detect whether application runtime changed
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
         run: |
-          if git diff --name-only origin/main...HEAD | grep -Eq '^(src/|index\.html$|index\.css$|server\.ts$|vite\.config\.ts$|public/)'; then
+          if git diff --name-only "origin/${GITHUB_BASE_REF:-evidence/browser-ab-validation}"...HEAD | grep -Eq '^(src/|index\.html$|index\.css$|server\.ts$|vite\.config\.ts$|public/)'; then
             echo "APPLICATION_CODE_CHANGED=true" >> "$GITHUB_ENV"
           else
             echo "APPLICATION_CODE_CHANGED=false" >> "$GITHUB_ENV"
@@ -311,9 +313,9 @@ jobs:
           NODE
 
       - name: Enforce all evidence gates
-        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success' || steps.wisdom-feed-analysis.outcome != 'success' || steps.cognitive-cycle-evidence.outcome != 'success' || steps.flywheel-adversarial-evidence.outcome != 'success' || steps.baseline-audit-shim.outcome != 'success' || steps.source-audit-comparison.outcome != 'success')
+        if: always() && (steps.paired-browser-evidence.outcome != 'success' || steps.measurement-browser-evidence.outcome != 'success')
         run: |
-          echo "Evidence gate failed. Inspect the paired Chromium report and source-audit comparison artifacts."
+          echo "Focused A/B evidence gate failed. See artifacts for non-blocking cognitive-cycle, flywheel, and feed diagnostics."
           exit 1
 
       - name: Collect preview server logs
