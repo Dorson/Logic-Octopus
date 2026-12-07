@@ -286,8 +286,12 @@ export class ToolAffordanceEngine {
 
       const wantsSummary = /\b(?:summari[sz]e|summary)\b/i.test(lower);
       const wantsPersistence = /\b(save|write|append|store)\b/i.test(lower);
-      const targetPathMatch = text.match(/\/[^\s,;|]+\.[A-Za-z0-9]+/);
-      const targetPath = targetPathMatch ? targetPathMatch[0].replace(/[).]+$/, "") : "/memory/scratchpad.txt";
+      // Resolve the destination from the persistence clause, not the first dotted
+      // path in the prompt (which may be the hostname of a source URL).
+      const targetPathMatch = text.match(/\b(?:save|write|append|store)\b[\s\S]*?\b(?:to|in)\s+(\/[^\s,;|]+)/i);
+      const targetPath = targetPathMatch
+        ? targetPathMatch[1].replace(/[).,!?]+$/, "")
+        : "/memory/scratchpad.txt";
       let hasPreviousResult = true;
 
       if (wantsSummary) {
