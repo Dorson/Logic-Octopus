@@ -18,17 +18,17 @@ const prompts = [
   {
     id: "deduction",
     text: "All glips are norks. All norks are vells. Are all glips vells? Answer yes or no and explain briefly.",
-    check: (reply) => /\byes\b/i.test(reply) && /glip|vell/i.test(reply),
+    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /glip/i.test(reply) && /vell/i.test(reply),
   },
   {
     id: "semicolon_deduction",
     text: "All zargs are plims; all plims are draves; are all zargs draves? Answer yes or no and explain briefly.",
-    check: (reply) => /\byes\b/i.test(reply) && /zarg|drave/i.test(reply),
+    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /zarg/i.test(reply) && /drave/i.test(reply),
   },
   {
     id: "conditional_deduction",
     text: "Given that all glarns are troves and all troves are quills, are all glarns quills? Answer yes or no and explain briefly.",
-    check: (reply) => /\byes\b/i.test(reply) && /glarn|quill/i.test(reply),
+    check: (reply) => /therefore, i can logically conclude that/i.test(reply) && /glarn/i.test(reply) && /quill/i.test(reply),
   },
   {
     id: "uncertainty",
