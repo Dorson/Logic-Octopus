@@ -141,6 +141,56 @@ async function probeBuild(browser, build, url) {
 
     // A learned prerequisite phase must execute before a retry at the same
     // sequence index even when its priority is lower.
+    // The affordance planner must be able to own initial action selection
+    // even when unrelated work is already in the global queue.
+    const deferManager = new GoalManager({
+      reasoning: { htnEngine: { isComplexGoal: () => false } },
+      actionStream: { groundGoalToAction: () => ({ tool: "env_explore", args: "" }) }
+    });
+    deferManager.requestSave = () => {};
+    const deferredGoalId = await deferManager.addGoal(
+      "Check the temporary benchmark folder",
+      0.7,
+      { deferActionEnqueue: true }
+    );
+    const defaultActionWasDeferred =
+      Boolean(deferredGoalId) && deferManager.taskQueue.length === 0;
+    deferManager.clearTasks();
+    deferManager.goals.forEach(goal => {
+      if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+    });
+
+    const sequenceManager = new GoalManager({});
+    const plannedGoal = {
+      id: "affordance-plan-goal", desc: "inspect and then read a file",
+      sdr: SDR.simHash("inspect and then read a file"),
+      sequenceId: "affordance-plan-sequence", sequenceIndex: 0
+    };
+    const unrelatedGoal = { id: "unrelated-queued-goal", desc: "unrelated work" };
+    sequenceManager.goals = [plannedGoal, unrelatedGoal];
+    sequenceManager.enqueueTask("unrelated queued work", "env_explore", "", 0.5, {
+      goalId: unrelatedGoal.id, sequenceId: unrelatedGoal.id, sequenceIndex: 0
+    });
+    const plannedStepCount = typeof sequenceManager.enqueueGoalSequence === "function"
+      ? sequenceManager.enqueueGoalSequence(plannedGoal, [
+          { tool: "fs_list", args: "/docs", desc: "discover docs", priority: 1 },
+          { tool: "fs_read", args: "/docs/readme.txt", desc: "read docs", priority: 99 }
+        ], plannedGoal.sdr)
+      : 0;
+    const goalSequenceQueuedAlongsideUnrelatedWork =
+      plannedStepCount === 2 &&
+      sequenceManager.hasTasksForGoal(plannedGoal.id) &&
+      sequenceManager.taskQueue.filter(task => task.goalId === plannedGoal.id).length === 2;
+    const firstPlannedTask = sequenceManager.dequeueTask();
+    const affordanceSequenceKeepsStepOrder =
+      firstPlannedTask?.goalId === plannedGoal.id &&
+      firstPlannedTask?.tool === "fs_list" &&
+      firstPlannedTask?.sequenceIndex === 0;
+    sequenceManager.clearTasks();
+    sequenceManager.goals.forEach(goal => {
+      if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+    });
+
     const phaseManager = new GoalManager({});
     phaseManager.goals = [{ id: "phase-owner", desc: "phase owner" }];
     phaseManager.enqueueTask("retry original", "fs_read", "/memory/file.txt", 99, {
@@ -528,6 +578,10 @@ async function probeBuild(browser, build, url) {
       identicalTasksKeepSeparateOwners,
       sameSubtasksKeepDistinctParents,
       prerequisitePhaseOrdered,
+      defaultActionWasDeferred,
+      goalSequenceQueuedAlongsideUnrelatedWork,
+      affordanceSequenceKeepsStepOrder,
+      plannedStepCount,
       dispatchedGoalId,
       expectedDispatchedGoalId: taskOwner.id,
       ownerAttributionCorrect: dispatchedGoalId === taskOwner.id,
@@ -569,6 +623,10 @@ function summarize(run) {
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
     sameSubtasksKeepDistinctParents: run.sameSubtasksKeepDistinctParents,
     prerequisitePhaseOrdered: run.prerequisitePhaseOrdered,
+    defaultActionWasDeferred: run.defaultActionWasDeferred,
+    goalSequenceQueuedAlongsideUnrelatedWork: run.goalSequenceQueuedAlongsideUnrelatedWork,
+    affordanceSequenceKeepsStepOrder: run.affordanceSequenceKeepsStepOrder,
+    plannedStepCount: run.plannedStepCount,
     sequenceTrialsPassed: run.sequenceTrialsPassed,
     sequenceTrials: run.sequenceTrials,
     ownerAttributionCorrect: run.ownerAttributionCorrect,
@@ -613,6 +671,9 @@ try {
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
     preservesIdenticalSubgoalsAcrossDifferentParents: candidate.sameSubtasksKeepDistinctParents,
     runsPrerequisiteBeforeSameStepRetry: candidate.prerequisitePhaseOrdered,
+    defersOneStepFallbackUntilPlannerRuns: candidate.defaultActionWasDeferred,
+    plansNewGoalWhileOtherWorkIsQueued: candidate.goalSequenceQueuedAlongsideUnrelatedWork,
+    preservesAffordanceSequenceOrder: candidate.affordanceSequenceKeepsStepOrder,
     preservesAllSevenDependencyOrders: candidate.sequenceTrialsPassed === priorityCases.length,
     dispatchesTaskToItsOwningGoal: candidate.ownerAttributionCorrect,
     metaprocessDispatchesAndRecordsTaskOwner: candidate.metaprocessOwnerAttributionCorrect,
