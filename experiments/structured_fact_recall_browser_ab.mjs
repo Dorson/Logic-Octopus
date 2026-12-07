@@ -37,7 +37,7 @@ async function probeBuild(browser, build, url) {
   await waitForAgent(page);
 
   const ingestion = await page.evaluate(async assertions => {
-    const norm = value => String(value || "").toLowerCase().replace(/\\s+/g, " ").trim();
+    const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
     window.isPaused = true;
@@ -120,7 +120,7 @@ async function probeBuild(browser, build, url) {
   await waitForAgent(page);
 
   const retrieval = await page.evaluate(async questions => {
-    const norm = value => String(value || "").toLowerCase().replace(/\\s+/g, " ").trim();
+    const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("AgentCore was not restored after page reload.");
     window.isPaused = true;
