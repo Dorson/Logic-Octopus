@@ -817,7 +817,7 @@ async function probeBuild(browser, build, url) {
         desc: "search source",
         tool: "web_search",
         args: "zephyrite pump",
-        priority: 1,
+        priority: 100,
         sequenceIndex: 0
       },
       {
@@ -825,7 +825,7 @@ async function probeBuild(browser, build, url) {
         tool: "text_summarize",
         args: "",
         argsTemplate: "{{PREVIOUS_RESULT}}",
-        priority: 1,
+        priority: 100,
         sequenceIndex: 1
       },
       {
