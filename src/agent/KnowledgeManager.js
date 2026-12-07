@@ -409,7 +409,7 @@ export class KnowledgeManager {
     const subjectNode = graph.nodes.get(subjectId);
     if (!subjectNode || normalize(subjectNode.lbl) !== subject) return null;
 
-    const findUniqueRelation = relation => {
+    const findRelations = relation => {
       const matches = [];
       const ids = subjectNode.oIds || [];
       const names = subjectNode.oNames || [];
@@ -418,20 +418,50 @@ export class KnowledgeManager {
         if (normalize(relations[index]) !== relation) continue;
         const target = graph.nodes.get(ids[index]);
         const label = normalize(target?.lbl || names[index]);
-        if (label) matches.push({ label, node: target || null });
+        if (label && !matches.some(match => match.label === label)) {
+          matches.push({ label, node: target || null });
+        }
       }
-      return matches.length === 1 ? matches[0] : null;
+      return matches;
     };
 
-    const objectMatch = findUniqueRelation(verb);
-    if (!objectMatch) return null;
-    if (query.targetRole === "LOCATOR" && objectMatch.label !== requestedObject) return null;
-
-    const locatorMatch = findUniqueRelation(`${verb}_in`);
     const subjectLabel = String(subjectNode.lbl || subject).trim();
     const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
-    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
+    let objectMatches = findRelations(verb);
+    if (query.targetRole === "LOCATOR" && requestedObject) {
+      objectMatches = objectMatches.filter(match => match.label === requestedObject);
+    }
+    if (objectMatches.length === 0) return null;
 
+    if (objectMatches.length > 1) {
+      const values = objectMatches.map(match => match.label).slice(0, 5);
+      return {
+        text: `I have conflicting stored assertions for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which value is current.`,
+        subject,
+        verb,
+        candidates: values,
+        source: "structured-memory-conflict",
+        conflict: true
+      };
+    }
+
+    const objectMatch = objectMatches[0];
+    const locatorMatches = findRelations(`${verb}_in`);
+    if (locatorMatches.length > 1) {
+      const values = locatorMatches.map(match => match.label).slice(0, 5);
+      return {
+        text: `I have conflicting stored units or locations for ${subjectText} ${verb}: ${values.join("; ")}. Please clarify which is current.`,
+        subject,
+        verb,
+        object: objectMatch.label,
+        candidates: values,
+        source: "structured-memory-conflict",
+        conflict: true
+      };
+    }
+
+    const locatorMatch = locatorMatches[0] || null;
+    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
     if (query.targetRole === "LOCATOR" && !locatorMatch) return null;
 
     return {
