@@ -27,7 +27,6 @@ import { TheoryOfMindEngine } from "./TheoryOfMindEngine.js";
 import { TemporalEngine } from "./TemporalEngine.js";
 import { AssumptionVerificationEngine } from "./AssumptionVerificationEngine.js";
 import { QuantumCognitionEngine } from "./QuantumCognitionEngine.js";
-import { inferUncalibratedMeasurements } from "./MeasurementInference.js";
 
 const UI = {
   log: (type, msg) => bus.emit("SYS_LOG", { type, msg }),
@@ -938,11 +937,6 @@ export class ReasoningEngine {
     if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {
       return null;
     }
-
-    // Explicit calibration gaps cannot be resolved by generic semantic similarity.
-    // Preserve the reported observations and state what evidence is missing.
-    const measurementInference = inferUncalibratedMeasurements(text);
-    if (measurementInference) return measurementInference;
     
     // Synergistic Intelligence Application: Bitwise Context Shift
     // Dynamically shift the agent's global cognitive context in the direction of the user's intent.
