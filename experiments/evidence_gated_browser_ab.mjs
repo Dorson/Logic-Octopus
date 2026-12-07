@@ -5,8 +5,8 @@ import path from "node:path";
 const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const appCodeChanged = process.env.APPLICATION_CODE_CHANGED === "true";
-const requestedSamples = Number(process.env.BROWSER_AB_SAMPLES || 5);
-const samplesPerBuild = Math.max(5, Number.isFinite(requestedSamples) ? Math.floor(requestedSamples) : 5);
+const requestedSamples = Number(process.env.BROWSER_AB_SAMPLES || 7);
+const samplesPerBuild = Math.max(7, Number.isFinite(requestedSamples) ? Math.floor(requestedSamples) : 7);
 const outputPath = process.env.BROWSER_AB_REPORT || "artifacts/browser-ab/report.json";
 const timeoutMs = 120_000;
 
@@ -594,7 +594,7 @@ async function main() {
         usedHeapRegressionMax: "15%",
         semanticQuality: "Must not regress; all critical positive and negative entailment probes must pass in every candidate sample",
         requiredImprovementWhenApplicationCodeChanges: "At least one additional semantic correctness probe must pass at the median with paired wins in two-thirds of runs; performance-only improvements cannot promote reasoning changes; all regression guardrails and critical entailment probes must pass",
-        minimumPairedSamples: 5,
+        minimumPairedSamples: 7,
         requiredReasoningProbes: requiredReasoningProbeIds,
       },
       caveat: "Semantic prompt checks are deterministic heuristic smoke checks, not a general intelligence benchmark.",
