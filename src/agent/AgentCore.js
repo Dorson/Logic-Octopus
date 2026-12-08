@@ -2295,24 +2295,30 @@ export class AgentCore {
       // Step 25: Intent Tracking & Dialogue Management
       this.dialogue.recordTurn("USER", txt);
       const contextualizedInput = this.dialogue.getComprehensiveGoal(txt);
+      const resolvedInput = typeof contextualizedInput === "string" && contextualizedInput.trim()
+        ? contextualizedInput.trim()
+        : txt.trim();
 
       // Step 29: Theory of Mind
       if (this.compassion) {
-        this.compassion.updateUserModel(txt, this.dialogue.currentIntent);
+        this.compassion.updateUserModel(resolvedInput, this.dialogue.currentIntent);
       }
 
       // Epistemic Integrity: Only ingest declarative assertions of fact into the knowledge graph,
       // preventing semantic graph pollution from questions, directives, or conversational queries.
-      const isQuestion = txt.trim().endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\b/i.test(txt.trim());
-      const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(txt.trim());
-      const speechAct = this.dialogue.classifySpeechAct(txt);
+      const isQuestion = resolvedInput.endsWith("?") || /^(what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell me|explain|describe|define)\b/i.test(resolvedInput);
+      const isDirectiveOrMeta = /^(action:|\/|help|reset|clear|compare|contrast|narrate|tell|write|create|simulate|calculate|run|execute|status|who are you|what are you)\b/i.test(resolvedInput);
+      const speechAct = this.dialogue.classifySpeechAct(resolvedInput);
 
-      const isFactCorrection = /^(?:to\s+clarify|correction|actually|more\s+precisely)\s*[:,]?\s*/i.test(txt.trim());
-      const isFactRetraction = /^(?:retract|withdraw)\s*:\s*/i.test(txt.trim());
+      const isFactCorrection = /^(?:to\s+clarify|correction|actually|more\s+precisely)\s*[:,]?\s*/i.test(resolvedInput);
+      const isFactRetraction = /^(?:retract|withdraw)\s*:\s*/i.test(resolvedInput);
 
       if (isFactRetraction && this.knowledge) {
-        const retraction = this.knowledge.retractStructuredAssertion(txt);
+        const retraction = this.knowledge.retractStructuredAssertion(resolvedInput);
         if (retraction) {
+          if (retraction.subject) {
+            this.dialogue?.setActiveSubject?.(retraction.subject);
+          }
           const message = retraction.retracted
             ? `Retracted stored assertion: ${retraction.subject} ${retraction.verb} ${retraction.object}${retraction.locator ? ` in ${retraction.locator}` : ""}.`
             : `No matching stored assertion was found for ${retraction.subject} ${retraction.verb} ${retraction.object}.`;
@@ -2320,8 +2326,11 @@ export class AgentCore {
           return message;
         }
       } else if (isFactCorrection && this.knowledge) {
-        const corrected = this.knowledge.correctStructuredAssertion(txt, 0.8);
+        const corrected = this.knowledge.correctStructuredAssertion(resolvedInput, 0.8);
         if (corrected && corrected.stored) {
+          if (corrected.subject) {
+            this.dialogue?.setActiveSubject?.(corrected.subject);
+          }
           const statement = `${corrected.subject} ${corrected.verb} ${corrected.object}${corrected.locator ? ` in ${corrected.locator}` : ""}`;
           this.ingest(statement, 0.8);
           const message = `Updated stored assertion: ${statement}.`;
@@ -2329,21 +2338,27 @@ export class AgentCore {
           return message;
         }
       } else if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
-        this.ingest(contextualizedInput, 0.8);
-        this.knowledge.ingestStructuredAssertion(txt, 0.8);
+        this.ingest(resolvedInput, 0.8);
+        const ingestedFact = this.knowledge?.ingestStructuredAssertion?.(resolvedInput, 0.8);
+        if (ingestedFact && ingestedFact.subject) {
+          this.dialogue?.setActiveSubject?.(ingestedFact.subject);
+        }
       }
 
       // Prefer an exact, predicate-matched fact already stored in the knowledge
       // graph. Questions without a unique structured match still use normal reasoning.
       if (isQuestion && this.knowledge) {
-        const remembered = this.knowledge.answerQuestionFromMemory(txt);
+        const remembered = this.knowledge.answerQuestionFromMemory(resolvedInput);
         if (remembered && remembered.text) {
+          if (remembered.subject) {
+            this.dialogue?.setActiveSubject?.(remembered.subject);
+          }
           await this.reply(remembered.text);
           return remembered.text;
         }
       }
 
-      const res = await this.reasoning.process(contextualizedInput);
+      const res = await this.reasoning.process(resolvedInput);
       let replyText = "";
       if (res && res.text) {
         replyText = res.text;

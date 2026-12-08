@@ -136,7 +136,7 @@ export class BitwiseGrammarClassifier {
       } else if (foundLocative) {
         locatorParts.push(word);
         parsedTokens.push({ word, role: GRAMMAR_ROLES.LOCATOR, confidence: 0.90 });
-      } else if (lower.endsWith("ly")) {
+      } else if (lower.endsWith("ly") || lower === "also") {
         // Adverbial modifier modifying the verb/action
         modifierParts.push(word);
         parsedTokens.push({ word, role: GRAMMAR_ROLES.MODIFIER, confidence: 0.88 });

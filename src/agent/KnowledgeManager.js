@@ -494,6 +494,53 @@ export class KnowledgeManager {
       .replace(/^(?:the|a|an)\s+/i, "")
       .trim();
 
+    const findNodeRelations = (node, relation) => {
+      const matches = [];
+      if (!node) return matches;
+      const ids = node.oIds || [];
+      const names = node.oNames || [];
+      const relations = node.oRels || [];
+      for (let index = 0; index < ids.length; index++) {
+        if (normalize(relations[index]) !== relation) continue;
+        const target = graph.nodes.get(ids[index]);
+        const label = normalize(target?.lbl || names[index]);
+        if (label && !matches.some(match => match.label === label)) {
+          matches.push({ label, node: target || null });
+        }
+      }
+      return matches;
+    };
+
+    const parseNodeNegativeRelations = (node, targetVerb) => {
+      const negativeStyles = ["do", "never", "copula"];
+      return negativeStyles.flatMap(style => {
+        const prefix = `fact_negation:${style}:${targetVerb}:`;
+        return findNodeRelations(node, `not_${style}_${targetVerb}`).map(match => {
+          const scope = match.label.startsWith(prefix)
+            ? match.label.slice(prefix.length)
+            : "";
+          const separator = scope.indexOf("|");
+          return {
+            ...match,
+            style,
+            object: separator >= 0 ? scope.slice(0, separator) : scope,
+            locator: separator >= 0 ? scope.slice(separator + 1) : ""
+          };
+        });
+      }).filter(match => match.object);
+    };
+
+    const formatDenialPhrase = (targetVerb, style) => {
+      const baseVerb = targetVerb.endsWith("ies")
+        ? `${targetVerb.slice(0, -3)}y`
+        : (targetVerb.endsWith("s") && !targetVerb.endsWith("ss") ? targetVerb.slice(0, -1) : targetVerb);
+      return style === "do"
+        ? `does not ${baseVerb}`
+        : style === "never"
+          ? `never ${targetVerb}`
+          : `is not ${targetVerb} to`;
+    };
+
     let query = qa.decomposeQuestion(question);
     // Parse copular "What is <known subject> <predicate> to?" questions
     // using the longest subject phrase actually present in graph memory.
@@ -527,7 +574,290 @@ export class KnowledgeManager {
       }
     }
 
-    if (!query || !["OBJECT", "LOCATOR"].includes(query.targetRole)) return null;
+    // Scoped Yes/No Verification ("Does zephyrite gauge measure pressure?", "Is zephyrite valve connected to the pump?")
+    // Only intercepts queries whose subject node AND predicate relation already exist in structured graph memory.
+    const verifyMatch = !copularTail
+      ? String(question).trim().match(/^(does|do|did|is|are|was|were)\s+(.+?)\s*\??$/i)
+      : null;
+    if (verifyMatch) {
+      const aux = verifyMatch[1].toLowerCase();
+      const bodyParts = verifyMatch[2].trim().split(/\s+/);
+      const classifier = this.agent.grammarClassifier || qa.classifier;
+      const isCopularVerify = aux === "is" || aux === "are" || aux === "was" || aux === "were";
+      const minSuffix = isCopularVerify ? 1 : 2;
+      const genericSubjs = new Set([
+        "it", "its", "they", "them", "their", "this", "that", "these", "those",
+        "he", "she", "i", "we", "you", "entity", "context"
+      ]);
+
+      for (let split = bodyParts.length - minSuffix; split >= 1; split--) {
+        const candidateSubject = normalize(bodyParts.slice(0, split).join(" "));
+        if (!candidateSubject || genericSubjs.has(candidateSubject)) continue;
+        const candidateNode = graph.nodes.get(Sys.hash(candidateSubject));
+        if (!candidateNode || normalize(candidateNode.lbl) !== candidateSubject) continue;
+
+        const rawVerb = isCopularVerify ? "is" : normalize(bodyParts[split]);
+        const restPhrase = isCopularVerify
+          ? bodyParts.slice(split).join(" ")
+          : bodyParts.slice(split + 1).join(" ");
+        if (!rawVerb || !restPhrase) continue;
+
+        const inflectedVerb = isCopularVerify
+          ? "is"
+          : (rawVerb.endsWith("s") ? rawVerb : this._inflectThirdPerson(rawVerb));
+        const parsedVerify = classifier && typeof classifier.classifySentence === "function"
+          ? classifier.classifySentence(`${candidateSubject} ${inflectedVerb} ${restPhrase}`)
+          : null;
+        let verifyVerb = normalize(parsedVerify?.verb || inflectedVerb);
+        if (!verifyVerb) continue;
+
+        const hasPredicateFor = predicate =>
+          findNodeRelations(candidateNode, predicate).length > 0 ||
+          ["do", "never", "copula"].some(style => findNodeRelations(candidateNode, `not_${style}_${predicate}`).length > 0);
+        if (!hasPredicateFor(verifyVerb)) {
+          const altVerb = this._inflectThirdPerson(verifyVerb);
+          if (altVerb && hasPredicateFor(altVerb)) verifyVerb = altVerb;
+          else continue;
+        }
+
+        const queriedObject = normalize(parsedVerify?.object || restPhrase);
+        const queriedLocator = normalize(parsedVerify?.locator || "");
+        if (!queriedObject || queriedObject === "context") continue;
+
+        const subjectLabel = String(candidateNode.lbl || candidateSubject).trim();
+        const subjectText = subjectLabel.charAt(0).toUpperCase() + subjectLabel.slice(1);
+        const allPos = findNodeRelations(candidateNode, verifyVerb);
+        const allNeg = parseNodeNegativeRelations(candidateNode, verifyVerb);
+        const posExact = allPos.find(m => m.label === queriedObject);
+        const negMatchesForObj = allNeg.filter(m =>
+          m.object === queriedObject && (!queriedLocator || !m.locator || m.locator === queriedLocator)
+        );
+
+        if (posExact && negMatchesForObj.length > 0) {
+          const claims = [
+            `positive: ${posExact.label}`,
+            ...negMatchesForObj.map(m => `negative: ${m.object}${m.locator ? ` in ${m.locator}` : ""}`)
+          ];
+          return {
+            text: `I have conflicting positive and negative stored assertions for ${subjectText} ${verifyVerb}: ${claims.join("; ")}. Please clarify which claim is current.`,
+            subject: candidateSubject,
+            verb: verifyVerb,
+            object: queriedObject,
+            candidates: claims,
+            conflict: true,
+            source: "structured-memory-polarity-conflict"
+          };
+        }
+
+        if (posExact) {
+          const prefix = `fact_locator:${queriedObject}|`;
+          let locators = findNodeRelations(candidateNode, `${verifyVerb}_in:${queriedObject}`).map(m =>
+            m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
+          );
+          if (locators.length === 0 && allPos.length === 1) {
+            locators = findNodeRelations(candidateNode, `${verifyVerb}_in`).map(m => m.label);
+          }
+          if (queriedLocator && locators.length > 0 && !locators.includes(queriedLocator)) {
+            return {
+              text: `No — stored assertion records: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
+              subject: candidateSubject,
+              verb: verifyVerb,
+              object: queriedObject,
+              locator: locators[0],
+              confirmed: false,
+              polarity: "positive",
+              source: "structured-memory-verification"
+            };
+          }
+          const locText = locators[0] ? ` in ${locators[0]}` : "";
+          return {
+            text: `Yes — stored assertion: ${subjectText} ${verifyVerb} ${queriedObject}${locText}.`,
+            subject: candidateSubject,
+            verb: verifyVerb,
+            object: queriedObject,
+            locator: locators[0] || "",
+            confirmed: true,
+            polarity: "positive",
+            source: "structured-memory-verification"
+          };
+        }
+
+        if (negMatchesForObj.length > 0) {
+          const denial = negMatchesForObj[0];
+          const denialPhrase = formatDenialPhrase(verifyVerb, denial.style);
+          const locText = denial.locator ? ` in ${denial.locator}` : "";
+          return {
+            text: `No — stored denial: ${subjectText} ${denialPhrase} ${denial.object}${locText}.`,
+            subject: candidateSubject,
+            verb: verifyVerb,
+            object: denial.object,
+            locator: denial.locator,
+            confirmed: false,
+            polarity: "negative",
+            negationStyle: denial.style,
+            source: "structured-memory-verification-negative"
+          };
+        }
+
+        const existingSummary = [
+          ...allPos.map(m => m.label),
+          ...allNeg.map(m => `not ${m.object}${m.locator ? ` in ${m.locator}` : ""}`)
+        ].slice(0, 4).join("; ");
+        return {
+          text: `Not recorded in structured memory: ${subjectText} has stored ${verifyVerb} assertion (${existingSummary}), with no stored claim for ${queriedObject}.`,
+          subject: candidateSubject,
+          verb: verifyVerb,
+          object: queriedObject,
+          confirmed: false,
+          source: "structured-memory-verification-unrecorded"
+        };
+      }
+    }
+
+    if (!query || !["OBJECT", "LOCATOR", "SUBJECT"].includes(query.targetRole)) return null;
+
+    if (query.targetRole === "SUBJECT") {
+      const rawVerb = normalize(query.anchors?.verb);
+      const rawObject = normalize(query.anchors?.object);
+      if (!rawVerb || !rawObject) return null;
+
+      const candidateVerbs = Array.from(new Set([rawVerb, this._inflectThirdPerson(rawVerb)].filter(Boolean)));
+      let targetObject = rawObject;
+      let targetLocator = "";
+      const locSplit = rawObject.match(/^(.+?)\s+(?:in|within|at|on)\s+(.+)$/i);
+      if (locSplit && locSplit[1] && locSplit[2]) {
+        targetObject = normalize(locSplit[1]);
+        targetLocator = normalize(locSplit[2]);
+      }
+
+      const objectCandidates = new Set([rawObject, targetObject]);
+      if (candidateVerbs.includes("is")) {
+        const helperStripped = normalize(rawObject.replace(/\b(?:to|the|a|an)\b/g, " "));
+        if (helperStripped) objectCandidates.add(helperStripped);
+      }
+
+      const genericLabels = new Set([
+        "entity", "context", "it", "its", "they", "them", "their",
+        "this", "that", "these", "those", "he", "she", "i", "we", "you"
+      ]);
+      const positiveMatches = [];
+      const negativeMatches = [];
+
+      for (const node of graph.nodes.values()) {
+        if (!node || !node.lbl) continue;
+        const subj = normalize(node.lbl);
+        if (
+          !subj ||
+          subj.startsWith("fact_locator:") ||
+          subj.startsWith("fact_negation:") ||
+          subj.startsWith("sentence:") ||
+          genericLabels.has(subj)
+        ) continue;
+
+        const subjText = String(node.lbl).trim().charAt(0).toUpperCase() + String(node.lbl).trim().slice(1);
+        for (const candVerb of candidateVerbs) {
+          const posEdges = findNodeRelations(node, candVerb);
+          for (const edge of posEdges) {
+            if (!objectCandidates.has(edge.label)) continue;
+            const prefix = `fact_locator:${edge.label}|`;
+            let locators = findNodeRelations(node, `${candVerb}_in:${edge.label}`).map(m =>
+              m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
+            );
+            if (locators.length === 0 && posEdges.length === 1) {
+              locators = findNodeRelations(node, `${candVerb}_in`).map(m => m.label);
+            }
+            if (targetLocator && edge.label === targetObject && !locators.includes(targetLocator)) {
+              continue;
+            }
+            if (!positiveMatches.some(m => m.subject === subj && m.verb === candVerb && m.object === edge.label)) {
+              positiveMatches.push({
+                subject: subj,
+                subjectText: subjText,
+                verb: candVerb,
+                object: edge.label,
+                locator: locators.length === 1 ? locators[0] : ""
+              });
+            }
+          }
+
+          const negEdges = parseNodeNegativeRelations(node, candVerb);
+          for (const neg of negEdges) {
+            if (!objectCandidates.has(neg.object)) continue;
+            if (targetLocator && neg.locator && neg.locator !== targetLocator) continue;
+            if (!negativeMatches.some(m => m.subject === subj && m.verb === candVerb && m.object === neg.object)) {
+              negativeMatches.push({
+                subject: subj,
+                subjectText: subjText,
+                verb: candVerb,
+                object: neg.object,
+                locator: neg.locator,
+                style: neg.style
+              });
+            }
+          }
+        }
+      }
+
+      if (positiveMatches.length > 0 && negativeMatches.length > 0) {
+        const claims = [
+          ...positiveMatches.map(m => `positive: ${m.subjectText} ${m.verb} ${m.object}`),
+          ...negativeMatches.map(m => `negative: ${m.subjectText} ${formatDenialPhrase(m.verb, m.style)} ${m.object}`)
+        ].slice(0, 6);
+        return {
+          text: `I have conflicting positive and negative stored assertions for ${rawVerb} ${targetObject}: ${claims.join("; ")}. Please clarify which claim is current.`,
+          subject: positiveMatches[0].subject,
+          verb: rawVerb,
+          object: targetObject,
+          candidates: claims,
+          conflict: true,
+          source: "structured-memory-polarity-conflict"
+        };
+      }
+
+      if (positiveMatches.length === 1) {
+        const match = positiveMatches[0];
+        const locText = match.locator ? ` in ${match.locator}` : "";
+        return {
+          text: `Stored assertion: ${match.subjectText} ${match.verb} ${match.object}${locText}.`,
+          subject: match.subject,
+          verb: match.verb,
+          object: match.object,
+          locator: match.locator,
+          polarity: "positive",
+          source: "structured-memory-subject"
+        };
+      }
+
+      if (positiveMatches.length > 1) {
+        const candidates = positiveMatches.map(m => m.subjectText).slice(0, 5);
+        return {
+          text: `Stored assertions matching ${positiveMatches[0].verb} ${positiveMatches[0].object}: ${candidates.join("; ")}.`,
+          subject: positiveMatches[0].subject,
+          verb: positiveMatches[0].verb,
+          object: positiveMatches[0].object,
+          candidates,
+          polarity: "positive",
+          source: "structured-memory-subject-multi"
+        };
+      }
+
+      if (negativeMatches.length === 1) {
+        const denial = negativeMatches[0];
+        const locText = denial.locator ? ` in ${denial.locator}` : "";
+        return {
+          text: `Stored denial: ${denial.subjectText} ${formatDenialPhrase(denial.verb, denial.style)} ${denial.object}${locText}.`,
+          subject: denial.subject,
+          verb: denial.verb,
+          object: denial.object,
+          locator: denial.locator,
+          polarity: "negative",
+          negationStyle: denial.style,
+          source: "structured-memory-negative"
+        };
+      }
+
+      return null;
+    }
 
     // The generic QA parser's "Where does ..." pattern can choose the first
     // noun in a multiword subject as its verb. Resolve the longest subject

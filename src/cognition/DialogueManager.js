@@ -5,6 +5,7 @@ import { Sys, Bitwise } from "../utils.js";
 import { BitIntel } from "../BitIntel.js";
 import { MathEngine } from "../engine/MathEngine.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
+import { bitwiseGrammarClassifier } from "./BitwiseGrammarClassifier.js";
 
 /**
  * Aho-Corasick Multi-Pattern Automaton for O(N + M + Z) Dictionary Matching.
@@ -385,6 +386,13 @@ export class DialogueManager {
     const cleanVal = value.trim();
     if (!cleanVal) return;
     if (slot !== "mathExpression" && !/[a-zA-Z]{2,}/.test(cleanVal)) return;
+    if (
+      (slot === "topic" || slot === "concept" || slot === "subject") &&
+      (/^(?:it|its|they|them|their|theirs|this|that|these|those|the former|the topic|the concept|the file|the subject|entity|context)$/i.test(cleanVal) ||
+        /^(?:it|its|they|them|their|theirs|this|that|these|those)\s+/i.test(cleanVal))
+    ) {
+      return;
+    }
 
     if (!this.slotBeliefs.has(slot)) {
       this.slotBeliefs.set(slot, new Map());
@@ -421,6 +429,38 @@ export class DialogueManager {
         this.slots.set(slot, mapVal);
       }
     }
+  }
+
+  /**
+   * Authoritatively promotes a confirmed non-pronoun subject as the active referent
+   * for cross-turn dialogue anaphora resolution and structured memory routing.
+   * @param {string} subject
+   * @param {number} [likelihood]
+   */
+  setActiveSubject(subject, likelihood = 0.96) {
+    if (!subject || typeof subject !== "string") return null;
+    const raw = subject.trim().replace(/^(?:the|a|an)\s+/i, "").trim();
+    const clean = NaturalLanguageSynthesizer.sanitizeConceptLabel(raw);
+    if (!clean || !/[a-zA-Z]{2,}/.test(clean)) return null;
+    if (
+      /^(?:it|its|they|them|their|theirs|this|that|these|those|the former|the topic|the concept|the file|the subject|entity|context)$/i.test(clean) ||
+      /^(?:it|its|they|them|their|theirs|this|that|these|those)\s+/i.test(clean)
+    ) {
+      return null;
+    }
+
+    const currentTopic = String(this.slots.get("topic") || "").toLowerCase();
+    const currentSubject = String(this.slots.get("subject") || "").toLowerCase();
+    if (currentTopic && currentTopic !== clean.toLowerCase()) {
+      this.slotBeliefs.delete("topic");
+    }
+    if (currentSubject && currentSubject !== clean.toLowerCase()) {
+      this.slotBeliefs.delete("subject");
+    }
+
+    this.updateSlotBelief("subject", clean, likelihood);
+    this.updateSlotBelief("topic", clean, likelihood);
+    return clean;
   }
 
   getSlot(slot) {
@@ -604,11 +644,12 @@ export class DialogueManager {
     }
 
     if (role === "USER") {
-      if (!this.isContinuation(text)) {
+      const continuing = this.isContinuation(text);
+      if (!continuing) {
         this.slots.clear(); // New intent context, reset active MAP slots
         this.slotBeliefs.clear();
       }
-      this.extractSlots(text);
+      this.extractSlots(text, { isContinuation: continuing });
       if (this.slots.has("concept") && !this.slots.has("topic") && /^(?:define|what is|explain|describe)\b/i.test(text.trim())) {
         this.slots.set("topic", this.slots.get("concept"));
       }
@@ -661,8 +702,36 @@ export class DialogueManager {
     return matcher.search(text).map(m => ({ word: m.pattern, index: m.index }));
   }
 
-  extractSlots(text) {
+  _maskPleonasticAndComplementizer(text) {
+    const protectedSpans = [];
+    const stash = (m) => {
+      const token = `__PLEO_GUARD_${protectedSpans.length}__`;
+      protectedSpans.push(m);
+      return token;
+    };
+    let masked = String(text || "");
+    masked = masked.replace(
+      /\b(it)\s+(is|was|seems|appears|becomes|looks|feels|remains|stands)\s+(clear|obvious|important|essential|necessary|critical|true|likely|possible|unlikely|evident|apparent|worth|helpful|unclear|notable)(?:\s+that)?\b/gi,
+      stash
+    );
+    masked = masked.replace(
+      /\b(it)\s+(seems|appears|follows|turns out)\s+that\b/gi,
+      stash
+    );
+    masked = masked.replace(
+      /\b(verify|confirm|note|assume|ensure|believe|know|prove|show|demonstrate|remember|state|explain|understand|see|observe|indicate|imply|mean|argue)\s+(that)\b/gi,
+      stash
+    );
+    return { masked, protectedSpans };
+  }
+
+  extractSlots(text, options = {}) {
+    if (!text || typeof text !== "string") return;
     const words = Sys.tokenize(text);
+    const isCont = Boolean(options.isContinuation);
+    const { masked } = this._maskPleonasticAndComplementizer(text);
+    const hasUnresolvedAnaphora = /\b(it|its|they|them|their|theirs|this|that|these|those|the former|the topic|the concept|the file|the subject)\b/i.test(masked);
+
     const stripInterrogativeLead = (raw, slot) => {
       if (!raw || slot === "filename" || slot === "mathExpression") return raw;
       let s = String(raw).trim();
@@ -723,7 +792,7 @@ export class DialogueManager {
       }
     }
 
-    // 2. Path Lexer Extractor for File Paths & Code Modules
+    // 2b. Path Lexer Extractor for File Paths & Code Modules
     const fileMatch = text.match(/\b([a-zA-Z0-9_\-./]+\.[a-zA-Z0-9]{1,8})\b/);
     if (fileMatch && fileMatch[1]) {
       this.updateSlotBelief("filename", fileMatch[1], 0.95);
@@ -733,12 +802,60 @@ export class DialogueManager {
       });
     }
 
+    // 2c. Structured Subject Slot Grounding for declarative assertions & Wh-aux queries
+    let extractedStructuredSubject = false;
+    const stripped = text.trim().replace(/^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i, "").trim();
+    if (!(isCont && hasUnresolvedAnaphora)) {
+      const whBodyMatch = stripped.match(/^(?:what|where|why|how|when)\s+(?:does|do|did|can|will)\s+(.+?)\??$/i);
+      if (whBodyMatch && whBodyMatch[1]) {
+        const parts = whBodyMatch[1].trim().split(/\s+/);
+        let matchedKnownSubject = null;
+        if (this.agent?.graph?.nodes && parts.length >= 3) {
+          for (let split = parts.length - 2; split >= 1; split--) {
+            const cand = parts.slice(0, split).join(" ").replace(/^(?:the|a|an)\s+/i, "").trim();
+            const h = Sys.hash(cand.toLowerCase());
+            if (this.agent.graph.nodes.has(h)) {
+              matchedKnownSubject = cand;
+              break;
+            }
+          }
+        }
+        const candidateRaw = matchedKnownSubject || (parts.length >= 2 && parts.length <= 4 ? parts.slice(0, -1).join(" ") : "");
+        if (candidateRaw) {
+          const candidateSubj = this.setActiveSubject(candidateRaw, 0.90);
+          if (candidateSubj) extractedStructuredSubject = true;
+        }
+      } else if (
+        !stripped.endsWith("?") &&
+        !/^(?:what|why|how|who|where|when|which|is|are|can|could|would|should|does|do|did|will|tell|explain|describe|define|compare|contrast|solve|calculate|compute|evaluate|please|make|add|create|run|build|execute|delete|update|set|start|stop|load|simulate)\b/i.test(stripped)
+      ) {
+        const classifier = (this.agent && (this.agent.grammarClassifier || this.agent.qaEngine?.classifier)) || bitwiseGrammarClassifier;
+        if (classifier && typeof classifier.classifySentence === "function") {
+          let parseText = stripped;
+          const negDo = stripped.match(/^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i);
+          const negNever = stripped.match(/^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i);
+          const negCopula = stripped.match(/^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i);
+          if (negDo) parseText = `${negDo[1]} ${negDo[2]}s ${negDo[3]}`;
+          else if (negNever) parseText = `${negNever[1]} ${negNever[2]}s ${negNever[3]}`;
+          else if (negCopula) parseText = `${negCopula[1]} ${negCopula[2]}`;
+
+          const parsed = classifier.classifySentence(parseText);
+          const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
+            parsed.tokens.some(token => token.role === "VERB" && String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase());
+          if (hasExplicitVerb && parsed.subject && parsed.subject !== "entity") {
+            const promoted = this.setActiveSubject(parsed.subject, 0.92);
+            if (promoted) extractedStructuredSubject = true;
+          }
+        }
+      }
+    }
+
     // 3. Grammar-Grounded Dependency Parse Frame Extraction
     const grammar = (this.agent && this.agent.grammarEngine) || BitIntel.grammar;
     if (grammar && typeof grammar.analyze === "function") {
       const analysis = grammar.analyze(text);
       if (analysis && analysis.structure) {
-        if (analysis.structure.object) {
+        if (analysis.structure.object && !extractedStructuredSubject && !(isCont && hasUnresolvedAnaphora)) {
           this.updateSlotBelief("topic", NaturalLanguageSynthesizer.sanitizeConceptLabel(analysis.structure.object), 0.75);
         }
         if (analysis.structure.action) {
@@ -748,7 +865,7 @@ export class DialogueManager {
     }
 
     // 4. Graph-Grounded Entity Salience Extraction
-    if (this.agent && this.agent.graph) {
+    if (this.agent && this.agent.graph && !extractedStructuredSubject && !(isCont && hasUnresolvedAnaphora)) {
       const salient = words.filter(w => w.length > 3 && !Sys.stopWords.has(w));
       for (const w of salient) {
         const h = Sys.hash(w);
@@ -769,30 +886,13 @@ export class DialogueManager {
    */
   resolveAnaphora(text) {
     if (!text || typeof text !== "string") return text;
-    let resolved = text;
     const clean = text.toLowerCase();
-    const hasAnaphora = /\b(it|its|they|them|their|this|that|these|those|the file|the topic|the concept|the former)\b/i.test(clean);
+    const hasAnaphora = /\b(it|its|they|them|their|this|that|these|those|the file|the topic|the concept|the subject|the former)\b/i.test(clean);
     if (!hasAnaphora) return text;
 
     // 0. Protect pleonastic "it" constructions & complementizer "that" from substitution
-    const protectedSpans = [];
-    const stash = (m) => {
-      const token = `__PLEO_GUARD_${protectedSpans.length}__`;
-      protectedSpans.push(m);
-      return token;
-    };
-    resolved = resolved.replace(
-      /\b(it)\s+(is|was|seems|appears|becomes|looks|feels|remains|stands)\s+(clear|obvious|important|essential|necessary|critical|true|likely|possible|unlikely|evident|apparent|worth|helpful|unclear|notable)(?:\s+that)?\b/gi,
-      stash
-    );
-    resolved = resolved.replace(
-      /\b(it)\s+(seems|appears|follows|turns out)\s+that\b/gi,
-      stash
-    );
-    resolved = resolved.replace(
-      /\b(verify|confirm|note|assume|ensure|believe|know|prove|show|demonstrate|remember|state|explain|understand|see|observe|indicate|imply|mean|argue)\s+(that)\b/gi,
-      stash
-    );
+    const { masked, protectedSpans } = this._maskPleonasticAndComplementizer(text);
+    let resolved = masked;
 
     // 0b. Extract intra-sentence Clause-1 antecedent when a compound utterance or multi-sentence turn introduces an explicit topic
     let clauseEntity = null;
@@ -824,8 +924,13 @@ export class DialogueManager {
     const filename = this.slots.get("filename");
     const isValidLabel = (v) => typeof v === "string" && /[a-zA-Z]{2,}/.test(v);
     const slotTopic = this.slots.get("topic");
+    const slotSubject = this.slots.get("subject");
     const slotConcept = this.slots.get("concept");
-    const rawEntity = clauseEntity || (isValidLabel(slotTopic) ? slotTopic : null) || (isValidLabel(slotConcept) ? slotConcept : null) || (isValidLabel(filename) ? filename : null);
+    const rawEntity = clauseEntity ||
+      (isValidLabel(slotTopic) ? slotTopic : null) ||
+      (isValidLabel(slotSubject) ? slotSubject : null) ||
+      (isValidLabel(slotConcept) ? slotConcept : null) ||
+      (isValidLabel(filename) ? filename : null);
     const sanitizedEntity = rawEntity ? NaturalLanguageSynthesizer.sanitizeConceptLabel(rawEntity) : null;
     const activeEntity = sanitizedEntity && /[a-zA-Z]{2,}/.test(sanitizedEntity) ? sanitizedEntity : null;
     const activePlural = clauseEntity ? clauseIsPlural : (activeEntity ? NaturalLanguageSynthesizer.isPluralSubject(activeEntity) : false);
@@ -883,14 +988,18 @@ export class DialogueManager {
       });
     }
 
-    // 6. Question probes & embedded subordinate probes: "how does it", "why do they", "when it", "why is it"
-    const questionProbeRe = /\b(what is|what are|what does|what do|how is|how are|how does|how do|why is|why are|why does|why do|when is|when are|when does|when do)\s+(it|they|this|that|these|those)\b/gi;
+    // 6. Question probes, verification auxiliaries, & embedded subordinate probes
+    const questionProbeRe = /\b(what is|what are|what does|what do|what did|what can|where is|where are|where does|where do|where did|where can|how is|how are|how does|how do|how did|how can|why is|why are|why does|why do|why did|why can|when is|when are|when does|when do|when did)\s+(it|they|this|that|these|those)\b/gi;
     if (questionProbeRe.test(resolved)) {
       resolved = resolved.replace(questionProbeRe, `$1 ${activeEntity}`);
       bus.emit("SYS_LOG", {
         type: "META",
         msg: `Anaphora Resolved: question probe pronoun -> "${activeEntity}"`,
       });
+    }
+    const verifyProbeRe = /(^|[.;:!?]\s*)(does|do|did|is|are|was|were|can|could|will|would|should|has|have)\s+(it|they|this|that|these|those)\b/gi;
+    if (verifyProbeRe.test(resolved)) {
+      resolved = resolved.replace(verifyProbeRe, `$1$2 ${activeEntity}`);
     }
     const embeddedProbeRe = /\b(how|why|when|where|whether|because|while|since|although)\s+(it|they|this|that|these|those)\b/gi;
     if (embeddedProbeRe.test(resolved)) {
@@ -905,6 +1014,24 @@ export class DialogueManager {
         type: "META",
         msg: `Anaphora Resolved: conversational continuation pronoun -> "${activeEntity}"`,
       });
+    }
+
+    // 7b. Declarative & clause-initial subject pronouns:
+    //     "It records temperature.", "Correction: it measures voltage.", "Retract: it emits light."
+    const subjectBoundary = "(^|[.;:!?]\\s*|(?:to\\s+clarify|correction|actually|more\\s+precisely|update|retract|withdraw|however|moreover|furthermore)\\s*[:,]?\\s*|\\b(?:and|but|so|yet|while|whereas|then)\\s+)";
+    const subjectVerbFollow = "(?=\\s+(?:(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|only|always|often|usually|sometimes|rarely|seldom|not|cannot)\\b|(?!(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|in|on|at|to|for|of|with|by|from|as|into|onto|within|between|through|across|during|and|or|but|if|when|where|why|how|what|who|which|process|apparatus|analysis|basis|crisis|thesis|hypothesis|axis|status|focus|radius|glass|class|mass|gas|bias|atlas|canvas|chaos|cosmos)\\b)[a-z]{3,}))";
+    const personalSubjRe = new RegExp(`${subjectBoundary}(it|they)${subjectVerbFollow}`, "gi");
+    if (personalSubjRe.test(resolved)) {
+      resolved = resolved.replace(personalSubjRe, `$1${activeEntity}`);
+      bus.emit("SYS_LOG", {
+        type: "META",
+        msg: `Anaphora Resolved: subject pronoun -> "${activeEntity}"`,
+      });
+    }
+    const auxOnlyFollow = "(?=\\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|not|cannot)\\b)";
+    const deicticSubjRe = new RegExp(`${subjectBoundary}(this|that)${auxOnlyFollow}`, "gi");
+    if (deicticSubjRe.test(resolved)) {
+      resolved = resolved.replace(deicticSubjRe, `$1${activeEntity}`);
     }
 
     // 8. Restore protected pleonastic "it" & complementizer "that" spans untouched
@@ -962,14 +1089,40 @@ export class DialogueManager {
     const anaphoricPattern = /^(why\??|how so\??|what about|and\b|then\b|tell me more|explain that|elaborate|clarify|what does that mean|how does it work|continue|go on)\b/i;
     if (anaphoricPattern.test(clean)) return true;
 
-    const hasPronounRef = /\b(it|its|they|them|their|this|that|these|those|such|theirs|the topic|the concept|the file|the former)\b/i.test(clean);
-    if (clean.length < 40 && hasPronounRef) {
+    const { masked } = this._maskPleonasticAndComplementizer(clean);
+    const hasStrongPronounRef = /\b(it|its|they|them|their|theirs|the topic|the concept|the file|the former|the subject)\b/i.test(masked);
+    if (hasStrongPronounRef && clean.length < 180) {
+      return true;
+    }
+
+    const hasPronounRef = /\b(it|its|they|them|their|this|that|these|those|such|theirs|the topic|the concept|the file|the former|the subject)\b/i.test(masked);
+    if (clean.length < 60 && hasPronounRef) {
       return true;
     }
 
     // Standalone definitional, explanatory, or comparative prompts without anaphoric pronouns start a fresh topic context
     if (!hasPronounRef && /^(?:define|explain|describe|what\s+(?:is|are)|who\s+(?:is|are)|how\s+(?:does|do)|why\s+(?:does|do)|compare|contrast|difference\s+between)\b/i.test(clean)) {
       return false;
+    }
+
+    // Explicit new declarative assertion with a different subject starts a fresh topic context
+    if (!hasPronounRef) {
+      const stripped = clean.replace(/^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i, "").trim();
+      if (!stripped.endsWith("?") && !/^(?:please|make|add|create|run|build|execute|delete|update|set|start|stop|load|simulate)\b/i.test(stripped)) {
+        const classifier = (this.agent && (this.agent.grammarClassifier || this.agent.qaEngine?.classifier)) || bitwiseGrammarClassifier;
+        if (classifier && typeof classifier.classifySentence === "function") {
+          const parsed = classifier.classifySentence(stripped);
+          const hasExplicitVerb = Array.isArray(parsed?.tokens) &&
+            parsed.tokens.some(token => token.role === "VERB" && String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase());
+          const subj = String(parsed?.subject || "").replace(/^(?:the|a|an)\s+/i, "").trim();
+          if (hasExplicitVerb && subj && subj !== "entity") {
+            const currentTopic = String(this.slots.get("topic") || this.slots.get("subject") || "").toLowerCase();
+            if (currentTopic && subj.toLowerCase() !== currentTopic) {
+              return false;
+            }
+          }
+        }
+      }
     }
 
     // Do not leak stale prior-turn topic slots into self-contained standalone multi-word queries

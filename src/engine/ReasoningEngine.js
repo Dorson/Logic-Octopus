@@ -195,7 +195,7 @@ export class ReasoningEngine {
         SDR.release(inputSDR);
     }
 
-    const t = txt.trim().toLowerCase();
+    let t = txt.trim().toLowerCase();
 
 
     if (!context) {
@@ -257,13 +257,15 @@ export class ReasoningEngine {
 
     const isExplicitActionOrCommand = t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset");
     if (!options.isInternalThought && context.depth === 0 && !isExplicitActionOrCommand) {
-      const conversationResponse = await this.handleConversation(t);
-      if (conversationResponse) {
-        return { text: conversationResponse, src: "NATIVE" };
-      }
-
       const tokens = Sys.tokenize(t);
       const isDeicticAction = /^(do it|fix it|continue|proceed|execute it|run it)$/i.test(t);
+      if (!isDeicticAction) {
+        const conversationResponse = await this.handleConversation(t);
+        if (conversationResponse) {
+          return { text: conversationResponse, src: "NATIVE" };
+        }
+      }
+
       if (isDeicticAction || (tokens.length < 2 && t.length < 4)) {
         // Better Computer Science Method: Contextual Pragmatic Anaphora Resolution
         // Resolve deictic pronouns ("it", "do it", "fix it") against active goal or recent failure
