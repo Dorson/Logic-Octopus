@@ -15,6 +15,7 @@ BASELINE_PID=""
 CANDIDATE_PID=""
 
 mkdir -p "$ARTIFACT_DIR"
+ARTIFACT_DIR="$(cd "$ARTIFACT_DIR" && pwd)"
 
 cleanup() {
   set +e
