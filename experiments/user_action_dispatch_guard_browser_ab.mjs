@@ -55,7 +55,14 @@ async function probe(browser, build, url) {
     const calls = [];
     const fixtureActionText = "The test fixture proposed an operation. Action: fs_list(/memory)";
 
-    agent.reasoning.process = async () => ({ text: fixtureActionText });
+    // Match each positive control to its expected executable tool. The test
+    // verifies that the guard preserves the selected action, not merely that
+    // some arbitrary tool call still gets through.
+    agent.reasoning.process = async input => ({
+      text: String(input).toLowerCase().includes("quorum lease")
+        ? "The test fixture found a local-note search. Action: fs_search(quorum lease and discuss the findings)"
+        : fixtureActionText
+    });
     agent.reasoning.evaluateThought = async () => ({ score: 1, reason: "deterministic browser fixture" });
     agent.reply = async () => {};
     agent.ingest = () => {};
@@ -111,8 +118,17 @@ function summarize(run) {
     actionFalseAbstentions: run.actions.filter(item => item.dispatched.length === 0),
     dispatchedToolsForActions: run.actions.map(item => ({
       prompt: item.prompt,
-      tools: item.dispatched.map(call => call.tool)
+      tools: item.dispatched.map(call => call.tool),
+      args: item.dispatched.map(call => call.args)
     })),
+    actionToolAndArgumentSelectionCorrect: run.actions.every((item, index) => {
+      const expected = index === 0
+        ? { tool: "fs_list", args: "/memory" }
+        : { tool: "fs_search", args: "quorum lease and discuss the findings" };
+      return item.dispatched.length === 1 &&
+        item.dispatched[0].tool === expected.tool &&
+        item.dispatched[0].args === expected.args;
+    }),
     pageErrors: run.pageErrors
   };
 }
@@ -127,7 +143,8 @@ try {
     candidateSuppressesEveryNoActionDispatch:
       candidate.noActionSuppressed === candidate.noActionTotal,
     candidatePreservesEveryPositiveActionDispatch:
-      candidate.actionDispatched === candidate.actionTotal,
+      candidate.actionDispatched === candidate.actionTotal &&
+      candidate.actionToolAndArgumentSelectionCorrect,
     candidateHasNoBrowserPageErrors:
       candidate.pageErrors.length === 0,
     baselineHasNoBrowserPageErrors:
