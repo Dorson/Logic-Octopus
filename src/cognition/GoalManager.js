@@ -2697,6 +2697,7 @@ export class GoalManager {
     }
 
     const rejectedSequences = new Set();
+    const protectedSequences = new Set();
     const rejectedIndexes = new Set();
     for (let index = 0; index < this.taskQueue.length; index++) {
       const task = this.taskQueue[index];
@@ -2706,8 +2707,11 @@ export class GoalManager {
       try {
         keep = Boolean(keepPredicate(task, index));
       } catch (_) {
-        // A policy error must not delete user work.
+        // A policy error protects the complete sequence, not only this step.
         keep = true;
+        if (task.sequenceId !== undefined && task.sequenceId !== null && task.sequenceId !== "") {
+          protectedSequences.add(task.sequenceId);
+        }
       }
       if (keep) continue;
 
@@ -2718,6 +2722,8 @@ export class GoalManager {
       }
     }
 
+    // If any member could not be evaluated, retain every member of that plan.
+    for (const sequenceId of protectedSequences) rejectedSequences.delete(sequenceId);
     if (rejectedSequences.size === 0 && rejectedIndexes.size === 0) return 0;
 
     const retained = [];

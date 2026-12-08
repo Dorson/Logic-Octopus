@@ -190,6 +190,27 @@ async function probeBuild(browser, build, url) {
     const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
     loadShedManager.clearTasks();
 
+    // One predicate error protects the complete sequence from partial shedding.
+    const policyErrorManager = new GoalManager({});
+    policyErrorManager.enqueueTask("policy error step 0", "fs_read", "/policy/0", 1, {
+      sequenceId: "policy-error-sequence", sequenceIndex: 0
+    });
+    policyErrorManager.enqueueTask("policy error step 1", "fs_read", "/policy/1", 1, {
+      sequenceId: "policy-error-sequence", sequenceIndex: 1
+    });
+    const hasPolicyErrorProtection = typeof policyErrorManager.shedTasks === "function";
+    const policyErrorRemovedCount = hasPolicyErrorProtection
+      ? policyErrorManager.shedTasks(task => {
+          if (task.sequenceIndex === 0) throw new Error("synthetic keep-policy failure");
+          return false;
+        })
+      : null;
+    const policyErrorPreservesWholeSequence =
+      hasPolicyErrorProtection &&
+      policyErrorRemovedCount === 0 &&
+      policyErrorManager.taskQueue.length === 2;
+    policyErrorManager.clearTasks();
+
     const evictionManager = new GoalManager({});
     evictionManager.maxTasks = 3;
     evictionManager.goals = [
@@ -1307,6 +1328,9 @@ async function probeBuild(browser, build, url) {
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
       loadSheddingPreservesSequenceIntegrity,
+      hasPolicyErrorProtection,
+      policyErrorRemovedCount,
+      policyErrorPreservesWholeSequence,
       atomicDecompositionRollbackCorrect,
       ambiguityDetected,
       ambiguousTaskDropped,
@@ -1389,6 +1413,9 @@ function summarize(run) {
     hasAtomicLoadShedding: run.hasAtomicLoadShedding,
     loadSheddingRemovedCount: run.loadSheddingRemovedCount,
     loadSheddingPreservesSequenceIntegrity: run.loadSheddingPreservesSequenceIntegrity,
+    hasPolicyErrorProtection: run.hasPolicyErrorProtection,
+    policyErrorRemovedCount: run.policyErrorRemovedCount,
+    policyErrorPreservesWholeSequence: run.policyErrorPreservesWholeSequence,
     atomicDecompositionRollbackCorrect: run.atomicDecompositionRollbackCorrect,
     ambiguityDetected: run.ambiguityDetected,
     ambiguousTaskDropped: run.ambiguousTaskDropped,
@@ -1469,6 +1496,7 @@ try {
     rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
+    keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,
     rollsBackUnqueuedDecompositionChildren: candidate.atomicDecompositionRollbackCorrect,
     rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
     discardsStaleOwnedTasks: candidate.staleTaskDropped,

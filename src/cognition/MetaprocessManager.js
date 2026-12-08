@@ -652,7 +652,7 @@ export class MetaprocessController {
     // remove complete logical sequences so no later step is stranded.
     if (this.goalManager.taskQueue && this.goalManager.taskQueue.length > 5) {
       const currentGoal = this.goalManager.getCurrentGoal();
-      const minPriority = currentGoal ? currentGoal.priority : 5;
+      const minPriority = Number.isFinite(currentGoal?.priority) ? currentGoal.priority : 5;
       const minimumTaskPriority = minPriority + 2;
       const shedCount = typeof this.goalManager.shedTasks === "function"
         ? this.goalManager.shedTasks(task => {
