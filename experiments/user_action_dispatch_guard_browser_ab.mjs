@@ -22,7 +22,8 @@ const noActionPrompts = [
 
 const actionPrompts = [
   "List files under /memory",
-  "Search my local notes for quorum lease and discuss the findings."
+  "Search my local notes for quorum lease and discuss the findings.",
+  "Do not run diagnostics, but search my local notes for quorum lease."
 ];
 
 async function probe(browser, build, url) {
@@ -58,11 +59,16 @@ async function probe(browser, build, url) {
     // Match each positive control to its expected executable tool. The test
     // verifies that the guard preserves the selected action, not merely that
     // some arbitrary tool call still gets through.
-    agent.reasoning.process = async input => ({
-      text: String(input).toLowerCase().includes("quorum lease")
-        ? "The test fixture found a local-note search. Action: fs_search(quorum lease and discuss the findings)"
-        : fixtureActionText
-    });
+    agent.reasoning.process = async input => {
+      const lower = String(input).toLowerCase();
+      if (lower.includes("do not run diagnostics")) {
+        return { text: "The test fixture selected a local-note search. Action: fs_search(quorum lease)" };
+      }
+      if (lower.includes("quorum lease")) {
+        return { text: "The test fixture found a local-note search. Action: fs_search(quorum lease and discuss the findings)" };
+      }
+      return { text: fixtureActionText };
+    };
     agent.reasoning.evaluateThought = async () => ({ score: 1, reason: "deterministic browser fixture" });
     agent.reply = async () => {};
     agent.ingest = () => {};
@@ -124,7 +130,9 @@ function summarize(run) {
     actionToolAndArgumentSelectionCorrect: run.actions.every((item, index) => {
       const expected = index === 0
         ? { tool: "fs_list", args: "/memory" }
-        : { tool: "fs_search", args: "quorum lease and discuss the findings" };
+        : index === 1
+          ? { tool: "fs_search", args: "quorum lease and discuss the findings" }
+          : { tool: "fs_search", args: "quorum lease" };
       return item.dispatched.length === 1 &&
         item.dispatched[0].tool === expected.tool &&
         item.dispatched[0].args === expected.args;

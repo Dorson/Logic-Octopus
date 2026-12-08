@@ -15,7 +15,6 @@ BASELINE_PID=""
 CANDIDATE_PID=""
 
 mkdir -p "$ARTIFACT_DIR"
-ARTIFACT_DIR="$(cd "$ARTIFACT_DIR" && pwd)"
 
 cleanup() {
   set +e
@@ -56,12 +55,12 @@ fi
 
 (
   cd "$BASELINE_DIR"
-  exec npx vite --host 127.0.0.1 --port "$BASELINE_PORT" --strictPort >"$ARTIFACT_DIR/baseline-vite.log" 2>&1
+  npx vite --host 127.0.0.1 --port "$BASELINE_PORT" --strictPort >"$ARTIFACT_DIR/baseline-vite.log" 2>&1
 ) &
 BASELINE_PID=$!
 (
   cd "$CANDIDATE_DIR"
-  exec npx vite --host 127.0.0.1 --port "$CANDIDATE_PORT" --strictPort >"$ARTIFACT_DIR/candidate-vite.log" 2>&1
+  npx vite --host 127.0.0.1 --port "$CANDIDATE_PORT" --strictPort >"$ARTIFACT_DIR/candidate-vite.log" 2>&1
 ) &
 CANDIDATE_PID=$!
 

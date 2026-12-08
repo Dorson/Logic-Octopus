@@ -38,13 +38,35 @@ export class IntentInterpreter {
   static isExplicitNoAction(description) {
     if (typeof description !== "string" || !description.trim()) return false;
     const text = description.trim();
-    const explicitNoAction = /\b(?:do not\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|don't\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|dont\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|never\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval))\b/i;
-    if (explicitNoAction.test(text)) return true;
+
+    // Detect negative commands, but only treat them as a global abstention
+    // when no separate affirmative operation remains outside the negated clause.
+    const negativePatterns = [
+      /\\b(?:do not|don't|dont|never)\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^.;!?]*/gi,
+      /\\bnot asking(?: you)? to\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^.;!?]*/gi,
+      /\\bnot asking for\\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|an operation)\\b[^.;!?]*/gi,
+      /\\bwithout\\s+(?:running|executing|querying|retrieving|calculating|updating)\\b[^.;!?]*/gi
+    ];
+    const hasExplicitNegative = negativePatterns.some(pattern => pattern.test(text)) ||
+      /\\bno immediate operation\\b|\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b/i.test(text);
+
+    let affirmativeContext = text;
+    for (const pattern of negativePatterns) {
+      affirmativeContext = affirmativeContext.replace(pattern, " ");
+    }
+    affirmativeContext = affirmativeContext
+      .replace(/\\bno immediate operation\\b[^.;!?]*/gi, " ")
+      .replace(/\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b[^.;!?]*/gi, " ");
+
+    const operationalDirective = /\\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\\b/i.test(affirmativeContext);
+
+    // A negative instruction is a global abstention only when it is not
+    // accompanied by a separate affirmative tool operation.
+    if (hasExplicitNegative && !operationalDirective) return true;
 
     // Discussion language alone is ambiguous: an operational request may ask
     // the agent to discuss findings after searching, fetching or calculating.
-    const discussionOnly = /\b(?:only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\b/i.test(text);
-    const operationalDirective = /\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\b/i.test(text);
+    const discussionOnly = /\\b(?:only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\\b/i.test(affirmativeContext);
     return discussionOnly && !operationalDirective;
   }
 

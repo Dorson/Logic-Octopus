@@ -193,6 +193,25 @@ assert.equal(searchAndDiscuss?.kind, "local_search");
 assert.equal(searchAndDiscuss?.action?.tool, "fs_search");
 assert.equal(searchAndDiscuss?.action?.args, "quorum lease and discuss the findings");
 
+// A negative instruction for one operation must not veto a separate
+// affirmative operation elsewhere in the same user request.
+const searchWithoutDiagnostics = IntentInterpreter.interpret(
+  "Do not run diagnostics, but search my local notes for quorum lease.",
+  registry
+);
+assert.equal(searchWithoutDiagnostics?.kind, "local_search");
+assert.equal(searchWithoutDiagnostics?.action?.tool, "fs_search");
+assert.equal(searchWithoutDiagnostics?.action?.args, "quorum lease");
+
+const calculateWithoutUpdating = IntentInterpreter.interpret(
+  "Do not update the live plan; calculate 17 * 19.",
+  registry
+);
+assert.equal(calculateWithoutUpdating?.kind, "math");
+assert.equal(calculateWithoutUpdating?.action?.tool, "math_eval");
+assert.equal(calculateWithoutUpdating?.action?.args, "17 * 19");
+
+
 
 console.log(JSON.stringify({
   test: "shared intent interpreter contract",
