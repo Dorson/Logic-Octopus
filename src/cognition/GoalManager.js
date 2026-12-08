@@ -2624,6 +2624,20 @@ export class GoalManager {
     const validSteps = sequence.filter(step =>
       step && typeof step.tool === "string" && step.tool.trim()
     );
+    const invalidDescriptionPattern = /\\b(?:regarding|for)\\s+(?:\\[\\s*)?(?:slight|minor|major|high|low|large|small|strong|weak|fast|slow|broad|narrow|deep|shallow|raw|pure|exact|full|empty|partial|total|equal|unequal)(?:\\s*\\])?(?:\\s|$|[.?!])/i;
+    const malformedStep = sequence.some(step => {
+      if (!step || typeof step.tool !== "string" || !step.tool.trim()) return true;
+      const desc = step.desc || goal.desc;
+      return typeof desc !== "string" || !desc.trim() || invalidDescriptionPattern.test(desc.trim());
+    });
+    if (validSteps.length !== sequence.length || malformedStep) {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `[Goal Queue] Rejected sequence "${goal.sequenceId || goal.id}" atomically: one or more steps are malformed.`
+      });
+      return 0;
+    }
+
     const requiredSlots = validSteps.reduce((count, step, index) => {
       const sequenceIndex = Number.isInteger(step.sequenceIndex) ? step.sequenceIndex : index;
       const duplicate = this.taskQueue.some(task =>

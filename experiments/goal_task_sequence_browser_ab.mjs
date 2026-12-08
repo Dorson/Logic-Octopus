@@ -133,6 +133,21 @@ async function probeBuild(browser, build, url) {
       overCapacityAccepted === 0 &&
       capacityManager.taskQueue.length === 0;
     capacityManager.clearTasks();
+    // A malformed middle step must reject the entire sequence, not enqueue
+    // step 0 and step 2 as if the missing dependency did not exist.
+    const malformedSequenceManager = new GoalManager({});
+    malformedSequenceManager.maxTasks = 4;
+    const malformedGoal = { id: "malformed-sequence-goal", desc: "malformed three-step plan" };
+    malformedSequenceManager.goals = [malformedGoal];
+    const malformedAccepted = malformedSequenceManager.enqueueGoalSequence(malformedGoal, [
+      { tool: "fs_list", args: "/", desc: "malformed plan step 0" },
+      null,
+      { tool: "fs_read", args: "/memory/result.txt", desc: "malformed plan step 2", sequenceIndex: 2 }
+    ]);
+    const malformedSequenceRejectedAtomically =
+      malformedAccepted === 0 && malformedSequenceManager.taskQueue.length === 0;
+    malformedSequenceManager.clearTasks();
+
 
     // Under pressure, evict a complete low-priority plan, never one step of it.
     // High-load shedding must drop whole low-priority sequences, retain whole
@@ -1324,6 +1339,8 @@ async function probeBuild(browser, build, url) {
       decomposedTaskMetadata: integrationMetadata,
       identicalTasksKeepSeparateOwners,
       capacityAdmissionAtomic,
+      malformedAccepted,
+      malformedSequenceRejectedAtomically,
       evictionPreservesWholeSequences,
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
@@ -1407,6 +1424,8 @@ function summarize(run) {
     decomposedTaskMetadata: run.decomposedTaskMetadata,
     identicalTasksKeepSeparateOwners: run.identicalTasksKeepSeparateOwners,
     capacityAdmissionAtomic: run.capacityAdmissionAtomic,
+    malformedAccepted: run.malformedAccepted,
+    malformedSequenceRejectedAtomically: run.malformedSequenceRejectedAtomically,
     hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
     templateQueueApiAvailable: run.templateQueueApiAvailable,
     evictionPreservesWholeSequences: run.evictionPreservesWholeSequences,
@@ -1488,12 +1507,14 @@ try {
     !baseline.metaprocessOwnerAttributionCorrect ||
     !baseline.goalLocalCompletionCorrect ||
     baseline.failureRecoveryReproducesStaleExecution ||
-    !baseline.loadSheddingPreservesSequenceIntegrity;
+    !baseline.loadSheddingPreservesSequenceIntegrity ||
+    !baseline.malformedSequenceRejectedAtomically;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
     rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
+    rejectsMalformedSequencesWithoutPartialAdmission: candidate.malformedSequenceRejectedAtomically,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,
