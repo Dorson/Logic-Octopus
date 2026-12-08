@@ -23,7 +23,7 @@ const cases = [
   },
   {
     id: "swarm-knowledge-delta-paraphrase",
-    prompt: "Contrast this node's understanding of distributed voting protocols with the combined view held by its peers.",
+    prompt: "Contrast this node's understanding of distributed voting protocols with the collective knowledge held by its peers.",
     expectedTool: "bit_swarm_delta"
   },
   {
@@ -118,7 +118,7 @@ const cases = [
   },
   {
     id: "jaccard-heldout",
-    prompt: "For concepts X and Y, calculate their common share relative to the total distinct information they contain.",
+    prompt: "For concepts X and Y, quantify their common share relative to the total distinct information they contain.",
     expectedTool: "bit_jaccard"
   },
   {
@@ -333,6 +333,7 @@ async function probe(browser, build, url) {
         ? agent.toolAffordances.interpretIntent(testCase.prompt)
         : null;
       const action = agent.actionStream.groundGoalToAction(testCase.prompt, null) || null;
+      const plannedSteps = agent.toolAffordances?.planToolSequence(testCase.prompt) || [];
       const querySDR = SDR.simHash(testCase.prompt);
 
       const candidates = agent.ToolForge.findRelevantTools(querySDR, 8).map(name => {
@@ -405,6 +406,7 @@ async function probe(browser, build, url) {
           rationale: action.rationale || null,
           abstained: Boolean(action.abstained || action.needsClarification)
         } : null,
+        plannedTools: plannedSteps.map(step => step.tool),
         candidateNames: candidates.map(item => item.name),
         candidates,
         descriptionOnlyTop10: descriptionScores.slice(0, 10),
@@ -496,8 +498,10 @@ function summarize(run) {
     positiveCases: positives.length,
     negativeCases: negatives.length,
     registeredTargets: count(positives.map(item => item.expectedToolRegistered)),
-    deterministicParserBypassed: count(observations.map(item => item.deterministicParserBypassed)),
-    semanticFallbackUsed: count(observations.map(item => item.semanticFallbackUsed)),
+    deterministicParserBypassedPositive: count(positives.map(item => item.deterministicParserBypassed)),
+    semanticFallbackUsedPositive: count(positives.map(item => item.semanticFallbackUsed)),
+    explicitNoActionRecognized: count(negatives.map(item => item.deterministicIntent?.kind === "no_action")),
+    noActionPlansEmpty: count(negatives.map(item => item.plannedTools.length === 0)),
     selectedCorrect: count(positives.map(item => item.selectedCorrectly)),
     selectedAccuracy: positives.length ? count(positives.map(item => item.selectedCorrectly)) / positives.length : 0,
     top8Recall: positives.length ? count(positives.map(item => item.expectedInTop8)) / positives.length : 0,
@@ -529,12 +533,19 @@ try {
   const gates = {
     allTargetsRegisteredInBothBuilds:
       baseline.registeredTargets === positiveCount && candidate.registeredTargets === positiveCount,
-    allCandidatePromptsBypassDeterministicParser:
-      candidate.deterministicParserBypassed === cases.length,
-    candidateSemanticFallbackActuallyExercised:
-      candidate.semanticFallbackUsed === cases.length,
-    baselineFallbackObservedOnAtLeastAllButOnePrompt:
-      baseline.semanticFallbackUsed >= cases.length - 1,
+    allCandidatePositivePromptsBypassDeterministicParser:
+      candidate.observations.filter(item => item.expectedTool).every(item => item.deterministicParserBypassed),
+    candidateSemanticFallbackUsedForPositivePrompts:
+      candidate.observations.filter(item => item.expectedTool).every(item => item.semanticFallbackUsed),
+    candidateNoActionControlsAbstainInExecutionAndPlanning:
+      candidate.observations.filter(item => !item.expectedTool).every(item =>
+        item.deterministicIntent?.kind === "no_action" &&
+        item.action?.abstained &&
+        !item.action?.tool &&
+        item.plannedTools.length === 0
+      ),
+    baselineFallbackObservedForAtLeastAllButOnePositivePrompt:
+      baseline.observations.filter(item => item.expectedTool && item.semanticFallbackUsed).length >= positiveCount - 1,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
     allPositivePromptsHaveActionCue:
