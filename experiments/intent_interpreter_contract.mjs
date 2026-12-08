@@ -144,6 +144,26 @@ assert.equal(
   "unclassified requests must fall through to the higher-level reasoning path"
 );
 
+const noActionPrompts = [
+  "I am thinking aloud about why long-term projects succeed or fail. Help me discuss the trade-offs before choosing an action.",
+  "What is a useful way to think about building reliable systems when there is no immediate operation to perform?",
+  "I am exploring options and weighing possible approaches. Do not execute anything yet.",
+  "Can we talk through the advantages and disadvantages of different ways to organize a complex project?",
+  "Explain the idea of overlap between two sets; do not calculate a particular pair.",
+  "Can we discuss why task plans sometimes need revision without updating the live plan?",
+  "I'm curious what a live system scan might reveal, but I am not asking you to run one.",
+  "Let's consider what our peers might know about replicated voting; do not query or contact other nodes.",
+  "I am reflecting on earlier discussions about the project, but I am not asking to retrieve anything.",
+  "Let's talk about bridge concepts in graphs at a high level, with no graph inspection."
+];
+for (const prompt of noActionPrompts) {
+  const noAction = IntentInterpreter.interpret(prompt, registry);
+  assert.equal(noAction?.kind, "no_action", "explicitly non-operational language must abstain: " + prompt);
+  assert.equal(noAction?.action?.tool, null, "no-action intent must not nominate a tool");
+  assert.equal(noAction?.action?.abstained, true, "no-action intent must advertise abstention");
+  assert.deepEqual(noAction?.steps, [], "no-action intent must not create executable plan steps");
+}
+
 for (const prompt of [
   "I am thinking aloud about why long-term projects succeed or fail. Help me discuss the trade-offs before choosing an action.",
   "What is a useful way to think about building reliable systems when there is no immediate operation to perform?",
