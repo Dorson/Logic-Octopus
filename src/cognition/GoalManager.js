@@ -2697,14 +2697,14 @@ export class GoalManager {
       const step = sequence[sequenceIndex];
       if (!step || typeof step.tool !== "string" || !step.tool.trim()) continue;
 
-      let stepPriority = typeof step.priority === "number" ? step.priority : 1.5;
+      let stepPriority = Number.isFinite(step.priority) ? step.priority : 1.5;
       if (this.agent?.voi && typeof this.agent.voi.computeTaskVoI === "function") {
         const stepVoI = this.agent.voi.computeTaskVoI(
           step.desc || goal.desc,
           step.tool,
           contextSDR || goal.sdr
         );
-        if (stepVoI && typeof stepVoI.priority === "number") {
+        if (stepVoI && Number.isFinite(stepVoI.priority)) {
           stepPriority = stepVoI.priority;
         }
       }
@@ -2801,6 +2801,7 @@ export class GoalManager {
     const cleanDesc = desc.trim();
     const cleanTool = tool.trim();
     const cleanArgs = typeof args === "string" ? args.trim() : (args ? String(args) : "");
+    const cleanPriority = Number.isFinite(priority) ? priority : 1.0;
     if (/\b(?:regarding|for)\s+(?:\[\s*)?(?:slight|minor|major|high|low|large|small|strong|weak|fast|slow|broad|narrow|deep|shallow|raw|pure|exact|full|empty|partial|total|equal|unequal)(?:\s*\])?(?:\s|$|[.?!])/i.test(cleanDesc)) {
       return;
     }
@@ -2855,8 +2856,9 @@ export class GoalManager {
       const existingTask = this.taskQueue[existingIdx];
       // Update priority if new priority is higher and preserve planner metadata
       // when multiple cognitive modules enqueue the same executable step.
-      if (priority > (existingTask.priority || 1.0)) {
-        existingTask.priority = priority;
+      const existingPriority = Number.isFinite(existingTask.priority) ? existingTask.priority : 1.0;
+      if (!Number.isFinite(existingTask.priority) || cleanPriority > existingPriority) {
+        existingTask.priority = cleanPriority;
       }
       for (const key of ["goalId", "parentGoalId", "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "ownerAmbiguous", "ownerCandidateIds", "argsTemplate", "recoveryAttempts"]) {
         if (Object.prototype.hasOwnProperty.call(taskMetadata, key)) {
@@ -2906,7 +2908,7 @@ export class GoalManager {
       desc: cleanDesc,
       tool: cleanTool,
       args: cleanArgs,
-      priority,
+      priority: cleanPriority,
       enqueuedAt: Date.now(),
       retryCount: 0
     };
@@ -2919,7 +2921,7 @@ export class GoalManager {
 
     bus.emit("SYS_LOG", {
       type: "GOAL",
-      msg: `Task Enqueued [${cleanTool}] (Priority: ${priority.toFixed(1)}): ${cleanDesc}`,
+      msg: `Task Enqueued [${cleanTool}] (Priority: ${cleanPriority.toFixed(1)}): ${cleanDesc}`,
     });
   }
 
@@ -3012,7 +3014,7 @@ export class GoalManager {
         continue;
       }
 
-      const basePriority = typeof task.priority === "number" ? task.priority : 1.0;
+      const basePriority = Number.isFinite(task.priority) ? task.priority : 1.0;
       const ageMs = now - (task.enqueuedAt || now);
       const agingBonus = Math.min(2.0, ageMs / 5000); // Starvation-free aging bonus
       const totalScore = basePriority + agingBonus;

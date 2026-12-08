@@ -271,6 +271,48 @@ async function probeBuild(browser, build, url) {
     const noGoalLoadSheddingRemovedCount = noGoalLoadBefore - noGoalLoadManager.taskQueue.length;
     noGoalLoadManager.clearTasks();
 
+
+    // Non-finite priorities must never create an unselectable queue entry.
+    const nonFinitePriorityManager = new GoalManager({});
+    [NaN, Infinity, -Infinity].forEach((priority, index) => {
+      nonFinitePriorityManager.enqueueTask("non-finite priority " + index, "env_explore", "", priority, {
+        sequenceId: "non-finite-priority-" + index,
+        sequenceIndex: 0
+      });
+    });
+    const admittedPrioritiesFinite =
+      nonFinitePriorityManager.taskQueue.length === 3 &&
+      nonFinitePriorityManager.taskQueue.every(task => task.priority === 1.0 && Number.isFinite(task.priority));
+    const selectedNonFinitePriorityTasks = [];
+    while (nonFinitePriorityManager.hasTasks() && selectedNonFinitePriorityTasks.length < 4) {
+      const task = nonFinitePriorityManager.dequeueTask();
+      if (!task) break;
+      selectedNonFinitePriorityTasks.push(task.tool);
+    }
+    const nonFinitePriorityTasksRemainSelectable =
+      admittedPrioritiesFinite &&
+      selectedNonFinitePriorityTasks.length === 3 &&
+      nonFinitePriorityManager.taskQueue.length === 0;
+    nonFinitePriorityManager.clearTasks();
+
+    // Also recover a legacy/restored queue entry that bypassed enqueueTask.
+    const legacyNonFinitePriorityManager = new GoalManager({});
+    legacyNonFinitePriorityManager.taskQueue.push({
+      sdr: null,
+      desc: "legacy NaN priority task",
+      tool: "env_explore",
+      args: "",
+      priority: NaN,
+      enqueuedAt: Date.now(),
+      sequenceId: "legacy-nan-priority",
+      sequenceIndex: 0
+    });
+    const legacyNonFinitePriorityTask = legacyNonFinitePriorityManager.dequeueTask();
+    const legacyNonFinitePriorityRemainsSelectable =
+      legacyNonFinitePriorityTask?.tool === "env_explore" &&
+      legacyNonFinitePriorityManager.taskQueue.length === 0;
+    legacyNonFinitePriorityManager.clearTasks();
+
     // One predicate error protects the complete sequence from partial shedding.
     const policyErrorManager = new GoalManager({});
     policyErrorManager.enqueueTask("policy error step 0", "fs_read", "/policy/0", 1, {
@@ -1495,6 +1537,10 @@ async function probeBuild(browser, build, url) {
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
       loadSheddingPreservesSequenceIntegrity,
+      admittedPrioritiesFinite,
+      selectedNonFinitePriorityTasks,
+      nonFinitePriorityTasksRemainSelectable,
+      legacyNonFinitePriorityRemainsSelectable,
       noGoalLoadBefore,
       noGoalRemainingPriorities,
       noGoalLoadSheddingCorrect,
@@ -1598,6 +1644,10 @@ function summarize(run) {
     hasAtomicLoadShedding: run.hasAtomicLoadShedding,
     loadSheddingRemovedCount: run.loadSheddingRemovedCount,
     loadSheddingPreservesSequenceIntegrity: run.loadSheddingPreservesSequenceIntegrity,
+    admittedPrioritiesFinite: run.admittedPrioritiesFinite,
+    selectedNonFinitePriorityTasks: run.selectedNonFinitePriorityTasks,
+    nonFinitePriorityTasksRemainSelectable: run.nonFinitePriorityTasksRemainSelectable,
+    legacyNonFinitePriorityRemainsSelectable: run.legacyNonFinitePriorityRemainsSelectable,
     noGoalLoadBefore: run.noGoalLoadBefore,
     noGoalRemainingPriorities: run.noGoalRemainingPriorities,
     noGoalLoadSheddingCorrect: run.noGoalLoadSheddingCorrect,
@@ -1684,6 +1734,8 @@ try {
     !baseline.descendingIndicesRejectedAtomically ||
     !baseline.mismatchedSequenceIdsRejectedAtomically ||
     !baseline.noGoalLoadSheddingCorrect;
+    || !baseline.nonFinitePriorityTasksRemainSelectable ||
+    !baseline.legacyNonFinitePriorityRemainsSelectable;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
@@ -1699,6 +1751,8 @@ try {
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     shedsLowPriorityWorkWhenNoGoalIsActive: candidate.noGoalLoadSheddingCorrect,
+    selectsTasksWithNonFiniteAdmissionPriority: candidate.nonFinitePriorityTasksRemainSelectable,
+    recoversLegacyNonFinitePriorityQueueEntries: candidate.legacyNonFinitePriorityRemainsSelectable,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,
     rollsBackUnqueuedDecompositionChildren: candidate.atomicDecompositionRollbackCorrect,
     rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
