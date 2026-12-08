@@ -38,7 +38,7 @@ export class IntentInterpreter {
   static isExplicitNoAction(description) {
     if (typeof description !== "string" || !description.trim()) return false;
     const text = description.trim();
-    return /\b(?:do not|don't|dont|never|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level|curious what .* might reveal)\b/i.test(text);
+    return /\b(?:do not\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|don't\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|dont\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|never\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\b/i.test(text);
   }
 
   static _intent(kind, action, steps) {
@@ -67,6 +67,22 @@ export class IntentInterpreter {
       }]);
     };
 
+    // Explicit no-action language must short-circuit every operational matcher.
+    // A negated command must not be reinterpreted as an executable tool call.
+    if (this.isExplicitNoAction(text)) {
+      return {
+        kind: "no_action",
+        action: {
+          tool: null,
+          args: "",
+          confidence: 1.0,
+          rationale: "Explicit request to discuss or defer action",
+          abstained: true
+        },
+        steps: []
+      };
+    }
+
     // Structured tool syntax takes precedence over natural-language matching.
     const stepMatch = text.match(/(?:execute step \d+:|execute causal tool:)\s*([a-zA-Z0-9_]+)(?:\s+(?:on|with|to|at)?\s*(.+))?/i);
     const functionMatch = text.match(/^([a-zA-Z0-9_]+)\((.*)\)$/);
@@ -84,22 +100,6 @@ export class IntentInterpreter {
         args = "/memory/scratchpad.txt | " + args;
       }
       return singleStep("explicit_tool", tool, args, 0.98, "Structured tool invocation: " + tool);
-    }
-
-    // Explicit no-action language must short-circuit every operational matcher.
-    // Keep structured tool syntax above this guard so intentional API calls remain executable.
-    if (this.isExplicitNoAction(text)) {
-      return {
-        kind: "no_action",
-        action: {
-          tool: null,
-          args: "",
-          confidence: 1.0,
-          rationale: "Explicit request to discuss or defer action",
-          abstained: true
-        },
-        steps: []
-      };
     }
 
     // Local knowledge search is distinct from searching the public web.
