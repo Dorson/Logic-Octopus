@@ -654,16 +654,32 @@ export class MetaprocessController {
       const currentGoal = this.goalManager.getCurrentGoal();
       const minPriority = Number.isFinite(currentGoal?.priority) ? currentGoal.priority : 5;
       const minimumTaskPriority = minPriority + 2;
+      const goalById = new Map(
+        (Array.isArray(this.goalManager.goals) ? this.goalManager.goals : [])
+          .filter(goal => goal && goal.id)
+          .map(goal => [goal.id, goal])
+      );
+      const belongsToCurrentGoal = task => {
+        if (!currentGoal?.id) return false;
+        // Walk both the task owner and declared parent. This protects nested
+        // decompositions, not only direct children of the selected goal.
+        const pending = [task?.goalId, task?.parentGoalId];
+        const seen = new Set();
+        while (pending.length > 0) {
+          const goalId = pending.pop();
+          if (!goalId || seen.has(goalId)) continue;
+          if (goalId === currentGoal.id) return true;
+          seen.add(goalId);
+          const owner = goalById.get(goalId);
+          if (owner?.parentId) pending.push(owner.parentId);
+        }
+        return false;
+      };
       const shedCount = typeof this.goalManager.shedTasks === "function"
         ? this.goalManager.shedTasks(task => {
-            // Never shed work owned by the currently selected goal. Decomposed
-            // child tasks are protected through their parentGoalId as well.
-            const belongsToCurrentGoal = Boolean(currentGoal?.id) && (
-              task?.goalId === currentGoal.id ||
-              task?.parentGoalId === currentGoal.id
-            );
+            // Never shed work owned by the active goal or any descendant.
             const priority = Number.isFinite(task?.priority) ? task.priority : 0;
-            return belongsToCurrentGoal || priority >= minimumTaskPriority;
+            return belongsToCurrentGoal(task) || priority >= minimumTaskPriority;
           })
         : 0;
       if (shedCount > 0) {

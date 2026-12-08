@@ -173,6 +173,7 @@ async function probeBuild(browser, build, url) {
     loadShedManager.goals = [
       { id: "load-shed-owner", desc: "active load-shed goal", priority: 0.75 },
       { id: "active-child-owner", parentId: "load-shed-owner", desc: "active child task owner", priority: 0.65 },
+      { id: "active-grandchild-owner", parentId: "active-child-owner", desc: "active grandchild task owner", priority: 0.55 },
       { id: "background-owner", desc: "background maintenance goal", priority: 0.45 }
     ];
     const lowSequencePriorities = [3.2, 2.0, 3.2];
@@ -185,10 +186,11 @@ async function probeBuild(browser, build, url) {
     });
     // The active goal's own sequence stays intact even though its task scores
     // are below the generic high-load threshold.
-    [1.3, 1.2].forEach((priority, index) => {
+    [1.3, 1.2, 1.1].forEach((priority, index) => {
       loadShedManager.enqueueTask("active sequence step " + index, "fs_read", "/active/" + index, priority, {
-        goalId: index === 0 ? "load-shed-owner" : "active-child-owner",
+        goalId: ["load-shed-owner", "active-child-owner", "active-grandchild-owner"][index],
         ...(index === 1 ? { parentGoalId: "load-shed-owner" } : {}),
+        ...(index === 2 ? { parentGoalId: "active-child-owner" } : {}),
         sequenceId: "load-shed-active",
         sequenceIndex: index
       });
@@ -215,15 +217,18 @@ async function probeBuild(browser, build, url) {
       .sort((a, b) => a.sequenceIndex - b.sequenceIndex);
     const loadSheddingPreservesSequenceIntegrity =
       hasAtomicLoadShedding &&
-      beforeLoadShedding === 7 &&
-      loadShedManager.taskQueue.length === 3 &&
+      beforeLoadShedding === 8 &&
+      loadShedManager.taskQueue.length === 4 &&
       !loadShedManager.taskQueue.some(task => task.sequenceId === "load-shed-low") &&
-      activeSequenceRemaining.length === 2 &&
+      activeSequenceRemaining.length === 3 &&
       activeSequenceRemaining[0].sequenceIndex === 0 &&
       activeSequenceRemaining[1].sequenceIndex === 1 &&
+      activeSequenceRemaining[2].sequenceIndex === 2 &&
       activeSequenceRemaining[0].goalId === "load-shed-owner" &&
       activeSequenceRemaining[1].goalId === "active-child-owner" &&
       activeSequenceRemaining[1].parentGoalId === "load-shed-owner" &&
+      activeSequenceRemaining[2].goalId === "active-grandchild-owner" &&
+      activeSequenceRemaining[2].parentGoalId === "active-child-owner" &&
       activeSequenceRemaining.every(task => task.priority < 2.75) &&
       !loadShedManager.taskQueue.some(task => task.desc === "low independent probe") &&
       loadShedManager.taskQueue.some(task => task.desc === "high independent probe");
