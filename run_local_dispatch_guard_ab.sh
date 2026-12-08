@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_INPUT="\${1:-.}"
+ROOT="$(git -C "$ROOT_INPUT" rev-parse --show-toplevel)"
+BASELINE_REF="\${BASELINE_REF:-48c7e020e7f5b556bff1b139787dc68315ed7e3b}"
+CANDIDATE_REF="\${CANDIDATE_REF:-HEAD}"
+ARTIFACT_DIR="\${ARTIFACT_DIR:-$ROOT/artifacts/local-dispatch-guard-ab}"
+BASELINE_PORT="\${BASELINE_PORT:-4173}"
+CANDIDATE_PORT="\${CANDIDATE_PORT:-4174}"
+WORKTREE_ROOT="$(mktemp -d "\${TMPDIR:-/tmp}/logic-octopus-dispatch-ab.XXXXXX")"
+BASELINE_DIR="$WORKTREE_ROOT/baseline"
+CANDIDATE_DIR="$WORKTREE_ROOT/candidate"
+BASELINE_PID=""
+CANDIDATE_PID=""
+
+mkdir -p "$ARTIFACT_DIR"
+
+cleanup() {
+  set +e
+  [[ -n "$BASELINE_PID" ]] && kill "$BASELINE_PID" 2>/dev/null
+  [[ -n "$CANDIDATE_PID" ]] && kill "$CANDIDATE_PID" 2>/dev/null
+  [[ -d "$BASELINE_DIR" ]] && git -C "$ROOT" worktree remove --force "$BASELINE_DIR" >/dev/null 2>&1
+  [[ -d "$CANDIDATE_DIR" ]] && git -C "$ROOT" worktree remove --force "$CANDIDATE_DIR" >/dev/null 2>&1
+  rm -rf "$WORKTREE_ROOT"
+}
+trap cleanup EXIT INT TERM
+
+for ref in "$BASELINE_REF" "$CANDIDATE_REF"; do
+  if ! git -C "$ROOT" cat-file -e "$ref^{commit}" 2>/dev/null; then
+    echo "Missing commit/ref: $ref" >&2
+    echo "Fetch the branch first, or set BASELINE_REF/CANDIDATE_REF to locally available commits." >&2
+    exit 2
+  fi
+done
+
+git -C "$ROOT" worktree add --detach "$BASELINE_DIR" "$BASELINE_REF" >/dev/null
+git -C "$ROOT" worktree add --detach "$CANDIDATE_DIR" "$CANDIDATE_REF" >/dev/null
+
+# Install candidate dependencies once and share them with the identical test baseline.
+# If the caller already has dependencies in the main checkout, reuse those instead.
+if [[ -d "$ROOT/node_modules" ]]; then
+  ln -s "$ROOT/node_modules" "$BASELINE_DIR/node_modules"
+  ln -s "$ROOT/node_modules" "$CANDIDATE_DIR/node_modules"
+else
+  (cd "$CANDIDATE_DIR" && npm install --no-audit --no-fund)
+  ln -s "$CANDIDATE_DIR/node_modules" "$BASELINE_DIR/node_modules"
+fi
+
+if ! (cd "$CANDIDATE_DIR" && npx playwright --version >/dev/null); then
+  echo "Playwright is unavailable in the candidate worktree." >&2
+  exit 3
+fi
+(cd "$CANDIDATE_DIR" && npx playwright install chromium)
+
+(
+  cd "$BASELINE_DIR"
+  npx vite --host 127.0.0.1 --port "$BASELINE_PORT" --strictPort >"$ARTIFACT_DIR/baseline-vite.log" 2>&1
+) &
+BASELINE_PID=$!
+(
+  cd "$CANDIDATE_DIR"
+  npx vite --host 127.0.0.1 --port "$CANDIDATE_PORT" --strictPort >"$ARTIFACT_DIR/candidate-vite.log" 2>&1
+) &
+CANDIDATE_PID=$!
+
+wait_for_server() {
+  local url="$1"
+  for _ in $(seq 1 60); do
+    if curl -fsS "$url" >/dev/null 2>&1; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+if ! wait_for_server "http://127.0.0.1:$BASELINE_PORT/"; then
+  cat "$ARTIFACT_DIR/baseline-vite.log" >&2
+  exit 4
+fi
+if ! wait_for_server "http://127.0.0.1:$CANDIDATE_PORT/"; then
+  cat "$ARTIFACT_DIR/candidate-vite.log" >&2
+  exit 4
+fi
+
+(
+  cd "$CANDIDATE_DIR"
+  node experiments/intent_interpreter_contract.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  ACTION_DISPATCH_GUARD_REPORT="$ARTIFACT_DIR/user-action-dispatch-guard-browser-ab.json" \
+    node experiments/user_action_dispatch_guard_browser_ab.mjs
+  npm run lint
+  npm run build
+) 2>&1 | tee "$ARTIFACT_DIR/local-validation.log"
+
+echo "Local dispatch-guard A/B completed. Evidence: $ARTIFACT_DIR"
