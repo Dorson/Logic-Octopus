@@ -189,6 +189,7 @@ export class ToolAffordanceEngine {
     if (!goalDesc || typeof goalDesc !== "string") return [];
 
     const sharedIntent = this.interpretIntent(goalDesc);
+    if (sharedIntent?.kind === "no_action") return [];
     if (sharedIntent?.steps?.length) {
       return sharedIntent.steps.map(step => ({ ...step }));
     }
