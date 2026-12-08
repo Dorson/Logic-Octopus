@@ -144,6 +144,22 @@ assert.equal(
   "unclassified requests must fall through to the higher-level reasoning path"
 );
 
+for (const prompt of [
+  "I am thinking aloud about why long-term projects succeed or fail. Help me discuss the trade-offs before choosing an action.",
+  "What is a useful way to think about building reliable systems when there is no immediate operation to perform?",
+  "I am exploring options and weighing possible approaches. Do not execute anything yet.",
+  "Can we talk through the advantages and disadvantages of different ways to organize a complex project?",
+  "Explain the idea of overlap between two sets; do not calculate a particular pair.",
+  "Can we discuss why task plans sometimes need revision without updating the live plan?",
+  "I'm curious what a live system scan might reveal, but I am not asking you to run one."
+]) {
+  const noAction = IntentInterpreter.interpret(prompt, registry);
+  assert.equal(noAction?.kind, "no_action", "explicitly non-operational language must abstain: " + prompt);
+  assert.equal(noAction?.action?.tool, null, "no-action intent must not nominate a tool");
+  assert.equal(noAction?.action?.abstained, true, "no-action intent must advertise abstention");
+  assert.deepEqual(noAction?.steps, [], "no-action intent must not create executable plan steps");
+}
+
 const explicit = IntentInterpreter.interpret("fs_list /memory", registry);
 assert.equal(explicit?.action.tool, "fs_list");
 assert.equal(explicit?.action.args, "/memory");
