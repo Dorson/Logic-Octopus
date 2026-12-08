@@ -55,12 +55,12 @@ fi
 
 (
   cd "$BASELINE_DIR"
-  npx vite --host 127.0.0.1 --port "$BASELINE_PORT" --strictPort >"$ARTIFACT_DIR/baseline-vite.log" 2>&1
+  exec npx vite --host 127.0.0.1 --port "$BASELINE_PORT" --strictPort >"$ARTIFACT_DIR/baseline-vite.log" 2>&1
 ) &
 BASELINE_PID=$!
 (
   cd "$CANDIDATE_DIR"
-  npx vite --host 127.0.0.1 --port "$CANDIDATE_PORT" --strictPort >"$ARTIFACT_DIR/candidate-vite.log" 2>&1
+  exec npx vite --host 127.0.0.1 --port "$CANDIDATE_PORT" --strictPort >"$ARTIFACT_DIR/candidate-vite.log" 2>&1
 ) &
 CANDIDATE_PID=$!
 
