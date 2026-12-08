@@ -251,6 +251,48 @@ async function probeBuild(browser, build, url) {
       policyErrorManager.taskQueue.length === 2;
     policyErrorManager.clearTasks();
 
+
+    // Sequence indices must be unique and increasing; gaps remain valid for
+    // local work interleaved with delegated peer steps.
+    const duplicateIndexManager = new GoalManager({});
+    duplicateIndexManager.maxTasks = 4;
+    const duplicateIndexGoal = { id: "duplicate-index-goal", desc: "duplicate index plan" };
+    duplicateIndexManager.goals = [duplicateIndexGoal];
+    const duplicateIndexAccepted = duplicateIndexManager.enqueueGoalSequence(duplicateIndexGoal, [
+      { tool: "fs_list", args: "/", desc: "Duplicate index step A", sequenceIndex: 0 },
+      { tool: "fs_read", args: "/memory/a.txt", desc: "Duplicate index step B", sequenceIndex: 0 }
+    ]);
+    const duplicateIndicesRejectedAtomically =
+      duplicateIndexAccepted === 0 && duplicateIndexManager.taskQueue.length === 0;
+    duplicateIndexManager.clearTasks();
+
+    const descendingIndexManager = new GoalManager({});
+    descendingIndexManager.maxTasks = 4;
+    const descendingIndexGoal = { id: "descending-index-goal", desc: "descending index plan" };
+    descendingIndexManager.goals = [descendingIndexGoal];
+    const descendingIndexAccepted = descendingIndexManager.enqueueGoalSequence(descendingIndexGoal, [
+      { tool: "fs_list", args: "/", desc: "Descending index step B", sequenceIndex: 2 },
+      { tool: "fs_read", args: "/memory/a.txt", desc: "Descending index step A", sequenceIndex: 1 }
+    ]);
+    const descendingIndicesRejectedAtomically =
+      descendingIndexAccepted === 0 && descendingIndexManager.taskQueue.length === 0;
+    descendingIndexManager.clearTasks();
+
+    const gappedIndexManager = new GoalManager({});
+    gappedIndexManager.maxTasks = 4;
+    const gappedIndexGoal = { id: "gapped-index-goal", desc: "peer-interleaved plan" };
+    gappedIndexManager.goals = [gappedIndexGoal];
+    const gappedIndexAccepted = gappedIndexManager.enqueueGoalSequence(gappedIndexGoal, [
+      { tool: "fs_list", args: "/", desc: "Local step before delegated work", sequenceIndex: 0 },
+      { tool: "fs_read", args: "/memory/a.txt", desc: "Local step after delegated work", sequenceIndex: 2 }
+    ]);
+    const gappedIndicesRemainValid =
+      gappedIndexAccepted === 2 &&
+      gappedIndexManager.taskQueue.length === 2 &&
+      gappedIndexManager.taskQueue.some(task => task.sequenceIndex === 0) &&
+      gappedIndexManager.taskQueue.some(task => task.sequenceIndex === 2);
+    gappedIndexManager.clearTasks();
+
     const evictionManager = new GoalManager({});
     evictionManager.maxTasks = 3;
     evictionManager.goals = [
@@ -1366,6 +1408,12 @@ async function probeBuild(browser, build, url) {
       capacityAdmissionAtomic,
       malformedAccepted,
       malformedSequenceRejectedAtomically,
+      duplicateIndexAccepted,
+      duplicateIndicesRejectedAtomically,
+      descendingIndexAccepted,
+      descendingIndicesRejectedAtomically,
+      gappedIndexAccepted,
+      gappedIndicesRemainValid,
       invalidDescriptionAccepted,
       invalidSequenceDescriptionRejectedAtomically,
       evictionPreservesWholeSequences,
@@ -1453,6 +1501,12 @@ function summarize(run) {
     capacityAdmissionAtomic: run.capacityAdmissionAtomic,
     malformedAccepted: run.malformedAccepted,
     malformedSequenceRejectedAtomically: run.malformedSequenceRejectedAtomically,
+    duplicateIndexAccepted: run.duplicateIndexAccepted,
+    duplicateIndicesRejectedAtomically: run.duplicateIndicesRejectedAtomically,
+    descendingIndexAccepted: run.descendingIndexAccepted,
+    descendingIndicesRejectedAtomically: run.descendingIndicesRejectedAtomically,
+    gappedIndexAccepted: run.gappedIndexAccepted,
+    gappedIndicesRemainValid: run.gappedIndicesRemainValid,
     invalidDescriptionAccepted: run.invalidDescriptionAccepted,
     invalidSequenceDescriptionRejectedAtomically: run.invalidSequenceDescriptionRejectedAtomically,
     hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
@@ -1538,7 +1592,9 @@ try {
     baseline.failureRecoveryReproducesStaleExecution ||
     !baseline.loadSheddingPreservesSequenceIntegrity ||
     !baseline.malformedSequenceRejectedAtomically ||
-    !baseline.invalidSequenceDescriptionRejectedAtomically;
+    !baseline.invalidSequenceDescriptionRejectedAtomically ||
+    !baseline.duplicateIndicesRejectedAtomically ||
+    !baseline.descendingIndicesRejectedAtomically;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
@@ -1546,6 +1602,9 @@ try {
     rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
     rejectsMalformedSequencesWithoutPartialAdmission: candidate.malformedSequenceRejectedAtomically,
     rejectsInvalidDescriptionsWithoutPartialAdmission: candidate.invalidSequenceDescriptionRejectedAtomically,
+    rejectsDuplicateSequenceIndices: candidate.duplicateIndicesRejectedAtomically,
+    rejectsDescendingSequenceIndices: candidate.descendingIndicesRejectedAtomically,
+    preservesValidGappedIndicesForDelegatedWork: candidate.gappedIndicesRemainValid,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,

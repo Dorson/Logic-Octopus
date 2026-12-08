@@ -2630,7 +2630,18 @@ export class GoalManager {
       const desc = step.desc || goal.desc;
       return typeof desc !== "string" || !desc.trim() || invalidDescriptionPattern.test(desc.trim());
     });
-    if (validSteps.length !== sequence.length || malformedStep) {
+    // Sequence indices must preserve the order of the supplied plan. Gaps are
+    // valid because locally executable subgoals may be interleaved with work
+    // delegated to peers; duplicates or descending indices are not valid.
+    const sequenceIndexes = sequence.map((step, index) =>
+      Number.isInteger(step?.sequenceIndex) ? step.sequenceIndex : index
+    );
+    const invalidSequenceOrder = sequenceIndexes.some((sequenceIndex, index) =>
+      !Number.isInteger(sequenceIndex) ||
+      sequenceIndex < 0 ||
+      (index > 0 && sequenceIndex <= sequenceIndexes[index - 1])
+    );
+    if (validSteps.length !== sequence.length || malformedStep || invalidSequenceOrder) {
       bus.emit("SYS_LOG", {
         type: "WARN",
         msg: `[Goal Queue] Rejected sequence "${goal.sequenceId || goal.id}" atomically: one or more steps are malformed.`
