@@ -90,8 +90,20 @@ fi
   CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
   ACTION_DISPATCH_GUARD_REPORT="$ARTIFACT_DIR/user-action-dispatch-guard-browser-ab.json" \
     node experiments/user_action_dispatch_guard_browser_ab.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  GOAL_SEQUENCE_REPORT="$ARTIFACT_DIR/goal-task-sequence-browser-ab.json" \
+    node experiments/goal_task_sequence_browser_ab.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  SEMANTIC_FALLBACK_REPORT="$ARTIFACT_DIR/semantic-fallback-browser-ab.json" \
+    node experiments/semantic_fallback_browser_ab.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  TOOL_ROUTING_REPORT="$ARTIFACT_DIR/tool-choice-paraphrase-browser-ab.json" \
+    node experiments/tool_choice_paraphrase_browser_ab.mjs
   npm run lint
   npm run build
 ) 2>&1 | tee "$ARTIFACT_DIR/local-validation.log"
 
-echo "Local dispatch-guard A/B completed. Evidence: $ARTIFACT_DIR"
+echo "Local Logic Octopus regression suite completed. Evidence: $ARTIFACT_DIR"
