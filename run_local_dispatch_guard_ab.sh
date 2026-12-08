@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_INPUT="\${1:-.}"
+ROOT_INPUT="${1:-.}"
 ROOT="$(git -C "$ROOT_INPUT" rev-parse --show-toplevel)"
-BASELINE_REF="\${BASELINE_REF:-48c7e020e7f5b556bff1b139787dc68315ed7e3b}"
-CANDIDATE_REF="\${CANDIDATE_REF:-HEAD}"
-ARTIFACT_DIR="\${ARTIFACT_DIR:-$ROOT/artifacts/local-dispatch-guard-ab}"
-BASELINE_PORT="\${BASELINE_PORT:-4173}"
-CANDIDATE_PORT="\${CANDIDATE_PORT:-4174}"
-WORKTREE_ROOT="$(mktemp -d "\${TMPDIR:-/tmp}/logic-octopus-dispatch-ab.XXXXXX")"
+BASELINE_REF="${BASELINE_REF:-48c7e020e7f5b556bff1b139787dc68315ed7e3b}"
+CANDIDATE_REF="${CANDIDATE_REF:-HEAD}"
+ARTIFACT_DIR="${ARTIFACT_DIR:-$ROOT/artifacts/local-dispatch-guard-ab}"
+BASELINE_PORT="${BASELINE_PORT:-4173}"
+CANDIDATE_PORT="${CANDIDATE_PORT:-4174}"
+WORKTREE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/logic-octopus-dispatch-ab.XXXXXX")"
 BASELINE_DIR="$WORKTREE_ROOT/baseline"
 CANDIDATE_DIR="$WORKTREE_ROOT/candidate"
 BASELINE_PID=""

@@ -29,7 +29,8 @@ async function probeBuild(browser, build, url) {
       { SDR },
       { MetaprocessController },
       { BitIntel },
-      { Profiler }
+      { Profiler },
+      { VM }
     ] = await Promise.all([
       import("/src/cognition/GoalManager.js"),
       import("/src/engine/ActionStreamEngine.js"),
@@ -38,7 +39,8 @@ async function probeBuild(browser, build, url) {
       import("/src/core/structs.js"),
       import("/src/cognition/MetaprocessManager.js"),
       import("/src/BitIntel.js"),
-      import("/src/utils.js")
+      import("/src/utils.js"),
+      import("/src/VM.js")
     ]);
 
     window.isPaused = true;
@@ -165,7 +167,13 @@ async function probeBuild(browser, build, url) {
     loadShedMeta.currentState = "EXPLOIT";
     loadShedMeta.cognitiveMomentum = 0.8;
     const hasAtomicLoadShedding = typeof loadShedManager.shedTasks === "function";
-    loadShedMeta._balanceLoad();
+    const previousVmStress = VM.stress;
+    try {
+      VM.stress = 0;
+      loadShedMeta._balanceLoad();
+    } finally {
+      VM.stress = previousVmStress;
+    }
     const highSequenceRemaining = loadShedManager.taskQueue
       .filter(task => task.sequenceId === "load-shed-high")
       .sort((a, b) => a.sequenceIndex - b.sequenceIndex);
@@ -1452,7 +1460,8 @@ try {
     !baseline.ownerAttributionCorrect ||
     !baseline.metaprocessOwnerAttributionCorrect ||
     !baseline.goalLocalCompletionCorrect ||
-    baseline.failureRecoveryReproducesStaleExecution;
+    baseline.failureRecoveryReproducesStaleExecution ||
+    !baseline.loadSheddingPreservesSequenceIntegrity;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
