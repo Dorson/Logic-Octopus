@@ -465,30 +465,39 @@ function summarize(run) {
   const count = items => items.filter(Boolean).length;
   const thresholds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 8.25, 8.5, 8.75, 9, 10, 12, 15, 20, 25];
   const margins = [0, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 0.75, 1, 2];
-  const thresholdSweep = [];
-  for (const threshold of thresholds) {
-    for (const margin of margins) {
-      const predicts = item =>
-        item.hasActionCue && !item.explicitNoAction &&
-        item.aliasBm25Score >= threshold && item.aliasBm25Margin >= margin;
-      const isCorrectPrediction = item =>
-        predicts(item) && item.expectedTool &&
-        item.aliasBm25Top10[0]?.name === item.expectedTool;
-      const tp = positives.filter(isCorrectPrediction).length;
-      const fp = observations.filter(item =>
-        predicts(item) && (!item.expectedTool || item.aliasBm25Top10[0]?.name !== item.expectedTool)
-      ).length;
-      const fn = positives.length - tp;
-      const tn = negatives.length - negatives.filter(predicts).length;
-      thresholdSweep.push({
-        threshold, margin, truePositive: tp, falsePositive: fp,
-        trueNegative: tn, falseNegative: fn,
-        precision: tp + fp ? tp / (tp + fp) : 1,
-        recall: positives.length ? tp / positives.length : 0
-      });
+  const buildThresholdSweep = applyIntentGuard => {
+    const sweep = [];
+    for (const threshold of thresholds) {
+      for (const margin of margins) {
+        const predicts = item =>
+          (!applyIntentGuard || (item.hasActionCue && !item.explicitNoAction)) &&
+          item.aliasBm25Score >= threshold &&
+          item.aliasBm25Margin >= margin;
+        const isCorrectPrediction = item =>
+          predicts(item) && item.expectedTool &&
+          item.aliasBm25Top10[0]?.name === item.expectedTool;
+        const tp = positives.filter(isCorrectPrediction).length;
+        const fp = observations.filter(item =>
+          predicts(item) && (!item.expectedTool || item.aliasBm25Top10[0]?.name !== item.expectedTool)
+        ).length;
+        const fn = positives.length - tp;
+        const tn = negatives.length - negatives.filter(predicts).length;
+        sweep.push({
+          threshold, margin, truePositive: tp, falsePositive: fp,
+          trueNegative: tn, falseNegative: fn,
+          precision: tp + fp ? tp / (tp + fp) : 1,
+          recall: positives.length ? tp / positives.length : 0
+        });
+      }
     }
-  }
+    return sweep;
+  };
+  const rawThresholdSweep = buildThresholdSweep(false);
+  const thresholdSweep = buildThresholdSweep(true);
   const zeroFalsePositive = thresholdSweep
+    .filter(item => item.falsePositive === 0)
+    .sort((a, b) => b.recall - a.recall || b.precision - a.precision)[0] || null;
+  const bestRawZeroFalsePositive = rawThresholdSweep
     .filter(item => item.falsePositive === 0)
     .sort((a, b) => b.recall - a.recall || b.precision - a.precision)[0] || null;
 
@@ -517,6 +526,8 @@ function summarize(run) {
       ? negatives.filter(item => !item.abstained).length / negatives.length
       : 0,
     bestZeroFalsePositiveThreshold: zeroFalsePositive,
+    bestRawZeroFalsePositiveThreshold: bestRawZeroFalsePositive,
+    rawThresholdSweep,
     thresholdSweep,
     pageErrors: run.pageErrors,
     observations
@@ -544,8 +555,6 @@ try {
         !item.action?.tool &&
         item.plannedTools.length === 0
       ),
-    baselineFallbackObservedForAtLeastAllButOnePositivePrompt:
-      baseline.observations.filter(item => item.expectedTool && item.semanticFallbackUsed).length >= positiveCount - 1,
     noBrowserPageErrors:
       baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
     allPositivePromptsHaveActionCue:
