@@ -42,10 +42,10 @@ export class IntentInterpreter {
     // Detect negative commands, but only treat them as a global abstention
     // when no separate affirmative operation remains outside the negated clause.
     const negativePatterns = [
-      /\\b(?:do not|don't|dont|never)\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^.;!?]*/gi,
-      /\\bnot asking(?: you)? to\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^.;!?]*/gi,
-      /\\bnot asking for\\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|an operation)\\b[^.;!?]*/gi,
-      /\\bwithout\\s+(?:running|executing|querying|retrieving|calculating|updating)\\b[^.;!?]*/gi
+      /\\b(?:do not|don't|dont|never)\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^,.;!?]*/gi,
+      /\\bnot asking(?: you)? to\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b[^,.;!?]*/gi,
+      /\\bnot asking for\\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|an operation)\\b[^,.;!?]*/gi,
+      /\\bwithout\\s+(?:running|executing|querying|retrieving|calculating|updating)\\b[^,.;!?]*/gi
     ];
     const hasExplicitNegative = negativePatterns.some(pattern => pattern.test(text)) ||
       /\\bno immediate operation\\b|\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b/i.test(text);
@@ -55,8 +55,8 @@ export class IntentInterpreter {
       affirmativeContext = affirmativeContext.replace(pattern, " ");
     }
     affirmativeContext = affirmativeContext
-      .replace(/\\bno immediate operation\\b[^.;!?]*/gi, " ")
-      .replace(/\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b[^.;!?]*/gi, " ");
+      .replace(/\\bno immediate operation\\b[^,.;!?]*/gi, " ")
+      .replace(/\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b[^,.;!?]*/gi, " ");
 
     const operationalDirective = /\\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\\b/i.test(affirmativeContext);
 

@@ -211,6 +211,16 @@ assert.equal(calculateWithoutUpdating?.kind, "math");
 assert.equal(calculateWithoutUpdating?.action?.tool, "math_eval");
 assert.equal(calculateWithoutUpdating?.action?.args, "17 * 19");
 
+// A comma-bounded negative clause must preserve the separate affirmative action.
+const searchAfterNegativeComma = IntentInterpreter.interpret(
+  "Do not run diagnostics, but search my local notes for quorum lease.",
+  registry
+);
+assert.equal(searchAfterNegativeComma?.kind, "local_search");
+assert.equal(searchAfterNegativeComma?.action?.tool, "fs_search");
+assert.equal(searchAfterNegativeComma?.action?.args, "quorum lease");
+
+
 
 
 console.log(JSON.stringify({
