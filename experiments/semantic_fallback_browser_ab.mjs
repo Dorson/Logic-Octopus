@@ -454,8 +454,8 @@ function summarize(run) {
       aliasBm25Top1Correct: positive && item.aliasBm25Top10[0]?.name === item.expectedTool,
       aliasBm25Score: item.aliasBm25Top10[0]?.score || 0,
       aliasBm25Margin: (item.aliasBm25Top10[0]?.score || 0) - (item.aliasBm25Top10[1]?.score || 0),
-      explicitNoAction: /\b(?:discuss|talk through|thinking aloud|reflecting|consider what|do not|don.t|not asking|without (?:retrieving|querying|calculating|executing)|no graph inspection|not asking you to run|curious what .* might reveal)\b/i.test(item.prompt),
-      hasActionCue: /\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\b/i.test(item.prompt)
+      explicitNoAction: /\b(?:discuss|talk through|thinking aloud|reflecting|consider what|do not|don.t|not asking|without (?:retrieving|querying|calculating|executing)|no immediate operation|no graph inspection|not asking you to run|curious what .* might reveal)\b/i.test(item.prompt),
+      hasActionCue: /\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|rework|reorganize|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\b/i.test(item.prompt)
     };
   });
   const positives = observations.filter(item => item.expectedTool);
