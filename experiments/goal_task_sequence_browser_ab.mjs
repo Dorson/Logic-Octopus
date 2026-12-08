@@ -298,6 +298,36 @@ async function probeBuild(browser, build, url) {
       gappedIndexManager.taskQueue.some(task => task.sequenceIndex === 2);
     gappedIndexManager.clearTasks();
 
+
+    // A logical plan must share one sequenceId across every step; otherwise
+    // its ordering and previous-result/failure state are fragmented.
+    const mismatchedSequenceManager = new GoalManager({});
+    mismatchedSequenceManager.maxTasks = 4;
+    const mismatchedSequenceGoal = { id: "mismatched-sequence-goal", desc: "mismatched sequence id plan" };
+    mismatchedSequenceManager.goals = [mismatchedSequenceGoal];
+    const mismatchedSequenceAccepted = mismatchedSequenceManager.enqueueGoalSequence(mismatchedSequenceGoal, [
+      { tool: "web_search", args: "topic", desc: "mismatched step 0", sequenceId: "sequence-a", sequenceIndex: 0 },
+      { tool: "fs_append", args: "/memory/topic.txt | {{PREVIOUS_RESULT}}", desc: "mismatched step 1", sequenceId: "sequence-b", sequenceIndex: 1, argsTemplate: "/memory/topic.txt | {{PREVIOUS_RESULT}}" }
+    ]);
+    const mismatchedSequenceIdsRejectedAtomically =
+      mismatchedSequenceAccepted === 0 && mismatchedSequenceManager.taskQueue.length === 0;
+    mismatchedSequenceManager.clearTasks();
+
+    // A single explicit ID that differs from the goal's default ID is valid.
+    const explicitSequenceManager = new GoalManager({});
+    explicitSequenceManager.maxTasks = 4;
+    const explicitSequenceGoal = { id: "explicit-sequence-goal", desc: "explicit sequence id plan" };
+    explicitSequenceManager.goals = [explicitSequenceGoal];
+    const explicitSequenceAccepted = explicitSequenceManager.enqueueGoalSequence(explicitSequenceGoal, [
+      { tool: "web_search", args: "topic", desc: "explicit step 0", sequenceId: "shared-explicit-sequence", sequenceIndex: 0 },
+      { tool: "fs_append", args: "", desc: "explicit step 1", sequenceId: "shared-explicit-sequence", sequenceIndex: 1, argsTemplate: "/memory/topic.txt | {{PREVIOUS_RESULT}}" }
+    ]);
+    const sharedExplicitSequenceIdAccepted =
+      explicitSequenceAccepted === 2 &&
+      explicitSequenceManager.taskQueue.length === 2 &&
+      explicitSequenceManager.taskQueue.every(task => task.sequenceId === "shared-explicit-sequence");
+    explicitSequenceManager.clearTasks();
+
     const evictionManager = new GoalManager({});
     evictionManager.maxTasks = 3;
     evictionManager.goals = [
@@ -1419,6 +1449,10 @@ async function probeBuild(browser, build, url) {
       descendingIndicesRejectedAtomically,
       gappedIndexAccepted,
       gappedIndicesRemainValid,
+      mismatchedSequenceAccepted,
+      mismatchedSequenceIdsRejectedAtomically,
+      explicitSequenceAccepted,
+      sharedExplicitSequenceIdAccepted,
       invalidDescriptionAccepted,
       invalidSequenceDescriptionRejectedAtomically,
       evictionPreservesWholeSequences,
@@ -1512,6 +1546,10 @@ function summarize(run) {
     descendingIndicesRejectedAtomically: run.descendingIndicesRejectedAtomically,
     gappedIndexAccepted: run.gappedIndexAccepted,
     gappedIndicesRemainValid: run.gappedIndicesRemainValid,
+    mismatchedSequenceAccepted: run.mismatchedSequenceAccepted,
+    mismatchedSequenceIdsRejectedAtomically: run.mismatchedSequenceIdsRejectedAtomically,
+    explicitSequenceAccepted: run.explicitSequenceAccepted,
+    sharedExplicitSequenceIdAccepted: run.sharedExplicitSequenceIdAccepted,
     invalidDescriptionAccepted: run.invalidDescriptionAccepted,
     invalidSequenceDescriptionRejectedAtomically: run.invalidSequenceDescriptionRejectedAtomically,
     hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
@@ -1599,7 +1637,8 @@ try {
     !baseline.malformedSequenceRejectedAtomically ||
     !baseline.invalidSequenceDescriptionRejectedAtomically ||
     !baseline.duplicateIndicesRejectedAtomically ||
-    !baseline.descendingIndicesRejectedAtomically;
+    !baseline.descendingIndicesRejectedAtomically ||
+    !baseline.mismatchedSequenceIdsRejectedAtomically;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
@@ -1610,6 +1649,8 @@ try {
     rejectsDuplicateSequenceIndices: candidate.duplicateIndicesRejectedAtomically,
     rejectsDescendingSequenceIndices: candidate.descendingIndicesRejectedAtomically,
     preservesValidGappedIndicesForDelegatedWork: candidate.gappedIndicesRemainValid,
+    rejectsMismatchedSequenceIds: candidate.mismatchedSequenceIdsRejectedAtomically,
+    acceptsOneSharedExplicitSequenceId: candidate.sharedExplicitSequenceIdAccepted,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,

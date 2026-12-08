@@ -2641,7 +2641,21 @@ export class GoalManager {
       sequenceIndex < 0 ||
       (index > 0 && sequenceIndex <= sequenceIndexes[index - 1])
     );
-    if (validSteps.length !== sequence.length || malformedStep || invalidSequenceOrder) {
+    // All steps admitted as one plan must share one sequence identity so
+    // ordering, result handoff, failure tracking and whole-plan shedding agree.
+    const expectedSequenceId = goal.sequenceId || goal.id;
+    const sequenceIds = sequence.map(step => step?.sequenceId || expectedSequenceId);
+    const invalidSequenceIdentity = sequenceIds.some(sequenceId =>
+      typeof sequenceId !== "string" ||
+      !sequenceId.trim() ||
+      sequenceId !== sequenceIds[0]
+    );
+    if (
+      validSteps.length !== sequence.length ||
+      malformedStep ||
+      invalidSequenceOrder ||
+      invalidSequenceIdentity
+    ) {
       bus.emit("SYS_LOG", {
         type: "WARN",
         msg: `[Goal Queue] Rejected sequence "${goal.sequenceId || goal.id}" atomically: one or more steps are malformed.`
