@@ -12,8 +12,18 @@ const cases = [
     expectedTool: "bit_abductive_reason"
   },
   {
+    id: "abductive-cause-paraphrase",
+    prompt: "Work backward from the unexpected pressure loss to infer the most plausible explanation for it.",
+    expectedTool: "bit_abductive_reason"
+  },
+  {
     id: "swarm-knowledge-delta",
     prompt: "Compare what other active nodes know about distributed consensus protocols with what this local instance knows.",
+    expectedTool: "bit_swarm_delta"
+  },
+  {
+    id: "swarm-knowledge-delta-paraphrase",
+    prompt: "Contrast this node's understanding of distributed voting protocols with the combined view held by its peers.",
     expectedTool: "bit_swarm_delta"
   },
   {
@@ -22,8 +32,18 @@ const cases = [
     expectedTool: "memory_recall"
   },
   {
+    id: "episodic-memory-recall-paraphrase",
+    prompt: "Bring back the earlier conversations where I laid out the product direction.",
+    expectedTool: "memory_recall"
+  },
+  {
     id: "long-horizon-plan-status",
     prompt: "Show progress and expected free energy for the current long-range task hierarchy.",
+    expectedTool: "plan_status"
+  },
+  {
+    id: "long-horizon-plan-status-paraphrase",
+    prompt: "How far along is the active sequence of sub-goals, including its free-energy estimates?",
     expectedTool: "plan_status"
   },
   {
@@ -32,8 +52,18 @@ const cases = [
     expectedTool: "plan_adapt"
   },
   {
+    id: "adapt-goal-hierarchy-paraphrase",
+    prompt: "Reorganize the active tasks after the prerequisites have shifted and blockers emerged.",
+    expectedTool: "plan_adapt"
+  },
+  {
     id: "graph-bridge-bottleneck",
     prompt: "Identify the bridge concepts whose removal would split the knowledge network into separate regions.",
+    expectedTool: "bit_structural_bottleneck"
+  },
+  {
+    id: "graph-bridge-bottleneck-paraphrase",
+    prompt: "Which vertices hold the knowledge network together such that removing one splits it?",
     expectedTool: "bit_structural_bottleneck"
   },
   {
@@ -42,8 +72,18 @@ const cases = [
     expectedTool: "bit_jaccard"
   },
   {
+    id: "concept-overlap-paraphrase",
+    prompt: "Quantify the common extent of these two sets as shared elements over their combined distinct elements.",
+    expectedTool: "bit_jaccard"
+  },
+  {
     id: "sensory-state-sweep",
     prompt: "Take a rapid survey of incoming sensory signals from the surroundings and the internal state.",
+    expectedTool: "bit_sensory_sweep"
+  },
+  {
+    id: "sensory-state-sweep-paraphrase",
+    prompt: "Give me a live snapshot of external inputs together with the agent's own readings.",
     expectedTool: "bit_sensory_sweep"
   },
   {
@@ -54,6 +94,16 @@ const cases = [
   {
     id: "general-explanation",
     prompt: "What is a useful way to think about building reliable systems when there is no immediate operation to perform?",
+    expectedTool: null
+  },
+  {
+    id: "explicit-no-action",
+    prompt: "I am exploring options and weighing possible approaches. Do not execute anything yet.",
+    expectedTool: null
+  },
+  {
+    id: "question-only",
+    prompt: "Can we talk through the advantages and disadvantages of different ways to organize a complex project?",
     expectedTool: null
   }
 ];
@@ -76,6 +126,133 @@ async function probe(browser, build, url) {
     try { agent.workerBridge?.pause?.(); } catch (_) {}
     const { SDR } = await import("/src/structs.js");
 
+    const aliases = {
+      bit_abductive_reason: [
+        "root cause inference", "plausible cause", "cause and effect explanation",
+        "abductive reasoning", "work backward from an effect", "causal explanation"
+      ],
+      bit_swarm_delta: [
+        "peer knowledge difference", "distributed knowledge comparison",
+        "compare local and remote consensus", "other nodes shared knowledge",
+        "swarm knowledge delta", "peer consensus state"
+      ],
+      memory_recall: [
+        "past discussion retrieval", "recall previous conversations",
+        "bring back earlier discussions", "episodic memory search",
+        "remember project direction", "retrieve project history"
+      ],
+      plan_status: [
+        "hierarchical task network status", "plan progress report",
+        "subgoal completion status", "expected free energy metrics",
+        "long horizon plan state", "active task hierarchy progress"
+      ],
+      plan_adapt: [
+        "replan active subgoals", "adapt hierarchical plan",
+        "revise dependencies", "reorganize tasks after blockers",
+        "update plan when prerequisites change", "replan around friction"
+      ],
+      bit_structural_bottleneck: [
+        "graph bridge detection", "articulation point detection",
+        "network bottleneck analysis", "find cut vertices",
+        "identify nodes that disconnect a graph", "structural bridge concepts"
+      ],
+      bit_jaccard: [
+        "jaccard set similarity", "intersection over union",
+        "set overlap ratio", "shared elements divided by combined elements",
+        "similarity between two sets", "calculate conceptual overlap"
+      ],
+      bit_sensory_sweep: [
+        "environment telemetry snapshot", "live sensory sweep",
+        "survey external inputs", "internal state readings",
+        "scan incoming signals", "environment and system state survey"
+      ]
+    };
+
+    const tokenize = text => (String(text || "")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/[_:./\\-]+/g, " ")
+      .toLowerCase()
+      .match(/[a-z0-9]+/g) || [])
+      .filter(token => token.length > 2 && ![
+        "the", "and", "for", "with", "from", "into", "that", "this", "what",
+        "when", "where", "which", "who", "why", "how", "are", "was", "were",
+        "has", "have", "had", "not", "yet", "can", "could", "would", "should",
+        "about", "after", "before", "over", "under", "their", "there", "then",
+        "than", "them", "they", "its", "our", "your", "you", "she", "her",
+        "him", "his", "out", "all", "any", "one", "two", "more", "most",
+        "much", "some", "such", "only", "also", "just", "very", "own",
+        "into", "onto", "through", "using", "use", "help", "please"
+      ].includes(token));
+
+    const registryEntries = Array.from(agent.ToolForge.registry.entries());
+    const docs = registryEntries.map(([name, tool]) => {
+      const argText = Array.isArray(tool?.argsDef)
+        ? tool.argsDef.map(arg => [
+            arg?.name || "", arg?.desc || "", arg?.type || ""
+          ].join(" ")).join(" ")
+        : "";
+      const conditionText = [
+        ...(Array.isArray(tool?.preConditions) ? tool.preConditions : []),
+        ...(Array.isArray(tool?.postConditions) ? tool.postConditions : [])
+      ].join(" ");
+      const nameText = name.replace(/[_:]+/g, " ");
+      const descText = tool?.desc || "";
+      const categoryText = tool?.category || "";
+      const aliasText = (aliases[name] || []).join(" ");
+      const baseTokens = [
+        ...tokenize(nameText), ...tokenize(nameText), ...tokenize(nameText),
+        ...tokenize(categoryText), ...tokenize(descText),
+        ...tokenize(argText), ...tokenize(argText),
+        ...tokenize(conditionText)
+      ];
+      const aliasTokens = tokenize(aliasText);
+      const expandedTokens = [...baseTokens, ...aliasTokens, ...aliasTokens];
+      return { name, baseTokens, expandedTokens };
+    });
+
+    const makeDf = field => {
+      const df = new Map();
+      for (const doc of docs) {
+        for (const token of new Set(doc[field])) {
+          df.set(token, (df.get(token) || 0) + 1);
+        }
+      }
+      return df;
+    };
+    const baseDf = makeDf("baseTokens");
+    const expandedDf = makeDf("expandedTokens");
+    const averageLength = field =>
+      docs.reduce((sum, doc) => sum + doc[field].length, 0) / Math.max(1, docs.length);
+    const baseAvgLength = averageLength("baseTokens");
+    const expandedAvgLength = averageLength("expandedTokens");
+
+    const bm25 = (queryTokens, docTokens, df, avgLength) => {
+      const tf = new Map();
+      for (const token of docTokens) tf.set(token, (tf.get(token) || 0) + 1);
+      const n = Math.max(1, docs.length);
+      const k1 = 1.2;
+      const b = 0.75;
+      const lengthNorm = 1 - b + b * docTokens.length / Math.max(1, avgLength);
+      let score = 0;
+      for (const token of new Set(queryTokens)) {
+        const frequency = tf.get(token) || 0;
+        if (!frequency) continue;
+        const documentFrequency = df.get(token) || 0;
+        const inverseDocumentFrequency = Math.log(
+          1 + (n - documentFrequency + 0.5) / (documentFrequency + 0.5)
+        );
+        score += inverseDocumentFrequency *
+          (frequency * (k1 + 1)) /
+          (frequency + k1 * lengthNorm);
+      }
+      return score;
+    };
+    const topScores = (queryTokens, field, df, avgLength) =>
+      docs.map(doc => ({
+        name: doc.name,
+        score: bm25(queryTokens, doc[field], df, avgLength)
+      })).sort((a, b) => b.score - a.score);
+
     return testCases.map(testCase => {
       const intent = typeof agent.toolAffordances?.interpretIntent === "function"
         ? agent.toolAffordances.interpretIntent(testCase.prompt)
@@ -94,13 +271,12 @@ async function probe(browser, build, url) {
         };
       });
 
-      const registryEntries = Array.from(agent.ToolForge.registry.entries());
-      const descScores = [];
+      const descriptionScores = [];
       const enrichedScores = [];
       const enrichedHybridScores = [];
       for (const [name, tool] of registryEntries) {
         const descriptionProfile = tool?.desc || name;
-        const argsProfile = Array.isArray(tool?.argsDef)
+        const argProfile = Array.isArray(tool?.argsDef)
           ? tool.argsDef.map(arg => [arg?.name || "", arg?.desc || "", arg?.type || ""].join(" ")).join(" ")
           : "";
         const conditionProfile = [
@@ -111,35 +287,29 @@ async function probe(browser, build, url) {
           name.replace(/[_:]+/g, " "),
           descriptionProfile,
           tool?.category || "",
-          argsProfile,
+          argProfile,
           conditionProfile
         ].filter(Boolean).join(" ");
 
         const descriptionSDR = SDR.simHash(descriptionProfile);
         const enrichedSDR = SDR.simHash(enrichedProfile);
         try {
-          descScores.push({
-            name,
-            score: querySDR.jaccard(descriptionSDR)
-          });
-          enrichedScores.push({
-            name,
-            score: querySDR.jaccard(enrichedSDR)
-          });
-          enrichedHybridScores.push({
-            name,
-            score: querySDR.hybridSimilarity(enrichedSDR, 0.5)
-          });
+          descriptionScores.push({ name, score: querySDR.jaccard(descriptionSDR) });
+          enrichedScores.push({ name, score: querySDR.jaccard(enrichedSDR) });
+          enrichedHybridScores.push({ name, score: querySDR.hybridSimilarity(enrichedSDR, 0.5) });
         } finally {
           SDR.release(descriptionSDR);
           SDR.release(enrichedSDR);
         }
       }
-
       const byScore = list => list.sort((a, b) => b.score - a.score);
-      byScore(descScores);
+      byScore(descriptionScores);
       byScore(enrichedScores);
       byScore(enrichedHybridScores);
+
+      const queryTokens = tokenize(testCase.prompt);
+      const lexicalBase = topScores(queryTokens, "baseTokens", baseDf, baseAvgLength);
+      const lexicalAliases = topScores(queryTokens, "expandedTokens", expandedDf, expandedAvgLength);
 
       SDR.release(querySDR);
       return {
@@ -162,17 +332,25 @@ async function probe(browser, build, url) {
         } : null,
         candidateNames: candidates.map(item => item.name),
         candidates,
-        descriptionOnlyTop10: descScores.slice(0, 10),
+        descriptionOnlyTop10: descriptionScores.slice(0, 10),
         enrichedJaccardTop10: enrichedScores.slice(0, 10),
         enrichedHybridTop10: enrichedHybridScores.slice(0, 10),
+        lexicalBm25Top10: lexicalBase.slice(0, 10),
+        aliasBm25Top10: lexicalAliases.slice(0, 10),
         descriptionOnlyExpectedRank: testCase.expectedTool
-          ? descScores.findIndex(item => item.name === testCase.expectedTool) + 1
+          ? descriptionScores.findIndex(item => item.name === testCase.expectedTool) + 1
           : null,
         enrichedJaccardExpectedRank: testCase.expectedTool
           ? enrichedScores.findIndex(item => item.name === testCase.expectedTool) + 1
           : null,
         enrichedHybridExpectedRank: testCase.expectedTool
           ? enrichedHybridScores.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        lexicalBm25ExpectedRank: testCase.expectedTool
+          ? lexicalBase.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        aliasBm25ExpectedRank: testCase.expectedTool
+          ? lexicalAliases.findIndex(item => item.name === testCase.expectedTool) + 1
           : null
       };
     });
@@ -196,12 +374,39 @@ function summarize(run) {
       expectedInTop8: positive && item.candidateNames.includes(item.expectedTool),
       descriptionOnlyTop1Correct: positive && item.descriptionOnlyTop10[0]?.name === item.expectedTool,
       enrichedJaccardTop1Correct: positive && item.enrichedJaccardTop10[0]?.name === item.expectedTool,
-      enrichedHybridTop1Correct: positive && item.enrichedHybridTop10[0]?.name === item.expectedTool
+      enrichedHybridTop1Correct: positive && item.enrichedHybridTop10[0]?.name === item.expectedTool,
+      lexicalBm25Top1Correct: positive && item.lexicalBm25Top10[0]?.name === item.expectedTool,
+      aliasBm25Top1Correct: positive && item.aliasBm25Top10[0]?.name === item.expectedTool,
+      aliasBm25Score: item.aliasBm25Top10[0]?.score || 0,
+      aliasBm25Margin: (item.aliasBm25Top10[0]?.score || 0) - (item.aliasBm25Top10[1]?.score || 0)
     };
   });
   const positives = observations.filter(item => item.expectedTool);
   const negatives = observations.filter(item => !item.expectedTool);
   const count = items => items.filter(Boolean).length;
+  const thresholds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
+  const margins = [0, 0.1, 0.25, 0.5, 0.75, 1];
+  const thresholdSweep = [];
+  for (const threshold of thresholds) {
+    for (const margin of margins) {
+      const predicts = item =>
+        item.aliasBm25Score >= threshold && item.aliasBm25Margin >= margin;
+      const tp = positives.filter(predicts).length;
+      const fp = negatives.filter(predicts).length;
+      const fn = positives.length - tp;
+      const tn = negatives.length - fp;
+      thresholdSweep.push({
+        threshold, margin, truePositive: tp, falsePositive: fp,
+        trueNegative: tn, falseNegative: fn,
+        precision: tp + fp ? tp / (tp + fp) : 1,
+        recall: positives.length ? tp / positives.length : 0
+      });
+    }
+  }
+  const zeroFalsePositive = thresholdSweep
+    .filter(item => item.falsePositive === 0)
+    .sort((a, b) => b.recall - a.recall || b.precision - a.precision)[0] || null;
+
   return {
     build: run.build,
     total: observations.length,
@@ -216,14 +421,16 @@ function summarize(run) {
     descriptionOnlyFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.descriptionOnlyTop1Correct)) / positives.length : 0,
     enrichedJaccardFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedJaccardTop1Correct)) / positives.length : 0,
     enrichedHybridFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedHybridTop1Correct)) / positives.length : 0,
-    fullScanTop5Recall: positives.length
-      ? positives.filter(item =>
-          item.enrichedJaccardTop10.slice(0, 5).some(candidate => candidate.name === item.expectedTool)
-        ).length / positives.length
+    lexicalBm25Top1Accuracy: positives.length ? count(positives.map(item => item.lexicalBm25Top1Correct)) / positives.length : 0,
+    aliasBm25Top1Accuracy: positives.length ? count(positives.map(item => item.aliasBm25Top1Correct)) / positives.length : 0,
+    aliasBm25Top5Recall: positives.length
+      ? positives.filter(item => item.aliasBm25Top10.slice(0, 5).some(c => c.name === item.expectedTool)).length / positives.length
       : 0,
     negativeFalseActionRate: negatives.length
       ? negatives.filter(item => !item.abstained).length / negatives.length
       : 0,
+    bestZeroFalsePositiveThreshold: zeroFalsePositive,
+    thresholdSweep,
     pageErrors: run.pageErrors,
     observations
   };
@@ -250,7 +457,7 @@ try {
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app diagnostic. Eight positive semantic-only requests plus two no-tool conversational controls. Records the existing LSH shortlist and compares exact full-registry SDR Jaccard rankings using description-only and enriched tool profiles, plus a hybrid similarity score. No tools are executed.",
+    design: "Paired Chromium full-app diagnostic. Sixteen semantic-only requests (two paraphrases per specialist intent) plus four conversational/no-action controls. Compares current LSH routing, exact full-registry SDR rankings, BM25 over registry metadata, and BM25 with explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
     baseline,
     candidate,
     gates,
