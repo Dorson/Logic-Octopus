@@ -195,7 +195,7 @@ async function probe(browser, build, url) {
     { timeout: 180000 }
   );
 
-  const observations = await page.evaluate(async testCases => {
+  const measured = await page.evaluate(async testCases => {
     const agent = window.Octopus;
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
@@ -350,7 +350,7 @@ async function probe(browser, build, url) {
         score: bm25(queryTokens, doc[field], df, avgLength)
       })).sort((a, b) => b.score - a.score);
 
-    return testCases.map(testCase => {
+    const observations = testCases.map(testCase => {
       const intent = typeof agent.toolAffordances?.interpretIntent === "function"
         ? agent.toolAffordances.interpretIntent(testCase.prompt)
         : null;
@@ -471,10 +471,22 @@ async function probe(browser, build, url) {
           : null
       };
     });
+
+    const projectBm25Stats = {
+      indexedDocuments: actualBm25.totalDocs,
+      queries: actualBm25.stats.totalQueries,
+      lastLatencyMicros: actualBm25.stats.lastLatencyMicros,
+      aliasIndexedDocuments: actualAliasBm25.totalDocs,
+      aliasQueries: actualAliasBm25.stats.totalQueries,
+      aliasLastLatencyMicros: actualAliasBm25.stats.lastLatencyMicros
+    };
+    actualBm25.destroy();
+    actualAliasBm25.destroy();
+    return { observations, projectBm25Stats };
   }, cases);
 
   await page.close();
-  return { build, observations, pageErrors };
+  return { build, ...measured, pageErrors };
 }
 
 function summarize(run) {
@@ -605,14 +617,7 @@ function summarize(run) {
     thresholdSweep,
     bestProjectBm25ZeroFalsePositive,
     projectBm25ThresholdSweep,
-    projectBm25Stats: {
-      indexedDocuments: actualBm25.totalDocs,
-      queries: actualBm25.stats.totalQueries,
-      lastLatencyMicros: actualBm25.stats.lastLatencyMicros,
-      aliasIndexedDocuments: actualAliasBm25.totalDocs,
-      aliasQueries: actualAliasBm25.stats.totalQueries,
-      aliasLastLatencyMicros: actualAliasBm25.stats.lastLatencyMicros
-    },
+    projectBm25Stats: run.projectBm25Stats,
     pageErrors: run.pageErrors,
     observations
   };
