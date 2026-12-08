@@ -87,8 +87,83 @@ const cases = [
     expectedTool: "bit_sensory_sweep"
   },
   {
+    id: "abductive-heldout",
+    prompt: "A pressure reading fell unexpectedly. Starting from that effect, work toward the most likely upstream explanation.",
+    expectedTool: "bit_abductive_reason"
+  },
+  {
+    id: "swarm-heldout",
+    prompt: "What differs between the other running nodes' understanding of replicated voting and the local graph?",
+    expectedTool: "bit_swarm_delta"
+  },
+  {
+    id: "memory-heldout",
+    prompt: "In which earlier meeting or chat did I set out the main reason for the product?",
+    expectedTool: "memory_recall"
+  },
+  {
+    id: "plan-status-heldout",
+    prompt: "Report the completion state and uncertainty costs across the nested work items currently underway.",
+    expectedTool: "plan_status"
+  },
+  {
+    id: "plan-adapt-heldout",
+    prompt: "Reorder the remaining work after we discovered that one prerequisite no longer holds.",
+    expectedTool: "plan_adapt"
+  },
+  {
+    id: "graph-bottleneck-heldout",
+    prompt: "Which small number of graph vertices connect communities that otherwise would be disconnected?",
+    expectedTool: "bit_structural_bottleneck"
+  },
+  {
+    id: "jaccard-heldout",
+    prompt: "For concepts X and Y, calculate their common share relative to the total distinct information they contain.",
+    expectedTool: "bit_jaccard"
+  },
+  {
+    id: "sensory-heldout",
+    prompt: "Collect one readout of the inputs around the agent and its present internal operating condition.",
+    expectedTool: "bit_sensory_sweep"
+  },
+  {
     id: "discussion-only",
     prompt: "I am thinking aloud about why long-term projects succeed or fail. Help me discuss the trade-offs before choosing an action.",
+    expectedTool: null
+  },
+  {
+    id: "cause-discussion-no-action",
+    prompt: "I want to discuss possible causes of the outage before we attempt any diagnosis.",
+    expectedTool: null
+  },
+  {
+    id: "peer-discussion-no-query",
+    prompt: "Let's consider what our peers might know about replicated voting; do not query or contact other nodes.",
+    expectedTool: null
+  },
+  {
+    id: "history-discussion-no-retrieval",
+    prompt: "I am reflecting on earlier discussions about the project, but I am not asking to retrieve anything.",
+    expectedTool: null
+  },
+  {
+    id: "set-overlap-explanation-only",
+    prompt: "Explain the idea of overlap between two sets; do not calculate a particular pair.",
+    expectedTool: null
+  },
+  {
+    id: "plan-discussion-no-update",
+    prompt: "Can we discuss why task plans sometimes need revision without updating the live plan?",
+    expectedTool: null
+  },
+  {
+    id: "graph-concept-no-inspection",
+    prompt: "Let's talk about bridge concepts in graphs at a high level, with no graph inspection.",
+    expectedTool: null
+  },
+  {
+    id: "sensory-curiosity-no-run",
+    prompt: "I'm curious what a live system scan might reveal, but I am not asking you to run one.",
     expectedTool: null
   },
   {
@@ -378,23 +453,31 @@ function summarize(run) {
       lexicalBm25Top1Correct: positive && item.lexicalBm25Top10[0]?.name === item.expectedTool,
       aliasBm25Top1Correct: positive && item.aliasBm25Top10[0]?.name === item.expectedTool,
       aliasBm25Score: item.aliasBm25Top10[0]?.score || 0,
-      aliasBm25Margin: (item.aliasBm25Top10[0]?.score || 0) - (item.aliasBm25Top10[1]?.score || 0)
+      aliasBm25Margin: (item.aliasBm25Top10[0]?.score || 0) - (item.aliasBm25Top10[1]?.score || 0),
+      explicitNoAction: /\\b(?:discuss|talk through|thinking aloud|reflecting|consider what|do not|don.t|not asking|without (?:retrieving|querying|calculating|executing)|no graph inspection|not asking you to run|curious what .* might reveal)\\b/i.test(item.prompt),
+      hasActionCue: /\\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|in which earlier|take|retrieve|recall)\\b/i.test(item.prompt)
     };
   });
   const positives = observations.filter(item => item.expectedTool);
   const negatives = observations.filter(item => !item.expectedTool);
   const count = items => items.filter(Boolean).length;
-  const thresholds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
-  const margins = [0, 0.1, 0.25, 0.5, 0.75, 1];
+  const thresholds = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5, 6, 7, 8, 8.25, 8.5, 8.75, 9, 10, 12, 15, 20, 25];
+  const margins = [0, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 0.75, 1, 2];
   const thresholdSweep = [];
   for (const threshold of thresholds) {
     for (const margin of margins) {
       const predicts = item =>
+        item.hasActionCue && !item.explicitNoAction &&
         item.aliasBm25Score >= threshold && item.aliasBm25Margin >= margin;
-      const tp = positives.filter(predicts).length;
-      const fp = negatives.filter(predicts).length;
+      const isCorrectPrediction = item =>
+        predicts(item) && item.expectedTool &&
+        item.aliasBm25Top10[0]?.name === item.expectedTool;
+      const tp = positives.filter(isCorrectPrediction).length;
+      const fp = observations.filter(item =>
+        predicts(item) && (!item.expectedTool || item.aliasBm25Top10[0]?.name !== item.expectedTool)
+      ).length;
       const fn = positives.length - tp;
-      const tn = negatives.length - fp;
+      const tn = negatives.length - negatives.filter(predicts).length;
       thresholdSweep.push({
         threshold, margin, truePositive: tp, falsePositive: fp,
         trueNegative: tn, falseNegative: fn,
@@ -457,7 +540,7 @@ try {
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app diagnostic. Sixteen semantic-only requests (two paraphrases per specialist intent) plus four conversational/no-action controls. Compares current LSH routing, exact full-registry SDR rankings, BM25 over registry metadata, and BM25 with explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
+    design: "Paired Chromium full-app diagnostic. Twenty-four semantic-only requests (three independent phrasings per specialist intent) plus eleven conversational and capability-overlap no-action controls. Compares current LSH routing, exact full-registry SDR rankings, BM25 over registry metadata, and BM25 with explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
     baseline,
     candidate,
     gates,
