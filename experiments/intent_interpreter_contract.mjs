@@ -220,6 +220,17 @@ assert.equal(searchAfterNegativeComma?.kind, "local_search");
 assert.equal(searchAfterNegativeComma?.action?.tool, "fs_search");
 assert.equal(searchAfterNegativeComma?.action?.args, "quorum lease");
 
+// A contrasting clause introduced by "but" remains an affirmative operation
+// even when the user omits a comma.
+const searchAfterNegativeBut = IntentInterpreter.interpret(
+  "Do not run diagnostics but search my local notes for quorum lease.",
+  registry
+);
+assert.equal(searchAfterNegativeBut?.kind, "local_search");
+assert.equal(searchAfterNegativeBut?.action?.tool, "fs_search");
+assert.equal(searchAfterNegativeBut?.action?.args, "quorum lease");
+
+
 
 
 

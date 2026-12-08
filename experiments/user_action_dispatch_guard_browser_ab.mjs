@@ -23,7 +23,8 @@ const noActionPrompts = [
 const actionPrompts = [
   "List files under /memory",
   "Search my local notes for quorum lease and discuss the findings.",
-  "Do not run diagnostics, but search my local notes for quorum lease."
+  "Do not run diagnostics, but search my local notes for quorum lease.",
+  "Do not run diagnostics but search my local notes for quorum lease."
 ];
 
 async function probe(browser, build, url) {
