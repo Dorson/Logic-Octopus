@@ -35,6 +35,12 @@ export class IntentInterpreter {
     return String(value || "").replace(/[),;.!?]+$/, "").trim();
   }
 
+  static isExplicitNoAction(description) {
+    if (typeof description !== "string" || !description.trim()) return false;
+    const text = description.trim();
+    return /\\b(?:do not|don't|dont|never|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss the tradeoffs|reflecting on)\\b/i.test(text);
+  }
+
   static _intent(kind, action, steps) {
     if (!action || !Array.isArray(steps) || steps.length === 0) return null;
     return {
@@ -78,6 +84,22 @@ export class IntentInterpreter {
         args = "/memory/scratchpad.txt | " + args;
       }
       return singleStep("explicit_tool", tool, args, 0.98, "Structured tool invocation: " + tool);
+    }
+
+    // Explicit no-action language must short-circuit every operational matcher.
+    // Keep structured tool syntax above this guard so intentional API calls remain executable.
+    if (this.isExplicitNoAction(text)) {
+      return {
+        kind: "no_action",
+        action: {
+          tool: null,
+          args: "",
+          confidence: 1.0,
+          rationale: "Explicit request to discuss or defer action",
+          abstained: true
+        },
+        steps: []
+      };
     }
 
     // Local knowledge search is distinct from searching the public web.
