@@ -652,7 +652,10 @@ export class MetaprocessController {
     // remove complete logical sequences so no later step is stranded.
     if (this.goalManager.taskQueue && this.goalManager.taskQueue.length > 5) {
       const currentGoal = this.goalManager.getCurrentGoal();
-      const minPriority = Number.isFinite(currentGoal?.priority) ? currentGoal.priority : 5;
+      // Goal priorities use a 0.4–0.98 scale; task VoI priorities use
+      // a 0.5–3.5 scale. With no selected goal, use the neutral goal floor,
+      // not 5 (which would push the task cutoff beyond every valid task score).
+      const minPriority = Number.isFinite(currentGoal?.priority) ? currentGoal.priority : 0.5;
       const minimumTaskPriority = minPriority + 2;
       const goalById = new Map(
         (Array.isArray(this.goalManager.goals) ? this.goalManager.goals : [])

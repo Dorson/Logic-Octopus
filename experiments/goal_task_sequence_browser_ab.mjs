@@ -235,6 +235,42 @@ async function probeBuild(browser, build, url) {
     const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
     loadShedManager.clearTasks();
 
+
+    // Without an active goal, use the task-priority range rather than the
+    // goal-priority range. VoI task scores are capped at 3.5; a cutoff of 7
+    // would discard every task and leave the queue empty.
+    const noGoalLoadManager = new GoalManager({});
+    noGoalLoadManager.goals = [];
+    const noGoalPriorities = [0.8, 1.5, 2.1, 2.49, 2.6, 3.5];
+    noGoalPriorities.forEach((priority, index) => {
+      noGoalLoadManager.enqueueTask("no-goal priority " + priority, "env_explore", "", priority, {
+        sequenceId: "no-goal-plan-" + index,
+        sequenceIndex: 0
+      });
+    });
+    const noGoalLoadBefore = noGoalLoadManager.taskQueue.length;
+    const noGoalMeta = Object.create(MetaprocessController.prototype);
+    noGoalMeta.goalManager = noGoalLoadManager;
+    noGoalMeta.metrics = { load: 0.95, entropy: 0.1 };
+    noGoalMeta.agent = null;
+    noGoalMeta.currentState = "EXPLOIT";
+    noGoalMeta.cognitiveMomentum = 0.8;
+    const priorNoGoalVmStress = VM.stress;
+    try {
+      VM.stress = 0;
+      noGoalMeta._balanceLoad();
+    } finally {
+      VM.stress = priorNoGoalVmStress;
+    }
+    const noGoalRemainingPriorities = noGoalLoadManager.taskQueue
+      .map(task => task.priority)
+      .sort((a, b) => a - b);
+    const noGoalLoadSheddingCorrect =
+      noGoalLoadBefore === 6 &&
+      JSON.stringify(noGoalRemainingPriorities) === JSON.stringify([2.6, 3.5]);
+    const noGoalLoadSheddingRemovedCount = noGoalLoadBefore - noGoalLoadManager.taskQueue.length;
+    noGoalLoadManager.clearTasks();
+
     // One predicate error protects the complete sequence from partial shedding.
     const policyErrorManager = new GoalManager({});
     policyErrorManager.enqueueTask("policy error step 0", "fs_read", "/policy/0", 1, {
@@ -1459,6 +1495,10 @@ async function probeBuild(browser, build, url) {
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
       loadSheddingPreservesSequenceIntegrity,
+      noGoalLoadBefore,
+      noGoalRemainingPriorities,
+      noGoalLoadSheddingCorrect,
+      noGoalLoadSheddingRemovedCount,
       hasPolicyErrorProtection,
       policyErrorRemovedCount,
       policyErrorPreservesWholeSequence,
@@ -1558,6 +1598,10 @@ function summarize(run) {
     hasAtomicLoadShedding: run.hasAtomicLoadShedding,
     loadSheddingRemovedCount: run.loadSheddingRemovedCount,
     loadSheddingPreservesSequenceIntegrity: run.loadSheddingPreservesSequenceIntegrity,
+    noGoalLoadBefore: run.noGoalLoadBefore,
+    noGoalRemainingPriorities: run.noGoalRemainingPriorities,
+    noGoalLoadSheddingCorrect: run.noGoalLoadSheddingCorrect,
+    noGoalLoadSheddingRemovedCount: run.noGoalLoadSheddingRemovedCount,
     hasPolicyErrorProtection: run.hasPolicyErrorProtection,
     policyErrorRemovedCount: run.policyErrorRemovedCount,
     policyErrorPreservesWholeSequence: run.policyErrorPreservesWholeSequence,
@@ -1638,7 +1682,8 @@ try {
     !baseline.invalidSequenceDescriptionRejectedAtomically ||
     !baseline.duplicateIndicesRejectedAtomically ||
     !baseline.descendingIndicesRejectedAtomically ||
-    !baseline.mismatchedSequenceIdsRejectedAtomically;
+    !baseline.mismatchedSequenceIdsRejectedAtomically ||
+    !baseline.noGoalLoadSheddingCorrect;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
@@ -1653,6 +1698,7 @@ try {
     acceptsOneSharedExplicitSequenceId: candidate.sharedExplicitSequenceIdAccepted,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
+    shedsLowPriorityWorkWhenNoGoalIsActive: candidate.noGoalLoadSheddingCorrect,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,
     rollsBackUnqueuedDecompositionChildren: candidate.atomicDecompositionRollbackCorrect,
     rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
