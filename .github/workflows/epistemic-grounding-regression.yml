@@ -1,7 +1,8 @@
 name: Core interaction browser A/B regressions
+# Manual-only while hosted Actions capacity is exhausted. Local helper scripts
+# are the default validation path; dispatch this workflow when hosted CI is available.
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
