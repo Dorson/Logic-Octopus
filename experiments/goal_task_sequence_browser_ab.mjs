@@ -171,20 +171,23 @@ async function probeBuild(browser, build, url) {
     // release all removed task SDRs through GoalManager.shedTasks.
     const loadShedManager = new GoalManager({});
     loadShedManager.goals = [
-      { id: "load-shed-owner", desc: "active load-shed goal", priority: 0.75 }
+      { id: "load-shed-owner", desc: "active load-shed goal", priority: 0.75 },
+      { id: "background-owner", desc: "background maintenance goal", priority: 0.45 }
     ];
     const lowSequencePriorities = [3.2, 2.0, 3.2];
     lowSequencePriorities.forEach((priority, index) => {
       loadShedManager.enqueueTask("low sequence step " + index, "fs_read", "/low/" + index, priority, {
-        goalId: "load-shed-owner",
+        goalId: "background-owner",
         sequenceId: "load-shed-low",
         sequenceIndex: index
       });
     });
-    [3.1, 3.1].forEach((priority, index) => {
-      loadShedManager.enqueueTask("high sequence step " + index, "fs_read", "/high/" + index, priority, {
+    // The active goal's own sequence stays intact even though its task scores
+    // are below the generic high-load threshold.
+    [1.3, 1.2].forEach((priority, index) => {
+      loadShedManager.enqueueTask("active sequence step " + index, "fs_read", "/active/" + index, priority, {
         goalId: "load-shed-owner",
-        sequenceId: "load-shed-high",
+        sequenceId: "load-shed-active",
         sequenceIndex: index
       });
     });
@@ -205,19 +208,20 @@ async function probeBuild(browser, build, url) {
     } finally {
       VM.stress = previousVmStress;
     }
-    const highSequenceRemaining = loadShedManager.taskQueue
-      .filter(task => task.sequenceId === "load-shed-high")
+    const activeSequenceRemaining = loadShedManager.taskQueue
+      .filter(task => task.sequenceId === "load-shed-active")
       .sort((a, b) => a.sequenceIndex - b.sequenceIndex);
     const loadSheddingPreservesSequenceIntegrity =
       hasAtomicLoadShedding &&
       beforeLoadShedding === 7 &&
       loadShedManager.taskQueue.length === 3 &&
       !loadShedManager.taskQueue.some(task => task.sequenceId === "load-shed-low") &&
-      highSequenceRemaining.length === 2 &&
-      highSequenceRemaining[0].sequenceIndex === 0 &&
-      highSequenceRemaining[1].sequenceIndex === 1 &&
+      activeSequenceRemaining.length === 2 &&
+      activeSequenceRemaining[0].sequenceIndex === 0 &&
+      activeSequenceRemaining[1].sequenceIndex === 1 &&
       !loadShedManager.taskQueue.some(task => task.desc === "low independent probe") &&
-      loadShedManager.taskQueue.some(task => task.desc === "high independent probe");
+      loadShedManager.taskQueue.some(task => task.desc === "high independent probe") &&
+      loadShedManager.taskQueue.every(task => Number.isFinite(task.priority) ? task.priority < 2.75 || task.goalId === "load-shed-owner" : false);
     const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
     loadShedManager.clearTasks();
 

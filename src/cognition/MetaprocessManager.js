@@ -656,8 +656,14 @@ export class MetaprocessController {
       const minimumTaskPriority = minPriority + 2;
       const shedCount = typeof this.goalManager.shedTasks === "function"
         ? this.goalManager.shedTasks(task => {
+            // Never shed work owned by the currently selected goal. Decomposed
+            // child tasks are protected through their parentGoalId as well.
+            const belongsToCurrentGoal = Boolean(currentGoal?.id) && (
+              task?.goalId === currentGoal.id ||
+              task?.parentGoalId === currentGoal.id
+            );
             const priority = Number.isFinite(task?.priority) ? task.priority : 0;
-            return priority >= minimumTaskPriority;
+            return belongsToCurrentGoal || priority >= minimumTaskPriority;
           })
         : 0;
       if (shedCount > 0) {
