@@ -172,6 +172,7 @@ async function probeBuild(browser, build, url) {
     const loadShedManager = new GoalManager({});
     loadShedManager.goals = [
       { id: "load-shed-owner", desc: "active load-shed goal", priority: 0.75 },
+      { id: "active-child-owner", parentId: "load-shed-owner", desc: "active child task owner", priority: 0.65 },
       { id: "background-owner", desc: "background maintenance goal", priority: 0.45 }
     ];
     const lowSequencePriorities = [3.2, 2.0, 3.2];
@@ -186,7 +187,8 @@ async function probeBuild(browser, build, url) {
     // are below the generic high-load threshold.
     [1.3, 1.2].forEach((priority, index) => {
       loadShedManager.enqueueTask("active sequence step " + index, "fs_read", "/active/" + index, priority, {
-        goalId: "load-shed-owner",
+        goalId: index === 0 ? "load-shed-owner" : "active-child-owner",
+        ...(index === 1 ? { parentGoalId: "load-shed-owner" } : {}),
         sequenceId: "load-shed-active",
         sequenceIndex: index
       });
@@ -219,9 +221,12 @@ async function probeBuild(browser, build, url) {
       activeSequenceRemaining.length === 2 &&
       activeSequenceRemaining[0].sequenceIndex === 0 &&
       activeSequenceRemaining[1].sequenceIndex === 1 &&
+      activeSequenceRemaining[0].goalId === "load-shed-owner" &&
+      activeSequenceRemaining[1].goalId === "active-child-owner" &&
+      activeSequenceRemaining[1].parentGoalId === "load-shed-owner" &&
+      activeSequenceRemaining.every(task => task.priority < 2.75) &&
       !loadShedManager.taskQueue.some(task => task.desc === "low independent probe") &&
-      loadShedManager.taskQueue.some(task => task.desc === "high independent probe") &&
-      loadShedManager.taskQueue.every(task => Number.isFinite(task.priority) ? task.priority < 2.75 || task.goalId === "load-shed-owner" : false);
+      loadShedManager.taskQueue.some(task => task.desc === "high independent probe");
     const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
     loadShedManager.clearTasks();
 
