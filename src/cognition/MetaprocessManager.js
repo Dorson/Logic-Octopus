@@ -648,19 +648,22 @@ export class MetaprocessController {
       msg: `Cognitive Load High (${((this.metrics.load || 0) * 100).toFixed(1)}%). Balancing resources...`,
     });
 
-    // 1. Task Shedding: Remove tasks with priority lower than current goal
+    // 1. Task Shedding: retain only sufficiently high-priority work, but
+    // remove complete logical sequences so no later step is stranded.
     if (this.goalManager.taskQueue && this.goalManager.taskQueue.length > 5) {
       const currentGoal = this.goalManager.getCurrentGoal();
       const minPriority = currentGoal ? currentGoal.priority : 5;
-      const initialCount = this.goalManager.taskQueue.length;
-      this.goalManager.taskQueue = this.goalManager.taskQueue.filter(
-        (t) => (t.priority || 10) <= minPriority + 2,
-      );
-      const shedCount = initialCount - this.goalManager.taskQueue.length;
+      const minimumTaskPriority = minPriority + 2;
+      const shedCount = typeof this.goalManager.shedTasks === "function"
+        ? this.goalManager.shedTasks(task => {
+            const priority = Number.isFinite(task?.priority) ? task.priority : 0;
+            return priority >= minimumTaskPriority;
+          })
+        : 0;
       if (shedCount > 0) {
         bus.emit("SYS_LOG", {
           type: "META",
-          msg: `Shed ${shedCount} low-priority tasks to reduce load.`,
+          msg: `Shed ${shedCount} task steps as complete low-priority plans to reduce load.`,
         });
       }
     }

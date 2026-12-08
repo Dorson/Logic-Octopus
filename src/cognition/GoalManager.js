@@ -2684,6 +2684,71 @@ export class GoalManager {
     return validSteps.length;
   }
 
+
+  /**
+   * Sheds queued work without orphaning individual steps from a logical plan.
+   * If any task in a sequenced plan fails the keep predicate, the whole plan
+   * is discarded. Unsequenced tasks are treated as independent work items.
+   * Removed task SDRs are released before the queue is replaced.
+   */
+  shedTasks(keepPredicate) {
+    if (!Array.isArray(this.taskQueue) || typeof keepPredicate !== "function") {
+      return 0;
+    }
+
+    const rejectedSequences = new Set();
+    const rejectedIndexes = new Set();
+    for (let index = 0; index < this.taskQueue.length; index++) {
+      const task = this.taskQueue[index];
+      if (!task) continue;
+
+      let keep = true;
+      try {
+        keep = Boolean(keepPredicate(task, index));
+      } catch (_) {
+        // A policy error must not delete user work.
+        keep = true;
+      }
+      if (keep) continue;
+
+      if (task.sequenceId !== undefined && task.sequenceId !== null && task.sequenceId !== "") {
+        rejectedSequences.add(task.sequenceId);
+      } else {
+        rejectedIndexes.add(index);
+      }
+    }
+
+    if (rejectedSequences.size === 0 && rejectedIndexes.size === 0) return 0;
+
+    const retained = [];
+    let removedCount = 0;
+    for (let index = 0; index < this.taskQueue.length; index++) {
+      const task = this.taskQueue[index];
+      const hasSequence = task &&
+        task.sequenceId !== undefined &&
+        task.sequenceId !== null &&
+        task.sequenceId !== "";
+      const shouldRemove = Boolean(task) && (
+        hasSequence
+          ? rejectedSequences.has(task.sequenceId)
+          : rejectedIndexes.has(index)
+      );
+
+      if (!shouldRemove) {
+        retained.push(task);
+        continue;
+      }
+
+      removedCount++;
+      if (task.sdr) {
+        try { SDR.release(task.sdr); } catch (_) {}
+      }
+    }
+
+    this.taskQueue = retained;
+    return removedCount;
+  }
+
   enqueueTask(desc, tool, args, priority = 1.0, metadata = {}) {
     if (!desc || typeof desc !== "string" || !tool || typeof tool !== "string") {
       return;

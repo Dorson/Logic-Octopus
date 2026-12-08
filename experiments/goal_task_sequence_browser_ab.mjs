@@ -133,6 +133,55 @@ async function probeBuild(browser, build, url) {
     capacityManager.clearTasks();
 
     // Under pressure, evict a complete low-priority plan, never one step of it.
+    // High-load shedding must drop whole low-priority sequences, retain whole
+    // high-priority sequences, preserve independent high-priority work and
+    // release all removed task SDRs through GoalManager.shedTasks.
+    const loadShedManager = new GoalManager({});
+    loadShedManager.goals = [
+      { id: "load-shed-owner", desc: "active load-shed goal", priority: 0.75 }
+    ];
+    const lowSequencePriorities = [3.2, 2.0, 3.2];
+    lowSequencePriorities.forEach((priority, index) => {
+      loadShedManager.enqueueTask("low sequence step " + index, "fs_read", "/low/" + index, priority, {
+        goalId: "load-shed-owner",
+        sequenceId: "load-shed-low",
+        sequenceIndex: index
+      });
+    });
+    [3.1, 3.1].forEach((priority, index) => {
+      loadShedManager.enqueueTask("high sequence step " + index, "fs_read", "/high/" + index, priority, {
+        goalId: "load-shed-owner",
+        sequenceId: "load-shed-high",
+        sequenceIndex: index
+      });
+    });
+    loadShedManager.enqueueTask("low independent probe", "env_explore", "", 2.0, {});
+    loadShedManager.enqueueTask("high independent probe", "env_explore", "", 3.3, {});
+    const beforeLoadShedding = loadShedManager.taskQueue.length;
+    const loadShedMeta = Object.create(MetaprocessController.prototype);
+    loadShedMeta.goalManager = loadShedManager;
+    loadShedMeta.metrics = { load: 0.95, entropy: 0.1 };
+    loadShedMeta.agent = null;
+    loadShedMeta.currentState = "EXPLOIT";
+    loadShedMeta.cognitiveMomentum = 0.8;
+    const hasAtomicLoadShedding = typeof loadShedManager.shedTasks === "function";
+    loadShedMeta._balanceLoad();
+    const highSequenceRemaining = loadShedManager.taskQueue
+      .filter(task => task.sequenceId === "load-shed-high")
+      .sort((a, b) => a.sequenceIndex - b.sequenceIndex);
+    const loadSheddingPreservesSequenceIntegrity =
+      hasAtomicLoadShedding &&
+      beforeLoadShedding === 7 &&
+      loadShedManager.taskQueue.length === 3 &&
+      !loadShedManager.taskQueue.some(task => task.sequenceId === "load-shed-low") &&
+      highSequenceRemaining.length === 2 &&
+      highSequenceRemaining[0].sequenceIndex === 0 &&
+      highSequenceRemaining[1].sequenceIndex === 1 &&
+      !loadShedManager.taskQueue.some(task => task.desc === "low independent probe") &&
+      loadShedManager.taskQueue.some(task => task.desc === "high independent probe");
+    const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
+    loadShedManager.clearTasks();
+
     const evictionManager = new GoalManager({});
     evictionManager.maxTasks = 3;
     evictionManager.goals = [
@@ -1247,6 +1296,9 @@ async function probeBuild(browser, build, url) {
       identicalTasksKeepSeparateOwners,
       capacityAdmissionAtomic,
       evictionPreservesWholeSequences,
+      hasAtomicLoadShedding,
+      loadSheddingRemovedCount,
+      loadSheddingPreservesSequenceIntegrity,
       atomicDecompositionRollbackCorrect,
       ambiguityDetected,
       ambiguousTaskDropped,
@@ -1326,6 +1378,9 @@ function summarize(run) {
     hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
     templateQueueApiAvailable: run.templateQueueApiAvailable,
     evictionPreservesWholeSequences: run.evictionPreservesWholeSequences,
+    hasAtomicLoadShedding: run.hasAtomicLoadShedding,
+    loadSheddingRemovedCount: run.loadSheddingRemovedCount,
+    loadSheddingPreservesSequenceIntegrity: run.loadSheddingPreservesSequenceIntegrity,
     atomicDecompositionRollbackCorrect: run.atomicDecompositionRollbackCorrect,
     ambiguityDetected: run.ambiguityDetected,
     ambiguousTaskDropped: run.ambiguousTaskDropped,
@@ -1404,6 +1459,7 @@ try {
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
     rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
+    shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     rollsBackUnqueuedDecompositionChildren: candidate.atomicDecompositionRollbackCorrect,
     rejectsAmbiguousLegacyOwners: candidate.ambiguityDetected && candidate.ambiguousTaskDropped,
     discardsStaleOwnedTasks: candidate.staleTaskDropped,
