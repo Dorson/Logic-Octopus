@@ -200,6 +200,7 @@ async function probe(browser, build, url) {
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
     const { SDR } = await import("/src/structs.js");
+    const { BM25RerankingEngine } = await import("/src/cognition/BM25RerankingEngine.js");
 
     const aliases = {
       bit_abductive_reason: [
@@ -282,8 +283,29 @@ async function probe(browser, build, url) {
       ];
       const aliasTokens = tokenize(aliasText);
       const expandedTokens = [...baseTokens, ...aliasTokens, ...aliasTokens];
-      return { name, baseTokens, expandedTokens };
+      return {
+        name,
+        baseTokens,
+        expandedTokens,
+        baseProfile: [
+          nameText, nameText, nameText, categoryText, descText,
+          argText, argText, conditionText
+        ].filter(Boolean).join(" "),
+        expandedProfile: [
+          nameText, nameText, nameText, categoryText, descText,
+          argText, argText, conditionText, aliasText, aliasText
+        ].filter(Boolean).join(" ")
+      };
     });
+
+    // Isolated instances of the production BM25 engine: do not mutate agent.bm25.
+    const actualBm25 = new BM25RerankingEngine(null, { k1: 1.2, b: 0.75 });
+    const actualAliasBm25 = new BM25RerankingEngine(null, { k1: 1.2, b: 0.75 });
+    for (const doc of docs) {
+      const metadata = { kind: "tool", toolName: doc.name };
+      actualBm25.addDocument("tool:" + doc.name, doc.baseProfile, null, metadata);
+      actualAliasBm25.addDocument("tool:" + doc.name, doc.expandedProfile, null, metadata);
+    }
 
     const makeDf = field => {
       const df = new Map();
@@ -386,6 +408,16 @@ async function probe(browser, build, url) {
       const queryTokens = tokenize(testCase.prompt);
       const lexicalBase = topScores(queryTokens, "baseTokens", baseDf, baseAvgLength);
       const lexicalAliases = topScores(queryTokens, "expandedTokens", expandedDf, expandedAvgLength);
+      const actualBm25Hits = actualBm25.queryBM25(testCase.prompt, docs.length);
+      const actualAliasHits = actualAliasBm25.queryBM25(testCase.prompt, docs.length);
+      const actualBm25Top10 = actualBm25Hits.map(hit => ({
+        name: hit.metadata?.toolName || hit.docId.replace(/^tool:/, ""),
+        score: hit.score
+      })).slice(0, 10);
+      const actualAliasBm25Top10 = actualAliasHits.map(hit => ({
+        name: hit.metadata?.toolName || hit.docId.replace(/^tool:/, ""),
+        score: hit.score
+      })).slice(0, 10);
 
       SDR.release(querySDR);
       return {
@@ -414,6 +446,8 @@ async function probe(browser, build, url) {
         enrichedHybridTop10: enrichedHybridScores.slice(0, 10),
         lexicalBm25Top10: lexicalBase.slice(0, 10),
         aliasBm25Top10: lexicalAliases.slice(0, 10),
+        projectBm25Top10: actualBm25Top10,
+        projectAliasBm25Top10: actualAliasBm25Top10,
         descriptionOnlyExpectedRank: testCase.expectedTool
           ? descriptionScores.findIndex(item => item.name === testCase.expectedTool) + 1
           : null,
@@ -428,6 +462,12 @@ async function probe(browser, build, url) {
           : null,
         aliasBm25ExpectedRank: testCase.expectedTool
           ? lexicalAliases.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        projectBm25ExpectedRank: testCase.expectedTool
+          ? actualBm25Top10.findIndex(item => item.name === testCase.expectedTool) + 1
+          : null,
+        projectAliasBm25ExpectedRank: testCase.expectedTool
+          ? actualAliasBm25Top10.findIndex(item => item.name === testCase.expectedTool) + 1
           : null
       };
     });
@@ -456,6 +496,10 @@ function summarize(run) {
       aliasBm25Top1Correct: positive && item.aliasBm25Top10[0]?.name === item.expectedTool,
       aliasBm25Score: item.aliasBm25Top10[0]?.score || 0,
       aliasBm25Margin: (item.aliasBm25Top10[0]?.score || 0) - (item.aliasBm25Top10[1]?.score || 0),
+      projectBm25Top1Correct: positive && item.projectBm25Top10[0]?.name === item.expectedTool,
+      projectAliasBm25Top1Correct: positive && item.projectAliasBm25Top10[0]?.name === item.expectedTool,
+      projectBm25Score: item.projectAliasBm25Top10[0]?.score || 0,
+      projectBm25Margin: (item.projectAliasBm25Top10[0]?.score || 0) - (item.projectAliasBm25Top10[1]?.score || 0),
       explicitNoAction: /\b(?:discuss|talk through|thinking aloud|reflecting|consider what|do not|don.t|not asking|without (?:retrieving|querying|calculating|executing)|no immediate operation|no graph inspection|not asking you to run|curious what .* might reveal)\b/i.test(item.prompt),
       hasActionCue: /\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|rework|reorganize|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\b/i.test(item.prompt)
     };
@@ -494,6 +538,31 @@ function summarize(run) {
   };
   const rawThresholdSweep = buildThresholdSweep(false);
   const thresholdSweep = buildThresholdSweep(true);
+  const projectBm25ThresholdSweep = [];
+  for (const threshold of thresholds) {
+    for (const margin of margins) {
+      const predicts = item =>
+        item.projectBm25Score >= threshold && item.projectBm25Margin >= margin;
+      const isCorrectPrediction = item =>
+        predicts(item) && item.expectedTool &&
+        item.projectAliasBm25Top10[0]?.name === item.expectedTool;
+      const tp = positives.filter(isCorrectPrediction).length;
+      const fp = observations.filter(item =>
+        predicts(item) && (!item.expectedTool || item.projectAliasBm25Top10[0]?.name !== item.expectedTool)
+      ).length;
+      const fn = positives.length - tp;
+      const tn = negatives.length - negatives.filter(predicts).length;
+      projectBm25ThresholdSweep.push({
+        threshold, margin, truePositive: tp, falsePositive: fp,
+        trueNegative: tn, falseNegative: fn,
+        precision: tp + fp ? tp / (tp + fp) : 1,
+        recall: positives.length ? tp / positives.length : 0
+      });
+    }
+  }
+  const bestProjectBm25ZeroFalsePositive = projectBm25ThresholdSweep
+    .filter(item => item.falsePositive === 0)
+    .sort((a,b) => b.recall - a.recall || b.precision - a.precision)[0] || null;
   const zeroFalsePositive = thresholdSweep
     .filter(item => item.falsePositive === 0)
     .sort((a, b) => b.recall - a.recall || b.precision - a.precision)[0] || null;
@@ -519,6 +588,11 @@ function summarize(run) {
     enrichedHybridFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedHybridTop1Correct)) / positives.length : 0,
     lexicalBm25Top1Accuracy: positives.length ? count(positives.map(item => item.lexicalBm25Top1Correct)) / positives.length : 0,
     aliasBm25Top1Accuracy: positives.length ? count(positives.map(item => item.aliasBm25Top1Correct)) / positives.length : 0,
+    projectBm25Top1Accuracy: positives.length ? count(positives.map(item => item.projectBm25Top1Correct)) / positives.length : 0,
+    projectAliasBm25Top1Accuracy: positives.length ? count(positives.map(item => item.projectAliasBm25Top1Correct)) / positives.length : 0,
+    projectBm25Top5Recall: positives.length
+      ? positives.filter(item => item.projectAliasBm25Top10.slice(0,5).some(c => c.name === item.expectedTool)).length / positives.length
+      : 0,
     aliasBm25Top5Recall: positives.length
       ? positives.filter(item => item.aliasBm25Top10.slice(0, 5).some(c => c.name === item.expectedTool)).length / positives.length
       : 0,
@@ -529,6 +603,16 @@ function summarize(run) {
     bestRawZeroFalsePositiveThreshold: bestRawZeroFalsePositive,
     rawThresholdSweep,
     thresholdSweep,
+    bestProjectBm25ZeroFalsePositive,
+    projectBm25ThresholdSweep,
+    projectBm25Stats: {
+      indexedDocuments: actualBm25.totalDocs,
+      queries: actualBm25.stats.totalQueries,
+      lastLatencyMicros: actualBm25.stats.lastLatencyMicros,
+      aliasIndexedDocuments: actualAliasBm25.totalDocs,
+      aliasQueries: actualAliasBm25.stats.totalQueries,
+      aliasLastLatencyMicros: actualAliasBm25.stats.lastLatencyMicros
+    },
     pageErrors: run.pageErrors,
     observations
   };
@@ -564,7 +648,7 @@ try {
   };
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app diagnostic. Twenty-four semantic-only requests (three independent phrasings per specialist intent) plus eleven conversational and capability-overlap no-action controls. Compares current LSH routing, exact full-registry SDR rankings, BM25 over registry metadata, and BM25 with explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
+    design: "Paired Chromium full-app diagnostic. Twenty-four semantic-only requests (three independent phrasings per specialist intent) plus eleven conversational and capability-overlap no-action controls. Compares current LSH routing, exact full-registry SDR rankings, the custom BM25 baseline, and the repository's existing BM25RerankingEngine over registry metadata with and without explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
     baseline,
     candidate,
     gates,
