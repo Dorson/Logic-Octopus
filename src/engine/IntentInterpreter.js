@@ -38,7 +38,7 @@ export class IntentInterpreter {
   static isExplicitNoAction(description) {
     if (typeof description !== "string" || !description.trim()) return false;
     const text = description.trim();
-    return /\\b(?:do not|don't|dont|never|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss the tradeoffs|reflecting on)\\b/i.test(text);
+    return /\b(?:do not|don't|dont|never|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level|curious what .* might reveal)\b/i.test(text);
   }
 
   static _intent(kind, action, steps) {
