@@ -38,7 +38,14 @@ export class IntentInterpreter {
   static isExplicitNoAction(description) {
     if (typeof description !== "string" || !description.trim()) return false;
     const text = description.trim();
-    return /\b(?:do not\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|don't\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|dont\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|never\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval)|only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\b/i.test(text);
+    const explicitNoAction = /\b(?:do not\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|don't\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|dont\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|never\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)|not asking(?: you)? to|not asking for|without (?:running|executing|querying|retrieving|calculating|updating)|no immediate operation|no (?:graph )?(?:inspection|execution|action|query|retrieval))\b/i;
+    if (explicitNoAction.test(text)) return true;
+
+    // Discussion language alone is ambiguous: an operational request may ask
+    // the agent to discuss findings after searching, fetching or calculating.
+    const discussionOnly = /\b(?:only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\b/i.test(text);
+    const operationalDirective = /\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\b/i.test(text);
+    return discussionOnly && !operationalDirective;
   }
 
   static _intent(kind, action, steps) {

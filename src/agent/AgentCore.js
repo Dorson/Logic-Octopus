@@ -2348,7 +2348,7 @@ export class AgentCore {
       if (res && res.text) {
         replyText = res.text;
         await this.reply(res.text);
-        const actionResults = await this.executeActions(res.text);
+        const actionResults = await this.executeActions(res.text, txt);
         if (actionResults && actionResults.length > 0) {
           const observation = `Observation from user interaction: ${actionResults.join("; ")}`;
           bus.emit("SYS_LOG", { type: "OBS", msg: observation });
@@ -2364,8 +2364,19 @@ export class AgentCore {
     }
   }
 
-  async executeActions(text) {
+  async executeActions(text, userInput = null) {
     if (!text || typeof text !== "string") return [];
+
+    // The reasoning model may emit an Action block even when the user asked
+    // only for discussion. Re-check the original user request at the final
+    // dispatch boundary so generated tool syntax cannot override user intent.
+    if (typeof userInput === "string" && this.toolAffordances?.interpretIntent) {
+      const requestedIntent = this.toolAffordances.interpretIntent(userInput);
+      if (requestedIntent?.kind === "no_action" || requestedIntent?.action?.abstained) {
+        UI.log("SAFE", "Suppressed generated tool actions because the user requested discussion without execution.");
+        return [];
+      }
+    }
     const actionRegex = /Action:\s*(\w+)\((.*?)\)/g;
     const matches = [...text.matchAll(actionRegex)];
     if (matches.length === 0) return [];

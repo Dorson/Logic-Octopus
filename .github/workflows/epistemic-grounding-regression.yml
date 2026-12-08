@@ -92,6 +92,12 @@ jobs:
           cat /tmp/state-baseline.log
           cat /tmp/negative-baseline.log
           exit 1
+      - name: Run user-to-tool dispatch guard browser A/B
+        working-directory: candidate
+        env:
+          BASELINE_URL: http://127.0.0.1:4173
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/user_action_dispatch_guard_browser_ab.mjs
       - name: Run paired reasoning cache browser A/B
         working-directory: candidate
         env:
@@ -148,6 +154,7 @@ jobs:
         with:
           name: core-interaction-browser-ab-regressions
           path: |
+            candidate/artifacts/action-dispatch/
             candidate/artifacts/reasoning-cache/
             candidate/artifacts/user-queue/
             candidate/artifacts/dialogue-context/

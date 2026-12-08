@@ -184,6 +184,16 @@ const explicit = IntentInterpreter.interpret("fs_list /memory", registry);
 assert.equal(explicit?.action.tool, "fs_list");
 assert.equal(explicit?.action.args, "/memory");
 
+// Mentioning discussion as part of an operational request must not suppress it.
+const searchAndDiscuss = IntentInterpreter.interpret(
+  "Search my local notes for quorum lease and discuss the findings.",
+  registry
+);
+assert.equal(searchAndDiscuss?.kind, "local_search");
+assert.equal(searchAndDiscuss?.action?.tool, "fs_search");
+assert.equal(searchAndDiscuss?.action?.args, "quorum lease and discuss the findings");
+
+
 console.log(JSON.stringify({
   test: "shared intent interpreter contract",
   total: cases.length,
