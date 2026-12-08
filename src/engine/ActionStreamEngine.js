@@ -42,8 +42,14 @@ export class ActionStreamEngine {
    * @returns {{ tool: string, args: string, confidence: number, rationale: string }}
    */
   groundGoalToAction(goalDesc, contextSDR = null) {
-    if (!goalDesc || typeof goalDesc !== "string") {
-      return { tool: "env_explore", args: "", confidence: 0.1, rationale: "Default fallback" };
+    if (!goalDesc || typeof goalDesc !== "string" || !goalDesc.trim()) {
+      return {
+        tool: null,
+        args: "",
+        confidence: 1.0,
+        rationale: "No actionable goal was supplied",
+        abstained: true
+      };
     }
 
     const text = goalDesc.trim();
@@ -52,6 +58,15 @@ export class ActionStreamEngine {
     // Planning and execution share one canonical parse. This keeps the selected
     // immediate action consistent with the sequence built for the same request.
     const sharedIntent = IntentInterpreter.interpret(goalDesc, ToolForge.registry);
+    if (sharedIntent?.kind === "no_action" || sharedIntent?.action?.abstained) {
+      return {
+        tool: null,
+        args: "",
+        confidence: 1.0,
+        rationale: sharedIntent.action?.rationale || "Explicit no-action intent",
+        abstained: true
+      };
+    }
     if (sharedIntent?.action) {
       return { ...sharedIntent.action };
     }
