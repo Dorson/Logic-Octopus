@@ -148,6 +148,22 @@ async function probeBuild(browser, build, url) {
       malformedAccepted === 0 && malformedSequenceManager.taskQueue.length === 0;
     malformedSequenceManager.clearTasks();
 
+    // A description rejected by enqueueTask must also reject the entire plan
+    // before step 0 can be admitted.
+    const invalidDescriptionManager = new GoalManager({});
+    invalidDescriptionManager.maxTasks = 4;
+    const invalidDescriptionGoal = { id: "invalid-description-goal", desc: "valid parent goal" };
+    invalidDescriptionManager.goals = [invalidDescriptionGoal];
+    const invalidDescriptionAccepted = invalidDescriptionManager.enqueueGoalSequence(invalidDescriptionGoal, [
+      { tool: "fs_list", args: "/", desc: "List available files" },
+      { tool: "fs_read", args: "/memory/result.txt", desc: "Research regarding minor change" },
+      { tool: "fs_append", args: "/memory/result.txt | done", desc: "Save the final result" }
+    ]);
+    const invalidSequenceDescriptionRejectedAtomically =
+      invalidDescriptionAccepted === 0 && invalidDescriptionManager.taskQueue.length === 0;
+    invalidDescriptionManager.clearTasks();
+
+
 
     // Under pressure, evict a complete low-priority plan, never one step of it.
     // High-load shedding must drop whole low-priority sequences, retain whole
@@ -1341,6 +1357,8 @@ async function probeBuild(browser, build, url) {
       capacityAdmissionAtomic,
       malformedAccepted,
       malformedSequenceRejectedAtomically,
+      invalidDescriptionAccepted,
+      invalidSequenceDescriptionRejectedAtomically,
       evictionPreservesWholeSequences,
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
@@ -1426,6 +1444,8 @@ function summarize(run) {
     capacityAdmissionAtomic: run.capacityAdmissionAtomic,
     malformedAccepted: run.malformedAccepted,
     malformedSequenceRejectedAtomically: run.malformedSequenceRejectedAtomically,
+    invalidDescriptionAccepted: run.invalidDescriptionAccepted,
+    invalidSequenceDescriptionRejectedAtomically: run.invalidSequenceDescriptionRejectedAtomically,
     hasAtomicSequenceAdmission: run.hasAtomicSequenceAdmission,
     templateQueueApiAvailable: run.templateQueueApiAvailable,
     evictionPreservesWholeSequences: run.evictionPreservesWholeSequences,
@@ -1508,13 +1528,15 @@ try {
     !baseline.goalLocalCompletionCorrect ||
     baseline.failureRecoveryReproducesStaleExecution ||
     !baseline.loadSheddingPreservesSequenceIntegrity ||
-    !baseline.malformedSequenceRejectedAtomically;
+    !baseline.malformedSequenceRejectedAtomically ||
+    !baseline.invalidSequenceDescriptionRejectedAtomically;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
     preservesDependenciesFromRealDecomposition: candidate.decompositionMetadataPreserved,
     preservesIdenticalTasksAcrossDifferentOwners: candidate.identicalTasksKeepSeparateOwners,
     rejectsPartialSequencesAtCapacity: candidate.capacityAdmissionAtomic,
     rejectsMalformedSequencesWithoutPartialAdmission: candidate.malformedSequenceRejectedAtomically,
+    rejectsInvalidDescriptionsWithoutPartialAdmission: candidate.invalidSequenceDescriptionRejectedAtomically,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
     keepsWholePlanWhenSheddingPolicyErrors: candidate.policyErrorPreservesWholeSequence,
