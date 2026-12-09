@@ -450,6 +450,7 @@ export class ActionStreamEngine {
     this._isExecutingStream = true;
     const startTime = performance.now();
     const preStateSDR = (this.agent.ctxSDR || this.agent.workingMemory?.contextSDR)?.clone();
+    const isDelegatedExecution = Boolean(task.delegatorId && task.reqId);
     this.consecutiveUngroundedDeductions = 0; // Reset rumination counter since real action is taken!
 
     bus.emit("SYS_LOG", {
@@ -620,7 +621,15 @@ export class ActionStreamEngine {
             : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating one epistemic prerequisite task.`
         });
 
-        if (sequencePhase < 0 || recoveryBudgetExhausted) {
+        if (isDelegatedExecution) {
+          // The originating agent owns the logical sequence and its retry
+          // budget. Return this failure once; local recovery here would race
+          // the origin's fallback and execute the same step twice.
+          bus.emit("SYS_LOG", {
+            type: "META",
+            msg: `[Action Stream] Delegated step ${task.reqId} failed; returning control to its originating sequence for recovery.`
+          });
+        } else if (sequencePhase < 0 || recoveryBudgetExhausted) {
           if (matchingFailure) {
             sequenceFailure.terminal = true;
             sequenceFailure.prerequisiteFailed = sequencePhase < 0;
