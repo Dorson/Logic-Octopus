@@ -603,9 +603,11 @@ export class ActionStreamEngine {
       if (!success) {
         markSequenceFailure(resStr || `Tool ${task.tool} returned an unsuccessful result.`);
         const sequenceFailure = sequenceOwner?.sequenceFailure;
-        const matchingFailure =
-          sequenceFailure?.sequenceId === task.sequenceId &&
-          sequenceFailure.sequenceIndex === sequenceIndex;
+        const matchingFailure = Boolean(
+          sequenceFailure &&
+          sequenceFailure.sequenceId === task.sequenceId &&
+          sequenceFailure.sequenceIndex === sequenceIndex
+        );
         const recoveryAttemptCount = Math.max(
           Number.isInteger(task.recoveryAttempts) ? task.recoveryAttempts : 0,
           matchingFailure && Number.isInteger(sequenceFailure.recoveryAttempts)
