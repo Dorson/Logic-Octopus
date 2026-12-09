@@ -136,7 +136,7 @@ await fs.writeFile(outputPath, JSON.stringify(report, null, 2));
 console.log(JSON.stringify(report, null, 2));
 
 if (report.failed > 0) {
-  console.error(\`Intent-scope diagnostic found \${report.failed} mismatched case(s).\`);
+  console.error("Intent-scope diagnostic found " + report.failed + " mismatched case(s).");
   if (report.mode === "strict") process.exitCode = 1;
 }
 
