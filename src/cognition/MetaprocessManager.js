@@ -1606,9 +1606,10 @@ export class MetaprocessController {
               this.lastExploitTask = null;
               return;
             }
+            const isDelegatedTask = Boolean(task.delegatorId && task.reqId);
             const taskGoal = task.goalId
               ? this.goalManager.goals.find(goal => goal.id === task.goalId)
-              : currentGoal;
+              : (isDelegatedTask ? null : currentGoal);
             if (task.goalId && !taskGoal) {
               if (task.sdr) {
                 try { SDR.release(task.sdr); } catch (e) {}
@@ -1636,7 +1637,7 @@ export class MetaprocessController {
             // than executing the requested ToolForge operation. Keep owned or
             // sequenced plan steps local until the swarm protocol can preserve
             // and acknowledge their exact execution contract.
-            const isOwnedPlanTask = Boolean(task.goalId || task.sequenceId);
+            const isOwnedPlanTask = Boolean(task.goalId || task.sequenceId || isDelegatedTask);
             if (
               this.agent.swarm &&
               this.agent.swarm.peers.size > 0 &&
@@ -1661,13 +1662,30 @@ export class MetaprocessController {
                 ? this.goalManager.evaluateProgress(currentStateSDR, taskGoal)
                 : progress;
 
-              this.goalManager.recordAction(task.tool, task.args || "", taskGoal?.id || null);
+              // A peer task has no local goal owner. Recording it against the
+              // current local goal would corrupt that goal's action history.
+              if (!isDelegatedTask) {
+                this.goalManager.recordAction(task.tool, task.args || "", taskGoal?.id || null);
+              }
 
               let streamOutcome = null;
               if (this.agent?.actionStream) {
                 streamOutcome = await this.agent.actionStream.executeActionStream(task, taskGoal);
               } else {
                 let res = await ToolForge.use(task.tool, task.args || "");
+                if (isDelegatedTask && this.agent?.swarm?.sendDelegationResponse) {
+                  const delegatedResult = res && typeof res === "object" && res.result !== undefined
+                    ? String(res.result)
+                    : String(res || "");
+                  const delegatedFailure = /^(?:Error:|Fault:|Failed to)/i.test(delegatedResult.trim());
+                  this.agent.swarm.sendDelegationResponse(
+                    task.reqId,
+                    task.delegatorId,
+                    delegatedResult,
+                    !delegatedFailure,
+                  );
+                  task.delegationResponseSent = true;
+                }
                 bus.emit("SYS_LOG", { type: "THK", msg: String(res || "") });
                 this.addToWorkingMemory(
                   `Executed [${task.tool}] with args [${task.args || ""}]. Result: ${res}`,
