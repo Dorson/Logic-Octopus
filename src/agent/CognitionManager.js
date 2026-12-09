@@ -11,6 +11,7 @@ import { HierarchicalBinder } from "../HierarchicalBinder.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { BitwiseFuzzyLogicGate, BelnapState } from "../intel/BitwiseFuzzyLogicGate.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
+import { calculateEpistemicStateMetrics } from "../cognition/EpistemicStateMetrics.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 
 const UI = {
@@ -133,11 +134,9 @@ export class CognitionManager {
       a.curiosity > 0.7 ? 0.8 : 0.2,
     );
 
-    // Ground scalar entropy & coherence in SVGD variational inference, SMC normalized entropy, dialectic synthesis & wisdom growth
-    const wisdomDeltaGain = (a.thoughtSelector?.wisdomScore || 0) > 0 || (a.dialecticFlywheel?.totalParadoxesResolved || 0) > 0;
-    if (wisdomDeltaGain) {
-      a.coherence = Number(Math.min(0.98, Math.max(a.coherence ?? 0.5, (a.coherence ?? 0.5) + 0.015)).toFixed(4));
-    }
+    // Ground scalar entropy in current variational measurements and structural disorder.
+    // Lifetime wisdom counters remain historical progress metrics; they do not prove
+    // that the current belief state is more coherent or less uncertain.
     const smcEntropy = a.smc && a.smc.totalEvaluations > 0 ? a.smc.getNormalizedEntropy() : null;
     const svgdEntropy = a.svgd && a.svgd.totalEvaluations > 0 ? a.svgd.getNormalizedEntropy() : null;
     const hmcEntropy = a.hmc && a.hmc.totalEvaluations > 0 ? a.hmc.getNormalizedEntropy() : null;
@@ -173,18 +172,14 @@ export class CognitionManager {
     const pcmEntropy = a.pcm && a.pcm.totalEvaluations > 0 ? a.pcm.getNormalizedEntropy() : null;
     const lfmEntropy = a.lfm && a.lfm.totalEvaluations > 0 ? a.lfm.getNormalizedEntropy() : null;
     const amEntropy = a.am && a.am.totalEvaluations > 0 ? a.am.getNormalizedEntropy() : null;
-    const effectiveCoherence = Math.max(0.25, Math.min(1.0, a.coherence ?? 0.5));
-    const structuralDisorder = Math.min(0.85, Math.max(0.05, (1.0 - effectiveCoherence) * 0.5 + (VM.stress || 0) * 0.25));
-    const activeEntropies = [amEntropy, lfmEntropy, pcmEntropy, ctmEntropy, tvmEntropy, smfEntropy, immFlowEntropy, dualFlowEntropy, trigFlowEntropy, meanFlowEntropy, shortcutEntropy, siEntropy, cfmEntropy, pfodeEntropy, sbEntropy, gmamEntropy, tptEntropy, msmEntropy, amsEntropy, restartEntropy, weEntropy, milestoningEntropy, ffsEntropy, tpsEntropy, mfepEntropy, opesEntropy, metadEntropy, mbarEntropy, aisEntropy, ptHmcEntropy, rmhmcEntropy, essEntropy, hmcEntropy, svgdEntropy, smcEntropy].filter((v) => v !== null);
-    let variationalTerm = structuralDisorder;
-    if (activeEntropies.length > 0) {
-      variationalTerm = activeEntropies.reduce((s, v) => s + v, 0) / activeEntropies.length;
-    }
-    const wisdomCompaction = Math.min(0.18, ((a.thoughtSelector?.wisdomScore || 0) * 0.004) + ((a.dialecticFlywheel?.totalParadoxesResolved || 0) * 0.03));
-    const targetEntropy = Math.max(0.04, Math.min(0.95, 0.55 * variationalTerm + 0.45 * structuralDisorder - wisdomCompaction));
-    const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
-    const nextEntropy = Number(Math.min(1.0, Math.max(0.02, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-    a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : nextEntropy;
+    const activeEntropies = [amEntropy, lfmEntropy, pcmEntropy, ctmEntropy, tvmEntropy, smfEntropy, immFlowEntropy, dualFlowEntropy, trigFlowEntropy, meanFlowEntropy, shortcutEntropy, siEntropy, cfmEntropy, pfodeEntropy, sbEntropy, gmamEntropy, tptEntropy, msmEntropy, amsEntropy, restartEntropy, weEntropy, milestoningEntropy, ffsEntropy, tpsEntropy, mfepEntropy, opesEntropy, metadEntropy, mbarEntropy, aisEntropy, ptHmcEntropy, rmhmcEntropy, essEntropy, hmcEntropy, svgdEntropy, smcEntropy];
+    const epistemicMetrics = calculateEpistemicStateMetrics({
+      coherence: a.coherence,
+      stress: VM.stress,
+      activeEntropies,
+      previousEntropy: a.entropy
+    });
+    a.entropy = epistemicMetrics.entropy;
 
     // FLYWHEEL INTEGRATION: Critical Entropy Overload -> Autonomic Sleep/Consolidation
     if (a.entropy > 0.95 && a.state !== "SLEEPING") {
