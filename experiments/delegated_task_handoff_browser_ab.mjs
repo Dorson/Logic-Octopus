@@ -74,9 +74,15 @@ async function probe(browser, build, url) {
 
     // Exercise the actual ActionStreamEngine through a stubbed tool boundary.
     const sentResponses = [];
+    const receiverRecoveryQueue = [];
     const actionAgent = {
       ctxSDR: null,
       workingMemory: null,
+      metaprocess: {
+        goalManager: {
+          enqueueTask(...args) { receiverRecoveryQueue.push(args); }
+        }
+      },
       swarm: {
         sendDelegationResponse(reqId, peerId, result, success) {
           sentResponses.push({ reqId, peerId, result, success });
@@ -99,11 +105,11 @@ async function probe(browser, build, url) {
         reqId: "req-run-success"
       }, null);
 
-      ToolForge.use = async () => "Error: peer tool unavailable.";
+      ToolForge.use = async () => "Error: File not found at /delegated/input.txt";
       streamFailure = await stream.executeActionStream({
-        tool: "web_search",
-        args: "API documentation",
-        desc: "peer search failure",
+        tool: "fs_read",
+        args: "/delegated/input.txt",
+        desc: "peer file read failure",
         delegatorId: "origin-peer",
         reqId: "req-run-failure"
       }, null);
@@ -125,9 +131,11 @@ async function probe(browser, build, url) {
       failureReplyExact: Boolean(
         failureReply &&
         failureReply.peerId === "origin-peer" &&
-        failureReply.result === "Error: peer tool unavailable." &&
+        failureReply.result === "Error: File not found at /delegated/input.txt" &&
         failureReply.success === false
       ),
+      receiverDidNotScheduleDuplicateRecovery: receiverRecoveryQueue.length === 0,
+      receiverRecoveryQueueCount: receiverRecoveryQueue.length,
       responseCount: sentResponses.length
     };
 
@@ -311,6 +319,8 @@ function summarize(run) {
       o.receiverAdmission.queueConsumerSelectsExecutable,
     successResponseReturnsExactToolOutput: o.executionResponse.successReplyExact,
     failureResponseReturnsExplicitFailure: o.executionResponse.failureReplyExact,
+    receiverDoesNotDuplicateOriginRecovery:
+      o.executionResponse.receiverDidNotScheduleDuplicateRecovery,
     oneReplyPerDelegatedExecution: o.executionResponse.responseCount === 2,
     successfulPeerResultEntersParentSequence: o.successfulHandoff.parentResultExact,
     completedPeerGoalDoesNotEchoResponse:
@@ -352,6 +362,8 @@ try {
       !baseline.observations.receiverAdmission.queueConsumerSelectsExecutable,
     delegatedExecutionDoesNotReply:
       baseline.observations.executionResponse.responseCount === 0,
+    baselineAlsoQueuesLocalRecoveryOnDelegatedFailure:
+      baseline.observations.executionResponse.receiverRecoveryQueueCount > 0,
     successfulPeerOutputIsNotHandedOff:
       !baseline.observations.successfulHandoff.parentResultExact,
     failedPeerResponseIsIgnored:
