@@ -224,11 +224,72 @@ async function probe(browser, build, url) {
         failureScenario.child.delegatorId === null && failureScenario.child.reqId === null
     };
 
+    // Model an extremely fast peer that replies synchronously inside dispatch.
+    // The placeholder must exist before delegateTask sends the request.
+    const raceManager = new GoalManager({});
+    raceManager.requestSave = () => {};
+    raceManager._logNewGoal = () => {};
+    raceManager.enqueueGoalSequence = (_goal, steps) => steps.length;
+    const raceParent = {
+      id: "race-parent",
+      desc: "Research and summarize a topic",
+      sdr: { hybridSimilarity: () => 0 },
+      priority: 1,
+      subGoals: [],
+      sequenceId: "race-parent",
+      parentId: null
+    };
+    raceManager.goals = [raceParent];
+    raceManager.decomposeGoalViaCausalBackwardChaining = async () => null;
+    raceManager._findExpertPeer = desc => desc.startsWith("Search") ? "fast-peer" : null;
+    raceManager.completeGoal = async target => {
+      raceManager.goals = raceManager.goals.filter(goal => goal.sdr !== target);
+    };
+    let placeholderExistedAtDispatch = false;
+    raceManager.agent = {
+      reasoning: {
+        htnEngine: {
+          isComplexGoal: () => true,
+          decomposeGoal: async () => ["Search public sources", "Summarize the collected evidence"]
+        }
+      },
+      compassion: {},
+      actionStream: {
+        groundGoalToAction: desc => ({
+          tool: desc.startsWith("Search") ? "web_search" : "math_calculate",
+          args: desc
+        })
+      },
+      swarm: {
+        delegateTask(_task, _peerId, requestId) {
+          const effectiveReqId = requestId || "fast-peer-response";
+          placeholderExistedAtDispatch = raceManager.goals.some(goal => goal.reqId === effectiveReqId);
+          raceManager.handleDelegationResponse(
+            effectiveReqId,
+            "Instant response from fast peer",
+            true
+          );
+          return effectiveReqId;
+        }
+      }
+    };
+    await raceManager.decompose(raceParent.id);
+    const fastResponseRace = {
+      placeholderRegisteredBeforeSend: placeholderExistedAtDispatch,
+      immediatePeerResultCaptured:
+        raceParent.lastToolResult?.result === "Instant response from fast peer" &&
+        raceParent.lastToolResult?.sequenceIndex === 0,
+      parentContinuedPlanning: raceManager.goals.some(goal =>
+        goal.parentId === raceParent.id && goal.sequenceIndex === 1
+      )
+    };
+
     return {
       receiverAdmission,
       executionResponse,
       successfulHandoff,
-      failedPeerRecovery
+      failedPeerRecovery,
+      fastResponseRace
     };
   });
 
@@ -259,7 +320,11 @@ function summarize(run) {
     failedPeerGoalRemainsRecoverable:
       o.failedPeerRecovery.childRemainsActive &&
       o.failedPeerRecovery.delegationPrefixRemoved &&
-      o.failedPeerRecovery.peerCorrelationCleared
+      o.failedPeerRecovery.peerCorrelationCleared,
+    fastPeerResponseIsNotLost:
+      o.fastResponseRace.placeholderRegisteredBeforeSend &&
+      o.fastResponseRace.immediatePeerResultCaptured &&
+      o.fastResponseRace.parentContinuedPlanning
   };
   return {
     build: run.build,
@@ -284,7 +349,10 @@ try {
       !baseline.observations.successfulHandoff.parentResultExact,
     failedPeerResponseIsIgnored:
       !baseline.observations.failedPeerRecovery.failureRecordedAtCorrectIndex &&
-      baseline.observations.failedPeerRecovery.noFalseCompletion === false
+      baseline.observations.failedPeerRecovery.noFalseCompletion === false,
+    fastPeerResponseArrivesBeforePlaceholder:
+      !baseline.observations.fastResponseRace.placeholderRegisteredBeforeSend &&
+      !baseline.observations.fastResponseRace.immediatePeerResultCaptured
   };
   const candidateReadyForPromotion =
     Object.values(candidate.checks).every(Boolean) &&
