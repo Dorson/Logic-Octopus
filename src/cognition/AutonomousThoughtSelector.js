@@ -5,6 +5,7 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
 import { createEmptyInquiryYieldStats, calculateInquiryYieldMetrics } from "./InquiryYieldMetrics.js";
+import { BoundedOutcomeDeduper } from "./BoundedOutcomeDeduper.js";
 
 /**
  * AutonomousThoughtSelector
@@ -43,6 +44,9 @@ export class AutonomousThoughtSelector {
     // type -> { total: number, verified: number, revised: number, disproven: number, meanEvidenceGain: number }
     // Only observed outcomes belong in empirical yield statistics; begin uninformative.
     this.yieldByType = new Map();
+
+    // Prevent replayed chain outcomes from inflating evidence yield or wisdom.
+    this.outcomeDeduper = new BoundedOutcomeDeduper(2048);
 
     // Useful work gating threshold: minimum Q-utility required to warrant active exploration
     this.minUsefulWorkThreshold = config.minUsefulWorkThreshold !== undefined ? config.minUsefulWorkThreshold : 0.32;
@@ -597,6 +601,7 @@ export class AutonomousThoughtSelector {
    */
   recordInquiryOutcome(inquiry, outcome = {}) {
     if (!inquiry) return;
+    if (this.outcomeDeduper.isDuplicate(outcome.outcomeId)) return false;
 
     const inqType = inquiry.type || "FRONTIER_EXPLORATION";
     const status = outcome.verificationStatus || outcome.status || "FRONTIER";
@@ -708,6 +713,7 @@ export class AutonomousThoughtSelector {
       type: "WISDOM",
       msg: `[Wisdom Advancement] Thought outcome: ${status} (+${wisdomDelta} wisdom pts, Total: ${this.wisdomScore}). Maturity: ${this.wisdomTitle} (${Math.round(this.epistemicMaturity * 100)}%).`
     });
+    return true;
   }
 
   /**
@@ -759,6 +765,7 @@ export class AutonomousThoughtSelector {
     this.visitedSignatures = [];
     this.inquiryHistory = [];
     this.yieldByType.clear();
+    this.outcomeDeduper.clear();
     this.agent = null;
   }
 }
