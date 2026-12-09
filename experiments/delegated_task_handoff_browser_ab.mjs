@@ -211,6 +211,22 @@ async function probe(browser, build, url) {
       noResponseEcho: !successScenario.completed.some(item => item.echo)
     };
 
+    const eventScenario = buildGoalManager(1);
+    window.dispatchEvent(new CustomEvent("swarm_delegation_res", {
+      detail: {
+        reqId: "req-parent-1",
+        result: "Event-delivered peer output",
+        success: true,
+        peerId: "origin-peer"
+      }
+    }));
+    const eventBridgeHandoff = {
+      parentReceivedEventResult:
+        eventScenario.parent.lastToolResult?.result === "Event-delivered peer output",
+      childWasCompleted:
+        !eventScenario.manager.goals.some(goal => goal.id === "child-1")
+    };
+
     // Run the next local sequence step through the real ActionStreamEngine.
     // Its args template must receive the exact result returned by the peer.
     actionAgent.metaprocess.goalManager.goals = [successScenario.parent];
@@ -348,6 +364,7 @@ async function probe(browser, build, url) {
       receiverAdmission,
       executionResponse,
       successfulHandoff,
+      eventBridgeHandoff,
       downstreamHandoff,
       unauthorizedPeerResponse,
       failedPeerRecovery,
@@ -377,6 +394,9 @@ function summarize(run) {
       o.downstreamHandoff.nextStepSucceeded &&
       o.downstreamHandoff.toolWasInvoked &&
       o.downstreamHandoff.exactPeerResultWasConsumed,
+    transportEventPublishesPeerIdentityAndResult:
+      o.eventBridgeHandoff.parentReceivedEventResult &&
+      o.eventBridgeHandoff.childWasCompleted,
     completedPeerGoalDoesNotEchoResponse:
       o.successfulHandoff.delegationMetadataClearedBeforeCompletion &&
       o.successfulHandoff.noResponseEcho,
@@ -427,6 +447,8 @@ try {
       !baseline.observations.successfulHandoff.parentResultExact,
     downstreamStepCannotConsumePeerOutput:
       !baseline.observations.downstreamHandoff.exactPeerResultWasConsumed,
+    delegationEventIsNotPublishedIntoParent:
+      !baseline.observations.eventBridgeHandoff.parentReceivedEventResult,
     unexpectedPeerCanCompleteDelegatedGoal:
       !baseline.observations.unauthorizedPeerResponse.childRemainsActive &&
       !baseline.observations.unauthorizedPeerResponse.noCompletion,
