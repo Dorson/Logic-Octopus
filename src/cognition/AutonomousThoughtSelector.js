@@ -4,6 +4,7 @@ import { bus } from "../bus.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
+import { createEmptyInquiryYieldStats, calculateInquiryYieldMetrics } from "./InquiryYieldMetrics.js";
 
 /**
  * AutonomousThoughtSelector
@@ -40,18 +41,8 @@ export class AutonomousThoughtSelector {
 
     // Empirical Verification Yield per inquiry pattern (Laplace smoothed)
     // type -> { total: number, verified: number, revised: number, disproven: number, meanEvidenceGain: number }
-    this.yieldByType = new Map([
-      ["CAUSAL_TEST", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.65 }],
-      ["EMPIRICAL_GROUNDING", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
-      ["DEDUCTIVE_ENTAILMENT", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
-      ["FRONTIER_EXPLORATION", { total: 3, verified: 2, revised: 1, disproven: 0, meanEvidenceGain: 0.55 }],
-      ["TAXONOMY_AXIOM", { total: 3, verified: 2, revised: 0, disproven: 1, meanEvidenceGain: 0.50 }],
-      ["ANALOGICAL_MAPPING", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.45 }],
-      ["TOPOLOGICAL_VOID", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
-      ["DIALECTIC_SYNTHESIS", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.75 }],
-      ["COUNTERFACTUAL_PROBE", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
-      ["CURRICULUM_PERTURBATION", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.72 }],
-    ]);
+    // Only observed outcomes belong in empirical yield statistics; begin uninformative.
+    this.yieldByType = new Map();
 
     // Useful work gating threshold: minimum Q-utility required to warrant active exploration
     this.minUsefulWorkThreshold = config.minUsefulWorkThreshold !== undefined ? config.minUsefulWorkThreshold : 0.32;
@@ -167,10 +158,8 @@ export class AutonomousThoughtSelector {
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
-      const yieldStat = this.yieldByType.get(inqType) || { total: 2, verified: 1, revised: 0, disproven: 0 };
-      const verificationRate = (yieldStat.verified + 1) / (yieldStat.total + 2); // Laplace smoothing
-      const revisionRate = (yieldStat.revised || 0) / (yieldStat.total + 2);
-      const compositeYieldScore = Number((verificationRate * 0.8 + revisionRate * 0.4).toFixed(3));
+      const yieldStat = this.yieldByType.get(inqType) || createEmptyInquiryYieldStats();
+      const { compositeYieldScore } = calculateInquiryYieldMetrics(yieldStat);
 
       // 5. Circularity / Rumination Damping (Loop Detection via visited signatures)
       let maxCircularity = 0.0;
@@ -222,7 +211,7 @@ export class AutonomousThoughtSelector {
       // Formally balances empirical verification yield with UCB exploration radius and epistemic information gain:
       // Q*(a) = mu(a) + c * sqrt(ln(N) / n_a) + 0.5 * I(Evidence_a; LatentHypotheses)
       const totalInquiries = Math.max(1, this.inquiryHistory.length || 10);
-      const typeStats = this.yieldByType.get(inqType) || { total: 1, meanEvidenceGain: 0.5 };
+      const typeStats = this.yieldByType.get(inqType) || { total: 0, meanEvidenceGain: 0.5 };
       const ucbRadius = 0.8 * Math.sqrt(Math.log(totalInquiries) / Math.max(1, typeStats.total));
       const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
 
