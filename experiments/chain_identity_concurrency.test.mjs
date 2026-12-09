@@ -4,8 +4,8 @@ import { createThoughtChainRunIdentity } from "../src/cognition/ThoughtChainRunI
 
 const source = await readFile(new URL("../src/engine/FocusedThoughtChainEngine.js", import.meta.url), "utf8");
 let passed = 0;
-function gate(name, check) {
-  check();
+async function gate(name, check) {
+  await check();
   passed += 1;
   process.stdout.write(`PASS ${name}\n`);
 }
