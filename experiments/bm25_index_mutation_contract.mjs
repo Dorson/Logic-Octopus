@@ -121,22 +121,21 @@ gate("replacing an indexed document keeps scores equal to a fresh rebuild", () =
   }
 });
 
-gate("tool deprecation invalidates the cached tool-profile index", () => {
-  const start = toolForgeSource.indexOf("  startCILoop(interval = 60000) {");
-  const end = toolForgeSource.indexOf("  async evolveTools()", start);
-  assert.notEqual(start, -1, "continuous-validation loop exists");
-  assert.notEqual(end, -1, "continuous-validation loop end exists");
-  const ciLoop = toolForgeSource.slice(start, end);
-  const deleteAt = ciLoop.indexOf("this.registry.delete(name);");
-  assert.notEqual(deleteAt, -1, "tool deprecation removes the failed tool");
-  assert.match(
-    ciLoop.slice(deleteAt, deleteAt + 180),
-    /this\.registry\.delete\(name\);\s*\/\/[^\n]*\n\s*this\._toolSearchIndexDirty\s*=\s*true;/,
-    "the BM25 profile index must be marked dirty after registry deletion"
-  );
+gate("tool deprecation removes the tool from both retrieval indexes", () => {
+  const helperStart = toolForgeSource.indexOf("  _removeToolFromIndexes(");
+  const helperEnd = toolForgeSource.indexOf("  _ensureToolSearchIndex(", helperStart);
+  assert.notEqual(helperStart, -1, "shared index-removal helper exists");
+  assert.notEqual(helperEnd, -1, "shared index-removal helper end exists");
+  const helper = toolForgeSource.slice(helperStart, helperEnd);
+  assert.match(helper, /this\\.registry\\.delete\\(name\\)/, "helper deletes the registry entry");
+  assert.match(helper, /this\\.toolIndex\\.remove\\(name, sdr\\)/, "helper evicts the LSH candidate");
+  assert.match(helper, /this\\._toolSearchIndexDirty\\s*=\\s*true/, "helper invalidates BM25 profiles");
+
+  const ciStart = toolForgeSource.indexOf("  startCILoop(interval = 60000) {");
+  const ciEnd = toolForgeSource.indexOf("  async evolveTools()", ciStart);
+  const ciLoop = toolForgeSource.slice(ciStart, ciEnd);
+  assert.match(ciLoop, /this\\._removeToolFromIndexes\\(name, tool\\)/, "CI deprecation uses shared removal");
 });
-
-
 gate("removing a tool evicts its legacy LSH candidate and BM25 profile", () => {
   const description = "temporary validation tool for exact LSH removal";
   const index = new LSHIndex(4, 10);
@@ -184,4 +183,7 @@ gate("temporary SDRs are released after LSH insertion", () => {
   const updateMethod = toolForgeSource.slice(start, end);
   assert.match(updateMethod, /try\s*\{[\s\S]*?this\.toolIndex\.insert\(name, sdr\);[\s\S]*?finally\s*\{\s*SDR\.release\(sdr\);\s*\}/);
 });
-\nprocess.stdout.write(`\n${passed}/6 BM25 index-mutation regression gates passed.\n`);
+
+process.stdout.write(`
+${passed}/6 BM25 index-mutation regression gates passed.
+`);
