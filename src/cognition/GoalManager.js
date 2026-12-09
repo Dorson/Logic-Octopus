@@ -1634,16 +1634,108 @@ export class GoalManager {
 
   /**
    * Handles a response from a delegated task.
+   * Successful peer output becomes the exact prior result for the parent sequence.
+   * Failed delegation is retried locally instead of being marked as completed.
    */
   handleDelegationResponse(reqId, result, success) {
     const goal = this.goals.find((g) => g.reqId === reqId);
-    if (goal) {
+    if (!goal) return false;
+
+    const sequenceOwner = goal.parentId
+      ? this.goals.find((candidate) => candidate.id === goal.parentId) || null
+      : null;
+    const sequenceId = goal.sequenceId || sequenceOwner?.sequenceId || goal.id;
+    const sequenceIndex = Number.isInteger(goal.sequenceIndex) ? goal.sequenceIndex : 0;
+    const resultText = result && typeof result === "object" && result.result !== undefined
+      ? String(result.result)
+      : String(result ?? "");
+
+    if (success === true) {
+      if (sequenceOwner && sequenceId) {
+        sequenceOwner.lastToolResult = {
+          tool: goal.delegatedTool || "peer_delegation",
+          args: goal.delegatedArgs || "",
+          result: resultText.slice(0, 12000),
+          sequenceId,
+          sequenceIndex,
+          updatedAt: Date.now(),
+        };
+        if (
+          sequenceOwner.sequenceFailure?.sequenceId === sequenceId &&
+          sequenceOwner.sequenceFailure.sequenceIndex === sequenceIndex
+        ) {
+          sequenceOwner.sequenceFailure = null;
+        }
+      }
+
+      // This is the receiving side of the response. Clear outbound delegation
+      // metadata before completion so it cannot echo the same response back.
+      goal.delegatorId = null;
+      goal.reqId = null;
+      goal.delegatedToPeer = null;
       bus.emit("SYS_LOG", {
         type: "GOAL",
-        msg: `Delegated goal "${goal.desc}" completed by peer. Result: ${result}`,
+        msg: `Delegated goal "${goal.desc}" completed by peer. Result: ${resultText.slice(0, 160)}`,
       });
       this.completeGoal(goal.sdr, true);
+      return true;
     }
+
+    const errorText = resultText || "Delegated peer returned an unsuccessful result.";
+    if (sequenceOwner && sequenceId) {
+      const previousFailure = sequenceOwner.sequenceFailure;
+      const sameFailedStep =
+        previousFailure?.sequenceId === sequenceId &&
+        previousFailure.sequenceIndex === sequenceIndex;
+      sequenceOwner.sequenceFailure = {
+        ...(sameFailedStep ? previousFailure : {}),
+        sequenceId,
+        sequenceIndex,
+        tool: goal.delegatedTool || "peer_delegation",
+        recoveryAttempts: sameFailedStep && Number.isInteger(previousFailure.recoveryAttempts)
+          ? previousFailure.recoveryAttempts
+          : 0,
+        terminal: false,
+        error: errorText.slice(0, 1000),
+        updatedAt: Date.now(),
+      };
+    }
+
+    // A peer failure does not complete the logical step. Reclaim it as a
+    // normal local task at the same sequence index; later steps remain gated
+    // by this active child and by the parent sequence failure marker.
+    goal.delegatorId = null;
+    goal.reqId = null;
+    goal.delegatedToPeer = null;
+    goal.desc = String(goal.desc || "").replace(/^\\[DELEGATED to [^\\]]+\\]\\s*/, "");
+
+    const grounded = goal.delegatedTool
+      ? null
+      : this.agent?.actionStream?.groundGoalToAction(goal.desc, goal.sdr);
+    const fallbackTool = goal.delegatedTool || grounded?.tool;
+    const fallbackArgs = typeof goal.delegatedArgs === "string"
+      ? goal.delegatedArgs
+      : (grounded?.args || "");
+
+    if (fallbackTool) {
+      this.enqueueTask(goal.desc, fallbackTool, fallbackArgs, goal.priority, {
+        goalId: goal.id,
+        parentGoalId: goal.parentId || null,
+        dependsOn: goal.dependsOn || null,
+        sequenceId,
+        sequenceIndex,
+        sequencePhase: 0,
+      });
+    } else if (sequenceOwner?.sequenceFailure) {
+      sequenceOwner.sequenceFailure.terminal = true;
+    }
+
+    bus.emit("SYS_LOG", {
+      type: "WARN",
+      msg: `Delegated goal "${goal.desc}" failed on peer; local recovery ${fallbackTool ? "queued" : "unavailable"}: ${errorText.slice(0, 160)}`,
+    });
+    this.requestSave();
+    return false;
   }
 
   /**
@@ -1687,16 +1779,26 @@ export class GoalManager {
           await Sys.yield();
           const subTaskDesc = subTasks[i];
 
+          // Ground once before choosing a local or peer execution path. A delegated
+          // task must carry the same concrete tool contract a local task would use.
+          const groundedSubTask = this.agent?.actionStream?.groundGoalToAction(subTaskDesc);
+
           // Step 30: Distributed Problem Solving
-          // Check if a peer is an expert for this sub-task
+          // Check if a peer is an expert for this sub-task.
           let delegated = false;
-          if (this.agent.swarm && this.agent.compassion) {
+          if (this.agent.swarm && this.agent.compassion && groundedSubTask?.tool) {
             const expertPeerId = this._findExpertPeer(subTaskDesc);
             if (expertPeerId) {
-              const task = { desc: subTaskDesc, priority: goal.priority + 1 };
+              const task = {
+                desc: subTaskDesc,
+                tool: groundedSubTask.tool,
+                args: groundedSubTask.args || "",
+                priority: goal.priority + 1,
+              };
               const reqId = this.agent.swarm.delegateTask(task, expertPeerId);
               if (reqId) {
-                // Add as a placeholder goal that waits for the response
+                // Add a placeholder goal that carries the exact peer tool contract
+                // and waits for the result to be committed to this parent sequence.
                 const sgId = await this.addGoal(
                   `[DELEGATED to ${expertPeerId.slice(0, 4)}] ${subTaskDesc}`,
                   goal.priority + 1,
@@ -1710,14 +1812,22 @@ export class GoalManager {
                     deferActionEnqueue: true,
                   },
                 );
-                if (sgId) prevSubGoalId = sgId;
-                delegated = true;
+                if (sgId) {
+                  prevSubGoalId = sgId;
+                  const delegatedGoal = this.goals.find(candidate => candidate.id === sgId);
+                  if (delegatedGoal) {
+                    delegatedGoal.delegatedTool = groundedSubTask.tool;
+                    delegatedGoal.delegatedArgs = groundedSubTask.args || "";
+                    delegatedGoal.delegatedAt = Date.now();
+                  }
+                  delegated = true;
+                }
               }
             }
           }
 
           if (!delegated) {
-            // Add as a local goal
+            // Add as a local goal using the same single grounding result.
             const sgId = await this.addGoal(
               subTaskDesc,
               goal.priority + 1,
@@ -1732,7 +1842,7 @@ export class GoalManager {
             if (sgId) {
               prevSubGoalId = sgId;
               const childGoal = this.goals.find(candidate => candidate.id === sgId);
-              const grounded = this.agent?.actionStream?.groundGoalToAction(subTaskDesc);
+              const grounded = groundedSubTask;
               if (childGoal) localChildGoalIds.push(childGoal.id);
               if (childGoal && grounded?.tool) {
                 localSequenceSteps.push({
