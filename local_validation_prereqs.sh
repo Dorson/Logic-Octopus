@@ -77,16 +77,16 @@ octopus_ensure_git_refs() {
 
 octopus_ensure_node_dependencies() {
   local root="$1"
-  # npm ls checks package.json as well as installed top-level modules. This catches
-  # the previous false-ready state where Vite existed but Playwright/TypeScript did not.
-  if (cd "$root" && npm ls --depth=0 --include=dev >/dev/null 2>&1); then
+  # Check installed modules and ensure the tracked lockfile includes the browser runner.
+  # package.json declares Playwright, but this branch's current lockfile omits it.
+  if (cd "$root" && npm ls --depth=0 --include=dev >/dev/null 2>&1 &&
+      node -e 'const pkg=require("./package.json"); const lock=require("./package-lock.json"); const spec=pkg.devDependencies?.playwright; const locked=lock.packages?.[""]?.devDependencies?.playwright; const entry=lock.packages?.["node_modules/playwright"]; process.exit(spec && spec === locked && entry ? 0 : 1);' >/dev/null 2>&1); then
     return 0
   fi
-  echo 'Installing/reconciling project dependencies, including Playwright and TypeScript...'
-  # npm install reconciles the currently stale lockfile with package.json (Playwright
-  # is declared in package.json but absent from package-lock.json on this branch).
+  echo 'Installing/reconciling project dependencies and package-lock (Playwright + TypeScript)...'
   (cd "$root" && npm install --no-audit --no-fund --include=dev)
-  (cd "$root" && npm ls --depth=0 --include=dev >/dev/null)
+  (cd "$root" && npm ls --depth=0 --include=dev >/dev/null &&
+    node -e 'const pkg=require("./package.json"); const lock=require("./package-lock.json"); const spec=pkg.devDependencies?.playwright; const locked=lock.packages?.[""]?.devDependencies?.playwright; const entry=lock.packages?.["node_modules/playwright"]; process.exit(spec && spec === locked && entry ? 0 : 1);')
 }
 
 octopus_ensure_chromium() {
