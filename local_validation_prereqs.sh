@@ -119,7 +119,7 @@ octopus_allocate_ports() {
     const servers = [];
     function allocate() {
       if (servers.length === count) {
-        process.stdout.write(servers.map(server => String(server.address().port)).join("\\n") + "\\n");
+        process.stdout.write(servers.map(server => String(server.address().port)).join("\n") + "\n");
         for (const server of servers) server.close();
         return;
       }
