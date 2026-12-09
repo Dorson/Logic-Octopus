@@ -97,6 +97,7 @@ fi
     node --check "$script"
   done
   node experiments/intent_interpreter_contract.mjs
+  STRICT_INTENT_SCOPE=1 \
   INTENT_SCOPE_REPORT="$ARTIFACT_DIR/intent-scope-diagnostic.json" \
     node experiments/intent_scope_diagnostic.mjs
   BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
