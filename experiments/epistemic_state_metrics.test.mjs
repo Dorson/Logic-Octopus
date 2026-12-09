@@ -53,6 +53,17 @@ gate("same measured state is deterministic", () => {
   );
 });
 
+gate("legacy lifetime counters cannot change current metrics", () => {
+  assert.deepEqual(
+    calculateEpistemicStateMetrics({
+      ...highUncertainty,
+      wisdomScore: 1000000,
+      totalParadoxesResolved: 1000000
+    }),
+    highResult
+  );
+});
+
 gate("missing measurements fall back to structural disorder without NaN", () => {
   const result = calculateEpistemicStateMetrics({ coherence: 0.5, stress: 0.2, previousEntropy: 0.4 });
   for (const value of Object.values(result)) assert.ok(Number.isFinite(value));
