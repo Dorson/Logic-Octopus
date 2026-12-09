@@ -21,13 +21,13 @@ const cases = [
   {
     id: "summarize-but-do-not-save",
     prompt: "Research Byzantine fault tolerance and summarize the results, but do not save or store it.",
-    expected: { actionTool: "web_search", plan: ["web_search", "text_summarize"] },
+    expected: { action: ["web_search", "Byzantine fault tolerance"], plan: ["web_search", "text_summarize"] },
     reason: "The positive research and summary remain; negated persistence must be excluded."
   },
   {
     id: "save-raw-but-do-not-summarize",
     prompt: "Research consistency checkpoints and write raw results to /memory/raw.txt, but do not summarize them.",
-    expected: { actionTool: "web_search", plan: ["web_search", "fs_write"] },
+    expected: { action: ["web_search", "consistency checkpoints"], plan: ["web_search", "fs_write"] },
     reason: "The saved content must be raw retrieval output, not a summary the user explicitly rejected."
   },
   {
@@ -39,7 +39,7 @@ const cases = [
   {
     id: "do-not-fetch-search-instead",
     prompt: "Do not fetch https://example.com/hidden; search for public documentation instead.",
-    expected: { actionTool: "web_search", plan: ["web_search"] },
+    expected: { action: ["web_search", "public documentation"], plan: ["web_search"] },
     reason: "The explicit alternative supersedes the negated fetch clause."
   },
   {
