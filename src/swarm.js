@@ -1407,12 +1407,8 @@ export class PeerSwarm {
           `Received delegated task from ${msg.id.slice(0, 4)}: "${task.desc}" (ReqId: ${reqId.slice(0, 4)})`,
         );
 
-        // Add delegator info to the task so we can report back
-        task.delegatorId = msg.id;
-        task.reqId = reqId;
-
         // Resolve legacy description-only requests before queue admission.
-        // dequeueTask deliberately skips entries without an executable tool.
+        // The helper copies only safe executable fields from the remote payload.
         const accepted = this._acceptDelegatedTask(task, msg.id, reqId);
         if (!accepted) {
           UI.log("WARN", `Rejected delegated task ${reqId}: no executable tool could be admitted.`);
@@ -1486,7 +1482,27 @@ export class PeerSwarm {
   _acceptDelegatedTask(task, delegatorId, reqId) {
     const goalManager = this.agent?.metaprocess?.goalManager;
     const desc = typeof task?.desc === "string" ? task.desc.trim() : "";
-    if (!goalManager || !desc || !delegatorId || !reqId) return false;
+    const cleanDelegatorId = typeof delegatorId === "string" ? delegatorId.trim() : "";
+    const cleanReqId = typeof reqId === "string" ? reqId.trim() : "";
+    const reject = reason => {
+      if (cleanReqId && cleanDelegatorId) {
+        this.sendDelegationResponse(
+          cleanReqId,
+          cleanDelegatorId,
+          `Unable to execute delegated task: ${reason}.`,
+          false,
+        );
+      }
+      UI.log("WARN", `Rejected delegated task ${cleanReqId || "(missing request id)"}: ${reason}`);
+      return false;
+    };
+
+    if (!goalManager || !desc || !cleanDelegatorId || !cleanReqId) {
+      return reject("missing task queue, description, delegator or request id");
+    }
+    if (desc.length > 1000 || cleanReqId.length > 256 || cleanDelegatorId.length > 256) {
+      return reject("delegated task metadata exceeds the accepted size limit");
+    }
 
     let grounded = task;
     if (typeof grounded?.tool !== "string" || !grounded.tool.trim()) {
@@ -1503,32 +1519,43 @@ export class PeerSwarm {
       const reason = !tool
         ? `no executable tool could be grounded for "${desc}"`
         : `tool [${tool}] is not registered on this peer`;
-      this.sendDelegationResponse(
-        reqId,
-        delegatorId,
-        `Unable to execute delegated task: ${reason}.`,
-        false,
-      );
-      return false;
+      return reject(reason);
+    }
+
+    const args = typeof grounded.args === "string"
+      ? grounded.args.trim()
+      : (typeof task.args === "string" ? task.args.trim() : "");
+    if (args.length > 12000) {
+      return reject("tool arguments exceed the 12000-character limit");
     }
 
     if (!Array.isArray(goalManager.taskQueue)) goalManager.taskQueue = [];
+    const maxTasks = Number.isInteger(goalManager.maxTasks) && goalManager.maxTasks > 0
+      ? goalManager.maxTasks
+      : 32;
+    if (goalManager.taskQueue.length >= maxTasks) {
+      return reject(`local task queue is full (${goalManager.taskQueue.length}/${maxTasks})`);
+    }
+
+    // Only copy the executable contract. Never trust peer-supplied local goal,
+    // parent, dependency, sequence, retry, SDR or args-template metadata.
     const delegatedTask = {
-      ...task,
       desc,
       tool,
-      args: typeof grounded.args === "string"
-        ? grounded.args
-        : (typeof task.args === "string" ? task.args : ""),
-      priority: Number.isFinite(task.priority) ? task.priority : 1.0,
-      delegatorId,
-      reqId,
+      args,
+      priority: Number.isFinite(task.priority)
+        ? Math.max(0, Math.min(5, task.priority))
+        : 1.0,
+      enqueuedAt: Date.now(),
+      retryCount: 0,
+      delegatorId: cleanDelegatorId,
+      reqId: cleanReqId,
       delegatedExecution: true,
     };
     goalManager.taskQueue.unshift(delegatedTask);
     UI.log(
       "SWM",
-      `Admitted delegated task "${desc}" as executable [${tool}] (ReqId: ${reqId.slice(0, 4)})`,
+      `Admitted delegated task "${desc}" as executable [${tool}] (ReqId: ${cleanReqId.slice(0, 4)})`,
     );
     return true;
   }
