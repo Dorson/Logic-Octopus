@@ -141,17 +141,17 @@ async function probe(browser, build, url) {
       exactArgsPreserved: admitted?.args === "grounded:Find the public API documentation",
       correlationPreserved: admitted?.delegatorId === "origin-peer" && admitted?.reqId === "req-in",
       queueConsumerSelectsExecutable: Boolean(selectedTask && selectedTask.tool === "web_search"),
-      peerCannotClaimLocalGoal: !("goalId" in (selectedTask || {})) && !("parentGoalId" in (selectedTask || {})),
+      peerCannotClaimLocalGoal: !("goalId" in (admitted || {})) && !("parentGoalId" in (admitted || {})),
       peerCannotInjectSequenceOrTemplate:
-        !("sequenceId" in (selectedTask || {})) &&
-        !("sequenceIndex" in (selectedTask || {})) &&
-        !("argsTemplate" in (selectedTask || {})) &&
-        !("dependsOn" in (selectedTask || {})),
+        !("sequenceId" in (admitted || {})) &&
+        !("sequenceIndex" in (admitted || {})) &&
+        !("argsTemplate" in (admitted || {})) &&
+        !("dependsOn" in (admitted || {})),
       peerRetryAndSDRMetadataDiscarded:
-        selectedTask?.retryCount === 0 &&
-        !("recoveryAttempts" in (selectedTask || {})) &&
-        !("sdr" in (selectedTask || {})),
-      remotePriorityIsClamped: selectedTask?.priority === 5,
+        admitted?.retryCount === 0 &&
+        !("recoveryAttempts" in (admitted || {})) &&
+        !("sdr" in (admitted || {})),
+      remotePriorityIsClamped: admitted?.priority === 5,
       explicitRejectedRequest: receiverReplies.some(reply => reply[0] === "req-in" && reply[3] === false)
     };
 
