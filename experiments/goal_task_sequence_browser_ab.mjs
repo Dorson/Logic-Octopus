@@ -235,6 +235,98 @@ async function probeBuild(browser, build, url) {
     const loadSheddingRemovedCount = beforeLoadShedding - loadShedManager.taskQueue.length;
     loadShedManager.clearTasks();
 
+    // The selected goal can be a child rather than the sequence root. Every
+    // sibling step still belongs to the same parent-owned logical sequence.
+    const childFocusedLoadShedManager = new GoalManager({});
+    const focusedSequenceRoot = {
+      id: "focused-sequence-root",
+      desc: "active parent sequence",
+      priority: 0.75
+    };
+    const focusedChildA = {
+      id: "focused-child-a",
+      parentId: focusedSequenceRoot.id,
+      sequenceId: focusedSequenceRoot.id,
+      desc: "selected active child",
+      priority: 0.65
+    };
+    const focusedChildB = {
+      id: "focused-child-b",
+      parentId: focusedSequenceRoot.id,
+      sequenceId: focusedSequenceRoot.id,
+      desc: "sibling active child",
+      priority: 0.6
+    };
+    const focusedChildC = {
+      id: "focused-child-c",
+      parentId: focusedSequenceRoot.id,
+      sequenceId: focusedSequenceRoot.id,
+      desc: "later sibling active child",
+      priority: 0.55
+    };
+    childFocusedLoadShedManager.goals = [
+      focusedSequenceRoot,
+      focusedChildA,
+      focusedChildB,
+      focusedChildC
+    ];
+    childFocusedLoadShedManager.getCurrentGoal = () => focusedChildA;
+    [1.3, 1.2, 1.1].forEach((priority, index) => {
+      const owner = [focusedChildA, focusedChildB, focusedChildC][index];
+      childFocusedLoadShedManager.enqueueTask(
+        "focused sequence step " + index,
+        "fs_read",
+        "/focused/" + index,
+        priority,
+        {
+          goalId: owner.id,
+          parentGoalId: focusedSequenceRoot.id,
+          sequenceId: focusedSequenceRoot.id,
+          sequenceIndex: index
+        }
+      );
+    });
+    [0.9, 1.4, 2.0].forEach((priority, index) => {
+      childFocusedLoadShedManager.enqueueTask(
+        "focused low independent " + index,
+        "env_explore",
+        "",
+        priority,
+        {}
+      );
+    });
+    childFocusedLoadShedManager.enqueueTask("focused high independent", "env_explore", "", 3.3, {});
+    const focusedLoadBefore = childFocusedLoadShedManager.taskQueue.length;
+    const focusedLoadMeta = Object.create(MetaprocessController.prototype);
+    focusedLoadMeta.goalManager = childFocusedLoadShedManager;
+    focusedLoadMeta.metrics = { load: 0.95, entropy: 0.1 };
+    focusedLoadMeta.agent = null;
+    focusedLoadMeta.currentState = "EXPLOIT";
+    focusedLoadMeta.cognitiveMomentum = 0.8;
+    const previousFocusedVmStress = VM.stress;
+    try {
+      VM.stress = 0;
+      focusedLoadMeta._balanceLoad();
+    } finally {
+      VM.stress = previousFocusedVmStress;
+    }
+    const focusedSequenceRemaining = childFocusedLoadShedManager.taskQueue
+      .filter(task => task.sequenceId === focusedSequenceRoot.id)
+      .sort((a, b) => a.sequenceIndex - b.sequenceIndex);
+    const childFocusedLoadSheddingPreservesCurrentSequence =
+      focusedLoadBefore === 7 &&
+      focusedSequenceRemaining.length === 3 &&
+      focusedSequenceRemaining.every((task, index) =>
+        task.sequenceIndex === index &&
+        task.goalId === [focusedChildA.id, focusedChildB.id, focusedChildC.id][index]
+      ) &&
+      childFocusedLoadShedManager.taskQueue.length === 4 &&
+      !childFocusedLoadShedManager.taskQueue.some(task => task.desc.startsWith("focused low independent")) &&
+      childFocusedLoadShedManager.taskQueue.some(task => task.desc === "focused high independent");
+    const childFocusedLoadSheddingRemovedCount =
+      focusedLoadBefore - childFocusedLoadShedManager.taskQueue.length;
+    childFocusedLoadShedManager.clearTasks();
+
 
     // Without an active goal, use the task-priority range rather than the
     // goal-priority range. VoI task scores are capped at 3.5; a cutoff of 7
@@ -1537,6 +1629,8 @@ async function probeBuild(browser, build, url) {
       hasAtomicLoadShedding,
       loadSheddingRemovedCount,
       loadSheddingPreservesSequenceIntegrity,
+      childFocusedLoadSheddingRemovedCount,
+      childFocusedLoadSheddingPreservesCurrentSequence,
       admittedPrioritiesFinite,
       selectedNonFinitePriorityTasks,
       nonFinitePriorityTasksRemainSelectable,
@@ -1644,6 +1738,8 @@ function summarize(run) {
     hasAtomicLoadShedding: run.hasAtomicLoadShedding,
     loadSheddingRemovedCount: run.loadSheddingRemovedCount,
     loadSheddingPreservesSequenceIntegrity: run.loadSheddingPreservesSequenceIntegrity,
+    childFocusedLoadSheddingRemovedCount: run.childFocusedLoadSheddingRemovedCount,
+    childFocusedLoadSheddingPreservesCurrentSequence: run.childFocusedLoadSheddingPreservesCurrentSequence,
     admittedPrioritiesFinite: run.admittedPrioritiesFinite,
     selectedNonFinitePriorityTasks: run.selectedNonFinitePriorityTasks,
     nonFinitePriorityTasksRemainSelectable: run.nonFinitePriorityTasksRemainSelectable,
@@ -1728,6 +1824,7 @@ try {
     !baseline.goalLocalCompletionCorrect ||
     baseline.failureRecoveryReproducesStaleExecution ||
     !baseline.loadSheddingPreservesSequenceIntegrity ||
+    !baseline.childFocusedLoadSheddingPreservesCurrentSequence ||
     !baseline.malformedSequenceRejectedAtomically ||
     !baseline.invalidSequenceDescriptionRejectedAtomically ||
     !baseline.duplicateIndicesRejectedAtomically ||
@@ -1750,6 +1847,7 @@ try {
     acceptsOneSharedExplicitSequenceId: candidate.sharedExplicitSequenceIdAccepted,
     evictsWholePlansUnderCapacityPressure: candidate.evictionPreservesWholeSequences,
     shedsWholeSequencesAndKeepsHighPriorityWork: candidate.loadSheddingPreservesSequenceIntegrity,
+    preservesWholeSequenceWhenSelectedGoalIsChild: candidate.childFocusedLoadSheddingPreservesCurrentSequence,
     shedsLowPriorityWorkWhenNoGoalIsActive: candidate.noGoalLoadSheddingCorrect,
     selectsTasksWithNonFiniteAdmissionPriority: candidate.nonFinitePriorityTasksRemainSelectable,
     recoversLegacyNonFinitePriorityQueueEntries: candidate.legacyNonFinitePriorityRemainsSelectable,
