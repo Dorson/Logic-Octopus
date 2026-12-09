@@ -1831,7 +1831,7 @@ export class GoalManager {
                 }
 
                 try {
-                  const dispatchedReqId = this.agent.swarm.delegateTask(task, expertPeerId, reqId);
+                  const dispatchedReqId = await this.agent.swarm.delegateTask(task, expertPeerId, reqId);
                   if (dispatchedReqId === reqId) {
                     prevSubGoalId = sgId;
                     delegated = true;
