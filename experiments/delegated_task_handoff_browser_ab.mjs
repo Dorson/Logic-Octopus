@@ -171,6 +171,7 @@ async function probe(browser, build, url) {
           groundGoalToAction: () => ({ tool: "web_search", args: "fallback query" })
         }
       });
+      manager.requestSave = () => {};
       manager.goals = [parent, child];
       manager.completeGoal = async (target, force) => {
         completed.push({
