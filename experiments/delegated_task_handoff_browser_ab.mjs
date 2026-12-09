@@ -1,0 +1,318 @@
+import { chromium } from "playwright";
+
+const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4183";
+const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4178";
+const reportPath = process.env.DELEGATED_HANDOFF_REPORT ||
+  "artifacts/intelligence/delegated-task-handoff-browser-ab.json";
+
+async function probe(browser, build, url) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+  await page.waitForFunction(
+    () => Boolean(window.Octopus && window.Octopus._booted),
+    null,
+    { timeout: 180000 }
+  );
+
+  const observations = await page.evaluate(async () => {
+    const [
+      { PeerSwarm },
+      { GoalManager },
+      { ActionStreamEngine },
+      { ToolForge }
+    ] = await Promise.all([
+      import("/src/swarm.js"),
+      import("/src/cognition/GoalManager.js"),
+      import("/src/engine/ActionStreamEngine.js"),
+      import("/src/ToolForge.js")
+    ]);
+
+    // Probe the same admission contract used by the receiver's swarm handler.
+    const receiverQueue = [];
+    const receiverReplies = [];
+    const receiverAgent = {
+      metaprocess: { goalManager: { taskQueue: receiverQueue } },
+      actionStream: {
+        groundGoalToAction: desc => ({
+          tool: "web_search",
+          args: "grounded:" + desc
+        })
+      },
+      swarm: null
+    };
+    const receiver = Object.create(PeerSwarm.prototype);
+    receiver.agent = receiverAgent;
+    receiver.sendDelegationResponse = (...args) => receiverReplies.push(args);
+    const incoming = {
+      desc: "Find the public API documentation",
+      priority: 2.5
+    };
+    let receiverAccepted = false;
+    if (typeof receiver._acceptDelegatedTask === "function") {
+      receiverAccepted = receiver._acceptDelegatedTask(incoming, "origin-peer", "req-in");
+    } else {
+      incoming.delegatorId = "origin-peer";
+      incoming.reqId = "req-in";
+      receiverQueue.unshift(incoming);
+      receiverAccepted = true;
+    }
+    const admitted = receiverQueue[0] || null;
+    const receiverAdmission = {
+      accepted: receiverAccepted,
+      queued: Boolean(admitted),
+      hasExecutableTool: Boolean(admitted && typeof admitted.tool === "string" && admitted.tool),
+      exactArgsPreserved: admitted?.args === "grounded:Find the public API documentation",
+      correlationPreserved: admitted?.delegatorId === "origin-peer" && admitted?.reqId === "req-in",
+      explicitRejectedRequest: receiverReplies.some(reply => reply[0] === "req-in" && reply[3] === false)
+    };
+
+    // Exercise the actual ActionStreamEngine through a stubbed tool boundary.
+    const sentResponses = [];
+    const actionAgent = {
+      ctxSDR: null,
+      workingMemory: null,
+      swarm: {
+        sendDelegationResponse(reqId, peerId, result, success) {
+          sentResponses.push({ reqId, peerId, result, success });
+        }
+      },
+      ingest() {}
+    };
+    const stream = new ActionStreamEngine(actionAgent);
+    stream._produceGoalOutcomeArtifact = async () => {};
+    stream._ingestEmpiricalActionOutcome = () => {};
+    const originalUse = ToolForge.use;
+    let streamSuccess, streamFailure;
+    try {
+      ToolForge.use = async () => "Matched public reference; evidence payload from peer.";
+      streamSuccess = await stream.executeActionStream({
+        tool: "web_search",
+        args: "API documentation",
+        desc: "peer search success",
+        delegatorId: "origin-peer",
+        reqId: "req-run-success"
+      }, null);
+
+      ToolForge.use = async () => "Error: peer tool unavailable.";
+      streamFailure = await stream.executeActionStream({
+        tool: "web_search",
+        args: "API documentation",
+        desc: "peer search failure",
+        delegatorId: "origin-peer",
+        reqId: "req-run-failure"
+      }, null);
+    } finally {
+      ToolForge.use = originalUse;
+    }
+
+    const successReply = sentResponses.find(reply => reply.reqId === "req-run-success");
+    const failureReply = sentResponses.find(reply => reply.reqId === "req-run-failure");
+    const executionResponse = {
+      successfulToolCallSucceeded: streamSuccess?.success === true,
+      successReplyExact: Boolean(
+        successReply &&
+        successReply.peerId === "origin-peer" &&
+        successReply.result === "Matched public reference; evidence payload from peer." &&
+        successReply.success === true
+      ),
+      failureToolCallFailed: streamFailure?.success === false,
+      failureReplyExact: Boolean(
+        failureReply &&
+        failureReply.peerId === "origin-peer" &&
+        failureReply.result === "Error: peer tool unavailable." &&
+        failureReply.success === false
+      ),
+      responseCount: sentResponses.length
+    };
+
+    function buildGoalManager(sequenceIndex = 1) {
+      const completed = [];
+      const queuedFallbacks = [];
+      const parent = {
+        id: "parent-" + sequenceIndex,
+        desc: "Parent research plan",
+        sequenceId: "seq-" + sequenceIndex,
+        lastToolResult: null,
+        sequenceFailure: null,
+        subGoals: []
+      };
+      const child = {
+        id: "child-" + sequenceIndex,
+        desc: "[DELEGATED to abcd] Search the reference",
+        parentId: parent.id,
+        sequenceId: parent.sequenceId,
+        sequenceIndex,
+        delegatedTool: "web_search",
+        delegatedArgs: "public API documentation",
+        delegatorId: "origin-peer",
+        reqId: "req-parent-" + sequenceIndex,
+        sdr: null,
+        priority: 2
+      };
+      const manager = new GoalManager({
+        swarm: {
+          sendDelegationResponse(...args) { completed.push({ echo: args }); }
+        },
+        actionStream: {
+          groundGoalToAction: () => ({ tool: "web_search", args: "fallback query" })
+        }
+      });
+      manager.goals = [parent, child];
+      manager.completeGoal = async (target, force) => {
+        completed.push({
+          completed: true,
+          target,
+          force,
+          childDelegatorIdAtCompletion: child.delegatorId,
+          childReqIdAtCompletion: child.reqId
+        });
+        manager.goals = manager.goals.filter(goal => goal.id !== child.id);
+      };
+      manager.enqueueTask = (...args) => queuedFallbacks.push(args);
+      return { manager, parent, child, completed, queuedFallbacks };
+    }
+
+    const successScenario = buildGoalManager(1);
+    const successHandled = successScenario.manager.handleDelegationResponse(
+      "req-parent-1",
+      "Exact output from remote peer",
+      true
+    );
+    const successfulHandoff = {
+      responseHandled: successHandled !== false,
+      parentResultExact: Boolean(
+        successScenario.parent.lastToolResult &&
+        successScenario.parent.lastToolResult.result === "Exact output from remote peer" &&
+        successScenario.parent.lastToolResult.sequenceId === "seq-1" &&
+        successScenario.parent.lastToolResult.sequenceIndex === 1
+      ),
+      childCompleted: !successScenario.manager.goals.some(goal => goal.id === "child-1"),
+      delegationMetadataClearedBeforeCompletion: successScenario.completed.some(item =>
+        item.completed &&
+        item.childDelegatorIdAtCompletion === null &&
+        item.childReqIdAtCompletion === null
+      ),
+      noResponseEcho: !successScenario.completed.some(item => item.echo)
+    };
+
+    const failureScenario = buildGoalManager(1);
+    const failureHandled = failureScenario.manager.handleDelegationResponse(
+      "req-parent-1",
+      "Error: remote peer unavailable",
+      false
+    );
+    const fallback = failureScenario.queuedFallbacks[0] || null;
+    const failedPeerRecovery = {
+      responseHandled: failureHandled !== true,
+      childRemainsActive: failureScenario.manager.goals.some(goal => goal.id === "child-1"),
+      noFalseCompletion: !failureScenario.completed.some(item => item.completed),
+      failureRecordedAtCorrectIndex:
+        failureScenario.parent.sequenceFailure?.sequenceId === "seq-1" &&
+        failureScenario.parent.sequenceFailure?.sequenceIndex === 1,
+      localFallbackQueued: Boolean(fallback && fallback[1] === "web_search"),
+      fallbackArgsPreserved: Boolean(fallback && fallback[2] === "public API documentation"),
+      fallbackSequenceOwnershipPreserved: Boolean(
+        fallback &&
+        fallback[4]?.sequenceId === "seq-1" &&
+        fallback[4]?.sequenceIndex === 1 &&
+        fallback[4]?.parentGoalId === "parent-1"
+      ),
+      delegationPrefixRemoved: failureScenario.child.desc === "Search the reference",
+      peerCorrelationCleared:
+        failureScenario.child.delegatorId === null && failureScenario.child.reqId === null
+    };
+
+    return {
+      receiverAdmission,
+      executionResponse,
+      successfulHandoff,
+      failedPeerRecovery
+    };
+  });
+
+  await page.close();
+  return { build, observations, pageErrors };
+}
+
+function summarize(run) {
+  const o = run.observations;
+  const checks = {
+    delegatedTaskArrivesExecutable: o.receiverAdmission.hasExecutableTool,
+    delegatedArgumentsAndCorrelationPreserved:
+      o.receiverAdmission.exactArgsPreserved && o.receiverAdmission.correlationPreserved,
+    successResponseReturnsExactToolOutput: o.executionResponse.successReplyExact,
+    failureResponseReturnsExplicitFailure: o.executionResponse.failureReplyExact,
+    oneReplyPerDelegatedExecution: o.executionResponse.responseCount === 2,
+    successfulPeerResultEntersParentSequence: o.successfulHandoff.parentResultExact,
+    completedPeerGoalDoesNotEchoResponse:
+      o.successfulHandoff.delegationMetadataClearedBeforeCompletion &&
+      o.successfulHandoff.noResponseEcho,
+    failedPeerGoalIsNotFalselyCompleted: o.failedPeerRecovery.noFalseCompletion,
+    failedPeerWorkIsRequeuedLocally:
+      o.failedPeerRecovery.localFallbackQueued &&
+      o.failedPeerRecovery.fallbackArgsPreserved,
+    localFallbackKeepsSequenceIdentity:
+      o.failedPeerRecovery.failureRecordedAtCorrectIndex &&
+      o.failedPeerRecovery.fallbackSequenceOwnershipPreserved,
+    failedPeerGoalRemainsRecoverable:
+      o.failedPeerRecovery.childRemainsActive &&
+      o.failedPeerRecovery.delegationPrefixRemoved &&
+      o.failedPeerRecovery.peerCorrelationCleared
+  };
+  return {
+    build: run.build,
+    checks,
+    passed: Object.values(checks).filter(Boolean).length,
+    total: Object.keys(checks).length,
+    observations: o,
+    pageErrors: run.pageErrors
+  };
+}
+
+const browser = await chromium.launch({ headless: true });
+try {
+  const baseline = summarize(await probe(browser, "baseline", baselineUrl));
+  const candidate = summarize(await probe(browser, "candidate", candidateUrl));
+  const baselineReproducesDelegationDefects = {
+    rawDelegatedTaskHasNoExecutableTool:
+      !baseline.observations.receiverAdmission.hasExecutableTool,
+    delegatedExecutionDoesNotReply:
+      baseline.observations.executionResponse.responseCount === 0,
+    successfulPeerOutputIsNotHandedOff:
+      !baseline.observations.successfulHandoff.parentResultExact,
+    failedPeerResponseIsIgnored:
+      !baseline.observations.failedPeerRecovery.failureRecordedAtCorrectIndex &&
+      baseline.observations.failedPeerRecovery.noFalseCompletion === false
+  };
+  const candidateReadyForPromotion =
+    Object.values(candidate.checks).every(Boolean) &&
+    candidate.pageErrors.length === 0 &&
+    Object.values(baselineReproducesDelegationDefects).every(Boolean);
+  const report = {
+    generatedAt: new Date().toISOString(),
+    design: "Paired Chromium full-app A/B diagnostic. Tests executable task admission, exact tool-result response, parent sequence publication, response-loop prevention, and local recovery after peer failure. No live peer network is required; the real peer message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    baseline,
+    candidate,
+    baselineReproducesDelegationDefects,
+    candidateReadyForPromotion
+  };
+  const fs = await import("node:fs/promises");
+  const path = await import("node:path");
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    baseline: { passed: baseline.passed, total: baseline.total, pageErrors: baseline.pageErrors },
+    candidate: { passed: candidate.passed, total: candidate.total, checks: candidate.checks, pageErrors: candidate.pageErrors },
+    baselineReproducesDelegationDefects,
+    candidateReadyForPromotion,
+    report: reportPath
+  }, null, 2));
+  if (!candidateReadyForPromotion) process.exitCode = 1;
+} catch (error) {
+  console.error("[delegated-task-handoff-browser-ab] fatal:", error);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
