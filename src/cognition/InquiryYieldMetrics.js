@@ -21,7 +21,7 @@ export function calculateInquiryYieldMetrics(stats = null) {
 
   const total = count(stats?.total);
   const verified = count(stats?.verified, total);
-  const revised = count(stats?.revised, total);
+  const revised = count(stats?.revised, Math.max(0, total - verified));
   const denominator = total + 2;
   const verificationRate = (verified + 1) / denominator;
   const revisionRate = revised / denominator;
