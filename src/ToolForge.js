@@ -95,8 +95,28 @@ export const ToolForge = {
 
   _updateToolIndex(name, desc) {
     const sdr = SDR.simHash(desc || name);
-    this.toolIndex.insert(name, sdr);
+    try {
+      // LSHIndex stores only the projected signature, not the temporary SDR.
+      this.toolIndex.insert(name, sdr);
+    } finally {
+      SDR.release(sdr);
+    }
     this._toolSearchIndexDirty = true;
+  },
+
+  _removeToolFromIndexes(name, tool = this.registry.get(name)) {
+    if (!this.registry.delete(name)) return false;
+
+    const sdr = SDR.simHash(tool?.desc || name);
+    try {
+      this.toolIndex.remove(name, sdr);
+    } finally {
+      SDR.release(sdr);
+    }
+
+    // Rebuild BM25 profiles lazily on the next semantic lookup.
+    this._toolSearchIndexDirty = true;
+    return true;
   },
 
   _ensureToolSearchIndex() {
@@ -775,9 +795,8 @@ export const ToolForge = {
     }
 
     if (!allPassed && testCases.length > 0) {
-      // Rollback unverified tool
-      this.registry.delete(name);
-      this._toolSearchIndexDirty = true;
+      // Rollback unverified tool from both retrieval indexes.
+      this._removeToolFromIndexes(name);
       bus.emit("SYS_TOOLS_UPDATED");
       ErrorHandler.warn("ToolForge", `Tool [${name}] failed sandbox contract tests, rejected.`);
       return { success: false, reason: "Sandbox contract assertion failed", testResults };
@@ -966,9 +985,8 @@ export const ToolForge = {
             type: "ERR",
             msg: `CI Loop: Tool [${name}] deprecated due to low efficacy (${(tool.efficacy || 0).toFixed(2)}).`,
           });
-          this.registry.delete(name);
-          // Rebuild BM25 profiles so deleted tools and their document frequencies disappear.
-          this._toolSearchIndexDirty = true;
+          // Remove the deprecated tool from both LSH and BM25 retrieval indexes.
+          this._removeToolFromIndexes(name, tool);
           bus.emit("SYS_TOOLS_UPDATED");
         }
       }

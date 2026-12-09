@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { BM25RerankingEngine } from "../src/cognition/BM25RerankingEngine.js";
+import { LSHIndex, SDR } from "../src/structs.js";
+import { ToolForge } from "../src/ToolForge.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const toolForgePath = path.resolve(here, "../src/ToolForge.js");
@@ -134,4 +136,52 @@ gate("tool deprecation invalidates the cached tool-profile index", () => {
   );
 });
 
-process.stdout.write(`\n${passed}/4 BM25 index-mutation regression gates passed.\n`);
+
+gate("removing a tool evicts its legacy LSH candidate and BM25 profile", () => {
+  const description = "temporary validation tool for exact LSH removal";
+  const index = new LSHIndex(4, 10);
+  const indexed = SDR.simHash(description);
+  try {
+    index.insert("temporary-tool", indexed);
+  } finally {
+    SDR.release(indexed);
+  }
+
+  const beforeQuery = SDR.simHash(description);
+  let before;
+  try {
+    before = index.query(beforeQuery, 10);
+  } finally {
+    SDR.release(beforeQuery);
+  }
+  assert.ok(before.includes("temporary-tool"), "the candidate must be indexed before removal");
+
+  const tool = { desc: description, custom: true };
+  const context = {
+    registry: new Map([["temporary-tool", tool]]),
+    toolIndex: index,
+    _toolSearchIndexDirty: false
+  };
+  assert.equal(ToolForge._removeToolFromIndexes.call(context, "temporary-tool", tool), true);
+  assert.equal(context.registry.has("temporary-tool"), false);
+  assert.equal(context._toolSearchIndexDirty, true);
+
+  const afterQuery = SDR.simHash(description);
+  let after;
+  try {
+    after = index.query(afterQuery, 10);
+  } finally {
+    SDR.release(afterQuery);
+  }
+  assert.equal(after.includes("temporary-tool"), false, "removed tool must not remain in LSH candidates");
+});
+
+gate("temporary SDRs are released after LSH insertion", () => {
+  const start = toolForgeSource.indexOf("  _updateToolIndex(name, desc) {");
+  const end = toolForgeSource.indexOf("  _removeToolFromIndexes(", start);
+  assert.notEqual(start, -1, "_updateToolIndex exists");
+  assert.notEqual(end, -1, "_removeToolFromIndexes follows it");
+  const updateMethod = toolForgeSource.slice(start, end);
+  assert.match(updateMethod, /try\s*\{[\s\S]*?this\.toolIndex\.insert\(name, sdr\);[\s\S]*?finally\s*\{\s*SDR\.release\(sdr\);\s*\}/);
+});
+\nprocess.stdout.write(`\n${passed}/6 BM25 index-mutation regression gates passed.\n`);
