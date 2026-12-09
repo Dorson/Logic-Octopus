@@ -45,9 +45,19 @@ gate("selector initializes empirical yield from an empty map", () => {
   assert.doesNotMatch(selectorSource, /\["(?:CAUSAL_TEST|EMPIRICAL_GROUNDING|DEDUCTIVE_ENTAILMENT)",\s*\{\s*total:\s*[1-9]/);
 });
 
+gate("verified and revised outcomes cannot exceed observed total", () => {
+  const bounded = calculateInquiryYieldMetrics({ total: 2, verified: 2, revised: 2 });
+  assert.equal(bounded.verificationRate, 0.75);
+  assert.equal(bounded.revisionRate, 0);
+});
+
+gate("selector imports the production yield helper", () => {
+  assert.match(selectorSource, /import\s*\{\s*createEmptyInquiryYieldStats,\s*calculateInquiryYieldMetrics\s*\}\s*from\s*["']\.\/InquiryYieldMetrics\.js["']/);
+});
+
 gate("selector applies the tested score helper and zero-count UCB fallback", () => {
   assert.match(selectorSource, /calculateInquiryYieldMetrics\(yieldStat\)/);
   assert.match(selectorSource, /\{\s*total:\s*0,\s*meanEvidenceGain:\s*0\.5\s*\}/);
 });
 
-process.stdout.write(`\n${passed}/7 inquiry-yield regression gates passed.\n`);
+process.stdout.write(`\n${passed}/9 inquiry-yield regression gates passed.\n`);
