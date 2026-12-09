@@ -9,6 +9,8 @@
  * memory, or inspect live browser state. Unknown intents fall through to the
  * existing higher-level reasoning/semantic selection paths.
  */
+import { resolvePersistenceTool } from "./PersistenceIntent.js";
+
 export class IntentInterpreter {
   static _hasTool(registry, name) {
     return Boolean(registry && typeof registry.has === "function" && registry.has(name));
@@ -264,7 +266,8 @@ export class IntentInterpreter {
         priority: 2.0
       }];
       const wantsSummary = /\b(?:summari[sz]e|summary)\b/i.test(lower);
-      const wantsPersistence = /\b(save|write|append|store)\b/i.test(lower);
+      const saveTool = resolvePersistenceTool(text);
+      const wantsPersistence = Boolean(saveTool);
       const targetPathMatch = text.match(/\b(?:save|write|append|store)\b[\s\S]*?\b(?:to|in)\s+(\/[^\s,;|]+)/i);
       const targetPath = targetPathMatch
         ? this._cleanTrailingPunctuation(targetPathMatch[1])
@@ -286,7 +289,7 @@ export class IntentInterpreter {
       }
 
       if (wantsPersistence && hasPreviousResult) {
-        const saveTool = /\b(write)\b/i.test(lower) ? "fs_write" : "fs_append";
+        
         if (has(saveTool)) {
           steps.push({
             tool: saveTool,
