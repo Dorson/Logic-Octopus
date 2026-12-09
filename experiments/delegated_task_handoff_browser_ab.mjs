@@ -35,10 +35,15 @@ async function probe(browser, build, url) {
     // the outgoing packet (not merely that a test stub accepted the argument).
     let outboundPacket = null;
     const outboundSwarm = Object.create(PeerSwarm.prototype);
-    outboundSwarm._sendTo = (peerId, message) => {
-      outboundPacket = { peerId, message };
-    };
-    const dispatchedReqId = outboundSwarm.delegateTask(
+    outboundSwarm.myId = "local-peer";
+    outboundSwarm.identity = null;
+    outboundSwarm.peers = new Map([["target-peer", { slotId: "slot-1" }]]);
+    outboundSwarm.conns = new Map([["slot-1", {
+      open: true,
+      send(message) { outboundPacket = { peerId: "target-peer", message }; }
+    }]]);
+    outboundSwarm.bc = null;
+    const dispatchedReqId = await outboundSwarm.delegateTask(
       {
         desc: "Find the public API documentation",
         tool: "web_search",
@@ -47,11 +52,25 @@ async function probe(browser, build, url) {
       "target-peer",
       "pre-registered-request"
     );
+
+    const noRouteSwarm = Object.create(PeerSwarm.prototype);
+    noRouteSwarm.myId = "local-peer";
+    noRouteSwarm.identity = null;
+    noRouteSwarm.peers = new Map();
+    noRouteSwarm.conns = new Map();
+    noRouteSwarm.bc = null;
+    const noRouteRequestId = await noRouteSwarm.delegateTask(
+      { desc: "Send with no route", tool: "web_search", args: "query" },
+      "offline-peer",
+      "offline-request"
+    );
+
     const outboundRequest = {
       returnedRequestIdMatches: dispatchedReqId === "pre-registered-request",
       packetRequestIdMatches:
         outboundPacket?.message?.payload?.reqId === "pre-registered-request",
-      packetTargetMatches: outboundPacket?.peerId === "target-peer"
+      packetTargetMatches: outboundPacket?.peerId === "target-peer",
+      noRouteDoesNotReturnRequestId: noRouteRequestId === null
     };
 
     // The local meta-process must retry ordinary work but not work delegated
@@ -490,6 +509,8 @@ function summarize(run) {
       o.outboundRequest.returnedRequestIdMatches &&
       o.outboundRequest.packetRequestIdMatches &&
       o.outboundRequest.packetTargetMatches,
+    missingTransportDoesNotCreatePendingDelegation:
+      o.outboundRequest.noRouteDoesNotReturnRequestId,
     delegatedTasksAreNotRetriedByReceivingMetaProcess:
       o.retryPolicyResult.delegatedTaskSkipped,
     localMetaProcessRetriesRemainAvailable:
@@ -564,6 +585,8 @@ try {
   const baselineReproducesDelegationDefects = {
     preRegisteredRequestIdIsNotSent:
       !baseline.observations.outboundRequest.packetRequestIdMatches,
+    baselineReportsSuccessWithoutTransport:
+      !baseline.observations.outboundRequest.noRouteDoesNotReturnRequestId,
     baselineMetaProcessWouldRetryDelegatedTask:
       !baseline.observations.retryPolicyResult.delegatedTaskSkipped,
     rawDelegatedTaskHasNoExecutableTool:
@@ -600,7 +623,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests outbound request correlation, executable task admission and tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback, outbound request correlation, executable task admission and tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
