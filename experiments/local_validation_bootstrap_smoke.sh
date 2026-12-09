@@ -17,8 +17,9 @@ for n in 1 2 3; do
   printf 'history-%s\n' "$n" >> "$TMP/seed/history.txt"
   git -C "$TMP/seed" add history.txt
   git -C "$TMP/seed" commit -m "history $n" >/dev/null
-  eval "BASELINE_$n=$(git -C "$TMP/seed" rev-parse HEAD)"
 done
+BASELINE_1="$(git -C "$TMP/seed" rev-parse HEAD~2)"
+BASELINE_2="$(git -C "$TMP/seed" rev-parse HEAD~1)"
 
 git -C "$TMP/seed" branch -M evidence/goal-task-sequencing
 git -C "$TMP/seed" remote add origin "$TMP/remote.git"

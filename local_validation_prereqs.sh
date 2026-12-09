@@ -15,7 +15,7 @@ octopus_ensure_git_refs() {
       missing+=("$ref")
     fi
   done
-  (("${#missing[@]}" == 0)) && return 0
+  if (( ${#missing[@]} == 0 )); then return 0; fi
 
   if [[ "${FETCH_TEST_HISTORY:-1}" != "1" ]]; then
     printf 'Pinned test baseline history is missing: %s\n' "${missing[*]}" >&2
@@ -51,7 +51,7 @@ octopus_ensure_git_refs() {
       missing+=("$ref")
     fi
   done
-  if (("${#missing[@]}" > 0)); then
+  if (( ${#missing[@]} > 0 )); then
     shallow="$(git -C "$root" rev-parse --is-shallow-repository)"
     if [[ "$shallow" == "true" ]]; then
       git -C "$root" fetch --no-tags --unshallow "$remote" "$pr_spec" || true
@@ -66,7 +66,7 @@ octopus_ensure_git_refs() {
       missing+=("$ref")
     fi
   done
-  if (("${#missing[@]}" > 0)); then
+  if (( ${#missing[@]} > 0 )); then
     printf 'Unable to recover pinned test baseline commit(s):\n' >&2
     printf '  %s\n' "${missing[@]}" >&2
     printf 'Fetched %s/%s history. Check remote access or set BASELINE_HISTORY_BRANCH / BASELINE_HISTORY_PR.\n' "$remote" "$branch" >&2

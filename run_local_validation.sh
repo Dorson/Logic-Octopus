@@ -21,7 +21,7 @@ octopus_ensure_node_dependencies "$ROOT"
 octopus_ensure_chromium "$ROOT"
 
 mapfile -t ALLOCATED_PORTS < <(octopus_allocate_ports 8)
-if (("${#ALLOCATED_PORTS[@]}" != 8)); then
+if (( ${#ALLOCATED_PORTS[@]} != 8 )); then
   echo "Unable to allocate eight distinct local test ports." >&2
   exit 3
 fi
