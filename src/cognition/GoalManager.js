@@ -778,23 +778,78 @@ export class GoalManager {
     const now = Date.now();
     let reclaimedCount = 0;
     for (const goal of this.goals) {
-      const isDelegated = (goal.delegatorId && goal.reqId) || 
-                          (goal.reqId && (goal.desc.startsWith("[DELEGATED to") || goal.delegatedToPeer)) ||
+      const isDelegated = (goal.delegatorId && goal.reqId) ||
+                          (goal.reqId && (goal.desc?.startsWith("[DELEGATED to") || goal.delegatedToPeer)) ||
                           (goal.desc && goal.desc.startsWith("[DELEGATED to"));
       const pendingDuration = now - (goal.delegatedAt || goal.created || now);
-      if (isDelegated && pendingDuration > maxPendingMs) {
-        const prevDesc = goal.desc;
-        goal.delegatorId = null;
-        goal.reqId = null;
-        goal.delegatedToPeer = null;
-        goal.desc = goal.desc.replace(/^\[DELEGATED to [^\]]+\]\s*/, "");
-        bus.emit("SYS_LOG", {
-          type: "GOAL",
-          msg: `Autonomous Reclaim: Peer timeout (>25s) on "${prevDesc}". Reclaimed for local execution.`,
+      if (!isDelegated || pendingDuration <= maxPendingMs) continue;
+
+      const prevDesc = goal.desc;
+      goal.delegatorId = null;
+      goal.reqId = null;
+      goal.delegatedToPeer = null;
+      goal.delegatedAt = null;
+      goal.desc = String(goal.desc || "").replace(/^\[DELEGATED to [^\]]+\]\s*/, "");
+
+      // A timeout is a local recovery event, not merely a metadata cleanup.
+      // Requeue the original executable contract at the same sequence index
+      // so later children remain dependency-blocked until this step succeeds.
+      const grounded = goal.delegatedTool
+        ? null
+        : this.agent?.actionStream?.groundGoalToAction(goal.desc, goal.sdr);
+      const fallbackTool = goal.delegatedTool || grounded?.tool;
+      const fallbackArgs = typeof goal.delegatedArgs === "string"
+        ? goal.delegatedArgs
+        : (typeof grounded?.args === "string" ? grounded.args : "");
+      const sequenceOwner = goal.parentId
+        ? this.goals.find(candidate => candidate.id === goal.parentId) || null
+        : null;
+      const sequenceId = goal.sequenceId || sequenceOwner?.sequenceId || goal.id;
+      const sequenceIndex = Number.isInteger(goal.sequenceIndex) ? goal.sequenceIndex : 0;
+
+      let fallbackQueued = false;
+      if (fallbackTool) {
+        this.enqueueTask(goal.desc, fallbackTool, fallbackArgs, goal.priority, {
+          goalId: goal.id,
+          parentGoalId: goal.parentId || null,
+          dependsOn: goal.dependsOn || null,
+          sequenceId,
+          sequenceIndex,
+          sequencePhase: Number.isFinite(goal.sequencePhase) ? goal.sequencePhase : 0,
         });
-        reclaimedCount++;
+        fallbackQueued = this.taskQueue.some(task =>
+          task &&
+          task.goalId === goal.id &&
+          task.sequenceId === sequenceId &&
+          task.sequenceIndex === sequenceIndex &&
+          task.tool === fallbackTool
+        );
       }
+
+      if (!fallbackQueued && sequenceOwner && sequenceId) {
+        sequenceOwner.sequenceFailure = {
+          sequenceId,
+          sequenceIndex,
+          tool: fallbackTool || "peer_delegation",
+          recoveryAttempts: 0,
+          terminal: true,
+          error: fallbackTool
+            ? "Local task queue rejected the reclaimed delegated step."
+            : "Timed-out delegated step could not be grounded to a local tool.",
+          updatedAt: Date.now(),
+        };
+      }
+
+      bus.emit("SYS_LOG", {
+        type: fallbackQueued ? "GOAL" : "WARN",
+        msg: fallbackQueued
+          ? `Autonomous Reclaim: Peer timeout (>25s) on "${prevDesc}". Requeued [${fallbackTool}] locally at sequence step ${sequenceIndex}.`
+          : `Autonomous Reclaim: Peer timeout on "${prevDesc}", but local recovery could not be queued.`,
+      });
+      reclaimedCount++;
     }
+
+    if (reclaimedCount > 0) this.requestSave();
     return reclaimedCount;
   }
 
