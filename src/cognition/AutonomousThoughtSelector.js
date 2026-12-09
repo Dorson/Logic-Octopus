@@ -606,7 +606,7 @@ export class AutonomousThoughtSelector {
     // 1. Update Empirical Verification Yield for this pattern
     let stat = this.yieldByType.get(inqType);
     if (!stat) {
-      stat = { total: 0, verified: 0, revised: 0, disproven: 0, meanEvidenceGain: 0.5 };
+      stat = createEmptyInquiryYieldStats();
       this.yieldByType.set(inqType, stat);
     }
 
