@@ -29,11 +29,9 @@ async function probe(browser, build, url) {
       import("/src/ToolForge.js")
     ]);
 
-    // Probe the same admission contract used by the receiver's swarm handler.
-    const receiverQueue = [];
+    // Probe the receiver admission contract through the real GoalManager queue.
     const receiverReplies = [];
     const receiverAgent = {
-      metaprocess: { goalManager: { taskQueue: receiverQueue } },
       actionStream: {
         groundGoalToAction: desc => ({
           tool: "web_search",
@@ -42,6 +40,10 @@ async function probe(browser, build, url) {
       },
       swarm: null
     };
+    const receiverManager = new GoalManager(receiverAgent);
+    receiverManager.goals = [];
+    receiverAgent.metaprocess = { goalManager: receiverManager };
+    const receiverQueue = receiverManager.taskQueue;
     const receiver = Object.create(PeerSwarm.prototype);
     receiver.agent = receiverAgent;
     receiver.sendDelegationResponse = (...args) => receiverReplies.push(args);
@@ -59,12 +61,14 @@ async function probe(browser, build, url) {
       receiverAccepted = true;
     }
     const admitted = receiverQueue[0] || null;
+    const selectedTask = receiverManager.dequeueTask();
     const receiverAdmission = {
       accepted: receiverAccepted,
       queued: Boolean(admitted),
       hasExecutableTool: Boolean(admitted && typeof admitted.tool === "string" && admitted.tool),
       exactArgsPreserved: admitted?.args === "grounded:Find the public API documentation",
       correlationPreserved: admitted?.delegatorId === "origin-peer" && admitted?.reqId === "req-in",
+      queueConsumerSelectsExecutable: Boolean(selectedTask && selectedTask.tool === "web_search"),
       explicitRejectedRequest: receiverReplies.some(reply => reply[0] === "req-in" && reply[3] === false)
     };
 
@@ -303,6 +307,8 @@ function summarize(run) {
     delegatedTaskArrivesExecutable: o.receiverAdmission.hasExecutableTool,
     delegatedArgumentsAndCorrelationPreserved:
       o.receiverAdmission.exactArgsPreserved && o.receiverAdmission.correlationPreserved,
+    realQueueConsumerCanSelectDelegatedTask:
+      o.receiverAdmission.queueConsumerSelectsExecutable,
     successResponseReturnsExactToolOutput: o.executionResponse.successReplyExact,
     failureResponseReturnsExplicitFailure: o.executionResponse.failureReplyExact,
     oneReplyPerDelegatedExecution: o.executionResponse.responseCount === 2,
@@ -342,7 +348,8 @@ try {
   const candidate = summarize(await probe(browser, "candidate", candidateUrl));
   const baselineReproducesDelegationDefects = {
     rawDelegatedTaskHasNoExecutableTool:
-      !baseline.observations.receiverAdmission.hasExecutableTool,
+      !baseline.observations.receiverAdmission.hasExecutableTool &&
+      !baseline.observations.receiverAdmission.queueConsumerSelectsExecutable,
     delegatedExecutionDoesNotReply:
       baseline.observations.executionResponse.responseCount === 0,
     successfulPeerOutputIsNotHandedOff:
