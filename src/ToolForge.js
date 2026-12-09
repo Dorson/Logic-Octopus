@@ -967,6 +967,8 @@ export const ToolForge = {
             msg: `CI Loop: Tool [${name}] deprecated due to low efficacy (${(tool.efficacy || 0).toFixed(2)}).`,
           });
           this.registry.delete(name);
+          // Rebuild BM25 profiles so deleted tools and their document frequencies disappear.
+          this._toolSearchIndexDirty = true;
           bus.emit("SYS_TOOLS_UPDATED");
         }
       }

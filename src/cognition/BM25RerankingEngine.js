@@ -114,7 +114,6 @@ export class BM25RerankingEngine {
         this.postings.set(term, list);
       }
       list.push({ docId: id, tf });
-      this.idfCache.delete(term); // invalidate cached IDF
     }
 
     const vec = extractUint32Vector(sdrOrVector);
@@ -125,6 +124,8 @@ export class BM25RerankingEngine {
     this.totalDocs++;
     this.totalLength += docLen;
     this.avgdl = this.totalLength / Math.max(1, this.totalDocs);
+    // Every IDF depends on corpus size (N), even when this document has no matching term.
+    this.idfCache.clear();
     this.stats.totalIndexed++;
   }
 
@@ -137,7 +138,6 @@ export class BM25RerankingEngine {
       const idx = list.findIndex(p => p.docId === id);
       if (idx !== -1) {
         list.splice(idx, 1);
-        this.idfCache.delete(term);
       }
     }
 
@@ -148,6 +148,8 @@ export class BM25RerankingEngine {
     this.totalDocs = Math.max(0, this.totalDocs - 1);
     this.totalLength = Math.max(0, this.totalLength - docLen);
     this.avgdl = this.totalDocs > 0 ? this.totalLength / this.totalDocs : 0.0;
+    // Removing any document changes N and therefore invalidates every cached IDF.
+    this.idfCache.clear();
 
     return true;
   }
