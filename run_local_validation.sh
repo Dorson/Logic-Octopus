@@ -31,7 +31,7 @@ run reasoning-cache "${URL[core]}" experiments/reasoning_cache_freshness_browser
 run concurrent-turns "${URL[core]}" experiments/concurrent_user_turns_browser_ab.mjs USER_QUEUE_SAMPLES=7
 run possessive-context "${URL[core]}" experiments/dialogue_possessive_context_browser_ab.mjs
 FACT_MEMORY_BASELINE_URL="${URL[fact]}" CANDIDATE_URL="$CANDIDATE" node experiments/structured_fact_recall_browser_ab.mjs
-run correction-retraction "${URL[state]}" experiments/fact_corrections_retractions_browser_ab.mjs
+FACT_STATE_BASELINE_URL="${URL[state]}" CANDIDATE_URL="$CANDIDATE" node experiments/fact_corrections_retractions_browser_ab.mjs
 run negative-polarity "${URL[negative]}" experiments/negative_fact_polarity_browser_ab.mjs
 run polarity-transitions "${URL[negative]}" experiments/polarity_conflict_transitions_browser_ab.mjs
 run locator-pairing "${URL[locator]}" experiments/fact_locator_pairing_browser_ab.mjs
