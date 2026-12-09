@@ -92,7 +92,8 @@ fi
     experiments/goal_task_sequence_browser_ab.mjs \
     experiments/semantic_fallback_browser_ab.mjs \
     experiments/tool_choice_paraphrase_browser_ab.mjs \
-    experiments/tool_result_classification_browser_ab.mjs; do
+    experiments/tool_result_classification_browser_ab.mjs \
+    experiments/delegated_task_handoff_browser_ab.mjs; do
     node --check "$script"
   done
   node experiments/intent_interpreter_contract.mjs
@@ -102,6 +103,10 @@ fi
   CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
   TOOL_RESULT_REPORT="$ARTIFACT_DIR/tool-result-classification-browser-ab.json" \
     node experiments/tool_result_classification_browser_ab.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  DELEGATED_HANDOFF_REPORT="$ARTIFACT_DIR/delegated-task-handoff-browser-ab.json" \
+    node experiments/delegated_task_handoff_browser_ab.mjs
   BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
   CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
   ACTION_DISPATCH_GUARD_REPORT="$ARTIFACT_DIR/user-action-dispatch-guard-browser-ab.json" \
