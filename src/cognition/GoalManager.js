@@ -1644,7 +1644,7 @@ export class GoalManager {
     // A request ID is a correlation token, not proof of peer identity. When
     // the transport supplies the responding peer, accept only the peer that
     // was selected for this delegated goal.
-    if (peerId && goal.delegatorId && peerId !== goal.delegatorId) {
+    if (goal.delegatorId && peerId !== goal.delegatorId) {
       bus.emit("SYS_LOG", {
         type: "WARN",
         msg: `Ignored delegated response for "${goal.desc}" from unexpected peer ${peerId}.`,
