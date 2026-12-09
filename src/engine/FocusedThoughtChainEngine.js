@@ -17,6 +17,7 @@ import { compositionalQAEngine } from "../cognition/CompositionalQAEngine.js";
 import { dialecticAntiHallucinationEngine } from "../cognition/DialecticAntiHallucinationEngine.js";
 import { analogicalTensorFunctorEngine } from "../cognition/AnalogicalTensorFunctorEngine.js";
 import { longHorizonFlywheelEngine } from "../cognition/LongHorizonFlywheelEngine.js";
+import { createThoughtChainRunIdentity } from "../cognition/ThoughtChainRunIdentity.js";
 
 let NEXT_THOUGHT_CHAIN_ENGINE_ID = 1;
 
@@ -1296,10 +1297,11 @@ export class FocusedThoughtChainEngine {
     const hebbian = this.agent?.bitIntel?.hebbianRefinement || this.agent?.hebbianRefinement || null;
     const verificationStatus = options.verificationStatus || "FRONTIER";
     const evidenceGainActual = typeof options.evidenceGainActual === "number" ? options.evidenceGainActual : 0.5;
+    const chainId = Number.isInteger(options.chainId) ? options.chainId : this.totalChainsFormulated;
 
     // 1. Update Short-Term Functional Memory (Working Attention Buffer)
     const memoryItem = {
-      id: this.totalChainsFormulated,
+      id: chainId,
       premise: premiseText,
       conclusion: conclusionObj.conclusionText,
       nextSeed: conclusionObj.nextThoughtSeed,
@@ -1520,7 +1522,7 @@ export class FocusedThoughtChainEngine {
       this.agent.thoughtSelector.recordInquiryOutcome(
         { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: conclusionObj.conclusionSDR },
         {
-          outcomeId: `thought-chain:${this.outcomeNamespaceId}:${this.totalChainsFormulated}`,
+          outcomeId: options.outcomeId || `thought-chain:${this.outcomeNamespaceId}:${chainId}`,
           verificationStatus,
           evidenceGainActual,
           dialecticTriads: options.dialecticTriads || [],
@@ -1537,7 +1539,7 @@ export class FocusedThoughtChainEngine {
 
     // 5. Virtual File System (VFS) Logging & Long-Term Memory Persistence
     try {
-      const logEntry = `\n[${new Date().toISOString()}] Chain #${this.totalChainsFormulated}: "${premiseText}"\n` +
+      const logEntry = `\n[${new Date().toISOString()}] Chain #${chainId}: "${premiseText}"\n` +
         revisedSteps.map(s => `  ${s.tag} (${s.polarity}) ${s.concept}: ${s.premise}`).join("\n") +
         `\n=> ${conclusionObj.conclusionText}\n=> Next Seed: "${conclusionObj.nextThoughtSeed}"\n`;
 
@@ -1567,7 +1569,7 @@ export class FocusedThoughtChainEngine {
       } catch (e) {}
 
       longTermArr.push({
-        id: this.totalChainsFormulated,
+        id: chainId,
         premise: premiseText,
         conclusion: conclusionObj.conclusionText,
         verificationStatus,
@@ -1579,7 +1581,7 @@ export class FocusedThoughtChainEngine {
 
       // Append to unified FIFO thought log and scratchpad
       ThoughtLogger.appendThought(conclusionObj.conclusionText, "THOUGHT_CHAIN").catch(() => {});
-      ThoughtLogger.appendScratchpad(`Focused Chain #${this.totalChainsFormulated} [${verificationStatus}]: ${conclusionObj.conclusionText}`).catch(() => {});
+      ThoughtLogger.appendScratchpad(`Focused Chain #${chainId} [${verificationStatus}]: ${conclusionObj.conclusionText}`).catch(() => {});
 
       // 6. Gossip verified conclusion in Natural Language to P2P Swarm peers
       if (this.agent?.swarm && typeof this.agent.swarm.gossip === "function" && this.agent.swarm.hasActivePeers()) {
@@ -1610,7 +1612,8 @@ export class FocusedThoughtChainEngine {
       return { success: false, reason: "Empty premise" };
     }
 
-    this.totalChainsFormulated++;
+    const chainId = ++this.totalChainsFormulated;
+    const runIdentity = createThoughtChainRunIdentity(this.outcomeNamespaceId, chainId);
     const startTime = performance.now();
     const cleanPremise = premiseText.trim();
     const contextSDR = options.contextSDR || this.agent?.ctxSDR || null;
@@ -1624,7 +1627,7 @@ export class FocusedThoughtChainEngine {
 
     bus.emit("SYS_LOG", {
       type: "THK_CHAIN",
-      msg: `[Thought Chain #${this.totalChainsFormulated}] Focus initiated on premise: "${cleanPremise}" [${inputParams.inquiryType || "INQUIRY"}]`
+      msg: `[Thought Chain #${chainId}] Focus initiated on premise: "${cleanPremise}" [${inputParams.inquiryType || "INQUIRY"}]`
     });
 
     // 1. Evaluate Epistemic Boundaries
@@ -1690,7 +1693,9 @@ export class FocusedThoughtChainEngine {
       verificationStatus,
       evidenceGainActual,
       mindChangedCount: revisionResult.mindChangedCount,
-      dialecticTriads: revisionResult.dialecticTriads
+      dialecticTriads: revisionResult.dialecticTriads,
+      chainId,
+      outcomeId: runIdentity.outcomeId
     }) || {};
 
     const elapsedMs = performance.now() - startTime;
@@ -1699,8 +1704,8 @@ export class FocusedThoughtChainEngine {
     const provenConcepts = revisionResult.revisedSteps.filter(s => s.tag === "[PROVEN]").map(s => s.concept);
     const frontierConcepts = revisionResult.revisedSteps.filter(s => s.stage === "FRONTIER").map(s => s.concept);
 
-    this.lastOutputParams = {
-      thoughtId: this.totalChainsFormulated,
+    const outputParams = {
+      thoughtId: chainId,
       premise: cleanPremise,
       conclusionText: conclusionObj.conclusionText,
       conclusionSDR: conclusionObj.conclusionSDR,
@@ -1716,6 +1721,7 @@ export class FocusedThoughtChainEngine {
         ...frontierConcepts.map(f => `Resolve empirical boundaries of frontier concept ${f}`)
       ]
     };
+    this.lastOutputParams = outputParams;
 
     // Synthesize structured Epistemic Artifact if high evidentiary yield or dialectic synthesis
     let epistemicArtifact = null;
@@ -1730,7 +1736,7 @@ export class FocusedThoughtChainEngine {
           dialecticTriads: revisionResult.dialecticTriads || [],
           toolsSelected,
           coreUpdatesApplied,
-          suggestedNextInquiries: this.lastOutputParams.suggestedNextInquiries
+          suggestedNextInquiries: outputParams.suggestedNextInquiries
         }, options);
       } catch (artErr) {
         console.warn("Artifact synthesis error:", artErr);
@@ -1740,7 +1746,7 @@ export class FocusedThoughtChainEngine {
     const updatedCoresList = Object.keys(coreUpdatesApplied).filter(k => coreUpdatesApplied[k]);
 
     bus.emit("SYS_THOUGHT_TELEMETRY", {
-      chainId: this.totalChainsFormulated,
+      chainId: chainId,
       premise: cleanPremise,
       status: verificationStatus,
       evidenceGain: evidenceGainActual,
@@ -1753,7 +1759,7 @@ export class FocusedThoughtChainEngine {
 
     bus.emit("SYS_LOG", {
       type: "THK_CHAIN",
-      msg: `[Thought Chain #${this.totalChainsFormulated} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Evidence Gain: ${evidenceGainActual.toFixed(2)}]
+      msg: `[Thought Chain #${chainId} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Evidence Gain: ${evidenceGainActual.toFixed(2)}]
   Tools Selected: [${toolsSelected.join(", ")}]
   Demand-Driven Core Updates: [${updatedCoresList.join(", ") || "None"}]
   Steps: ${revisionResult.revisedSteps.length} | Branches Evaluated: ${branchDecisions.length * 3} | Mind-Changes: ${revisionResult.mindChangedCount}
@@ -1766,7 +1772,7 @@ export class FocusedThoughtChainEngine {
 
     const result = {
       success: true,
-      chainId: this.totalChainsFormulated,
+      chainId: chainId,
       premise: cleanPremise,
       artifact: epistemicArtifact,
       boundaries: {
@@ -1775,7 +1781,7 @@ export class FocusedThoughtChainEngine {
         unknownCount: boundaries.unknown.length
       },
       inputParams,
-      outputParams: this.lastOutputParams,
+      outputParams,
       toolsSelected,
       coreUpdatesApplied,
       verificationStatus,
