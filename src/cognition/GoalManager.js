@@ -36,8 +36,8 @@ export class GoalManager {
     // Step 30: Distributed Problem Solving
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("swarm_delegation_res", (e) => {
-        const { reqId, result, success } = e.detail;
-        this.handleDelegationResponse(reqId, result, success);
+        const { reqId, result, success, peerId } = e.detail;
+        this.handleDelegationResponse(reqId, result, success, peerId);
       });
     }
   }
@@ -1637,9 +1637,20 @@ export class GoalManager {
    * Successful peer output becomes the exact prior result for the parent sequence.
    * Failed delegation is retried locally instead of being marked as completed.
    */
-  handleDelegationResponse(reqId, result, success) {
+  handleDelegationResponse(reqId, result, success, peerId = null) {
     const goal = this.goals.find((g) => g.reqId === reqId);
     if (!goal) return false;
+
+    // A request ID is a correlation token, not proof of peer identity. When
+    // the transport supplies the responding peer, accept only the peer that
+    // was selected for this delegated goal.
+    if (peerId && goal.delegatorId && peerId !== goal.delegatorId) {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `Ignored delegated response for "${goal.desc}" from unexpected peer ${peerId}.`,
+      });
+      return false;
+    }
 
     const sequenceOwner = goal.parentId
       ? this.goals.find((candidate) => candidate.id === goal.parentId) || null
