@@ -21,11 +21,13 @@ async function probe(browser, build, url) {
       { PeerSwarm },
       { GoalManager },
       { ActionStreamEngine },
+      { MetaprocessController },
       { ToolForge }
     ] = await Promise.all([
       import("/src/swarm.js"),
       import("/src/cognition/GoalManager.js"),
       import("/src/engine/ActionStreamEngine.js"),
+      import("/src/cognition/MetaprocessManager.js"),
       import("/src/ToolForge.js")
     ]);
 
@@ -50,6 +52,25 @@ async function probe(browser, build, url) {
       packetRequestIdMatches:
         outboundPacket?.message?.payload?.reqId === "pre-registered-request",
       packetTargetMatches: outboundPacket?.peerId === "target-peer"
+    };
+
+    // The local meta-process must retry ordinary work but not work delegated
+    // to another peer, whose originating sequence owns the retry decision.
+    const retryPolicy = typeof MetaprocessController.prototype._shouldRetryExploitTask === "function"
+      ? task => MetaprocessController.prototype._shouldRetryExploitTask.call({}, task)
+      : task => Boolean(task && task.retryCount < 2);
+    const retryPolicyResult = {
+      delegatedTaskSkipped: !retryPolicy({
+        retryCount: 0,
+        delegatorId: "origin-peer",
+        reqId: "req-delegated"
+      }),
+      localTaskRetainsRetry: retryPolicy({
+        retryCount: 0,
+        delegatorId: null,
+        reqId: null
+      }),
+      retryBudgetStillBounded: !retryPolicy({ retryCount: 2 })
     };
 
     // Probe the receiver admission contract through the real GoalManager queue.
@@ -444,6 +465,7 @@ async function probe(browser, build, url) {
 
     return {
       outboundRequest,
+      retryPolicyResult,
       receiverAdmission,
       invalidDelegation,
       executionResponse,
@@ -468,6 +490,11 @@ function summarize(run) {
       o.outboundRequest.returnedRequestIdMatches &&
       o.outboundRequest.packetRequestIdMatches &&
       o.outboundRequest.packetTargetMatches,
+    delegatedTasksAreNotRetriedByReceivingMetaProcess:
+      o.retryPolicyResult.delegatedTaskSkipped,
+    localMetaProcessRetriesRemainAvailable:
+      o.retryPolicyResult.localTaskRetainsRetry &&
+      o.retryPolicyResult.retryBudgetStillBounded,
     delegatedTaskArrivesExecutable: o.receiverAdmission.hasExecutableTool,
     unregisteredRemoteToolIsRejected:
       !o.invalidDelegation.accepted &&
@@ -537,6 +564,8 @@ try {
   const baselineReproducesDelegationDefects = {
     preRegisteredRequestIdIsNotSent:
       !baseline.observations.outboundRequest.packetRequestIdMatches,
+    baselineMetaProcessWouldRetryDelegatedTask:
+      !baseline.observations.retryPolicyResult.delegatedTaskSkipped,
     rawDelegatedTaskHasNoExecutableTool:
       !baseline.observations.receiverAdmission.hasExecutableTool &&
       !baseline.observations.receiverAdmission.queueConsumerSelectsExecutable,
@@ -573,7 +602,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests executable task admission, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests outbound request correlation, executable task admission and tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
