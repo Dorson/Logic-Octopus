@@ -320,12 +320,31 @@ export class ActionStreamEngine {
     // 3. Semantic Vector Space Grounding via ToolForge LSH Index
     const querySDR = contextSDR || SDR.simHash(goalDesc);
     const candidateTools = ToolForge.findRelevantTools(querySDR, 5);
+    const registeredCandidates = Array.isArray(candidateTools)
+      ? candidateTools.filter(name => ToolForge.registry.has(name))
+      : [];
+
+    // Never invent an executable action when semantic retrieval found no
+    // registered candidate. The old env_explore default turned an empty
+    // retrieval into a real tool call with no supporting match.
+    if (registeredCandidates.length === 0) {
+      if (!contextSDR) SDR.release(querySDR);
+      return {
+        tool: null,
+        args: "",
+        confidence: 0,
+        rationale: "No registered semantic tool candidate was retrieved; abstaining instead of selecting a default action.",
+        abstained: true,
+        needsClarification: true
+      };
+    }
+
     let chosenTool = "env_explore";
     let chosenArgs = "";
     let bestScore = 0.2;
 
-    if (candidateTools && candidateTools.length > 0) {
-      for (const tName of candidateTools) {
+    if (registeredCandidates.length > 0) {
+      for (const tName of registeredCandidates) {
         const toolObj = ToolForge.registry.get(tName);
         if (!toolObj) continue;
         
