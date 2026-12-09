@@ -13,6 +13,11 @@
 export function isGoalHierarchyRunnable(goal, goals, fallbackParentId = null) {
   if (!goal || goal.suspended || !Array.isArray(goals)) return false;
 
+  // A goal with a still-active predecessor is not ready, even in the scheduler fallback.
+  if (goal.dependsOn && goals.some(candidate => candidate && candidate.id === goal.dependsOn)) {
+    return false;
+  }
+
   const visited = new Set();
   if (goal.id) visited.add(goal.id);
 

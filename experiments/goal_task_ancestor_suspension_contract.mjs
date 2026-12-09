@@ -145,6 +145,14 @@ gate("a grandparent prerequisite blocks a deeply nested descendant", () => {
   assert.equal(isGoalHierarchyRunnable(goals[3], goals), false);
 });
 
+gate("a goal's own unresolved prerequisite is not considered runnable", () => {
+  const goals = [
+    { id: "predecessor" },
+    { id: "dependent", dependsOn: "predecessor" }
+  ];
+  assert.equal(isGoalHierarchyRunnable(goals[1], goals), false);
+});
+
 gate("GoalManager uses the ancestor-aware readiness helper", () => {
   assert.match(managerSource, /isGoalHierarchyRunnable\(ownerGoal, this\.goals, task\.parentGoalId\)/);
   assert.doesNotMatch(managerSource, /if \(ownerGoal\?\.suspended\) continue/);
@@ -250,6 +258,13 @@ gate("GoalManager fallback selection cannot resurrect a suspended branch", () =>
   assert.equal(getCurrentGoal.call(selector), null);
 });
 
+gate("GoalManager fallback cannot bypass an active predecessor", () => {
+  const predecessor = { id: "predecessor", suspended: true };
+  const dependent = { id: "dependent", dependsOn: "predecessor", suspended: false };
+  const selector = makeGoalSelector([dependent, predecessor]);
+  assert.equal(getCurrentGoal.call(selector), null);
+});
+
 gate("GoalManager still selects an active descendant when its full ancestry is active", () => {
   const parent = { id: "parent", suspended: false };
   const child = { id: "child", parentId: "parent", suspended: false };
@@ -269,4 +284,4 @@ gate("current-goal selection and task dequeue share the same readiness rule", ()
   assert.match(managerSource, /if \(!isGoalHierarchyRunnable\(goal, this\.goals\)\) continue/);
   assert.match(managerSource, /this\.goals\.find\(g => isGoalHierarchyRunnable\(g, this\.goals\)\)/);
 });
-process.stdout.write("\n25/25 goal hierarchy readiness gates passed.\n");
+process.stdout.write("\n27/27 goal hierarchy readiness gates passed.\n");
