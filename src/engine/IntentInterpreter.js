@@ -35,38 +35,59 @@ export class IntentInterpreter {
     return String(value || "").replace(/[),;.!?]+$/, "").trim();
   }
 
+  static _stripNegatedOperations(description) {
+    const source = String(description || "");
+    const negativeCommand = /\b(?:do not|don't|dont|never)\s+(?:execute|run|call|use|query|retrieve|calculate|compute|solve|update|change|modify|inspect|search|perform|open|fetch|save|write|append|store|summari[sz]e|read|list|research|compare|estimate|measure|report|collect|identify|reorder|rework|reorganize)\b|\bnot asking(?: you)? to\s+(?:execute|run|call|use|query|retrieve|calculate|compute|solve|update|change|modify|inspect|search|perform|open|fetch|save|write|append|store|summari[sz]e|read|list|research)\b|\bnot asking for\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|a fetch|a save|a write|an operation)\b|\bwithout\s+(?:running|executing|querying|retrieving|calculating|updating|changing|modifying|inspecting|searching|fetching|saving|writing|appending|storing|reading|summarizing)\b/gi;
+
+    let output = "";
+    let cursor = 0;
+    let match;
+    while ((match = negativeCommand.exec(source))) {
+      if (match.index < cursor) continue;
+      const tail = source.slice(match.index + match[0].length);
+      const boundaries = [];
+      const addBoundary = regex => {
+        const found = regex.exec(tail);
+        if (found) boundaries.push({ index: found.index, length: found[0].length });
+      };
+
+      addBoundary(/;\s*/);
+      addBoundary(/\n+/);
+      addBoundary(/,\s*(?:but|instead|however|rather)\b\s*/i);
+      addBoundary(/\s+(?:but|instead|however|rather)\b\s*/i);
+      addBoundary(/[!?](?=\s|$)\s*/);
+      addBoundary(/\.(?=\s|$)\s*/);
+
+      boundaries.sort((a, b) => a.index - b.index);
+      output += source.slice(cursor, match.index) + " ";
+      if (boundaries.length) {
+        cursor = match.index + match[0].length + boundaries[0].index + boundaries[0].length;
+        negativeCommand.lastIndex = cursor;
+      } else {
+        cursor = source.length;
+        break;
+      }
+    }
+
+    output += source.slice(cursor);
+    return output
+      .replace(/(?:[,;]\s*)?\b(?:but|however|rather)\s*$/i, " ")
+      .replace(/[,;]\s*$/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
   static isExplicitNoAction(description) {
     if (typeof description !== "string" || !description.trim()) return false;
-    const text = description.trim();
+    const source = description.trim();
+    const activeText = this._stripNegatedOperations(source);
+    const hasNegatedOperation = /\b(?:do not|don't|dont|never)\s+(?:execute|run|call|use|query|retrieve|calculate|compute|solve|update|change|modify|inspect|search|perform|open|fetch|save|write|append|store|summari[sz]e|read|list|research|compare|estimate|measure|report|collect|identify|reorder|rework|reorganize)\b|\bnot asking(?: you)? to\s+(?:execute|run|call|use|query|retrieve|calculate|compute|solve|update|change|modify|inspect|search|perform|open|fetch|save|write|append|store|summari[sz]e|read|list|research)\b|\bnot asking for\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|a fetch|a save|a write|an operation)\b|\bwithout\s+(?:running|executing|querying|retrieving|calculating|updating|changing|modifying|inspecting|searching|fetching|saving|writing|appending|storing|reading|summarizing)\b/i.test(source);
+    const hasNoActionPhrase = /\bno immediate operation\b|\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\b/i.test(activeText);
+    const operationalDirective = /\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\b/i.test(activeText);
 
-    // Detect negative commands, but only treat them as a global abstention
-    // when no separate affirmative operation remains outside the negated clause.
-    const negativePatterns = [
-      /\\b(?:do not|don't|dont|never)\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi,
-      /\\bnot asking(?: you)? to\\s+(?:execute|run|call|use|query|retrieve|calculate|update|change|modify|inspect|search|perform|open)\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi,
-      /\\bnot asking for\\s+(?:execution|a query|a retrieval|a calculation|an update|a change|a modification|an inspection|a search|an operation)\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi,
-      /\\bwithout\\s+(?:running|executing|querying|retrieving|calculating|updating)\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi
-    ];
-    const hasExplicitNegative = negativePatterns.some(pattern => pattern.test(text)) ||
-      /\\bno immediate operation\\b|\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b/i.test(text);
+    if ((hasNegatedOperation || hasNoActionPhrase) && !operationalDirective) return true;
 
-    let affirmativeContext = text;
-    for (const pattern of negativePatterns) {
-      affirmativeContext = affirmativeContext.replace(pattern, " ");
-    }
-    affirmativeContext = affirmativeContext
-      .replace(/\\bno immediate operation\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi, " ")
-      .replace(/\\bno (?:graph )?(?:inspection|execution|action|query|retrieval)\\b(?:(?!\b(?:but|instead|however|rather)\b)[^,.;!?])*/gi, " ");
-
-    const operationalDirective = /\\b(?:search|find|calculate|compute|solve|inspect|read|open|list|write|save|append|store|retrieve|fetch|research|run|execute|query|compare|estimate|quantify|report|reorder|rework|reorganize|collect|identify|measure|summarize|update|change|modify)\\b/i.test(affirmativeContext);
-
-    // A negative instruction is a global abstention only when it is not
-    // accompanied by a separate affirmative tool operation.
-    if (hasExplicitNegative && !operationalDirective) return true;
-
-    // Discussion language alone is ambiguous: an operational request may ask
-    // the agent to discuss findings after searching, fetching or calculating.
-    const discussionOnly = /\\b(?:only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\\b/i.test(affirmativeContext);
+    const discussionOnly = /\b(?:only discuss|discussion only|thinking aloud|talk through|discuss|reflecting on|at a high level)\b/i.test(activeText);
     return discussionOnly && !operationalDirective;
   }
 
@@ -82,8 +103,7 @@ export class IntentInterpreter {
   static interpret(description, registry) {
     if (typeof description !== "string" || !description.trim()) return null;
 
-    const text = description.trim();
-    const lower = text.toLowerCase();
+    const originalText = description.trim();
     const has = name => this._hasTool(registry, name);
     const singleStep = (kind, tool, args, confidence, rationale, desc = text) => {
       if (!has(tool)) return null;
@@ -98,7 +118,7 @@ export class IntentInterpreter {
 
     // Explicit no-action language must short-circuit every operational matcher.
     // A negated command must not be reinterpreted as an executable tool call.
-    if (this.isExplicitNoAction(text)) {
+    if (this.isExplicitNoAction(originalText)) {
       return {
         kind: "no_action",
         action: {
@@ -111,6 +131,9 @@ export class IntentInterpreter {
         steps: []
       };
     }
+
+    const text = this._stripNegatedOperations(originalText).trim();
+    const lower = text.toLowerCase();
 
     // Structured tool syntax takes precedence over natural-language matching.
     const stepMatch = text.match(/(?:execute step \d+:|execute causal tool:)\s*([a-zA-Z0-9_]+)(?:\s+(?:on|with|to|at)?\s*(.+))?/i);
@@ -220,7 +243,7 @@ export class IntentInterpreter {
         .trim();
       const actionTail = query.search(/[,;]\s*(?:summari[sz]e|summary|save|write|append|store)\b|\b(?:and\s+(?:then\s+)?)?(?:summari[sz]e|summary|save|write|append|store)\b/i);
       if (actionTail >= 0) query = query.slice(0, actionTail);
-      query = query.replace(/[\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\s+/i, "").trim();
+      query = query.replace(/[\s,;:.!?]+$/g, "").replace(/^(?:the|a|an)\s+/i, "").replace(/\b(?:instead|rather)\s*$/i, "").trim();
       if (wantsFetch) query = url;
 
       const sourceTool = wantsFetch ? "web_fetch" : "web_search";
