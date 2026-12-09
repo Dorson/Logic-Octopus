@@ -1518,9 +1518,11 @@ export class PeerSwarm {
     return true;
   }
 
-  delegateTask(task, targetAgentId) {
+  delegateTask(task, targetAgentId, requestId = null) {
     if (!task) return null;
-    const reqId = Sys.uuid();
+    const reqId = typeof requestId === "string" && requestId.trim()
+      ? requestId
+      : Sys.uuid();
     this._sendTo(targetAgentId, {
       type: "TASK_DELEGATION",
       payload: { task, reqId },
