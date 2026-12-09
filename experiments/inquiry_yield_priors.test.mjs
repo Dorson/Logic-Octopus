@@ -55,9 +55,13 @@ gate("selector imports the production yield helper", () => {
   assert.match(selectorSource, /import\s*\{\s*createEmptyInquiryYieldStats,\s*calculateInquiryYieldMetrics\s*\}\s*from\s*["']\.\/InquiryYieldMetrics\.js["']/);
 });
 
+gate("recording first outcome uses the same neutral statistics factory", () => {
+  assert.match(selectorSource, /if\s*\(!stat\)\s*\{\s*stat\s*=\s*createEmptyInquiryYieldStats\(\)/);
+});
+
 gate("selector applies the tested score helper and zero-count UCB fallback", () => {
   assert.match(selectorSource, /calculateInquiryYieldMetrics\(yieldStat\)/);
   assert.match(selectorSource, /\{\s*total:\s*0,\s*meanEvidenceGain:\s*0\.5\s*\}/);
 });
 
-process.stdout.write(`\n${passed}/9 inquiry-yield regression gates passed.\n`);
+process.stdout.write(`\n${passed}/10 inquiry-yield regression gates passed.\n`);
