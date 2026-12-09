@@ -15,6 +15,7 @@ import { CognitiveSwarmEngine } from "../engine/CognitiveSwarmEngine.js";
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
+import { isGoalHierarchyRunnable } from "./GoalTaskReadiness.js";
 
 export class GoalManager {
   constructor(agent) {
@@ -3234,7 +3235,11 @@ export class GoalManager {
         continue;
       }
 
-      if (ownerGoal?.suspended) continue;
+      // A child remains in the queue when its parent is suspended by goal-conflict
+      // arbitration. Never execute descendants of a suspended or malformed chain.
+      if (ownerGoal && !isGoalHierarchyRunnable(ownerGoal, this.goals, task.parentGoalId)) {
+        continue;
+      }
 
       // A failed plan step blocks later steps until that exact step is
       // successfully retried. Resolve state from the parent sequence owner
