@@ -1400,8 +1400,12 @@ export class PeerSwarm {
         task.delegatorId = msg.id;
         task.reqId = reqId;
 
-        // Add received task to the front of our queue
-        gm.taskQueue.unshift(task);
+        // Resolve legacy description-only requests before queue admission.
+        // dequeueTask deliberately skips entries without an executable tool.
+        const accepted = this._acceptDelegatedTask(task, msg.id, reqId);
+        if (!accepted) {
+          UI.log("WARN", `Rejected delegated task ${reqId}: no executable tool could be admitted.`);
+        }
       }, "SwarmTaskDelegation");
     } else if (msg.type === "TASK_DELEGATION_RESPONSE" && msg.payload) {
       VM.schedule(async () => {
@@ -1466,6 +1470,52 @@ export class PeerSwarm {
         }
       }, "SwarmHTM");
     }
+  }
+
+  _acceptDelegatedTask(task, delegatorId, reqId) {
+    const goalManager = this.agent?.metaprocess?.goalManager;
+    const desc = typeof task?.desc === "string" ? task.desc.trim() : "";
+    if (!goalManager || !desc || !delegatorId || !reqId) return false;
+
+    let grounded = task;
+    if (typeof grounded?.tool !== "string" || !grounded.tool.trim()) {
+      try {
+        grounded = this.agent?.actionStream?.groundGoalToAction(desc) || null;
+      } catch (error) {
+        grounded = null;
+      }
+    }
+
+    const tool = typeof grounded?.tool === "string" ? grounded.tool.trim() : "";
+    if (!tool) {
+      this.sendDelegationResponse(
+        reqId,
+        delegatorId,
+        `Unable to execute delegated task: no tool could be grounded for "${desc}".`,
+        false,
+      );
+      return false;
+    }
+
+    if (!Array.isArray(goalManager.taskQueue)) goalManager.taskQueue = [];
+    const delegatedTask = {
+      ...task,
+      desc,
+      tool,
+      args: typeof grounded.args === "string"
+        ? grounded.args
+        : (typeof task.args === "string" ? task.args : ""),
+      priority: Number.isFinite(task.priority) ? task.priority : 1.0,
+      delegatorId,
+      reqId,
+      delegatedExecution: true,
+    };
+    goalManager.taskQueue.unshift(delegatedTask);
+    UI.log(
+      "SWM",
+      `Admitted delegated task "${desc}" as executable [${tool}] (ReqId: ${reqId.slice(0, 4)})`,
+    );
+    return true;
   }
 
   delegateTask(task, targetAgentId) {
