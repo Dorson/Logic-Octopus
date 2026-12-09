@@ -127,14 +127,14 @@ gate("tool deprecation removes the tool from both retrieval indexes", () => {
   assert.notEqual(helperStart, -1, "shared index-removal helper exists");
   assert.notEqual(helperEnd, -1, "shared index-removal helper end exists");
   const helper = toolForgeSource.slice(helperStart, helperEnd);
-  assert.match(helper, /this\\.registry\\.delete\\(name\\)/, "helper deletes the registry entry");
-  assert.match(helper, /this\\.toolIndex\\.remove\\(name, sdr\\)/, "helper evicts the LSH candidate");
-  assert.match(helper, /this\\._toolSearchIndexDirty\\s*=\\s*true/, "helper invalidates BM25 profiles");
+  assert.match(helper, /this\.registry\.delete\(name\)/, "helper deletes the registry entry");
+  assert.match(helper, /this\.toolIndex\.remove\(name, sdr\)/, "helper evicts the LSH candidate");
+  assert.match(helper, /this\._toolSearchIndexDirty\s*=\s*true/, "helper invalidates BM25 profiles");
 
   const ciStart = toolForgeSource.indexOf("  startCILoop(interval = 60000) {");
   const ciEnd = toolForgeSource.indexOf("  async evolveTools()", ciStart);
   const ciLoop = toolForgeSource.slice(ciStart, ciEnd);
-  assert.match(ciLoop, /this\\._removeToolFromIndexes\\(name, tool\\)/, "CI deprecation uses shared removal");
+  assert.match(ciLoop, /this\._removeToolFromIndexes\(name, tool\)/, "CI deprecation uses shared removal");
 });
 gate("removing a tool evicts its legacy LSH candidate and BM25 profile", () => {
   const description = "temporary validation tool for exact LSH removal";
