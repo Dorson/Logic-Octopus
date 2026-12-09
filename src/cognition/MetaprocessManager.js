@@ -672,8 +672,12 @@ export class MetaprocessController {
           .filter(goal => goal && goal.id)
           .map(goal => [goal.id, goal])
       );
+      const activeSequenceId = currentGoal?.sequenceId || currentGoal?.id || null;
       const belongsToCurrentGoal = task => {
         if (!currentGoal?.id) return false;
+        // A selected child may own only one step of a parent-owned sequence.
+        // Protect every sibling step in that same logical sequence as well.
+        if (activeSequenceId && task?.sequenceId === activeSequenceId) return true;
         // Walk both the task owner and declared parent. This protects nested
         // decompositions, not only direct children of the selected goal.
         const pending = [task?.goalId, task?.parentGoalId];
