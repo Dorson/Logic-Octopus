@@ -1487,11 +1487,15 @@ export class PeerSwarm {
     }
 
     const tool = typeof grounded?.tool === "string" ? grounded.tool.trim() : "";
-    if (!tool) {
+    const toolIsRegistered = Boolean(tool && ToolForge.registry?.has(tool));
+    if (!tool || !toolIsRegistered) {
+      const reason = !tool
+        ? `no executable tool could be grounded for "${desc}"`
+        : `tool [${tool}] is not registered on this peer`;
       this.sendDelegationResponse(
         reqId,
         delegatorId,
-        `Unable to execute delegated task: no tool could be grounded for "${desc}".`,
+        `Unable to execute delegated task: ${reason}.`,
         false,
       );
       return false;
