@@ -461,6 +461,7 @@ export class ActionStreamEngine {
     let success = false;
     let progressDelta = 0;
     let nextStep = null;
+    let delegationResult = "";
     const goalManager = this.agent?.metaprocess?.goalManager;
     const sequenceParentId = task.parentGoalId || currentGoal?.parentId || null;
     const sequenceOwner = sequenceParentId
@@ -546,6 +547,7 @@ export class ActionStreamEngine {
       const resStr = (res && typeof res === "object" && res.result !== undefined)
         ? String(res.result)
         : String(res || "");
+      delegationResult = resStr;
 
       const isError = resStr.includes("Error:") ||
         resStr.includes("Failed to") ||
@@ -719,7 +721,8 @@ export class ActionStreamEngine {
       }
 
     } catch (err) {
-      markSequenceFailure(err?.message || err);
+      delegationResult = String(err?.message || err || "Delegated task execution failed.");
+      markSequenceFailure(delegationResult);
       bus.emit("SYS_LOG", {
         type: "ERR",
         msg: `[Action Stream] Execution error in ${task.tool}: ${err.message}`
@@ -730,6 +733,30 @@ export class ActionStreamEngine {
         try { SDR.release(preStateSDR); } catch (e) {}
       }
       this._isExecutingStream = false;
+    }
+
+    // Delegated requests are acknowledged only after the actual tool call has
+    // completed. Preserve the result text and success flag; do not send a
+    // generic "completed" placeholder or attribute remote work to a local goal.
+    if (task.delegatorId && task.reqId && !task.delegationResponseSent) {
+      const sendResponse = this.agent?.swarm?.sendDelegationResponse;
+      if (typeof sendResponse === "function") {
+        task.delegationResponseSent = true;
+        try {
+          sendResponse.call(
+            this.agent.swarm,
+            task.reqId,
+            task.delegatorId,
+            delegationResult,
+            success,
+          );
+        } catch (responseError) {
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: `[Action Stream] Could not return delegated result ${task.reqId}: ${responseError?.message || responseError}`
+          });
+        }
+      }
     }
 
     return { success, result: res, progressDelta, nextStep };
@@ -955,9 +982,10 @@ export class ActionStreamEngine {
     if (gm.hasTasks()) {
       const task = gm.dequeueTask();
       if (!task) return;
+      const isDelegatedTask = Boolean(task.delegatorId && task.reqId);
       const taskGoal = task.goalId
         ? gm.goals.find(goal => goal.id === task.goalId)
-        : currentGoal;
+        : (isDelegatedTask ? null : currentGoal);
       if (task.goalId && !taskGoal) {
         if (task.sdr) {
           try { SDR.release(task.sdr); } catch (_) {}
