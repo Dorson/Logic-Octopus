@@ -1652,11 +1652,17 @@ export class MetaprocessController {
             // sequenced plan steps local until the swarm protocol can preserve
             // and acknowledge their exact execution contract.
             const isOwnedPlanTask = Boolean(task.goalId || task.sequenceId || isDelegatedTask);
+            // The legacy TASK_REQUEST protocol carries only description + tool.
+            // Keep any explicit argument/template-bearing operation local so
+            // swarm load balancing cannot silently change its execution contract.
+            const hasExplicitExecutionArguments = Boolean(String(task.args || "").trim()) ||
+              typeof task.argsTemplate === "string";
             if (
               this.agent.swarm &&
               this.agent.swarm.peers.size > 0 &&
               vmStress > 0.4 &&
-              !isOwnedPlanTask
+              !isOwnedPlanTask &&
+              !hasExplicitExecutionArguments
             ) {
               bus.emit("SYS_LOG", {
                 type: "META",
