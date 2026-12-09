@@ -128,4 +128,4 @@ gate("semantic fallback benchmark targets the real registered recall tool", () =
   assert.match(semanticSource, /candidateDoesNotDispatchMissingSpecialistArguments/);
 });
 
-process.stdout.write("\n9/9 tool argument and capability contract gates passed.\n");
+process.stdout.write("\n10/10 tool argument and capability contract gates passed.\n");
