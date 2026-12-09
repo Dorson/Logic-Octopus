@@ -189,8 +189,11 @@ export class ThoughtLogger {
         entropyChange: 0,
         entropyRegime: "EQUILIBRIUM",
         topSource: "NONE",
+        measurementScope: "LEXICAL_TOPIC_DISTRIBUTION_ONLY",
+        cognitiveProgressAssessed: false,
+        memoryBloatAssessed: false,
         trendSentence: "Thought Trend Analysis: No logged thoughts available for analysis.",
-        conclusion: "Cognitive state is uninitialized."
+        conclusion: "No cognitive-progress or memory-bloat assessment is possible without logged thoughts."
       };
     }
 
@@ -286,13 +289,13 @@ export class ThoughtLogger {
     const entropyChange = parseFloat((hRecent - hEarly).toFixed(3));
 
     let entropyRegime = "STABLE_EQUILIBRIUM";
-    let entropyDescription = "stable thematic equilibrium";
+    let entropyDescription = "approximately stable lexical topic diversity";
     if (entropyChange > 0.15) {
       entropyRegime = "DIVERGENT_EXPLORATION";
-      entropyDescription = `divergent exploratory expansion (ΔH: +${entropyChange})`;
+      entropyDescription = `higher lexical topic diversity (ΔH: +${entropyChange})`;
     } else if (entropyChange < -0.15) {
       entropyRegime = "CONVERGENT_FOCUS";
-      entropyDescription = `deep convergent focusing (ΔH: ${entropyChange})`;
+      entropyDescription = `lower lexical topic diversity (ΔH: ${entropyChange})`;
     }
 
     // 4. Most Active Source Distribution
@@ -305,11 +308,11 @@ export class ThoughtLogger {
       }
     }
 
-    const surgingStr = surgingTopics.length > 0 ? surgingTopics.join(", ") : "steady cognitive state";
+    const surgingStr = surgingTopics.length > 0 ? surgingTopics.join(", ") : "no topic acceleration detected";
     const settledStr = settledTopics.length > 0 ? settledTopics.join(", ") : "none";
-    const dominantStr = dominantTopics.length > 0 ? dominantTopics.join(", ") : "general reasoning";
+    const dominantStr = dominantTopics.length > 0 ? dominantTopics.join(", ") : "no dominant topic terms";
 
-    const trendSentence = `Thought Trend Analysis (FIFO Window: ${sampleCount} thoughts): Primary focus is [${dominantStr}], with surging acceleration in [${surgingStr}] and settled topics [${settledStr}]. Topic entropy exhibits ${entropyDescription} driven predominantly by ${topSource} synthesis. Conclusion: Thought trajectory demonstrates self-directed cognitive progress with zero memory bloat.`;
+    const trendSentence = `Thought Trend Analysis (FIFO Window: ${sampleCount} thoughts): Most frequent topic terms are [${dominantStr}]. Topic-term entropy indicates ${entropyDescription}; recent term shifts are [${surgingStr}] and declining terms are [${settledStr}]. The largest source share is ${topSource}. This is a lexical distribution measurement only; it does not establish reasoning quality, verified learning, cognitive progress, or memory usage.`;
 
     if (graph) {
       NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
@@ -332,7 +335,10 @@ export class ThoughtLogger {
       entropyRegime,
       topSource,
       trendSentence,
-      conclusion: `Cognitive stream is actively progressing on [${dominantStr}], accelerating on [${surgingStr}] with ${entropyDescription}.`
+      measurementScope: "LEXICAL_TOPIC_DISTRIBUTION_ONLY",
+      cognitiveProgressAssessed: false,
+      memoryBloatAssessed: false,
+      conclusion: `Logged text most frequently contains [${dominantStr}]. Topic-term distribution indicates ${entropyDescription}. These observations do not constitute a verified learning or cognitive-progress assessment.`
     };
   }
 }
