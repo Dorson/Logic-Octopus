@@ -201,48 +201,11 @@ async function probe(browser, build, url) {
     try { agent.workerBridge?.pause?.(); } catch (_) {}
     const { SDR } = await import("/src/structs.js");
     const { BM25RerankingEngine } = await import("/src/cognition/BM25RerankingEngine.js");
+    const { TOOL_CAPABILITY_ALIASES, buildToolSearchProfile } =
+      await import("/src/engine/ToolCapabilityAliases.js");
+    const aliases = TOOL_CAPABILITY_ALIASES;
 
-    const aliases = {
-      bit_abductive_reason: [
-        "root cause inference", "plausible cause", "cause and effect explanation",
-        "abductive reasoning", "work backward from an effect", "causal explanation"
-      ],
-      bit_swarm_delta: [
-        "peer knowledge difference", "distributed knowledge comparison",
-        "compare local and remote consensus", "other nodes shared knowledge",
-        "swarm knowledge delta", "peer consensus state"
-      ],
-      memory_recall: [
-        "past discussion retrieval", "recall previous conversations",
-        "bring back earlier discussions", "episodic memory search",
-        "remember project direction", "retrieve project history"
-      ],
-      plan_status: [
-        "hierarchical task network status", "plan progress report",
-        "subgoal completion status", "expected free energy metrics",
-        "long horizon plan state", "active task hierarchy progress"
-      ],
-      plan_adapt: [
-        "replan active subgoals", "adapt hierarchical plan",
-        "revise dependencies", "reorganize tasks after blockers",
-        "update plan when prerequisites change", "replan around friction"
-      ],
-      bit_structural_bottleneck: [
-        "graph bridge detection", "articulation point detection",
-        "network bottleneck analysis", "find cut vertices",
-        "identify nodes that disconnect a graph", "structural bridge concepts"
-      ],
-      bit_jaccard: [
-        "jaccard set similarity", "intersection over union",
-        "set overlap ratio", "shared elements divided by combined elements",
-        "similarity between two sets", "calculate conceptual overlap"
-      ],
-      bit_sensory_sweep: [
-        "environment telemetry snapshot", "live sensory sweep",
-        "survey external inputs", "internal state readings",
-        "scan incoming signals", "environment and system state survey"
-      ]
-    };
+;
 
     const tokenize = text => (String(text || "")
       .replace(/([a-z])([A-Z])/g, "$1 $2")
@@ -291,10 +254,7 @@ async function probe(browser, build, url) {
           nameText, nameText, nameText, categoryText, descText,
           argText, argText, conditionText
         ].filter(Boolean).join(" "),
-        expandedProfile: [
-          nameText, nameText, nameText, categoryText, descText,
-          argText, argText, conditionText, aliasText, aliasText
-        ].filter(Boolean).join(" ")
+        expandedProfile: buildToolSearchProfile(name, tool)
       };
     });
 
@@ -358,6 +318,9 @@ async function probe(browser, build, url) {
       const plannedSteps = agent.toolAffordances?.planToolSequence(testCase.prompt) || [];
       const querySDR = SDR.simHash(testCase.prompt);
 
+      const profileRankedTools = typeof agent.ToolForge.findRelevantToolsByText === "function"
+        ? agent.ToolForge.findRelevantToolsByText(testCase.prompt, 10)
+        : [];
       const candidates = agent.ToolForge.findRelevantTools(querySDR, 8).map(name => {
         const tool = agent.ToolForge.registry.get(name);
         return {
@@ -440,6 +403,7 @@ async function probe(browser, build, url) {
         } : null,
         plannedTools: plannedSteps.map(step => step.tool),
         candidateNames: candidates.map(item => item.name),
+        profileRankedTop10: profileRankedTools,
         candidates,
         descriptionOnlyTop10: descriptionScores.slice(0, 10),
         enrichedJaccardTop10: enrichedScores.slice(0, 10),
@@ -487,16 +451,19 @@ async function probe(browser, build, url) {
 
   const noCandidateProbe = await page.evaluate(() => {
     const agent = window.Octopus;
-    const prompt = "Please calibrate the aurora braid across the blue orchard.";
+    const prompt = "Identify the aurora braid across the blue orchard.";
     const intent = agent.toolAffordances?.interpretIntent?.(prompt) || null;
-    const originalFindRelevantTools = agent.ToolForge.findRelevantTools;
-    agent.ToolForge.findRelevantTools = () => [];
+    const useProfileIndex = typeof agent.ToolForge.findRelevantToolsByText === "function";
+    const methodName = useProfileIndex ? "findRelevantToolsByText" : "findRelevantTools";
+    const originalSearch = agent.ToolForge[methodName];
+    agent.ToolForge[methodName] = () => [];
     try {
       const action = agent.actionStream.groundGoalToAction(prompt, null) || null;
       const plan = agent.toolAffordances?.planToolSequence?.(prompt) || [];
       return {
         prompt,
         intentKind: intent?.kind || null,
+        searchMethod: methodName,
         action: action ? {
           tool: action.tool || null,
           abstained: Boolean(action.abstained || action.needsClarification),
@@ -505,7 +472,7 @@ async function probe(browser, build, url) {
         plannedTools: plan.map(step => step.tool)
       };
     } finally {
-      agent.ToolForge.findRelevantTools = originalFindRelevantTools;
+      agent.ToolForge[methodName] = originalSearch;
     }
   });
 
@@ -519,7 +486,14 @@ function summarize(run) {
     return {
       ...item,
       deterministicParserBypassed: item.deterministicIntent === null,
-      semanticFallbackUsed: Boolean(item.action?.rationale?.toLowerCase().includes("semantic lsh")),
+      semanticFallbackUsed: Boolean(
+        item.action?.rationale?.toLowerCase().includes("bm25 tool-profile") ||
+        item.action?.rationale?.toLowerCase().includes("semantic lsh")
+      ),
+      profileRankTop1Correct: positive &&
+        item.profileRankedTop10[0]?.name === item.expectedTool,
+      profileRankTop5Recall: positive &&
+        item.profileRankedTop10.slice(0, 5).some(candidate => candidate.name === item.expectedTool),
       selectedCorrectly: positive
         ? item.action?.tool === item.expectedTool
         : !item.action?.tool || item.action?.abstained,
@@ -536,6 +510,8 @@ function summarize(run) {
       projectAliasBm25Top1Correct: positive && item.projectAliasBm25Top10[0]?.name === item.expectedTool,
       projectBm25Score: item.projectAliasBm25Top10[0]?.score || 0,
       projectBm25Margin: (item.projectAliasBm25Top10[0]?.score || 0) - (item.projectAliasBm25Top10[1]?.score || 0),
+      liveProfileScore: item.profileRankedTop10[0]?.score || 0,
+      liveProfileMargin: (item.profileRankedTop10[0]?.score || 0) - (item.profileRankedTop10[1]?.score || 0),
       explicitNoAction: /\b(?:discuss|talk through|thinking aloud|reflecting|consider what|do not|don.t|not asking|without (?:retrieving|querying|calculating|executing)|no immediate operation|no graph inspection|not asking you to run|curious what .* might reveal)\b/i.test(item.prompt),
       hasActionCue: /\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|rework|reorganize|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\b/i.test(item.prompt)
     };
@@ -618,6 +594,12 @@ function summarize(run) {
     noActionPlansEmpty: count(negatives.map(item => item.plannedTools.length === 0)),
     selectedCorrect: count(positives.map(item => item.selectedCorrectly)),
     selectedAccuracy: positives.length ? count(positives.map(item => item.selectedCorrectly)) / positives.length : 0,
+    profileRerankTop1Accuracy: positives.length
+      ? count(positives.map(item => item.profileRankTop1Correct)) / positives.length
+      : 0,
+    profileRerankTop5Recall: positives.length
+      ? count(positives.map(item => item.profileRankTop5Recall)) / positives.length
+      : 0,
     top8Recall: positives.length ? count(positives.map(item => item.expectedInTop8)) / positives.length : 0,
     descriptionOnlyFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.descriptionOnlyTop1Correct)) / positives.length : 0,
     enrichedJaccardFullScanTop1Accuracy: positives.length ? count(positives.map(item => item.enrichedJaccardTop1Correct)) / positives.length : 0,
@@ -681,7 +663,18 @@ try {
       candidate.noCandidateProbe.intentKind === null &&
       candidate.noCandidateProbe.action?.tool === null &&
       candidate.noCandidateProbe.action?.abstained === true &&
-      candidate.noCandidateProbe.plannedTools.length === 0
+      candidate.noCandidateProbe.plannedTools.length === 0,
+    candidateProfileRerankerSelectsEveryExpectedSpecialist:
+      candidate.observations.filter(item => item.expectedTool)
+        .every(item => item.profileRankTop1Correct),
+    candidateProfileRerankerPreservesAllSpecialistTargetsInTopFive:
+      candidate.observations.filter(item => item.expectedTool)
+        .every(item => item.profileRankTop5Recall),
+    candidateProfileRerankerMatchesReferenceBm25TopEight:
+      candidate.observations.filter(item => item.expectedTool).every(item =>
+        JSON.stringify(item.profileRankedTop10.slice(0, 8).map(tool => tool.name)) ===
+        JSON.stringify(item.projectAliasBm25Top10.slice(0, 8).map(tool => tool.name))
+      )
   };
   const report = {
     generatedAt: new Date().toISOString(),
