@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createThoughtChainRunIdentity } from "../src/cognition/ThoughtChainRunIdentity.js";
 
-const source = await readFile(new URL("../engine/FocusedThoughtChainEngine.js", import.meta.url), "utf8");
+const source = await readFile(new URL("../src/engine/FocusedThoughtChainEngine.js", import.meta.url), "utf8");
 let passed = 0;
 function gate(name, check) {
   check();
@@ -10,13 +10,13 @@ function gate(name, check) {
   process.stdout.write(`PASS ${name}\n`);
 }
 
-gate("run identity is immutable and bound to the reserved chain ID", () => {
+await gate("run identity is immutable and bound to the reserved chain ID", () => {
   const identity = createThoughtChainRunIdentity(7, 3);
   assert.deepEqual(identity, { chainId: 3, outcomeId: "thought-chain:7:3" });
   assert.equal(Object.isFrozen(identity), true);
 });
 
-gate("overlapping async runs retain the ID reserved before yielding", async () => {
+await gate("overlapping async runs retain the ID reserved before yielding", async () => {
   let sharedCounter = 0;
   async function simulateRun() {
     const chainId = ++sharedCounter;
@@ -31,7 +31,7 @@ gate("overlapping async runs retain the ID reserved before yielding", async () =
   assert.notEqual(first.runIdentity.outcomeId, second.runIdentity.outcomeId);
 });
 
-gate("production method captures chain ID before its first await", () => {
+await gate("production method captures chain ID before its first await", () => {
   const start = source.indexOf("  async formulateThoughtChain(");
   const end = source.indexOf("  async stepContinuousThoughtLoop(", start);
   const method = source.slice(start, end);
@@ -41,14 +41,14 @@ gate("production method captures chain ID before its first await", () => {
   assert.match(method, /createThoughtChainRunIdentity\(this\.outcomeNamespaceId, chainId\)/);
 });
 
-gate("per-run code does not read shared counter after reservation", () => {
+await gate("per-run code does not read shared counter after reservation", () => {
   const start = source.indexOf("  async formulateThoughtChain(");
   const end = source.indexOf("  async stepContinuousThoughtLoop(", start);
   const method = source.slice(start, end).replace("const chainId = ++this.totalChainsFormulated;", "");
   assert.doesNotMatch(method, /this\.totalChainsFormulated/);
 });
 
-gate("byproduct recorder uses the captured chain identity", () => {
+await gate("byproduct recorder uses the captured chain identity", () => {
   const start = source.indexOf("  async applyByproductLearning(");
   const end = source.indexOf("  async formulateThoughtChain(", start);
   const method = source.slice(start, end);
@@ -57,7 +57,7 @@ gate("byproduct recorder uses the captured chain identity", () => {
   assert.match(method, /Chain #\$\{chainId\}/);
 });
 
-gate("returned output parameters belong to the same run", () => {
+await gate("returned output parameters belong to the same run", () => {
   const start = source.indexOf("  async formulateThoughtChain(");
   const end = source.indexOf("  async stepContinuousThoughtLoop(", start);
   const method = source.slice(start, end);
@@ -67,7 +67,7 @@ gate("returned output parameters belong to the same run", () => {
   assert.doesNotMatch(method, /outputParams: this\.lastOutputParams/);
 });
 
-gate("invalid chain identities are rejected", () => {
+await gate("invalid chain identities are rejected", () => {
   assert.throws(() => createThoughtChainRunIdentity(1, 0), TypeError);
   assert.throws(() => createThoughtChainRunIdentity("", 1), TypeError);
 });
