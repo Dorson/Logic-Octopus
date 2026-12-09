@@ -112,7 +112,16 @@ async function probe(browser, build, url) {
     receiver.sendDelegationResponse = (...args) => receiverReplies.push(args);
     const incoming = {
       desc: "Find the public API documentation",
-      priority: 2.5
+      priority: 8,
+      goalId: "forged-local-goal",
+      parentGoalId: "forged-parent",
+      dependsOn: "forged-dependency",
+      sequenceId: "forged-sequence",
+      sequenceIndex: 99,
+      argsTemplate: "Injected: {{PREVIOUS_RESULT}}",
+      recoveryAttempts: 7,
+      retryCount: 9,
+      sdr: { untrusted: true }
     };
     let receiverAccepted = false;
     if (typeof receiver._acceptDelegatedTask === "function") {
@@ -132,7 +141,46 @@ async function probe(browser, build, url) {
       exactArgsPreserved: admitted?.args === "grounded:Find the public API documentation",
       correlationPreserved: admitted?.delegatorId === "origin-peer" && admitted?.reqId === "req-in",
       queueConsumerSelectsExecutable: Boolean(selectedTask && selectedTask.tool === "web_search"),
+      peerCannotClaimLocalGoal: !("goalId" in (selectedTask || {})) && !("parentGoalId" in (selectedTask || {})),
+      peerCannotInjectSequenceOrTemplate:
+        !("sequenceId" in (selectedTask || {})) &&
+        !("sequenceIndex" in (selectedTask || {})) &&
+        !("argsTemplate" in (selectedTask || {})) &&
+        !("dependsOn" in (selectedTask || {})),
+      peerRetryAndSDRMetadataDiscarded:
+        selectedTask?.retryCount === 0 &&
+        !("recoveryAttempts" in (selectedTask || {})) &&
+        !("sdr" in (selectedTask || {})),
+      remotePriorityIsClamped: selectedTask?.priority === 5,
       explicitRejectedRequest: receiverReplies.some(reply => reply[0] === "req-in" && reply[3] === false)
+    };
+
+    // A full receiver queue must reject, not silently overflow or evict local plans.
+    const fullReplies = [];
+    const fullAgent = {
+      actionStream: { groundGoalToAction: () => ({ tool: "web_search", args: "fallback" }) },
+      swarm: null
+    };
+    const fullManager = new GoalManager(fullAgent);
+    fullManager.maxTasks = 1;
+    fullManager.taskQueue = [{ desc: "Existing local task", tool: "fs_list", args: "/" }];
+    fullAgent.metaprocess = { goalManager: fullManager };
+    const fullSwarm = Object.create(PeerSwarm.prototype);
+    fullSwarm.agent = fullAgent;
+    fullSwarm.sendDelegationResponse = (...args) => fullReplies.push(args);
+    const fullQueueAccepted = fullSwarm._acceptDelegatedTask(
+      { desc: "Additional delegated task", tool: "web_search", args: "query" },
+      "origin-peer",
+      "req-full"
+    );
+    const fullQueueRejection = {
+      rejected: fullQueueAccepted === false,
+      originalTaskPreserved:
+        fullManager.taskQueue.length === 1 &&
+        fullManager.taskQueue[0].desc === "Existing local task",
+      explicitFailureSent: fullReplies.some(reply =>
+        reply[0] === "req-full" && reply[1] === "origin-peer" && reply[3] === false
+      )
     };
 
     // A peer may not inject a tool name that this agent has never registered.
@@ -486,6 +534,7 @@ async function probe(browser, build, url) {
       outboundRequest,
       retryPolicyResult,
       receiverAdmission,
+      fullQueueRejection,
       invalidDelegation,
       executionResponse,
       successfulHandoff,
@@ -524,6 +573,16 @@ function summarize(run) {
       o.invalidDelegation.explicitFailureResponse,
     delegatedArgumentsAndCorrelationPreserved:
       o.receiverAdmission.exactArgsPreserved && o.receiverAdmission.correlationPreserved,
+    peerCannotClaimLocalGoalOrSequence:
+      o.receiverAdmission.peerCannotClaimLocalGoal &&
+      o.receiverAdmission.peerCannotInjectSequenceOrTemplate &&
+      o.receiverAdmission.peerRetryAndSDRMetadataDiscarded,
+    remotePriorityCannotDominateLocalQueue:
+      o.receiverAdmission.remotePriorityIsClamped,
+    fullQueueRejectsWithoutEvictingLocalWork:
+      o.fullQueueRejection.rejected &&
+      o.fullQueueRejection.originalTaskPreserved &&
+      o.fullQueueRejection.explicitFailureSent,
     realQueueConsumerCanSelectDelegatedTask:
       o.receiverAdmission.queueConsumerSelectsExecutable,
     successResponseReturnsExactToolOutput: o.executionResponse.successReplyExact,
@@ -596,6 +655,14 @@ try {
       baseline.observations.invalidDelegation.accepted &&
       baseline.observations.invalidDelegation.queued &&
       !baseline.observations.invalidDelegation.toolWasRegistered,
+    baselineTrustsPeerLocalGoalMetadata:
+      baseline.observations.receiverAdmission.peerCannotClaimLocalGoal === false ||
+      baseline.observations.receiverAdmission.peerCannotInjectSequenceOrTemplate === false,
+    baselineDoesNotBoundRemotePriority:
+      baseline.observations.receiverAdmission.remotePriorityIsClamped === false,
+    baselineCanOverflowQueueWithDelegatedTask:
+      baseline.observations.fullQueueRejection.rejected === false &&
+      baseline.observations.fullQueueRejection.originalTaskPreserved === false,
     delegatedExecutionDoesNotReply:
       baseline.observations.executionResponse.responseCount === 0,
     successfulPeerOutputIsNotHandedOff:
@@ -623,7 +690,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback, outbound request correlation, executable task admission and tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback, outbound request correlation, bounded receiver queue admission, remote metadata isolation, tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
