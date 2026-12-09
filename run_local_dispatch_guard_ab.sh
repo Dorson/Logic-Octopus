@@ -86,6 +86,8 @@ fi
 (
   cd "$CANDIDATE_DIR"
   node experiments/intent_interpreter_contract.mjs
+  INTENT_SCOPE_REPORT="$ARTIFACT_DIR/intent-scope-diagnostic.json" \
+    node experiments/intent_scope_diagnostic.mjs
   BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
   CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
   ACTION_DISPATCH_GUARD_REPORT="$ARTIFACT_DIR/user-action-dispatch-guard-browser-ab.json" \
