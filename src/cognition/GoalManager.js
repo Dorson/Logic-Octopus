@@ -3088,10 +3088,11 @@ export class GoalManager {
       taskMetadata.ownerCandidateIds = inferredOwners.map(goal => goal.id);
     }
 
-    const ownerGoal = taskMetadata.goalId
-      ? this.goals.find(candidate => candidate.id === taskMetadata.goalId)
-      : null;
-    if (ownerGoal?.pendingClarifications?.length) {
+    const clarificationOwnerIds = new Set(
+      [taskMetadata.goalId, taskMetadata.parentGoalId].filter(Boolean)
+    );
+    for (const ownerGoal of this.goals) {
+      if (!clarificationOwnerIds.has(ownerGoal.id) || !ownerGoal.pendingClarifications?.length) continue;
       const remaining = ownerGoal.pendingClarifications.filter(item =>
         !(item.tool === cleanTool && item.forDescription === cleanDesc)
       );

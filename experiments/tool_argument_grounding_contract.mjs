@@ -135,6 +135,7 @@ gate("GoalManager persists, exposes, deduplicates, and clears clarification stat
   assert.match(goalManagerSource, /getPendingClarifications\(\)/);
   assert.match(goalManagerSource, /grounded\?\.needsClarification/);
   assert.match(goalManagerSource, /ownerGoal\.pendingClarifications = remaining/);
+  assert.match(goalManagerSource, /taskMetadata\.parentGoalId/);
   assert.match(goalManagerSource, /type: "WARN",[\s\S]*?paused before/);
 });
 
