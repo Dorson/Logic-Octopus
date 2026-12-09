@@ -29,6 +29,29 @@ async function probe(browser, build, url) {
       import("/src/ToolForge.js")
     ]);
 
+    // Verify the actual transport method places a pre-registered reqId on
+    // the outgoing packet (not merely that a test stub accepted the argument).
+    let outboundPacket = null;
+    const outboundSwarm = Object.create(PeerSwarm.prototype);
+    outboundSwarm._sendTo = (peerId, message) => {
+      outboundPacket = { peerId, message };
+    };
+    const dispatchedReqId = outboundSwarm.delegateTask(
+      {
+        desc: "Find the public API documentation",
+        tool: "web_search",
+        args: "public API documentation"
+      },
+      "target-peer",
+      "pre-registered-request"
+    );
+    const outboundRequest = {
+      returnedRequestIdMatches: dispatchedReqId === "pre-registered-request",
+      packetRequestIdMatches:
+        outboundPacket?.message?.payload?.reqId === "pre-registered-request",
+      packetTargetMatches: outboundPacket?.peerId === "target-peer"
+    };
+
     // Probe the receiver admission contract through the real GoalManager queue.
     const receiverReplies = [];
     const receiverAgent = {
@@ -374,6 +397,7 @@ async function probe(browser, build, url) {
     };
 
     return {
+      outboundRequest,
       receiverAdmission,
       executionResponse,
       successfulHandoff,
@@ -393,6 +417,10 @@ async function probe(browser, build, url) {
 function summarize(run) {
   const o = run.observations;
   const checks = {
+    preRegisteredRequestIdIsSent:
+      o.outboundRequest.returnedRequestIdMatches &&
+      o.outboundRequest.packetRequestIdMatches &&
+      o.outboundRequest.packetTargetMatches,
     delegatedTaskArrivesExecutable: o.receiverAdmission.hasExecutableTool,
     delegatedArgumentsAndCorrelationPreserved:
       o.receiverAdmission.exactArgsPreserved && o.receiverAdmission.correlationPreserved,
@@ -455,6 +483,8 @@ try {
   const baseline = summarize(await probe(browser, "baseline", baselineUrl));
   const candidate = summarize(await probe(browser, "candidate", candidateUrl));
   const baselineReproducesDelegationDefects = {
+    preRegisteredRequestIdIsNotSent:
+      !baseline.observations.outboundRequest.packetRequestIdMatches,
     rawDelegatedTaskHasNoExecutableTool:
       !baseline.observations.receiverAdmission.hasExecutableTool &&
       !baseline.observations.receiverAdmission.queueConsumerSelectsExecutable,
