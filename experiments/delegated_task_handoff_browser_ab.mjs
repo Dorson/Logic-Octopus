@@ -95,6 +95,52 @@ async function probe(browser, build, url) {
       explicitRejectedRequest: receiverReplies.some(reply => reply[0] === "req-in" && reply[3] === false)
     };
 
+    // A peer may not inject a tool name that this agent has never registered.
+    const invalidReplies = [];
+    const invalidAgent = {
+      actionStream: {
+        groundGoalToAction: () => ({
+          tool: "__unregistered_remote_tool__",
+          args: "attacker-controlled"
+        })
+      },
+      swarm: null
+    };
+    const invalidManager = new GoalManager(invalidAgent);
+    invalidManager.goals = [];
+    invalidAgent.metaprocess = { goalManager: invalidManager };
+    const invalidSwarm = Object.create(PeerSwarm.prototype);
+    invalidSwarm.agent = invalidAgent;
+    invalidSwarm.sendDelegationResponse = (...args) => invalidReplies.push(args);
+    const invalidTask = {
+      desc: "Run an unavailable remote tool",
+      tool: "__unregistered_remote_tool__",
+      args: "attacker-controlled"
+    };
+    let invalidAccepted = false;
+    if (typeof invalidSwarm._acceptDelegatedTask === "function") {
+      invalidAccepted = invalidSwarm._acceptDelegatedTask(
+        invalidTask,
+        "untrusted-peer",
+        "req-invalid"
+      );
+    } else {
+      invalidTask.delegatorId = "untrusted-peer";
+      invalidTask.reqId = "req-invalid";
+      invalidManager.taskQueue.unshift(invalidTask);
+      invalidAccepted = true;
+    }
+    const invalidDelegation = {
+      accepted: invalidAccepted,
+      queued: invalidManager.taskQueue.length > 0,
+      toolWasRegistered: Boolean(ToolForge.registry?.has("__unregistered_remote_tool__")),
+      explicitFailureResponse: invalidReplies.some(reply =>
+        reply[0] === "req-invalid" &&
+        reply[1] === "untrusted-peer" &&
+        reply[3] === false
+      )
+    };
+
     // Exercise the actual ActionStreamEngine through a stubbed tool boundary.
     const sentResponses = [];
     const receiverRecoveryQueue = [];
@@ -399,6 +445,7 @@ async function probe(browser, build, url) {
     return {
       outboundRequest,
       receiverAdmission,
+      invalidDelegation,
       executionResponse,
       successfulHandoff,
       eventBridgeHandoff,
@@ -422,6 +469,11 @@ function summarize(run) {
       o.outboundRequest.packetRequestIdMatches &&
       o.outboundRequest.packetTargetMatches,
     delegatedTaskArrivesExecutable: o.receiverAdmission.hasExecutableTool,
+    unregisteredRemoteToolIsRejected:
+      !o.invalidDelegation.accepted &&
+      !o.invalidDelegation.queued &&
+      !o.invalidDelegation.toolWasRegistered &&
+      o.invalidDelegation.explicitFailureResponse,
     delegatedArgumentsAndCorrelationPreserved:
       o.receiverAdmission.exactArgsPreserved && o.receiverAdmission.correlationPreserved,
     realQueueConsumerCanSelectDelegatedTask:
@@ -488,6 +540,10 @@ try {
     rawDelegatedTaskHasNoExecutableTool:
       !baseline.observations.receiverAdmission.hasExecutableTool &&
       !baseline.observations.receiverAdmission.queueConsumerSelectsExecutable,
+    baselineAdmitsUnregisteredRemoteTool:
+      baseline.observations.invalidDelegation.accepted &&
+      baseline.observations.invalidDelegation.queued &&
+      !baseline.observations.invalidDelegation.toolWasRegistered,
     delegatedExecutionDoesNotReply:
       baseline.observations.executionResponse.responseCount === 0,
     baselineAlsoQueuesLocalRecoveryOnDelegatedFailure:
