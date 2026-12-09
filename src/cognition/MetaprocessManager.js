@@ -124,6 +124,16 @@ export class MetaprocessController {
     }
   }
 
+  _shouldRetryExploitTask(task) {
+    // The origin owns retry policy for delegated work. Retrying it here would
+    // duplicate execution under this peer's unrelated active goal.
+    return Boolean(
+      task &&
+      task.retryCount < 2 &&
+      !(task.delegatorId && task.reqId)
+    );
+  }
+
   async init() {
     try {
       await this.goalManager.init();
@@ -1525,7 +1535,7 @@ export class MetaprocessController {
               }
 
               // Step 41: Dynamic Parameter Adjustment & Retry
-              if (this.lastExploitTask && this.lastExploitTask.retryCount < 2) {
+              if (this._shouldRetryExploitTask(this.lastExploitTask)) {
                 VM.stress = Math.min(1.0, VM.stress + 0.2); // Increase stress on failure
 
                 const retryGoal = this.lastExploitTask?.goalId
