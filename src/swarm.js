@@ -516,20 +516,31 @@ export class PeerSwarm {
         JSON.stringify({ type: p.type, payload: p.payload, t: p.t }),
       );
     }
-    const peerInfo = this.peers.get(peerId);
+
+    // Report whether at least one local transport accepted the packet. This
+    // is a send-admission signal, not proof that the remote peer executed it.
+    let sent = false;
+    const peerInfo = this.peers?.get(peerId);
     if (peerInfo && peerInfo.slotId && peerInfo.slotId !== "BROADCAST") {
-      const conn = this.conns.get(peerInfo.slotId);
+      const conn = this.conns?.get(peerInfo.slotId);
       if (conn && conn.open) {
         try {
           conn.send(p);
-        } catch (e) {}
+          sent = true;
+        } catch (error) {
+          UI.log("WARN", `Peer transport send failed for ${peerId}: ${error?.message || error}`);
+        }
       }
     }
     if (this.bc) {
       try {
         this.bc.postMessage(p);
-      } catch (e) {}
+        sent = true;
+      } catch (error) {
+        UI.log("WARN", `Broadcast transport send failed for ${peerId}: ${error?.message || error}`);
+      }
     }
+    return sent;
   }
 
   _updateExpertise() {
@@ -1522,15 +1533,22 @@ export class PeerSwarm {
     return true;
   }
 
-  delegateTask(task, targetAgentId, requestId = null) {
-    if (!task) return null;
+  async delegateTask(task, targetAgentId, requestId = null) {
+    if (!task || !targetAgentId) return null;
     const reqId = typeof requestId === "string" && requestId.trim()
       ? requestId
       : Sys.uuid();
-    this._sendTo(targetAgentId, {
+    const sent = await this._sendTo(targetAgentId, {
       type: "TASK_DELEGATION",
       payload: { task, reqId },
     });
+    if (!sent) {
+      UI.log(
+        "WARN",
+        `Delegation "${task.desc || "unnamed task"}" was not sent: no peer transport accepted the request.`,
+      );
+      return null;
+    }
     UI.log(
       "SWM",
       `Delegated task "${task.desc}" to ${targetAgentId.slice(0, 4)} (ReqId: ${reqId.slice(0, 4)})`,
