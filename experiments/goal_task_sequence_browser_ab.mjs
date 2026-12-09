@@ -1733,8 +1733,8 @@ try {
     !baseline.duplicateIndicesRejectedAtomically ||
     !baseline.descendingIndicesRejectedAtomically ||
     !baseline.mismatchedSequenceIdsRejectedAtomically ||
-    !baseline.noGoalLoadSheddingCorrect;
-    || !baseline.nonFinitePriorityTasksRemainSelectable ||
+    !baseline.noGoalLoadSheddingCorrect ||
+    !baseline.nonFinitePriorityTasksRemainSelectable ||
     !baseline.legacyNonFinitePriorityRemainsSelectable;
   const candidateGates = {
     storesTaskOwnershipAndDependencyMetadata: candidate.dependencyMetadataStored,
