@@ -211,6 +211,36 @@ async function probe(browser, build, url) {
       noResponseEcho: !successScenario.completed.some(item => item.echo)
     };
 
+    // Run the next local sequence step through the real ActionStreamEngine.
+    // Its args template must receive the exact result returned by the peer.
+    actionAgent.metaprocess.goalManager.goals = [successScenario.parent];
+    let downstreamToolCall = null;
+    const originalDownstreamUse = ToolForge.use;
+    let downstreamOutcome = null;
+    try {
+      ToolForge.use = async (tool, args) => {
+        downstreamToolCall = { tool, args };
+        return "Summary created from peer result.";
+      };
+      downstreamOutcome = await stream.executeActionStream({
+        tool: "math_calculate",
+        args: "",
+        argsTemplate: "Summarize: {{PREVIOUS_RESULT}}",
+        desc: "Summarize the delegated evidence",
+        parentGoalId: "parent-1",
+        sequenceId: "seq-1",
+        sequenceIndex: 2
+      }, null);
+    } finally {
+      ToolForge.use = originalDownstreamUse;
+    }
+    const downstreamHandoff = {
+      nextStepSucceeded: downstreamOutcome?.success === true,
+      toolWasInvoked: downstreamToolCall?.tool === "math_calculate",
+      exactPeerResultWasConsumed:
+        downstreamToolCall?.args === "Summarize: Exact output from remote peer"
+    };
+
     const unauthorizedScenario = buildGoalManager(1);
     const unauthorizedHandled = unauthorizedScenario.manager.handleDelegationResponse(
       "req-parent-1",
@@ -318,6 +348,7 @@ async function probe(browser, build, url) {
       receiverAdmission,
       executionResponse,
       successfulHandoff,
+      downstreamHandoff,
       unauthorizedPeerResponse,
       failedPeerRecovery,
       fastResponseRace
@@ -342,6 +373,10 @@ function summarize(run) {
       o.executionResponse.receiverDidNotScheduleDuplicateRecovery,
     oneReplyPerDelegatedExecution: o.executionResponse.responseCount === 2,
     successfulPeerResultEntersParentSequence: o.successfulHandoff.parentResultExact,
+    nextLocalStepConsumesExactPeerResult:
+      o.downstreamHandoff.nextStepSucceeded &&
+      o.downstreamHandoff.toolWasInvoked &&
+      o.downstreamHandoff.exactPeerResultWasConsumed,
     completedPeerGoalDoesNotEchoResponse:
       o.successfulHandoff.delegationMetadataClearedBeforeCompletion &&
       o.successfulHandoff.noResponseEcho,
@@ -390,6 +425,8 @@ try {
       baseline.observations.executionResponse.receiverRecoveryQueueCount > 0,
     successfulPeerOutputIsNotHandedOff:
       !baseline.observations.successfulHandoff.parentResultExact,
+    downstreamStepCannotConsumePeerOutput:
+      !baseline.observations.downstreamHandoff.exactPeerResultWasConsumed,
     unexpectedPeerCanCompleteDelegatedGoal:
       !baseline.observations.unauthorizedPeerResponse.childRemainsActive &&
       !baseline.observations.unauthorizedPeerResponse.noCompletion,
@@ -406,7 +443,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests executable task admission, exact tool-result response, parent sequence publication, response-loop prevention, and local recovery after peer failure. No live peer network is required; the real peer message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests executable task admission, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
