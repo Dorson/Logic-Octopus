@@ -136,6 +136,12 @@ gate("GoalManager persists, exposes, deduplicates, and clears clarification stat
   assert.match(goalManagerSource, /grounded\?\.needsClarification/);
   assert.match(goalManagerSource, /ownerGoal\.pendingClarifications = remaining/);
   assert.match(goalManagerSource, /taskMetadata\.parentGoalId/);
+  const taskPushIndex = goalManagerSource.indexOf("this.taskQueue.push(task);");
+  const clearAfterPushIndex = goalManagerSource.indexOf("clearMatchingClarification();", taskPushIndex);
+  assert.ok(taskPushIndex >= 0 && clearAfterPushIndex > taskPushIndex,
+    "only clear a pending clarification after the executable task is admitted");
+  assert.match(goalManagerSource, /clearMatchingClarification\(\);[\s\S]*?return;/,
+    "an already-admitted duplicate task may also clear a stale clarification");
   assert.match(goalManagerSource, /type: "WARN",[\s\S]*?paused before/);
 });
 

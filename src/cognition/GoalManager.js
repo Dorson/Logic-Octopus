@@ -3088,19 +3088,21 @@ export class GoalManager {
       taskMetadata.ownerCandidateIds = inferredOwners.map(goal => goal.id);
     }
 
-    const clarificationOwnerIds = new Set(
-      [taskMetadata.goalId, taskMetadata.parentGoalId].filter(Boolean)
-    );
-    for (const ownerGoal of this.goals) {
-      if (!clarificationOwnerIds.has(ownerGoal.id) || !ownerGoal.pendingClarifications?.length) continue;
-      const remaining = ownerGoal.pendingClarifications.filter(item =>
-        !(item.tool === cleanTool && item.forDescription === cleanDesc)
+    const clearMatchingClarification = () => {
+      const clarificationOwnerIds = new Set(
+        [taskMetadata.goalId, taskMetadata.parentGoalId].filter(Boolean)
       );
-      if (remaining.length !== ownerGoal.pendingClarifications.length) {
-        ownerGoal.pendingClarifications = remaining;
-        this.requestSave();
+      for (const ownerGoal of this.goals) {
+        if (!clarificationOwnerIds.has(ownerGoal.id) || !ownerGoal.pendingClarifications?.length) continue;
+        const remaining = ownerGoal.pendingClarifications.filter(item =>
+          !(item.tool === cleanTool && item.forDescription === cleanDesc)
+        );
+        if (remaining.length !== ownerGoal.pendingClarifications.length) {
+          ownerGoal.pendingClarifications = remaining;
+          this.requestSave();
+        }
       }
-    }
+    };
 
     // Deduplicate against existing queue items
     const existingIdx = this.taskQueue.findIndex(
@@ -3134,6 +3136,7 @@ export class GoalManager {
           existingTask[key] = taskMetadata[key];
         }
       }
+      clearMatchingClarification();
       return;
     }
 
@@ -3187,6 +3190,7 @@ export class GoalManager {
       }
     }
     this.taskQueue.push(task);
+    clearMatchingClarification();
 
     bus.emit("SYS_LOG", {
       type: "GOAL",
