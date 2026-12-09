@@ -205,8 +205,6 @@ async function probe(browser, build, url) {
       await import("/src/engine/ToolCapabilityAliases.js");
     const aliases = TOOL_CAPABILITY_ALIASES;
 
-;
-
     const tokenize = text => (String(text || "")
       .replace(/([a-z])([A-Z])/g, "$1 $2")
       .replace(/[_:./\\-]+/g, " ")
