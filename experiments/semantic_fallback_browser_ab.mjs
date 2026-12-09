@@ -485,8 +485,32 @@ async function probe(browser, build, url) {
     return { observations, projectBm25Stats };
   }, cases);
 
+  const noCandidateProbe = await page.evaluate(() => {
+    const agent = window.Octopus;
+    const prompt = "Please calibrate the aurora braid across the blue orchard.";
+    const intent = agent.toolAffordances?.interpretIntent?.(prompt) || null;
+    const originalFindRelevantTools = agent.ToolForge.findRelevantTools;
+    agent.ToolForge.findRelevantTools = () => [];
+    try {
+      const action = agent.actionStream.groundGoalToAction(prompt, null) || null;
+      const plan = agent.toolAffordances?.planToolSequence?.(prompt) || [];
+      return {
+        prompt,
+        intentKind: intent?.kind || null,
+        action: action ? {
+          tool: action.tool || null,
+          abstained: Boolean(action.abstained || action.needsClarification),
+          confidence: Number.isFinite(action.confidence) ? action.confidence : null
+        } : null,
+        plannedTools: plan.map(step => step.tool)
+      };
+    } finally {
+      agent.ToolForge.findRelevantTools = originalFindRelevantTools;
+    }
+  });
+
   await page.close();
-  return { build, ...measured, pageErrors };
+  return { build, ...measured, noCandidateProbe, pageErrors };
 }
 
 function summarize(run) {
@@ -649,13 +673,25 @@ try {
     allPositivePromptsHaveActionCue:
       candidate.observations.filter(item => item.expectedTool).every(item => item.hasActionCue),
     allNoActionControlsAreRecognized:
-      candidate.observations.filter(item => !item.expectedTool).every(item => item.explicitNoAction)
+      candidate.observations.filter(item => !item.expectedTool).every(item => item.explicitNoAction),
+    baselineReproducesUnsafeEmptyIndexDefault:
+      baseline.noCandidateProbe.intentKind === null &&
+      baseline.noCandidateProbe.action?.tool === "env_explore",
+    candidateAbstainsWhenIndexHasNoRegisteredCandidates:
+      candidate.noCandidateProbe.intentKind === null &&
+      candidate.noCandidateProbe.action?.tool === null &&
+      candidate.noCandidateProbe.action?.abstained === true &&
+      candidate.noCandidateProbe.plannedTools.length === 0
   };
   const report = {
     generatedAt: new Date().toISOString(),
     design: "Paired Chromium full-app diagnostic. Twenty-four semantic-only requests (three independent phrasings per specialist intent) plus eleven conversational and capability-overlap no-action controls. Compares current LSH routing, exact full-registry SDR rankings, the custom BM25 baseline, and the repository's existing BM25RerankingEngine over registry metadata with and without explicit capability aliases. A threshold/margin sweep estimates abstention tradeoffs. No tools are executed.",
     baseline,
     candidate,
+    noCandidateProbe: {
+      baseline: baseline.noCandidateProbe,
+      candidate: candidate.noCandidateProbe
+    },
     gates,
     diagnosticComplete: Object.values(gates).every(Boolean)
   };
