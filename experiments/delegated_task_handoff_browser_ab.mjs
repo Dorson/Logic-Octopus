@@ -592,6 +592,91 @@ async function probe(browser, build, url) {
       )
     };
 
+    // A peer that accepted the packet may still disappear without replying.
+    // Timeout reclamation must enqueue the saved tool contract at its original
+    // index, while preserving the previous/next dependency chain.
+    const timeoutManager = new GoalManager({});
+    timeoutManager.requestSave = () => {};
+    const timeoutParent = {
+      id: "timeout-parent",
+      desc: "Root sequence",
+      sequenceId: "timeout-seq",
+      subGoals: []
+    };
+    const previousChild = {
+      id: "timeout-previous",
+      desc: "Previous local step",
+      parentId: timeoutParent.id,
+      sequenceId: "timeout-seq",
+      sequenceIndex: 0,
+      subGoals: []
+    };
+    const timedOutChild = {
+      id: "timeout-peer",
+      desc: "[DELEGATED to peer] Search missing evidence",
+      parentId: timeoutParent.id,
+      sequenceId: "timeout-seq",
+      sequenceIndex: 1,
+      dependsOn: previousChild.id,
+      delegatorId: "offline-peer",
+      reqId: "timeout-request",
+      delegatedAt: Date.now() - 30000,
+      created: Date.now() - 30000,
+      delegatedTool: "web_search",
+      delegatedArgs: "missing evidence query",
+      priority: 2,
+      subGoals: []
+    };
+    const laterChild = {
+      id: "timeout-later",
+      desc: "Summarize recovered evidence",
+      parentId: timeoutParent.id,
+      sequenceId: "timeout-seq",
+      sequenceIndex: 2,
+      dependsOn: timedOutChild.id,
+      subGoals: []
+    };
+    timeoutManager.goals = [timeoutParent, previousChild, timedOutChild, laterChild];
+    timeoutManager.enqueueTask("Previous local step", "fs_list", "/", 2, {
+      goalId: previousChild.id,
+      parentGoalId: timeoutParent.id,
+      sequenceId: "timeout-seq",
+      sequenceIndex: 0
+    });
+    timeoutManager.enqueueTask("Summarize recovered evidence", "math_calculate", "summary", 1, {
+      goalId: laterChild.id,
+      parentGoalId: timeoutParent.id,
+      dependsOn: timedOutChild.id,
+      sequenceId: "timeout-seq",
+      sequenceIndex: 2
+    });
+    const timedOutReclaimCount = timeoutManager.reclaimDelegatedGoals(25000);
+    const reclaimedQueueTask = timeoutManager.taskQueue.find(task =>
+      task.goalId === timedOutChild.id && task.sequenceIndex === 1
+    );
+    const firstTimeoutTask = timeoutManager.dequeueTask();
+    timeoutManager.goals = timeoutManager.goals.filter(goal => goal.id !== previousChild.id);
+    const secondTimeoutTask = timeoutManager.dequeueTask();
+    const laterTaskBlockedDuringPeerStep = timeoutManager.dequeueTask() === null;
+    timeoutManager.goals = timeoutManager.goals.filter(goal => goal.id !== timedOutChild.id);
+    const thirdTimeoutTask = timeoutManager.dequeueTask();
+    const delegatedTimeoutRecovery = {
+      oneGoalReclaimed: timedOutReclaimCount === 1,
+      delegationMetadataCleared: !timedOutChild.delegatorId && !timedOutChild.reqId,
+      prefixRemoved: timedOutChild.desc === "Search missing evidence",
+      originalToolAndArgsRequeued:
+        reclaimedQueueTask?.tool === "web_search" &&
+        reclaimedQueueTask?.args === "missing evidence query",
+      originalSequenceIndexAndDependencyPreserved:
+        reclaimedQueueTask?.sequenceId === "timeout-seq" &&
+        reclaimedQueueTask?.sequenceIndex === 1 &&
+        reclaimedQueueTask?.dependsOn === previousChild.id,
+      predecessorRunsFirst: firstTimeoutTask?.sequenceIndex === 0,
+      reclaimedPeerStepRunsSecond: secondTimeoutTask?.sequenceIndex === 1,
+      nextStepWaitsForPeerStep: laterTaskBlockedDuringPeerStep,
+      laterStepRunsAfterReclaimedStep: thirdTimeoutTask?.sequenceIndex === 2
+    };
+
     return {
       outboundRequest,
       retryPolicyResult,
@@ -606,7 +691,8 @@ async function probe(browser, build, url) {
       missingPeerIdentity,
       failedPeerRecovery,
       fastResponseRace,
-      offlineTransportFallback
+      offlineTransportFallback,
+      delegatedTimeoutRecovery
     };
   });
 
@@ -693,7 +779,9 @@ function summarize(run) {
       o.offlineTransportFallback.localChildExists &&
       o.offlineTransportFallback.childIsNotDelegated &&
       o.offlineTransportFallback.exactLocalStepQueued &&
-      o.offlineTransportFallback.laterStepStillQueued
+      o.offlineTransportFallback.laterStepStillQueued,
+    silentPeerTimeoutRequeuesOriginalStepInOrder:
+      Object.values(o.delegatedTimeoutRecovery).every(Boolean)
   };
   return {
     build: run.build,
@@ -754,7 +842,10 @@ try {
     offlinePeerLeavesFalseDelegatedPlaceholder:
       baseline.observations.offlineTransportFallback.localChildExists === false ||
       !baseline.observations.offlineTransportFallback.childIsNotDelegated ||
-      !baseline.observations.offlineTransportFallback.exactLocalStepQueued
+      !baseline.observations.offlineTransportFallback.exactLocalStepQueued,
+    silentPeerTimeoutDoesNotRequeueMissingStep:
+      baseline.observations.delegatedTimeoutRecovery.originalToolAndArgsRequeued === false &&
+      baseline.observations.delegatedTimeoutRecovery.reclaimedPeerStepRunsSecond === false
   };
   const candidateReadyForPromotion =
     Object.values(candidate.checks).every(Boolean) &&
@@ -762,7 +853,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback through decomposition, outbound request correlation, bounded receiver queue admission, remote metadata isolation, tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback through decomposition, silent-peer timeout reclamation, original tool/argument preservation and sequence ordering, outbound request correlation, bounded receiver queue admission, remote metadata isolation, tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
