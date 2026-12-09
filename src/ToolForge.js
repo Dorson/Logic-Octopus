@@ -3,6 +3,8 @@ import { Sys, RNG } from "./utils.js";
 import { ErrorHandler } from "./utils/ErrorHandler.js";
 import { SDR, LSHIndex } from "./structs.js";
 import { BitIntel } from "./BitIntel.js";
+import { BM25RerankingEngine } from "./cognition/BM25RerankingEngine.js";
+import { buildToolSearchProfile } from "./engine/ToolCapabilityAliases.js";
 import { registerFSTools } from "./tools/FSTools.js";
 import { registerMathTools } from "./tools/MathTools.js";
 import { registerWebTools } from "./tools/WebTools.js";
@@ -60,6 +62,8 @@ const RESTRICTED_REGEXES = RESTRICTED_PATTERNS.map((p) => ({
 export const ToolForge = {
   registry: new Map(),
   toolIndex: new LSHIndex(4, 10),
+  toolSearchIndex: null,
+  _toolSearchIndexDirty: true,
   agent: null,
   _lastUpdateEmit: 0,
 
@@ -92,6 +96,58 @@ export const ToolForge = {
   _updateToolIndex(name, desc) {
     const sdr = SDR.simHash(desc || name);
     this.toolIndex.insert(name, sdr);
+    this._toolSearchIndexDirty = true;
+  },
+
+  _ensureToolSearchIndex() {
+    if (!this.toolSearchIndex) {
+      this.toolSearchIndex = new BM25RerankingEngine(null, { k1: 1.2, b: 0.75 });
+      this._toolSearchIndexDirty = true;
+    }
+
+    if (!this._toolSearchIndexDirty) return this.toolSearchIndex;
+
+    this.toolSearchIndex.destroy();
+    this.toolSearchIndex = new BM25RerankingEngine(null, { k1: 1.2, b: 0.75 });
+    for (const [name, tool] of this.registry.entries()) {
+      const profile = buildToolSearchProfile(name, tool);
+      if (!profile) continue;
+      this.toolSearchIndex.addDocument(
+        "tool:" + name,
+        profile,
+        null,
+        { toolName: name }
+      );
+    }
+
+    this._toolSearchIndexDirty = false;
+    return this.toolSearchIndex;
+  },
+
+  /**
+   * Lexically reranks every registered tool against its complete capability
+   * profile. This path deliberately does not use native priority, efficacy,
+   * usage count, or LSH candidate order as a relevance proxy.
+   */
+  findRelevantToolsByText(queryText, limit = 5) {
+    const query = typeof queryText === "string" ? queryText.trim() : "";
+    if (!query) return [];
+
+    const topK = Math.max(1, Math.min(20, Number.isFinite(limit) ? Math.floor(limit) : 5));
+    const index = this._ensureToolSearchIndex();
+    const hits = index.queryBM25(query, topK);
+
+    return hits
+      .filter(hit => {
+        const name = hit?.metadata?.toolName || String(hit?.docId || "").replace(/^tool:/, "");
+        return Number.isFinite(hit?.score) &&
+          hit.score > 0 &&
+          this.registry.has(name);
+      })
+      .map(hit => ({
+        name: hit.metadata?.toolName || String(hit.docId).replace(/^tool:/, ""),
+        score: hit.score
+      }));
   },
 
   findRelevantTools(contextSDR, limit = 5, category = null) {
@@ -721,6 +777,7 @@ export const ToolForge = {
     if (!allPassed && testCases.length > 0) {
       // Rollback unverified tool
       this.registry.delete(name);
+      this._toolSearchIndexDirty = true;
       bus.emit("SYS_TOOLS_UPDATED");
       ErrorHandler.warn("ToolForge", `Tool [${name}] failed sandbox contract tests, rejected.`);
       return { success: false, reason: "Sandbox contract assertion failed", testResults };
