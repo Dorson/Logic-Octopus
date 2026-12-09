@@ -114,6 +114,7 @@ gate("mandatory specialist input is never fabricated", () => {
 
 const actionSource = await readFile(path.join(root, "src/engine/ActionStreamEngine.js"), "utf8");
 const semanticSource = await readFile(path.join(root, "experiments/semantic_fallback_browser_ab.mjs"), "utf8");
+const goalManagerSource = await readFile(path.join(root, "src/cognition/GoalManager.js"), "utf8");
 
 gate("ActionStreamEngine abstains rather than dispatching missing required arguments", () => {
   assert.match(actionSource, /groundToolArguments\(chosenTool, text\)/);
@@ -128,4 +129,13 @@ gate("semantic fallback benchmark targets the real registered recall tool", () =
   assert.match(semanticSource, /candidateDoesNotDispatchMissingSpecialistArguments/);
 });
 
-process.stdout.write("\n10/10 tool argument and capability contract gates passed.\n");
+gate("GoalManager persists, exposes, deduplicates, and clears clarification state", () => {
+  assert.match(goalManagerSource, /_recordToolClarification\\(goalId, proposal/);
+  assert.match(goalManagerSource, /pendingClarifications: Array\\.isArray\\(g\\.pendingClarifications\\)/);
+  assert.match(goalManagerSource, /getPendingClarifications\\(\\)/);
+  assert.match(goalManagerSource, /grounded\\?\\.needsClarification/);
+  assert.match(goalManagerSource, /ownerGoal\\.pendingClarifications = remaining/);
+  assert.match(goalManagerSource, /type: "WARN",[\\s\\S]*?paused before/);
+});
+
+process.stdout.write("\n11/11 tool argument, capability, and clarification lifecycle gates passed.\n");

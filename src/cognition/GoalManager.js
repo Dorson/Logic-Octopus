@@ -76,6 +76,46 @@ export class GoalManager {
     }
   }
 
+  _recordToolClarification(goalId, proposal, forDescription = null) {
+    if (!proposal?.needsClarification || !proposal.clarificationPrompt) return false;
+    const goal = this.goals.find(candidate => candidate.id === goalId);
+    if (!goal) return false;
+
+    const entry = {
+      tool: String(proposal.intendedTool || "").trim() || null,
+      forDescription: String(forDescription || goal.desc).trim(),
+      prompt: String(proposal.clarificationPrompt).trim(),
+      createdAt: Date.now(),
+    };
+    if (!entry.prompt) return false;
+
+    if (!Array.isArray(goal.pendingClarifications)) goal.pendingClarifications = [];
+    const duplicate = goal.pendingClarifications.some(item =>
+      item.tool === entry.tool &&
+      item.forDescription === entry.forDescription &&
+      item.prompt === entry.prompt
+    );
+    if (duplicate) return true;
+
+    goal.pendingClarifications.push(entry);
+    bus.emit("SYS_LOG", {
+      type: "WARN",
+      msg: `Goal "${goal.desc}" is paused before [${entry.tool || "tool execution"}]: ${entry.prompt}`,
+    });
+    this.requestSave();
+    return true;
+  }
+
+  getPendingClarifications() {
+    return this.goals.flatMap(goal =>
+      (goal.pendingClarifications || []).map(item => ({
+        ...item,
+        goalId: goal.id,
+        goalDescription: goal.desc,
+      }))
+    );
+  }
+
   async _loadFromVFS() {
     try {
       const content = await VFS.read("/goals/active.json");
@@ -114,6 +154,7 @@ export class GoalManager {
               ...g,
               priority: typeof g.priority === "number" ? g.priority : 0.5,
               sdr: sdr,
+              pendingClarifications: Array.isArray(g.pendingClarifications) ? g.pendingClarifications : [],
             };
           });
         }
@@ -170,6 +211,7 @@ export class GoalManager {
         attempts: g.attempts,
         lastProgressVal: g.lastProgressVal,
         lastProgressTime: g.lastProgressTime,
+        pendingClarifications: Array.isArray(g.pendingClarifications) ? g.pendingClarifications : [],
       }));
       await VFS.write(
         "/goals/active.json",
@@ -395,6 +437,7 @@ export class GoalManager {
       attempts: 0,
       lastProgressVal: 0,
       lastProgressTime: Date.now(),
+      pendingClarifications: [],
     });
 
     if (parentId) {
@@ -445,6 +488,8 @@ export class GoalManager {
             sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : 0,
             sequencePhase: 0,
           });
+        } else if (grounded?.needsClarification) {
+          this._recordToolClarification(id, grounded, description);
         }
       }
     } else if (parentId && this.agent && this.agent.actionStream && !(delegatorId && reqId) && !deferActionEnqueue) {
@@ -458,6 +503,8 @@ export class GoalManager {
           sequenceIndex: Number.isInteger(sequenceIndex) ? sequenceIndex : 0,
           sequencePhase: 0,
         });
+      } else if (grounded?.needsClarification) {
+        this._recordToolClarification(id, grounded, description);
       }
     }
 
@@ -1848,6 +1895,9 @@ export class GoalManager {
           // Ground once before choosing a local or peer execution path. A delegated
           // task must carry the same concrete tool contract a local task would use.
           const groundedSubTask = this.agent?.actionStream?.groundGoalToAction(subTaskDesc);
+          if (groundedSubTask?.needsClarification) {
+            this._recordToolClarification(goalId, groundedSubTask, subTaskDesc);
+          }
 
           // Step 30: Distributed Problem Solving
           // Check if a peer is an expert for this sub-task.
@@ -1996,6 +2046,9 @@ export class GoalManager {
               sequenceId: goal.id,
               sequenceIndex: 0,
             }]);
+          }
+          else if (grounded?.needsClarification) {
+            this._recordToolClarification(goal.id, grounded, subTasks[0]);
           }
         }
       }
@@ -2481,6 +2534,8 @@ export class GoalManager {
                 sequenceId: addedGoal?.sequenceId || addedGoal?.id || null,
                 sequenceIndex: 0,
               });
+            } else if (actionProposal?.needsClarification && addedGoal) {
+              this._recordToolClarification(addedGoal.id, actionProposal, goalDesc);
             }
           }
         }
@@ -2592,6 +2647,8 @@ export class GoalManager {
             sequenceId: bestGoal.sequenceId || bestGoal.id,
             sequenceIndex: Number.isInteger(bestGoal.sequenceIndex) ? bestGoal.sequenceIndex : 0,
           });
+        } else if (grounded?.needsClarification) {
+          this._recordToolClarification(bestGoal.id, grounded, bestGoal.desc);
         }
       }
     }
@@ -3029,6 +3086,19 @@ export class GoalManager {
       // Never guess between two live owners just because their descriptions match.
       taskMetadata.ownerAmbiguous = true;
       taskMetadata.ownerCandidateIds = inferredOwners.map(goal => goal.id);
+    }
+
+    const ownerGoal = taskMetadata.goalId
+      ? this.goals.find(candidate => candidate.id === taskMetadata.goalId)
+      : null;
+    if (ownerGoal?.pendingClarifications?.length) {
+      const remaining = ownerGoal.pendingClarifications.filter(item =>
+        !(item.tool === cleanTool && item.forDescription === cleanDesc)
+      );
+      if (remaining.length !== ownerGoal.pendingClarifications.length) {
+        ownerGoal.pendingClarifications = remaining;
+        this.requestSave();
+      }
     }
 
     // Deduplicate against existing queue items
