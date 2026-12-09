@@ -29,12 +29,12 @@ const cases = [
   {
     id: "episodic-memory-recall",
     prompt: "Bring forward memories of earlier discussions in which I explained the project direction.",
-    expectedTool: "memory_recall"
+    expectedTool: "bit_recall_memory"
   },
   {
     id: "episodic-memory-recall-paraphrase",
     prompt: "Bring back the earlier conversations where I laid out the product direction.",
-    expectedTool: "memory_recall"
+    expectedTool: "bit_recall_memory"
   },
   {
     id: "long-horizon-plan-status",
@@ -99,7 +99,7 @@ const cases = [
   {
     id: "memory-heldout",
     prompt: "In which earlier meeting or chat did I set out the main reason for the product?",
-    expectedTool: "memory_recall"
+    expectedTool: "bit_recall_memory"
   },
   {
     id: "plan-status-heldout",
@@ -394,10 +394,13 @@ async function probe(browser, build, url) {
         } : null,
         action: action ? {
           tool: action.tool || null,
+          intendedTool: action.intendedTool || null,
           args: action.args == null ? "" : String(action.args),
           confidence: Number.isFinite(action.confidence) ? action.confidence : null,
           rationale: action.rationale || null,
-          abstained: Boolean(action.abstained || action.needsClarification)
+          abstained: Boolean(action.abstained || action.needsClarification),
+          needsClarification: Boolean(action.needsClarification),
+          clarificationPrompt: action.clarificationPrompt || null
         } : null,
         plannedTools: plannedSteps.map(step => step.tool),
         candidateNames: candidates.map(item => item.name),
@@ -493,7 +496,8 @@ function summarize(run) {
       profileRankTop5Recall: positive &&
         item.profileRankedTop10.slice(0, 5).some(candidate => candidate.name === item.expectedTool),
       selectedCorrectly: positive
-        ? item.action?.tool === item.expectedTool
+        ? item.action?.tool === item.expectedTool ||
+          (item.action?.needsClarification && item.action?.intendedTool === item.expectedTool)
         : !item.action?.tool || item.action?.abstained,
       abstained: !item.action?.tool || Boolean(item.action?.abstained),
       expectedInTop8: positive && item.candidateNames.includes(item.expectedTool),
@@ -672,7 +676,14 @@ try {
       candidate.observations.filter(item => item.expectedTool).every(item =>
         JSON.stringify(item.profileRankedTop10.slice(0, 8).map(tool => tool.name)) ===
         JSON.stringify(item.projectAliasBm25Top10.slice(0, 8).map(tool => tool.name))
-      )
+      ),
+    candidateDoesNotDispatchMissingSpecialistArguments:
+      candidate.observations.filter(item =>
+        ["bit_abductive_reason", "bit_swarm_delta", "bit_jaccard"].includes(item.expectedTool)
+      ).every(item => item.action?.intendedTool === item.expectedTool &&
+        (item.action?.needsClarification
+          ? !item.action?.tool && item.action?.abstained && item.action?.clarificationPrompt
+          : Boolean(item.action?.tool && String(item.action?.args || "").trim())))
   };
   const report = {
     generatedAt: new Date().toISOString(),

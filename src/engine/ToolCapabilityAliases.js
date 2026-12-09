@@ -22,7 +22,7 @@ export const TOOL_CAPABILITY_ALIASES = Object.freeze({
     "swarm knowledge delta",
     "peer consensus state"
   ]),
-  memory_recall: Object.freeze([
+  bit_recall_memory: Object.freeze([
     "past discussion retrieval",
     "recall previous conversations",
     "bring back earlier discussions",

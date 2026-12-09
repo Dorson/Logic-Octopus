@@ -7,6 +7,7 @@ import { VFS } from "../vfs.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { IntentInterpreter } from "./IntentInterpreter.js";
+import { groundToolArguments, requiresGroundedToolArguments, clarificationForTool } from "./ToolArgumentGrounder.js";
 
 /**
  * ActionStreamEngine
@@ -357,13 +358,33 @@ export class ActionStreamEngine {
     }
 
     const chosenTool = topCandidate.name;
-    const chosenArgs = this._generateDefaultArgsForTool(chosenTool, lower);
+    const groundedArgs = groundToolArguments(chosenTool, text);
     const relativeMargin = bestScore > 0 ? Math.max(0, relevanceMargin) / bestScore : 0;
+    const routingConfidence = Math.min(0.95, 0.5 + 0.4 * Math.min(1, relativeMargin));
 
+    // A selected tool is not an executable action when required inputs are absent.
+    // Preserve the intended tool, but abstain until the user supplies grounded input.
+    if (requiresGroundedToolArguments(chosenTool) && !groundedArgs) {
+      return {
+        tool: null,
+        intendedTool: chosenTool,
+        args: "",
+        confidence: routingConfidence,
+        rationale: "BM25 tool-profile reranking selected [" + chosenTool +
+          "] but its required input is not grounded; asking for clarification.",
+        abstained: true,
+        needsClarification: true,
+        clarificationPrompt: clarificationForTool(chosenTool),
+        relevanceScore: bestScore,
+        relevanceMargin
+      };
+    }
+
+    const chosenArgs = groundedArgs ?? this._generateDefaultArgsForTool(chosenTool, lower);
     return {
       tool: chosenTool,
       args: chosenArgs,
-      confidence: Math.min(0.95, 0.5 + 0.4 * Math.min(1, relativeMargin)),
+      confidence: routingConfidence,
       rationale: "Grounded via BM25 tool-profile reranking to [" + chosenTool + "] (score " +
         bestScore.toFixed(2) + ", margin " + relevanceMargin.toFixed(2) + ").",
       relevanceScore: bestScore,
