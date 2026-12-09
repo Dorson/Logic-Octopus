@@ -530,6 +530,68 @@ async function probe(browser, build, url) {
       )
     };
 
+    // If the selected peer is offline, a false send admission must remove the
+    // placeholder and enqueue the exact step locally rather than await forever.
+    const offlineManager = new GoalManager({});
+    offlineManager.requestSave = () => {};
+    offlineManager._logNewGoal = () => {};
+    const offlineParent = {
+      id: "offline-parent",
+      desc: "Research and summarize a topic",
+      sdr: { hybridSimilarity: () => 0 },
+      priority: 1,
+      subGoals: [],
+      sequenceId: "offline-parent",
+      parentId: null
+    };
+    offlineManager.goals = [offlineParent];
+    offlineManager.decomposeGoalViaCausalBackwardChaining = async () => null;
+    offlineManager._findExpertPeer = desc => desc.startsWith("Search") ? "offline-peer" : null;
+    const offlineSequenceSteps = [];
+    offlineManager.enqueueGoalSequence = (_goal, steps) => {
+      offlineSequenceSteps.push(...steps);
+      return steps.length;
+    };
+    offlineManager.agent = {
+      reasoning: {
+        htnEngine: {
+          isComplexGoal: () => true,
+          decomposeGoal: async () => ["Search public sources", "Summarize the collected evidence"]
+        }
+      },
+      compassion: {},
+      actionStream: {
+        groundGoalToAction: desc => ({
+          tool: desc.startsWith("Search") ? "web_search" : "math_calculate",
+          args: desc
+        })
+      },
+      swarm: {
+        async delegateTask() { return null; }
+      }
+    };
+    await offlineManager.decompose(offlineParent.id);
+    const offlineStepGoal = offlineManager.goals.find(goal =>
+      goal.parentId === offlineParent.id && goal.sequenceIndex === 0
+    );
+    const offlineTransportFallback = {
+      localChildExists: Boolean(offlineStepGoal),
+      childIsNotDelegated: Boolean(
+        offlineStepGoal &&
+        !offlineStepGoal.delegatorId &&
+        !offlineStepGoal.reqId &&
+        !offlineStepGoal.desc.startsWith("[DELEGATED")
+      ),
+      exactLocalStepQueued: offlineSequenceSteps.some(step =>
+        step.sequenceIndex === 0 &&
+        step.tool === "web_search" &&
+        step.args === "Search public sources"
+      ),
+      laterStepStillQueued: offlineSequenceSteps.some(step =>
+        step.sequenceIndex === 1 && step.tool === "math_calculate"
+      )
+    };
+
     return {
       outboundRequest,
       retryPolicyResult,
@@ -543,7 +605,8 @@ async function probe(browser, build, url) {
       unauthorizedPeerResponse,
       missingPeerIdentity,
       failedPeerRecovery,
-      fastResponseRace
+      fastResponseRace,
+      offlineTransportFallback
     };
   });
 
@@ -625,7 +688,12 @@ function summarize(run) {
     fastPeerResponseIsNotLost:
       o.fastResponseRace.placeholderRegisteredBeforeSend &&
       o.fastResponseRace.immediatePeerResultCaptured &&
-      o.fastResponseRace.parentContinuedPlanning
+      o.fastResponseRace.parentContinuedPlanning,
+    offlinePeerFallsBackToTheSameLocalStep:
+      o.offlineTransportFallback.localChildExists &&
+      o.offlineTransportFallback.childIsNotDelegated &&
+      o.offlineTransportFallback.exactLocalStepQueued &&
+      o.offlineTransportFallback.laterStepStillQueued
   };
   return {
     build: run.build,
@@ -682,7 +750,11 @@ try {
       baseline.observations.failedPeerRecovery.noFalseCompletion === false,
     fastPeerResponseArrivesBeforePlaceholder:
       !baseline.observations.fastResponseRace.placeholderRegisteredBeforeSend &&
-      !baseline.observations.fastResponseRace.immediatePeerResultCaptured
+      !baseline.observations.fastResponseRace.immediatePeerResultCaptured,
+    offlinePeerLeavesFalseDelegatedPlaceholder:
+      baseline.observations.offlineTransportFallback.localChildExists === false ||
+      !baseline.observations.offlineTransportFallback.childIsNotDelegated ||
+      !baseline.observations.offlineTransportFallback.exactLocalStepQueued
   };
   const candidateReadyForPromotion =
     Object.values(candidate.checks).every(Boolean) &&
@@ -690,7 +762,7 @@ try {
     Object.values(baselineReproducesDelegationDefects).every(Boolean);
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback, outbound request correlation, bounded receiver queue admission, remote metadata isolation, tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
+    design: "Paired Chromium full-app A/B diagnostic. Tests transport send admission and no-route fallback through decomposition, outbound request correlation, bounded receiver queue admission, remote metadata isolation, tool allow-listing, retry ownership, exact tool-result response, parent sequence publication and consumption by the next local step, peer identity validation, response-loop prevention, single-owner recovery after peer failure, and synchronous response races. No live peer network is required; the real message boundary and execution/response handlers are exercised with deterministic local stubs.",
     baseline,
     candidate,
     baselineReproducesDelegationDefects,
