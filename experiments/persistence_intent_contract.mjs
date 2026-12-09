@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { IntentInterpreter } from "../src/engine/IntentInterpreter.js";
 
-// This is the exact pre-fix trigger + selector from IntentInterpreter.
+// Exact pre-fix trigger and selector from IntentInterpreter.interpret().
 function legacyPersistenceTool(description) {
   const lower = String(description || "").toLowerCase();
-  const wantsPersistence = /\\b(save|write|append|store)\\b/i.test(lower);
+  const wantsPersistence = /\b(save|write|append|store)\b/i.test(lower);
   if (!wantsPersistence) return null;
-  return /\\b(write)\\b/i.test(lower) ? "fs_write" : "fs_append";
+  return /\b(write)\b/i.test(lower) ? "fs_write" : "fs_append";
 }
 
 const registry = new Set(["web_search", "web_fetch", "text_summarize", "fs_write", "fs_append"]);
