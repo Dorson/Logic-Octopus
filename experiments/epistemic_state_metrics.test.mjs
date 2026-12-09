@@ -100,4 +100,4 @@ gate("lifetime wisdom and paradox counters do not steer current metrics", () => 
   assert.doesNotMatch(entropyBlock, /a\.coherence\s*=/);
 });
 
-process.stdout.write(`\n${passed}/8 epistemic-state regression gates passed.\n`);
+process.stdout.write(`\n${passed}/9 epistemic-state regression gates passed.\n`);
