@@ -130,12 +130,12 @@ gate("semantic fallback benchmark targets the real registered recall tool", () =
 });
 
 gate("GoalManager persists, exposes, deduplicates, and clears clarification state", () => {
-  assert.match(goalManagerSource, /_recordToolClarification\\(goalId, proposal/);
-  assert.match(goalManagerSource, /pendingClarifications: Array\\.isArray\\(g\\.pendingClarifications\\)/);
-  assert.match(goalManagerSource, /getPendingClarifications\\(\\)/);
-  assert.match(goalManagerSource, /grounded\\?\\.needsClarification/);
-  assert.match(goalManagerSource, /ownerGoal\\.pendingClarifications = remaining/);
-  assert.match(goalManagerSource, /type: "WARN",[\\s\\S]*?paused before/);
+  assert.match(goalManagerSource, /_recordToolClarification\(goalId, proposal/);
+  assert.match(goalManagerSource, /pendingClarifications: Array\.isArray\(g\.pendingClarifications\)/);
+  assert.match(goalManagerSource, /getPendingClarifications\(\)/);
+  assert.match(goalManagerSource, /grounded\?\.needsClarification/);
+  assert.match(goalManagerSource, /ownerGoal\.pendingClarifications = remaining/);
+  assert.match(goalManagerSource, /type: "WARN",[\s\S]*?paused before/);
 });
 
 process.stdout.write("\n11/11 tool argument, capability, and clarification lifecycle gates passed.\n");
