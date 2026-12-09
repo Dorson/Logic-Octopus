@@ -26,6 +26,11 @@ export function isGoalHierarchyRunnable(goal, goals, fallbackParentId = null) {
     const parent = goals.find(candidate => candidate && candidate.id === parentId);
     if (!parent || parent.suspended) return false;
 
+    // A descendant cannot bypass an unresolved prerequisite owned by an ancestor.
+    if (parent.dependsOn && goals.some(candidate => candidate && candidate.id === parent.dependsOn)) {
+      return false;
+    }
+
     parentId = parent.parentId || null;
   }
 
