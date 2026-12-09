@@ -18,6 +18,8 @@ import { dialecticAntiHallucinationEngine } from "../cognition/DialecticAntiHall
 import { analogicalTensorFunctorEngine } from "../cognition/AnalogicalTensorFunctorEngine.js";
 import { longHorizonFlywheelEngine } from "../cognition/LongHorizonFlywheelEngine.js";
 
+let NEXT_THOUGHT_CHAIN_ENGINE_ID = 1;
+
 /**
  * FocusedThoughtChainEngine
  * 
@@ -42,6 +44,7 @@ import { longHorizonFlywheelEngine } from "../cognition/LongHorizonFlywheelEngin
 export class FocusedThoughtChainEngine {
   constructor(agent) {
     this.agent = agent;
+    this.outcomeNamespaceId = NEXT_THOUGHT_CHAIN_ENGINE_ID++;
     this.validator = new BitwiseLogicChainValidator(agent);
     this.totalChainsFormulated = 0;
     this.totalRevisionsExecuted = 0;
@@ -1517,6 +1520,7 @@ export class FocusedThoughtChainEngine {
       this.agent.thoughtSelector.recordInquiryOutcome(
         { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: conclusionObj.conclusionSDR },
         {
+          outcomeId: `thought-chain:${this.outcomeNamespaceId}:${this.totalChainsFormulated}`,
           verificationStatus,
           evidenceGainActual,
           dialecticTriads: options.dialecticTriads || [],
