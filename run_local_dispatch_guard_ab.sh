@@ -85,6 +85,16 @@ fi
 
 (
   cd "$CANDIDATE_DIR"
+  for script in \
+    experiments/intent_interpreter_contract.mjs \
+    experiments/intent_scope_diagnostic.mjs \
+    experiments/user_action_dispatch_guard_browser_ab.mjs \
+    experiments/goal_task_sequence_browser_ab.mjs \
+    experiments/semantic_fallback_browser_ab.mjs \
+    experiments/tool_choice_paraphrase_browser_ab.mjs \
+    experiments/tool_result_classification_browser_ab.mjs; do
+    node --check "$script"
+  done
   node experiments/intent_interpreter_contract.mjs
   INTENT_SCOPE_REPORT="$ARTIFACT_DIR/intent-scope-diagnostic.json" \
     node experiments/intent_scope_diagnostic.mjs
