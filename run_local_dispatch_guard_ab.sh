@@ -90,6 +90,10 @@ fi
     node experiments/intent_scope_diagnostic.mjs
   BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
   CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
+  TOOL_RESULT_REPORT="$ARTIFACT_DIR/tool-result-classification-browser-ab.json" \
+    node experiments/tool_result_classification_browser_ab.mjs
+  BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
+  CANDIDATE_URL="http://127.0.0.1:$CANDIDATE_PORT" \
   ACTION_DISPATCH_GUARD_REPORT="$ARTIFACT_DIR/user-action-dispatch-guard-browser-ab.json" \
     node experiments/user_action_dispatch_guard_browser_ab.mjs
   BASELINE_URL="http://127.0.0.1:$BASELINE_PORT" \
