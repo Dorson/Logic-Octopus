@@ -4,9 +4,9 @@ import { IntentInterpreter } from "../src/engine/IntentInterpreter.js";
 // Exact pre-fix trigger and selector from IntentInterpreter.interpret().
 function legacyPersistenceTool(description) {
   const lower = String(description || "").toLowerCase();
-  const wantsPersistence = /\b(save|write|append|store)\b/i.test(lower);
+  const wantsPersistence = /\\b(save|write|append|store)\\b/i.test(lower);
   if (!wantsPersistence) return null;
-  return /\b(write)\b/i.test(lower) ? "fs_write" : "fs_append";
+  return /\\b(write)\\b/i.test(lower) ? "fs_write" : "fs_append";
 }
 
 const registry = new Set(["web_search", "web_fetch", "text_summarize", "fs_write", "fs_append"]);
@@ -22,7 +22,23 @@ const cases = [
   { id: "no-persistence", prompt: "Research battery degradation and summarize the findings", expected: null },
   { id: "append-as-topic-only", prompt: "Research append-only storage systems and summarize the findings", expected: null },
   { id: "append-as-explanation-only", prompt: "Research how to append logs safely and summarize the findings", expected: null },
-  { id: "empty-input", prompt: "   ", expected: null }
+  { id: "empty-input", prompt: "   ", expected: null },
+
+  // Adversarial natural-language phrasing that the first implementation missed.
+  { id: "please-save", prompt: "Research the topic and please save the summary to /memory/a.txt", expected: "fs_write" },
+  { id: "could-you-save", prompt: "Research the topic; could you save the summary to /memory/a.txt?", expected: "fs_write" },
+  { id: "please-store", prompt: "Research the topic. Please store the result in /memory/a.txt", expected: "fs_write" },
+  { id: "make-sure-save", prompt: "Research the topic and make sure to save the answer to /memory/a.txt", expected: "fs_write" },
+  { id: "also-save", prompt: "Research the topic and also save the summary to /memory/a.txt", expected: "fs_write" },
+  { id: "please-append", prompt: "Research the topic and please append the result to /memory/a.txt", expected: "fs_append" },
+  { id: "could-you-append", prompt: "Research the topic; could you append the result to /memory/a.txt?", expected: "fs_append" },
+  { id: "no-save", prompt: "Research the topic, but do not save the result", expected: null },
+  { id: "no-store", prompt: "Research the topic and do not store the result", expected: null },
+  { id: "without-append", prompt: "Research the topic without appending anything", expected: null },
+  { id: "topic-mentions-save", prompt: "Research the phrase \\"please save\\" in prompt injection attacks and summarize", expected: null },
+  { id: "append-topic-plus-please-save", prompt: "Research append-only log systems; please save the comparison to /memory/a.txt", expected: "fs_write" },
+  { id: "earlier-append-later-store", prompt: "Research append APIs, then please store the summary to /memory/a.txt", expected: "fs_write" },
+  { id: "please-prefix-only", prompt: "Please research topic and save summary to /memory/a.txt", expected: "fs_write" }
 ];
 
 let baselineCorrect = 0;
