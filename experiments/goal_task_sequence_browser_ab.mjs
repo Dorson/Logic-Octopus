@@ -963,6 +963,74 @@ async function probeBuild(browser, build, url) {
       swarmExecutedTool === "fs_read" &&
       swarmExecutedArgs === "/memory/required.txt";
 
+    // Unowned does not mean argument-free: the legacy swarm protocol accepts
+    // only description + tool, so an explicit local argument must not vanish.
+    const parameterizedSwarmManager = new GoalManager({});
+    const parameterizedSwarmGoal = {
+      id: "parameterized-swarm-current-goal",
+      desc: "parameterized task context",
+      sdr: SDR.simHash("parameterized task context"),
+      actionHistory: [],
+      subGoals: []
+    };
+    parameterizedSwarmManager.goals = [parameterizedSwarmGoal];
+    parameterizedSwarmManager.getCurrentGoal = () => parameterizedSwarmGoal;
+    parameterizedSwarmManager.evaluateProgress = () => 0.1;
+    parameterizedSwarmManager.enqueueTask(
+      "read exact parameterized path",
+      "fs_read",
+      "/memory/parameterized-required.txt",
+      1,
+      {}
+    );
+    let parameterizedSwarmRequestCount = 0;
+    let parameterizedLocalExecutionCount = 0;
+    let parameterizedExecutedArgs = null;
+    const parameterizedProfilerGetMean = Profiler.getMean;
+    const parameterizedContextMask = BitIntel.adjMatrix.updateContextMask;
+    Profiler.getMean = () => 0.9;
+    BitIntel.adjMatrix.updateContextMask = () => {};
+    const parameterizedSwarmController = Object.create(MetaprocessController.prototype);
+    parameterizedSwarmController.agent = {
+      ctxSDR: window.Octopus.ctxSDR,
+      graph: window.Octopus.graph,
+      actionStream: {
+        _isExecutingStream: false,
+        executeActionStream: async task => {
+          parameterizedLocalExecutionCount++;
+          parameterizedExecutedArgs = task?.args || null;
+          return { success: true };
+        },
+        proposeNextAction: () => null
+      },
+      swarm: {
+        peers: new Map([["active-peer", {}]]),
+        requestTask: () => { parameterizedSwarmRequestCount++; }
+      },
+      emotions: null
+    };
+    parameterizedSwarmController.goalManager = parameterizedSwarmManager;
+    parameterizedSwarmController.metrics = { surprise: 0 };
+    parameterizedSwarmController.cognitiveMomentum = 0.5;
+    parameterizedSwarmController.lastExploitAction = null;
+    parameterizedSwarmController.lastExploitTask = null;
+    parameterizedSwarmController.updateStateReward = () => {};
+    parameterizedSwarmController.addToWorkingMemory = () => {};
+    try {
+      await parameterizedSwarmController._executeState("EXPLOIT", []);
+    } finally {
+      Profiler.getMean = parameterizedProfilerGetMean;
+      BitIntel.adjMatrix.updateContextMask = parameterizedContextMask;
+      parameterizedSwarmManager.clearTasks();
+      parameterizedSwarmManager.goals.forEach(goal => {
+        if (goal.sdr) { try { SDR.release(goal.sdr); } catch (_) {} }
+      });
+    }
+    const parameterizedTaskRemainsLocalUnderSwarmLoad =
+      parameterizedSwarmRequestCount === 0 &&
+      parameterizedLocalExecutionCount === 1 &&
+      parameterizedExecutedArgs === "/memory/parameterized-required.txt";
+
     // A highly progressed parent must still schedule an active child goal.
     const childManager = new GoalManager({});
     const parentGoal = {
@@ -1662,6 +1730,10 @@ async function probeBuild(browser, build, url) {
       metaprocessInFlightGuardCorrect,
       metaprocessExecutionCount,
       ownedPlanRemainsLocalUnderLoad,
+      parameterizedSwarmRequestCount,
+      parameterizedLocalExecutionCount,
+      parameterizedExecutedArgs,
+      parameterizedTaskRemainsLocalUnderSwarmLoad,
       metaprocessDoesNotStarveActiveChild,
       childTaskExecutionGoalId,
       parentCompletionAttempts,
@@ -1771,6 +1843,10 @@ function summarize(run) {
     metaprocessInFlightGuardCorrect: run.metaprocessInFlightGuardCorrect,
     metaprocessExecutionCount: run.metaprocessExecutionCount,
     ownedPlanRemainsLocalUnderLoad: run.ownedPlanRemainsLocalUnderLoad,
+    parameterizedSwarmRequestCount: run.parameterizedSwarmRequestCount,
+    parameterizedLocalExecutionCount: run.parameterizedLocalExecutionCount,
+    parameterizedExecutedArgs: run.parameterizedExecutedArgs,
+    parameterizedTaskRemainsLocalUnderSwarmLoad: run.parameterizedTaskRemainsLocalUnderSwarmLoad,
     metaprocessDoesNotStarveActiveChild: run.metaprocessDoesNotStarveActiveChild,
     childTaskExecutionGoalId: run.childTaskExecutionGoalId,
     parentCompletionAttempts: run.parentCompletionAttempts,
@@ -1825,6 +1901,7 @@ try {
     baseline.failureRecoveryReproducesStaleExecution ||
     !baseline.loadSheddingPreservesSequenceIntegrity ||
     !baseline.childFocusedLoadSheddingPreservesCurrentSequence ||
+    !baseline.parameterizedTaskRemainsLocalUnderSwarmLoad ||
     !baseline.malformedSequenceRejectedAtomically ||
     !baseline.invalidSequenceDescriptionRejectedAtomically ||
     !baseline.duplicateIndicesRejectedAtomically ||
@@ -1866,6 +1943,7 @@ try {
     metaprocessProgressTracksPreviousTaskOwner: candidate.metaprocessProgressTracksTaskOwner,
     metaprocessDoesNotOverlapInFlightAction: candidate.metaprocessInFlightGuardCorrect,
     ownedPlanKeepsExactToolPathUnderSwarmLoad: candidate.ownedPlanRemainsLocalUnderLoad,
+    keepsArgumentBearingUnownedTasksLocalUnderSwarmLoad: candidate.parameterizedTaskRemainsLocalUnderSwarmLoad,
     metaprocessSchedulesActiveChildBeforeParentCompletion: candidate.metaprocessDoesNotStarveActiveChild,
     completesGoalWithoutWaitingForUnrelatedTasks: candidate.goalLocalCompletionCorrect,
     actionStreamDoesNotCompleteParentWithActiveChild: candidate.completionBlockedByActiveChild,
