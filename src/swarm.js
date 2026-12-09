@@ -1399,19 +1399,22 @@ export class PeerSwarm {
           !this.agent.metaprocess.goalManager
         )
           return;
-        const gm = this.agent.metaprocess.goalManager;
-        const { task, reqId } = msg.payload;
+        const { task, reqId } = msg.payload || {};
+        const requestLabel = typeof reqId === "string" ? reqId.slice(0, 4) : "invalid";
+        const taskDescription = typeof task?.desc === "string"
+          ? task.desc.slice(0, 160)
+          : "(invalid task description)";
 
         UI.log(
           "SWM",
-          `Received delegated task from ${msg.id.slice(0, 4)}: "${task.desc}" (ReqId: ${reqId.slice(0, 4)})`,
+          `Received delegated task from ${String(msg.id || "unknown").slice(0, 4)}: "${taskDescription}" (ReqId: ${requestLabel})`,
         );
 
         // Resolve legacy description-only requests before queue admission.
         // The helper copies only safe executable fields from the remote payload.
         const accepted = this._acceptDelegatedTask(task, msg.id, reqId);
         if (!accepted) {
-          UI.log("WARN", `Rejected delegated task ${reqId}: no executable tool could be admitted.`);
+          UI.log("WARN", `Rejected delegated task ${requestLabel}: request failed validation or queue admission.`);
         }
       }, "SwarmTaskDelegation");
     } else if (msg.type === "TASK_DELEGATION_RESPONSE" && msg.payload) {
