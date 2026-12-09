@@ -1707,7 +1707,7 @@ export class GoalManager {
     goal.delegatorId = null;
     goal.reqId = null;
     goal.delegatedToPeer = null;
-    goal.desc = String(goal.desc || "").replace(/^\\[DELEGATED to [^\\]]+\\]\\s*/, "");
+    goal.desc = String(goal.desc || "").replace(/^\[DELEGATED to [^\]]+\]\s*/, "");
 
     const grounded = goal.delegatedTool
       ? null
