@@ -284,4 +284,93 @@ gate("current-goal selection and task dequeue share the same readiness rule", ()
   assert.match(managerSource, /if \(!isGoalHierarchyRunnable\(goal, this\.goals\)\) continue/);
   assert.match(managerSource, /this\.goals\.find\(g => isGoalHierarchyRunnable\(g, this\.goals\)\)/);
 });
-process.stdout.write("\n27/27 goal hierarchy readiness gates passed.\n");
+
+const persistenceLoadStart = managerSource.indexOf("  async _loadFromVFS() {");
+const persistenceLoadEnd = managerSource.indexOf("\n  async _saveToVFS()", persistenceLoadStart);
+const persistenceSaveStart = managerSource.indexOf("  async _saveToVFS() {");
+const persistenceSaveEnd = managerSource.indexOf("\n  /**\n   * Request a save to VFS", persistenceSaveStart);
+assert.ok(persistenceLoadStart >= 0 && persistenceLoadEnd > persistenceLoadStart, "GoalManager VFS load method exists");
+assert.ok(persistenceSaveStart >= 0 && persistenceSaveEnd > persistenceSaveStart, "GoalManager VFS save method exists");
+const loadMethodSource = managerSource.slice(persistenceLoadStart, persistenceLoadEnd);
+const saveMethodSource = managerSource.slice(persistenceSaveStart, persistenceSaveEnd);
+const persistenceStore = new Map();
+const persistenceVFS = {
+  async read(path) { return persistenceStore.get(path) || null; },
+  async write(path, content) { persistenceStore.set(path, content); }
+};
+const persistenceErrorHandler = { handleError(name, error) { throw error; } };
+const persistenceSDR = {
+  acquire() { return { b: new Uint32Array(8) }; },
+  simHash() { return { b: new Uint32Array(8) }; }
+};
+const saveGoalState = new Function(
+  "VFS", "ErrorHandler", "VFSUI",
+  "return ({ " + saveMethodSource + " })._saveToVFS;"
+)(persistenceVFS, persistenceErrorHandler, null);
+const loadGoalState = new Function(
+  "VFS", "ErrorHandler", "SDR",
+  "return ({ " + loadMethodSource + " })._loadFromVFS;"
+)(persistenceVFS, persistenceErrorHandler, persistenceSDR);
+const persistedGoalFixture = {
+  id: "child-goal",
+  sdr: { b: new Uint32Array([1, 2, 3, 4, 5, 6, 7, 8]) },
+  priority: 0.8,
+  created: 100,
+  desc: "Execute a delegated child step",
+  actionHistory: [],
+  subGoals: [],
+  parentId: "root-goal",
+  delegatorId: "peer-7",
+  reqId: "request-42",
+  drive: "preservation",
+  commitment: "COMMITTED",
+  commitmentCycles: 3,
+  dependsOn: "previous-child",
+  sequenceId: "sequence-9",
+  sequenceIndex: 2,
+  sequencePhase: 1,
+  suspended: true,
+  delegatedToPeer: "peer-7",
+  delegatedAt: 12345,
+  delegatedTool: "fs_read",
+  delegatedArgs: "/memory/source.txt",
+  sequenceFailure: {
+    sequenceId: "sequence-9",
+    sequenceIndex: 2,
+    tool: "fs_read",
+    recoveryAttempts: 1,
+    terminal: false,
+    error: "peer timeout",
+    updatedAt: 23456
+  },
+  lastToolResult: {
+    tool: "fs_read",
+    args: "/memory/prior.txt",
+    result: "prior step output",
+    sequenceId: "sequence-9",
+    sequenceIndex: 1,
+    updatedAt: 34567
+  },
+  attempts: 1,
+  lastProgressVal: 0.4,
+  lastProgressTime: 45678,
+  pendingClarifications: []
+};
+const persistenceWriter = { goals: [persistedGoalFixture] };
+await saveGoalState.call(persistenceWriter);
+assert.ok(persistenceStore.has("/goals/active.json"), "active goal snapshot was written");
+const persistenceReader = { goals: [] };
+await loadGoalState.call(persistenceReader);
+assert.equal(persistenceReader.goals.length, 1, "one active goal restored");
+const restoredGoal = persistenceReader.goals[0];
+for (const key of [
+  "parentId", "delegatorId", "reqId", "drive", "commitment", "commitmentCycles",
+  "dependsOn", "sequenceId", "sequenceIndex", "sequencePhase", "suspended",
+  "delegatedToPeer", "delegatedAt", "delegatedTool", "delegatedArgs",
+  "sequenceFailure", "lastToolResult"
+]) {
+  assert.deepEqual(restoredGoal[key], persistedGoalFixture[key], key + " survives VFS round-trip");
+}
+passed++;
+process.stdout.write("PASS goal execution, dependency, sequence and delegation state survives VFS round-trip\n");
+process.stdout.write("\n28/28 goal hierarchy and persistence gates passed.\n");
