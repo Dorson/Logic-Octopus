@@ -190,7 +190,8 @@ async function probe(browser, build, url) {
     const successHandled = successScenario.manager.handleDelegationResponse(
       "req-parent-1",
       "Exact output from remote peer",
-      true
+      true,
+      "origin-peer"
     );
     const successfulHandoff = {
       responseHandled: successHandled !== false,
@@ -209,11 +210,26 @@ async function probe(browser, build, url) {
       noResponseEcho: !successScenario.completed.some(item => item.echo)
     };
 
+    const unauthorizedScenario = buildGoalManager(1);
+    const unauthorizedHandled = unauthorizedScenario.manager.handleDelegationResponse(
+      "req-parent-1",
+      "Spoofed result from another peer",
+      true,
+      "unexpected-peer"
+    );
+    const unauthorizedPeerResponse = {
+      rejected: unauthorizedHandled === false,
+      childRemainsActive: unauthorizedScenario.manager.goals.some(goal => goal.id === "child-1"),
+      parentResultUnchanged: unauthorizedScenario.parent.lastToolResult === null,
+      noCompletion: !unauthorizedScenario.completed.some(item => item.completed)
+    };
+
     const failureScenario = buildGoalManager(1);
     const failureHandled = failureScenario.manager.handleDelegationResponse(
       "req-parent-1",
       "Error: remote peer unavailable",
-      false
+      false,
+      "origin-peer"
     );
     const fallback = failureScenario.queuedFallbacks[0] || null;
     const failedPeerRecovery = {
@@ -279,7 +295,8 @@ async function probe(browser, build, url) {
           raceManager.handleDelegationResponse(
             effectiveReqId,
             "Instant response from fast peer",
-            true
+            true,
+            "fast-peer"
           );
           return effectiveReqId;
         }
@@ -300,6 +317,7 @@ async function probe(browser, build, url) {
       receiverAdmission,
       executionResponse,
       successfulHandoff,
+      unauthorizedPeerResponse,
       failedPeerRecovery,
       fastResponseRace
     };
@@ -326,6 +344,11 @@ function summarize(run) {
     completedPeerGoalDoesNotEchoResponse:
       o.successfulHandoff.delegationMetadataClearedBeforeCompletion &&
       o.successfulHandoff.noResponseEcho,
+    unexpectedPeerCannotCompleteDelegatedGoal:
+      o.unauthorizedPeerResponse.rejected &&
+      o.unauthorizedPeerResponse.childRemainsActive &&
+      o.unauthorizedPeerResponse.parentResultUnchanged &&
+      o.unauthorizedPeerResponse.noCompletion,
     failedPeerGoalIsNotFalselyCompleted: o.failedPeerRecovery.noFalseCompletion,
     failedPeerWorkIsRequeuedLocally:
       o.failedPeerRecovery.localFallbackQueued &&
@@ -366,6 +389,9 @@ try {
       baseline.observations.executionResponse.receiverRecoveryQueueCount > 0,
     successfulPeerOutputIsNotHandedOff:
       !baseline.observations.successfulHandoff.parentResultExact,
+    unexpectedPeerCanCompleteDelegatedGoal:
+      !baseline.observations.unauthorizedPeerResponse.childRemainsActive &&
+      !baseline.observations.unauthorizedPeerResponse.noCompletion,
     failedPeerResponseIsIgnored:
       !baseline.observations.failedPeerRecovery.failureRecordedAtCorrectIndex &&
       baseline.observations.failedPeerRecovery.noFalseCompletion === false,
