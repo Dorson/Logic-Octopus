@@ -321,7 +321,7 @@ export class ActionStreamEngine {
     // The intent interpreter has already had the first opportunity to recognize
     // an explicit request or an explicit no-action instruction. A second,
     // conservative cue gate prevents plain discussion from entering retrieval.
-    const hasActionCue = /\\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|rework|reorganize|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\\b/i.test(text);
+    const hasActionCue = /\b(?:find|identify|work toward|compare|contrast|bring forward|bring back|show|how far|report|reorder|rework|reorganize|which|calculate|collect|give me|inspect|estimate|quantify|what did i say|what differs|what is different|in which earlier|take|retrieve|recall|work backward)\b/i.test(text);
 
     if (!hasActionCue || typeof ToolForge.findRelevantToolsByText !== "function") {
       return {
