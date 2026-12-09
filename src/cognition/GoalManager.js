@@ -1795,32 +1795,54 @@ export class GoalManager {
                 args: groundedSubTask.args || "",
                 priority: goal.priority + 1,
               };
-              const reqId = this.agent.swarm.delegateTask(task, expertPeerId);
-              if (reqId) {
-                // Add a placeholder goal that carries the exact peer tool contract
-                // and waits for the result to be committed to this parent sequence.
-                const sgId = await this.addGoal(
-                  `[DELEGATED to ${expertPeerId.slice(0, 4)}] ${subTaskDesc}`,
-                  goal.priority + 1,
-                  {
-                    parentId: goalId,
-                    delegatorId: expertPeerId,
-                    reqId,
-                    dependsOn: prevSubGoalId,
-                    sequenceId: goalId,
-                    sequenceIndex: i,
-                    deferActionEnqueue: true,
-                  },
-                );
-                if (sgId) {
-                  prevSubGoalId = sgId;
-                  const delegatedGoal = this.goals.find(candidate => candidate.id === sgId);
-                  if (delegatedGoal) {
-                    delegatedGoal.delegatedTool = groundedSubTask.tool;
-                    delegatedGoal.delegatedArgs = groundedSubTask.args || "";
-                    delegatedGoal.delegatedAt = Date.now();
+              // Register the request locally before sending it. A fast peer can
+              // answer synchronously; its reqId must already resolve to a child goal.
+              const reqId = Sys.uuid();
+              const sgId = await this.addGoal(
+                `[DELEGATED to ${expertPeerId.slice(0, 4)}] ${subTaskDesc}`,
+                goal.priority + 1,
+                {
+                  parentId: goalId,
+                  delegatorId: expertPeerId,
+                  reqId,
+                  dependsOn: prevSubGoalId,
+                  sequenceId: goalId,
+                  sequenceIndex: i,
+                  deferActionEnqueue: true,
+                },
+              );
+              if (sgId) {
+                const delegatedGoal = this.goals.find(candidate => candidate.id === sgId);
+                if (delegatedGoal) {
+                  delegatedGoal.delegatedTool = groundedSubTask.tool;
+                  delegatedGoal.delegatedArgs = groundedSubTask.args || "";
+                  delegatedGoal.delegatedAt = Date.now();
+                }
+
+                try {
+                  const dispatchedReqId = this.agent.swarm.delegateTask(task, expertPeerId, reqId);
+                  if (dispatchedReqId === reqId) {
+                    prevSubGoalId = sgId;
+                    delegated = true;
                   }
-                  delegated = true;
+                } catch (dispatchError) {
+                  bus.emit("SYS_LOG", {
+                    type: "WARN",
+                    msg: `Could not delegate "${subTaskDesc}"; retaining local execution: ${dispatchError?.message || dispatchError}`,
+                  });
+                }
+
+                // If transport admission fails, remove the placeholder cleanly
+                // and let the normal local branch add this same logical step.
+                if (!delegated) {
+                  this.goals = this.goals.filter(candidate => {
+                    if (candidate.id !== sgId) return true;
+                    if (candidate.sdr) {
+                      try { SDR.release(candidate.sdr); } catch (_) {}
+                    }
+                    return false;
+                  });
+                  goal.subGoals = (goal.subGoals || []).filter(id => id !== sgId);
                 }
               }
             }
