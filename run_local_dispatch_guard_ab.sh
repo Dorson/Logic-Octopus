@@ -6,8 +6,19 @@ ROOT="$(git -C "$ROOT_INPUT" rev-parse --show-toplevel)"
 BASELINE_REF="${BASELINE_REF:-48c7e020e7f5b556bff1b139787dc68315ed7e3b}"
 CANDIDATE_REF="${CANDIDATE_REF:-HEAD}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-$ROOT/artifacts/local-dispatch-guard-ab}"
-BASELINE_PORT="${BASELINE_PORT:-4173}"
-CANDIDATE_PORT="${CANDIDATE_PORT:-4174}"
+source "$ROOT/local_validation_prereqs.sh"
+bash "$ROOT/experiments/local_validation_bootstrap_smoke.sh"
+octopus_ensure_git_refs "$ROOT" "$BASELINE_REF" "$CANDIDATE_REF"
+octopus_ensure_node_dependencies "$ROOT"
+if [[ -z "${BASELINE_PORT:-}" || -z "${CANDIDATE_PORT:-}" ]]; then
+  mapfile -t ALLOCATED_PORTS < <(octopus_allocate_ports 2)
+  BASELINE_PORT="${BASELINE_PORT:-${ALLOCATED_PORTS[0]}}"
+  CANDIDATE_PORT="${CANDIDATE_PORT:-${ALLOCATED_PORTS[1]}}"
+fi
+if [[ "$BASELINE_PORT" == "$CANDIDATE_PORT" ]]; then
+  echo "Baseline and candidate ports must be different." >&2
+  exit 2
+fi
 WORKTREE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/logic-octopus-dispatch-ab.XXXXXX")"
 BASELINE_DIR="$WORKTREE_ROOT/baseline"
 CANDIDATE_DIR="$WORKTREE_ROOT/candidate"
@@ -38,21 +49,10 @@ done
 git -C "$ROOT" worktree add --detach "$BASELINE_DIR" "$BASELINE_REF" >/dev/null
 git -C "$ROOT" worktree add --detach "$CANDIDATE_DIR" "$CANDIDATE_REF" >/dev/null
 
-# Install candidate dependencies once and share them with the identical test baseline.
-# If the caller already has dependencies in the main checkout, reuse those instead.
-if [[ -d "$ROOT/node_modules" ]]; then
-  ln -s "$ROOT/node_modules" "$BASELINE_DIR/node_modules"
-  ln -s "$ROOT/node_modules" "$CANDIDATE_DIR/node_modules"
-else
-  (cd "$CANDIDATE_DIR" && npm install --no-audit --no-fund)
-  ln -s "$CANDIDATE_DIR/node_modules" "$BASELINE_DIR/node_modules"
-fi
-
-if ! (cd "$CANDIDATE_DIR" && npx playwright --version >/dev/null); then
-  echo "Playwright is unavailable in the candidate worktree." >&2
-  exit 3
-fi
-(cd "$CANDIDATE_DIR" && npx playwright install chromium)
+# Dependencies are reconciled in the main checkout before the baseline worktrees are linked.
+ln -s "$ROOT/node_modules" "$BASELINE_DIR/node_modules"
+ln -s "$ROOT/node_modules" "$CANDIDATE_DIR/node_modules"
+octopus_ensure_chromium "$ROOT"
 
 (
   cd "$BASELINE_DIR"

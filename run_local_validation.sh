@@ -3,8 +3,7 @@ set -euo pipefail
 ROOT="$(git -C "${1:-.}" rev-parse --show-toplevel)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/octopus-ab.XXXXXX")"
 OUT="${ARTIFACT_DIR:-$ROOT/artifacts/local-validation}"
-CANDIDATE=http://127.0.0.1:4174
-PIDS=(); TREES=(); declare -A URL
+PIDS=(); TREES=(); declare -A URL PORT
 CORE=${CORE_BASELINE_REF:-d89600595af8ffa81ff03eda05bd259d2f2b27c1}
 FACT=${FACT_BASELINE_REF:-6ae2916d5d35939dd1f983e754deccba96277ca3}
 STATE=${STATE_BASELINE_REF:-9d3a259645142d12614fbf6af7a625c3e601654b}
@@ -15,13 +14,44 @@ MODAL=${MODAL_BASELINE_REF:-7c7ec3d0f9ff0767de8fd627706fbcff6f5b26e5}
 cleanup(){ for p in "${PIDS[@]}"; do kill "$p" 2>/dev/null || true; done; for p in "${PIDS[@]}"; do wait "$p" 2>/dev/null || true; done; for d in "${TREES[@]}"; do git -C "$ROOT" worktree remove --force "$d" >/dev/null 2>&1 || true; done; rm -rf "$TMP"; }
 trap cleanup EXIT INT TERM
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
-for ref in "$CORE" "$FACT" "$STATE" "$NEG" "$LOC" "$MISS" "$MODAL"; do git -C "$ROOT" cat-file -e "$ref^{commit}" 2>/dev/null || { echo "Missing pinned A/B baseline $ref; fetch full Git history, then retry." >&2; exit 2; }; done
-[[ -x "$ROOT/node_modules/.bin/vite" ]] || (cd "$ROOT" && npm install --no-audit --no-fund)
-add(){ local name=$1 ref=$2 port=$3 dir="$TMP/$1"; git -C "$ROOT" worktree add --detach "$dir" "$ref" >/dev/null; TREES+=("$dir"); ln -s "$ROOT/node_modules" "$dir/node_modules"; URL[$name]="http://127.0.0.1:$port"; (cd "$dir" && exec ./node_modules/.bin/vite --host 127.0.0.1 --port "$port" --strictPort) >"$OUT/$name-vite.log" 2>&1 & PIDS+=("$!"); }
-add core "$CORE" 4173; add fact "$FACT" 4175; add state "$STATE" 4176; add negative "$NEG" 4181; add locator "$LOC" 4177; add missing "$MISS" 4179; add modal "$MODAL" 4183
-(cd "$ROOT" && exec ./node_modules/.bin/vite --host 127.0.0.1 --port 4174 --strictPort) >"$OUT/candidate-vite.log" 2>&1 & PIDS+=("$!")
-for port in 4173 4174 4175 4176 4177 4179 4181 4183; do ok=0; for _ in $(seq 1 60); do curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && { ok=1; break; }; sleep 2; done; [[ $ok == 1 ]] || { cat "$OUT"/*-vite.log >&2; exit 3; }; done
-cd "$ROOT"; npx playwright install chromium
+source "$ROOT/local_validation_prereqs.sh"
+bash "$ROOT/experiments/local_validation_bootstrap_smoke.sh"
+octopus_ensure_git_refs "$ROOT" "$CORE" "$FACT" "$STATE" "$NEG" "$LOC" "$MISS" "$MODAL"
+octopus_ensure_node_dependencies "$ROOT"
+octopus_ensure_chromium "$ROOT"
+
+mapfile -t ALLOCATED_PORTS < <(octopus_allocate_ports 8)
+if (("${#ALLOCATED_PORTS[@]}" != 8)); then
+  echo "Unable to allocate eight distinct local test ports." >&2
+  exit 3
+fi
+for i in "${!ALLOCATED_PORTS[@]}"; do
+  case "$i" in
+    0) name=core ;;
+    1) name=candidate ;;
+    2) name=fact ;;
+    3) name=state ;;
+    4) name=negative ;;
+    5) name=locator ;;
+    6) name=missing ;;
+    7) name=modal ;;
+  esac
+  PORT[$name]="${ALLOCATED_PORTS[$i]}"
+  URL[$name]="http://127.0.0.1:${PORT[$name]}"
+done
+CANDIDATE="${URL[candidate]}"
+add(){ local name=$1 ref=$2 port="${PORT[$1]}" dir="$TMP/$1"; git -C "$ROOT" worktree add --detach "$dir" "$ref" >/dev/null; TREES+=("$dir"); ln -s "$ROOT/node_modules" "$dir/node_modules"; (cd "$dir" && exec ./node_modules/.bin/vite --host 127.0.0.1 --port "$port" --strictPort) >"$OUT/$name-vite.log" 2>&1 & PIDS+=("$!"); }
+add core "$CORE"; add fact "$FACT"; add state "$STATE"; add negative "$NEG"; add locator "$LOC"; add missing "$MISS"; add modal "$MODAL"
+(cd "$ROOT" && exec ./node_modules/.bin/vite --host 127.0.0.1 --port "${PORT[candidate]}" --strictPort) >"$OUT/candidate-vite.log" 2>&1 & PIDS+=("$!")
+for name in core candidate fact state locator missing negative modal; do
+  port="${PORT[$name]}"; ok=0
+  for _ in $(seq 1 60); do
+    curl -fsS "http://127.0.0.1:$port/" >/dev/null 2>&1 && { ok=1; break; }
+    sleep 2
+  done
+  [[ $ok == 1 ]] || { cat "$OUT"/*-vite.log >&2; exit 3; }
+done
+cd "$ROOT"
 run(){ local name=$1 base=$2 script=$3; shift 3; echo "===== $name ====="; env BASELINE_URL="$base" CANDIDATE_URL="$CANDIDATE" "$@" node "$script"; }
 npm run test:epistemic
 node experiments/intent_interpreter_contract.mjs
