@@ -271,6 +271,19 @@ async function probe(browser, build, url) {
       noCompletion: !unauthorizedScenario.completed.some(item => item.completed)
     };
 
+    const missingIdentityScenario = buildGoalManager(1);
+    const missingIdentityHandled = missingIdentityScenario.manager.handleDelegationResponse(
+      "req-parent-1",
+      "Result without authenticated peer identity",
+      true
+    );
+    const missingPeerIdentity = {
+      rejected: missingIdentityHandled === false,
+      childRemainsActive: missingIdentityScenario.manager.goals.some(goal => goal.id === "child-1"),
+      parentResultUnchanged: missingIdentityScenario.parent.lastToolResult === null,
+      noCompletion: !missingIdentityScenario.completed.some(item => item.completed)
+    };
+
     const failureScenario = buildGoalManager(1);
     const failureHandled = failureScenario.manager.handleDelegationResponse(
       "req-parent-1",
@@ -367,6 +380,7 @@ async function probe(browser, build, url) {
       eventBridgeHandoff,
       downstreamHandoff,
       unauthorizedPeerResponse,
+      missingPeerIdentity,
       failedPeerRecovery,
       fastResponseRace
     };
@@ -405,6 +419,11 @@ function summarize(run) {
       o.unauthorizedPeerResponse.childRemainsActive &&
       o.unauthorizedPeerResponse.parentResultUnchanged &&
       o.unauthorizedPeerResponse.noCompletion,
+    missingPeerIdentityCannotCompleteDelegatedGoal:
+      o.missingPeerIdentity.rejected &&
+      o.missingPeerIdentity.childRemainsActive &&
+      o.missingPeerIdentity.parentResultUnchanged &&
+      o.missingPeerIdentity.noCompletion,
     failedPeerGoalIsNotFalselyCompleted: o.failedPeerRecovery.noFalseCompletion,
     failedPeerWorkIsRequeuedLocally:
       o.failedPeerRecovery.localFallbackQueued &&
@@ -452,6 +471,9 @@ try {
     unexpectedPeerCanCompleteDelegatedGoal:
       !baseline.observations.unauthorizedPeerResponse.childRemainsActive &&
       !baseline.observations.unauthorizedPeerResponse.noCompletion,
+    missingPeerIdentityCanCompleteDelegatedGoal:
+      !baseline.observations.missingPeerIdentity.childRemainsActive &&
+      !baseline.observations.missingPeerIdentity.noCompletion,
     failedPeerResponseIsIgnored:
       !baseline.observations.failedPeerRecovery.failureRecordedAtCorrectIndex &&
       baseline.observations.failedPeerRecovery.noFalseCompletion === false,
