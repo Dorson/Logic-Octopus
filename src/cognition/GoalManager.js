@@ -1534,7 +1534,9 @@ export class GoalManager {
     const readyGoals = [];
     const now = Date.now();
     for (const goal of this.goals) {
-      if (goal.suspended) continue;
+      // Goal selection and task dequeue must agree: descendants of suspended
+      // or malformed parent chains are not runnable planning targets.
+      if (!isGoalHierarchyRunnable(goal, this.goals)) continue;
       // Autonomy Directive: If goal is waiting for a peer delegation that timed out (>25s), reclaim it on the spot
       if (((goal.delegatorId && goal.reqId) || (goal.desc && goal.desc.startsWith("[DELEGATED to"))) && (now - goal.created) > 25000) {
         goal.delegatorId = null;
@@ -1557,7 +1559,7 @@ export class GoalManager {
     if (readyGoals.length === 0) {
       // If all goals are suspended or delegated, unstick by reclaiming earliest goal
       if (this.goals.length > 0) {
-        const fallbackGoal = this.goals.find(g => !g.suspended) || this.goals[0];
+        const fallbackGoal = this.goals.find(g => isGoalHierarchyRunnable(g, this.goals)) || null;
         if (fallbackGoal && ((fallbackGoal.delegatorId && fallbackGoal.reqId) || (fallbackGoal.desc && fallbackGoal.desc.startsWith("[DELEGATED to")))) {
           fallbackGoal.delegatorId = null;
           fallbackGoal.reqId = null;

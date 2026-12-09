@@ -19,9 +19,28 @@ const dequeueTask = new Function(
   "bus",
   "return ({ " + dequeueMethodSource + " }).dequeueTask;"
 )(isGoalHierarchyRunnable, noOpSDR, noOpBus);
+const goalSelectionStart = managerSource.indexOf("  getCurrentGoal() {");
+const goalSelectionEnd = managerSource.indexOf("\n  recordWorkspaceIgnition(", goalSelectionStart);
+assert.ok(goalSelectionStart >= 0 && goalSelectionEnd > goalSelectionStart, "GoalManager getCurrentGoal method exists");
+const goalSelectionMethodSource = managerSource.slice(goalSelectionStart, goalSelectionEnd);
+const getCurrentGoal = new Function(
+  "isGoalHierarchyRunnable",
+  "bus",
+  "Bitwise",
+  "return ({ " + goalSelectionMethodSource + " }).getCurrentGoal;"
+)(isGoalHierarchyRunnable, noOpBus, { poincareDistance: () => 0 });
 
 function makeQueue(goals, task) {
   return { goals, taskQueue: [{ enqueuedAt: Date.now(), priority: 1, ...task }] };
+}
+
+function makeGoalSelector(goals) {
+  return {
+    goals,
+    agent: null,
+    reclaimDelegatedGoals() {},
+    getCurrentGoal
+  };
 }
 
 let passed = 0;
@@ -175,4 +194,31 @@ gate("actual dequeueTask still selects work in a healthy hierarchy", () => {
   assert.equal(manager.taskQueue.length, 0);
 });
 
-process.stdout.write("\n15/15 goal ancestor readiness gates passed.\n");
+
+gate("GoalManager current-goal selection excludes descendants of suspended ancestors", () => {
+  const parent = { id: "parent", suspended: true, priority: 0.9 };
+  const child = { id: "child", parentId: "parent", suspended: false, priority: 1.0 };
+  const healthy = { id: "healthy", suspended: false, priority: 0.4 };
+  const selector = makeGoalSelector([child, parent, healthy]);
+  assert.equal(getCurrentGoal.call(selector)?.id, "healthy");
+});
+
+gate("GoalManager fallback selection cannot resurrect a suspended branch", () => {
+  const parent = { id: "parent", suspended: true };
+  const child = { id: "child", parentId: "parent", suspended: false };
+  const selector = makeGoalSelector([child, parent]);
+  assert.equal(getCurrentGoal.call(selector), null);
+});
+
+gate("GoalManager still selects an active descendant when its full ancestry is active", () => {
+  const parent = { id: "parent", suspended: false };
+  const child = { id: "child", parentId: "parent", suspended: false };
+  const selector = makeGoalSelector([child, parent]);
+  assert.equal(getCurrentGoal.call(selector)?.id, "child");
+});
+
+gate("current-goal selection and task dequeue share the same readiness rule", () => {
+  assert.match(managerSource, /if \(!isGoalHierarchyRunnable\(goal, this\.goals\)\) continue/);
+  assert.match(managerSource, /this\.goals\.find\(g => isGoalHierarchyRunnable\(g, this\.goals\)\)/);
+});
+process.stdout.write("\n19/19 goal ancestor readiness gates passed.\n");
