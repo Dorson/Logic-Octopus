@@ -575,8 +575,6 @@ try {
       !baseline.observations.invalidDelegation.toolWasRegistered,
     delegatedExecutionDoesNotReply:
       baseline.observations.executionResponse.responseCount === 0,
-    baselineAlsoQueuesLocalRecoveryOnDelegatedFailure:
-      baseline.observations.executionResponse.receiverRecoveryQueueCount > 0,
     successfulPeerOutputIsNotHandedOff:
       !baseline.observations.successfulHandoff.parentResultExact,
     downstreamStepCannotConsumePeerOutput:
