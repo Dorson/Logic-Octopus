@@ -9,7 +9,7 @@ export function resolvePersistenceTool(description) {
   // Recognize a verb only at a command boundary. Optional polite/request
   // prefixes cover natural prompts without mistaking quoted topic text such
   // as "the phrase 'please save'" for an instruction.
-  const commandPrefix = /(?:^|[,;:.!?]\\s*|\\b(?:and|then|finally)\\s+)(?:(?:also|please|kindly|just)\\s+|(?:(?:can|could|would)\\s+you(?:\\s+please)?\\s+)|(?:(?:make\\s+sure|ensure)\\s+to\\s+)){0,3}(save|write|append|store)\\b/gi;
+  const commandPrefix = /(?:^|[,;:.!?]\s*|\b(?:and|then|finally)\s+)(?:(?:also|please|kindly|just)\s+|(?:(?:can|could|would)\s+you(?:\s+please)?\s+)|(?:(?:make\s+sure|ensure)\s+to\s+)){0,3}(save|write|append|store)\b/gi;
   const matches = [...description.matchAll(commandPrefix)];
   if (matches.length === 0) return null;
 
