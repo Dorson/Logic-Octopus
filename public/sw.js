@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-octopus-v16.29';
+const CACHE_NAME = 'logic-octopus-v16.30';
 const ASSETS = [
   "./index.html",
   "./manifest.json",
@@ -89,7 +89,7 @@ self.addEventListener('fetch', (e) => {
     if (cached && !networkFirst) return cached;
 
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, networkFirst ? { cache: "no-cache" } : {});
       if (response.ok && response.type === 'basic') {
         // Replace older query-string variants so offline matching returns the newest file.
         try {
