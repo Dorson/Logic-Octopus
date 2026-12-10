@@ -6,26 +6,66 @@ export const VFS_IDB = {
 
   async init() {
     if (typeof indexedDB === "undefined") {
-      return;
+      this.db = null;
+      return false;
     }
+
     return new Promise((resolve) => {
+      let settled = false;
+      const finish = (db = null) => {
+        if (settled) {
+          // A request can complete after onblocked or the timeout fallback.
+          // Close the late connection instead of leaking a hidden DB handle.
+          if (db) {
+            try { db.close(); } catch (_) {}
+          }
+          return;
+        }
+        settled = true;
+        clearTimeout(timeout);
+        this.db = db;
+        resolve(Boolean(db));
+      };
+
+      const timeout = setTimeout(() => {
+        console.warn("VFS IndexedDB open timed out; using the in-memory fallback.");
+        finish();
+      }, 5000);
+
       try {
         const request = indexedDB.open(this.dbName, 1);
-        request.onupgradeneeded = (e) => {
-          const db = e.target.result;
-          db.createObjectStore(this.storeName, { keyPath: "path" });
+        request.onupgradeneeded = (event) => {
+          const db = event.target.result;
+          if (!db.objectStoreNames.contains(this.storeName)) {
+            db.createObjectStore(this.storeName, { keyPath: "path" });
+          }
         };
-        request.onsuccess = (e) => {
-          this.db = e.target.result;
-          resolve();
+        request.onblocked = () => {
+          console.warn("VFS IndexedDB open is blocked by another tab; using the in-memory fallback.");
+          finish();
+        };
+        request.onsuccess = (event) => {
+          const db = event.target.result;
+          if (settled) {
+            try { db.close(); } catch (_) {}
+            return;
+          }
+          db.onversionchange = () => {
+            try { db.close(); } catch (_) {}
+            if (this.db === db) {
+              this.db = null;
+              console.warn("VFS IndexedDB connection closed for a version upgrade; using the in-memory fallback until reload.");
+            }
+          };
+          finish(db);
         };
         request.onerror = () => {
-          this.db = null;
-          resolve();
+          console.warn("VFS IndexedDB unavailable; using the in-memory fallback.", request.error);
+          finish();
         };
-      } catch (e) {
-        this.db = null;
-        resolve();
+      } catch (error) {
+        console.warn("VFS IndexedDB initialization failed; using the in-memory fallback.", error);
+        finish();
       }
     });
   },
