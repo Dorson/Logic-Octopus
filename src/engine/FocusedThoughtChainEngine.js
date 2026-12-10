@@ -1594,22 +1594,6 @@ export class FocusedThoughtChainEngine {
     this.totalChainsFormulated++;
     const startTime = performance.now();
     const cleanPremise = premiseText.trim();
-    const evidenceLedger = this.agent?.epistemicEvidenceLedger;
-    let evidenceValidation = null;
-    if (evidenceLedger && typeof evidenceLedger.consumeReceipt === "function" && options.evidenceReceipt) {
-      try {
-        const candidateValidation = evidenceLedger.consumeReceipt(options.evidenceReceipt, cleanPremise);
-        if (
-          candidateValidation?.validated === true &&
-          typeof evidenceLedger.isValidationRecord === "function" &&
-          evidenceLedger.isValidationRecord(candidateValidation)
-        ) {
-          evidenceValidation = candidateValidation;
-        }
-      } catch (_) {
-        evidenceValidation = null;
-      }
-    }
     const contextSDR = options.contextSDR || this.agent?.ctxSDR || null;
     const inputParams = options.inputParams || {
       source: "INIT",
@@ -1681,6 +1665,25 @@ export class FocusedThoughtChainEngine {
       (revisionResult.mindChangedCount > 0 ? 0.2 : 0) +
       (revisionResult.dialecticTriads && revisionResult.dialecticTriads.length > 0 ? 0.15 : 0)
     ).toFixed(3));
+
+    // Consume a provenance receipt only after reasoning has completed successfully.
+    // The resulting opaque validation record is then shared by downstream consumers.
+    const evidenceLedger = this.agent?.epistemicEvidenceLedger;
+    let evidenceValidation = null;
+    if (evidenceLedger && typeof evidenceLedger.consumeReceipt === "function" && options.evidenceReceipt) {
+      try {
+        const candidateValidation = evidenceLedger.consumeReceipt(options.evidenceReceipt, cleanPremise);
+        if (
+          candidateValidation?.validated === true &&
+          typeof evidenceLedger.isValidationRecord === "function" &&
+          evidenceLedger.isValidationRecord(candidateValidation)
+        ) {
+          evidenceValidation = candidateValidation;
+        }
+      } catch (_) {
+        evidenceValidation = null;
+      }
+    }
 
     // 8. Apply Byproduct Learning (Demand-driven core updates across Logic, World Model, Memory, Language, Cortices)
     const coreUpdatesApplied = await this.applyByproductLearning(cleanPremise, revisionResult.revisedSteps, conclusionObj, branchDecisions, {
