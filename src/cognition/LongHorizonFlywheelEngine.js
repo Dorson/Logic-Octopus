@@ -145,19 +145,27 @@ export class LongHorizonFlywheelEngine {
       unresolvedCount = sCount + jCount;
     }
 
-    const theorems = metrics.theoremsProven !== undefined
-      ? metrics.theoremsProven
-      : (this.agent?.theoremsCount || this.agent?.dialecticFlywheel?.totalParadoxesResolved || this.lastTheorems);
-    // A repeated positive count is not new evidence. Only a higher theorem count
-    // or an explicit validated-evidence event may trigger evidence-driven contraction.
-    const newEvidenceArrived = theorems > this.lastTheorems || metrics.newValidatedEvidence === true;
+    // Internal thought-chain tags and caller-supplied theorem counts are not evidence receipts.
+    const theorems = Math.max(0, Number(this.agent?.theoremsCount) || 0);
+    const evidenceLedger = this.agent?.epistemicEvidenceLedger;
+    let evidenceValidation = null;
+    if (evidenceLedger && typeof evidenceLedger.consumeReceipt === "function" && metrics.evidenceReceipt) {
+      try {
+        evidenceValidation = evidenceLedger.consumeReceipt(metrics.evidenceReceipt, "long-horizon-flywheel");
+      } catch (_) {
+        evidenceValidation = null;
+      }
+    }
+    const newEvidenceArrived = evidenceValidation?.validated === true;
 
     let smcCompacted = 0;
     let mdlfStep = null;
     if ((rawEntropy > this.lastEntropy || newEvidenceArrived) && mdlf && typeof mdlf.stepWisdomLyapunov === "function" && unresolvedCount === 0) {
       mdlfStep = mdlf.stepWisdomLyapunov({
-        evidenceGain: newEvidenceArrived ? 0.85 : 0.35,
-        contradictionResolved: Boolean(metrics.contradictionResolved),
+        evidenceGain: newEvidenceArrived && Number.isFinite(evidenceValidation.evidenceGain)
+          ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain))
+          : 0.35,
+        contradictionResolved: false,
         noiseLevel: Math.max(0.0, rawEntropy - this.lastEntropy),
       });
       const mdlfEnt = mdlf.getNormalizedEntropy();
@@ -192,13 +200,17 @@ export class LongHorizonFlywheelEngine {
         ? this.agent.cognition._computeConflictFloor(unresolvedCount, this._preConflictEntropy)
         : Number((this._preConflictEntropy + (0.94 - this._preConflictEntropy) * (1.0 - Math.exp(-0.55 * unresolvedCount))).toFixed(4));
       entropy = Math.min(0.95, Math.max(conflictFloor, rawEntropy));
-    } else if (this._preConflictEntropy !== null || metrics.contradictionResolved) {
-      const basePre = this._preConflictEntropy !== null ? this._preConflictEntropy : priorEntropy;
+    } else if (this._preConflictEntropy !== null && newEvidenceArrived) {
+      const basePre = this._preConflictEntropy;
       const contractedMax = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
       entropy = Math.min(priorEntropy, rawEntropy, contractedMax);
       this._preConflictEntropy = null;
     } else {
-      entropy = Math.min(priorEntropy, rawEntropy);
+      // Raw graph / sampler entropy is representational. Without new validated
+      // evidence it may raise uncertainty, but cannot contract epistemic entropy.
+      entropy = newEvidenceArrived
+        ? Math.min(priorEntropy, rawEntropy)
+        : Math.max(priorEntropy, rawEntropy);
     }
 
     const deltaEntropy = Number((entropy - priorEntropy).toFixed(4));
@@ -214,7 +226,7 @@ export class LongHorizonFlywheelEngine {
 
     const candidateWisdom = this.computeWisdomScore(this.lastTheorems, fidelity, entropy, bftRate);
     let currentWisdom = this.lastWisdom;
-    if (unresolvedCount === 0 && (newEvidenceArrived || deltaEntropy < 0 || prunedLowEvidence > 0)) {
+    if (unresolvedCount === 0 && newEvidenceArrived) {
       const mdlfBoost = mdlfStep && mdlfStep.deltaLyapunov < 0 ? Number((Math.abs(mdlfStep.deltaLyapunov) * 4.0).toFixed(2)) : 0;
       currentWisdom = Math.max(this.lastWisdom, Number((candidateWisdom + mdlfBoost).toFixed(2)));
     }
