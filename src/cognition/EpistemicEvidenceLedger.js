@@ -1,0 +1,295 @@
+import { Sys } from "../utils.js";
+import { VFS } from "../vfs.js";
+import { bus } from "../bus.js";
+
+const STORAGE_PATH = "/memory/epistemic_source_observations.json";
+const MAX_OBSERVATIONS = 500;
+const MAX_EXCERPT_CHARS = 2400;
+const MAX_SOURCE_TEXT_CHARS = 250000;
+
+const SECRET_QUERY_KEY = /(?:token|secret|password|passwd|authorization|auth|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|session|signature|sig|credential|client[_-]?secret|email|code)/i;
+
+function cleanText(value, maxLength = 240) {
+  return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function safeHttpUrl(rawValue) {
+  try {
+    const url = new URL(String(rawValue || ""));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (url.username || url.password) return null;
+
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (
+      host === "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal") ||
+      host === "::1" ||
+      host.startsWith("fc") ||
+      host.startsWith("fd") ||
+      host.startsWith("fe80:")
+    ) return null;
+
+    const octets = host.split(".").map(Number);
+    const isIpv4 = octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
+    if (isIpv4) {
+      const [a, b] = octets;
+      if (
+        a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+      ) return null;
+    }
+
+    const redactedQueryKeys = [];
+    for (const key of Array.from(url.searchParams.keys())) {
+      if (SECRET_QUERY_KEY.test(key)) {
+        redactedQueryKeys.push(key);
+        url.searchParams.delete(key);
+      }
+    }
+    url.hash = "";
+
+    return {
+      href: url.toString(),
+      hostname: url.hostname.toLowerCase(),
+      origin: url.origin,
+      secureTransport: url.protocol === "https:",
+      redactedQueryKeys
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * Stores traceable source observations. This class deliberately does NOT decide
+ * whether a claim is true and does NOT issue validation receipts. A successful
+ * fetch proves only that a browser received content from a URL at a point in time.
+ */
+export class EpistemicEvidenceLedger {
+  constructor(agent, options = {}) {
+    this.agent = agent || null;
+    this.maxObservations = Math.max(10, Math.min(2000, Number(options.maxObservations) || MAX_OBSERVATIONS));
+    this.observations = [];
+    this._loaded = false;
+    this._loadPromise = null;
+    this._persistPromise = Promise.resolve();
+    this._validationRecords = new WeakSet();
+    this._destroyed = false;
+  }
+
+  async _ensureLoaded() {
+    if (this._loaded) return;
+    if (this._loadPromise) return this._loadPromise;
+
+    this._loadPromise = (async () => {
+      try {
+        const raw = await VFS.read(STORAGE_PATH);
+        if (typeof raw === "string" && raw.length > 0) {
+          const parsed = JSON.parse(raw);
+          const items = Array.isArray(parsed) ? parsed : parsed?.observations;
+          if (Array.isArray(items)) {
+            this.observations = items
+              .filter(item =>
+                item &&
+                typeof item.id === "string" &&
+                typeof item.finalUrl === "string" &&
+                typeof item.contentHash === "string" &&
+                item.status === "OBSERVED" &&
+                item.evidenceValidated === false
+              )
+              .slice(-this.maxObservations)
+              .map(item => Object.freeze({ ...item }));
+          }
+        }
+      } catch (error) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: `Evidence observation store could not be loaded: ${error?.message || "unknown error"}`
+        });
+      } finally {
+        this._loaded = true;
+        this._loadPromise = null;
+      }
+    })();
+
+    return this._loadPromise;
+  }
+
+  async _sha256(text) {
+    try {
+      if (
+        typeof crypto === "undefined" ||
+        !crypto.subtle ||
+        typeof TextEncoder === "undefined"
+      ) return null;
+      const bytes = new TextEncoder().encode(text);
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      return "sha256:" + Array.from(new Uint8Array(digest))
+        .map(byte => byte.toString(16).padStart(2, "0"))
+        .join("");
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async _persist() {
+    const snapshot = {
+      schemaVersion: 1,
+      storedAt: new Date().toISOString(),
+      observations: this.observations.slice(-this.maxObservations)
+    };
+    const serialized = JSON.stringify(snapshot);
+
+    this._persistPromise = this._persistPromise.then(async () => {
+      const ok = await VFS.write(STORAGE_PATH, serialized, {
+        origin: "self",
+        isScratchpad: true,
+        generatedBySelf: true
+      });
+      if (!ok) throw new Error("VFS refused the evidence observation write");
+      return true;
+    });
+
+    try {
+      await this._persistPromise;
+      return true;
+    } catch (error) {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `Evidence observation could not be persisted: ${error?.message || "unknown error"}`
+      });
+      return false;
+    }
+  }
+
+  /**
+   * Records metadata and a bounded excerpt from a successful web fetch.
+   * The returned record is an OBSERVATION, never a truth verdict or learning receipt.
+   */
+  async recordWebObservation(input = {}) {
+    if (this._destroyed) return { recorded: false, reason: "ledger destroyed" };
+
+    const requested = safeHttpUrl(input.requestedUrl);
+    const final = safeHttpUrl(input.finalUrl || input.requestedUrl);
+    if (!requested || !final) {
+      return { recorded: false, reason: "URL is invalid, credential-bearing, or local/private" };
+    }
+
+    const sourceText = String(input.sourceText || "").trim();
+    if (sourceText.length < 20) {
+      return { recorded: false, reason: "source text too short to preserve as an observation" };
+    }
+    if (sourceText.length > MAX_SOURCE_TEXT_CHARS) {
+      return { recorded: false, reason: "source text exceeds observation size limit" };
+    }
+
+    await this._ensureLoaded();
+
+    const contentHash = await this._sha256(sourceText);
+    const observation = Object.freeze({
+      schemaVersion: 1,
+      id: `obs_${Sys.uuid()}`,
+      status: "OBSERVED",
+      epistemicStatus: "UNVERIFIED_SOURCE_OBSERVATION",
+      evidenceValidated: false,
+      captureMethod: "CLIENT_WEB_FETCH",
+      requestedUrl: requested.href,
+      finalUrl: final.href,
+      sourceHost: final.hostname,
+      sourceOrigin: final.origin,
+      transport: final.secureTransport ? "HTTPS" : "HTTP",
+      requestedQueryRedacted: requested.redactedQueryKeys.length > 0,
+      finalQueryRedacted: final.redactedQueryKeys.length > 0,
+      redactedQueryKeys: Array.from(new Set([
+        ...requested.redactedQueryKeys,
+        ...final.redactedQueryKeys
+      ])).slice(0, 20),
+      httpStatus: Number.isInteger(input.httpStatus) ? input.httpStatus : null,
+      contentType: cleanText(input.contentType, 160),
+      lastModified: cleanText(input.lastModified, 120),
+      title: cleanText(input.title, 300),
+      publisher: cleanText(input.publisher, 200),
+      author: cleanText(input.author, 200),
+      canonicalUrl: safeHttpUrl(input.canonicalUrl)?.href || "",
+      publishedAt: cleanText(input.publishedAt, 120),
+      retrievedAt: new Date().toISOString(),
+      textLength: sourceText.length,
+      contentHash,
+      hashAlgorithm: contentHash ? "SHA-256" : "UNAVAILABLE",
+      excerpt: cleanText(input.excerpt || sourceText, MAX_EXCERPT_CHARS)
+    });
+
+    this.observations.push(observation);
+    if (this.observations.length > this.maxObservations) {
+      this.observations.splice(0, this.observations.length - this.maxObservations);
+    }
+
+    const persisted = await this._persist();
+    bus.emit("EPISTEMIC_SOURCE_OBSERVED", {
+      id: observation.id,
+      status: observation.status,
+      epistemicStatus: observation.epistemicStatus,
+      sourceHost: observation.sourceHost,
+      contentHash: observation.contentHash,
+      persisted
+    });
+
+    return {
+      recorded: true,
+      persisted,
+      observation
+    };
+  }
+
+  async getObservations(options = {}) {
+    await this._ensureLoaded();
+    const limit = Math.max(1, Math.min(100, Number(options.limit) || 25));
+    const host = options.sourceHost ? String(options.sourceHost).toLowerCase() : "";
+    const items = host
+      ? this.observations.filter(item => item.sourceHost === host)
+      : this.observations;
+    return items.slice(-limit).map(item => ({ ...item }));
+  }
+
+  async getObservation(id) {
+    await this._ensureLoaded();
+    const item = this.observations.find(record => record.id === id);
+    return item ? { ...item } : null;
+  }
+
+  /**
+   * Receipts remain disabled until a separately tested claim-level verifier exists.
+   * Being stored in this ledger is not equivalent to being independently corroborated.
+   */
+  consumeReceipt() {
+    return null;
+  }
+
+  isValidationRecord(record) {
+    return Boolean(record && typeof record === "object" && this._validationRecords.has(record));
+  }
+
+  getCompactionBonus() {
+    return 0;
+  }
+
+  getSnapshot() {
+    return {
+      observationCount: this.observations.length,
+      validatedEvidenceCount: 0,
+      receiptIssuanceEnabled: false,
+      storagePath: STORAGE_PATH,
+      maxObservations: this.maxObservations
+    };
+  }
+
+  destroy() {
+    this._destroyed = true;
+    this.observations = [];
+    this._validationRecords = new WeakSet();
+  }
+}
