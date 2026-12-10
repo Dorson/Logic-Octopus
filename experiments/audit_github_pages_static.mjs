@@ -146,17 +146,31 @@ const visited = new Set();
 const missingImports = [];
 const importPatterns = [
   {
-    expression: /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s*)?["']([^"']+)["']/gm,
+    // Match actual static ESM declarations, not the word "import" inside a
+    // template literal or comment. Named import braces may span lines.
+    expression: /^[\\t ]*import[\\t ]+(?:[\\w$]+[\\t ]*,[\\t ]*)?(?:\\*[\\t ]+as[\\t ]+[\\w$]+|\\{[^}]*\\})[\\t \\r\\n]+from[\\t \\r\\n]*["']([^"']+)["'][\\t ]*;?/gm,
     isStatic: true
   },
   {
-    expression: /\bimport\(\s*["']([^"']+)["']\s*\)/g,
+    expression: /^[\\t ]*import[\\t ]+[\\w$]+[\\t ]+from[\\t ]*["']([^"']+)["'][\\t ]*;?/gm,
+    isStatic: true
+  },
+  {
+    expression: /^[\\t ]*import[\\t ]*["']([^"']+)["'][\\t ]*;?/gm,
+    isStatic: true
+  },
+  {
+    expression: /^[\\t ]*export[\\t ]+(?:\\{[^}]*\\}|\\*[\\t ]*(?:as[\\t ]+[\\w$]+)?)[\\t \\r\\n]+from[\\t \\r\\n]*["']([^"']+)["'][\\t ]*;?/gm,
+    isStatic: true
+  },
+  {
+    expression: /\\bimport\\(\\s*["']([^"']+)["']\\s*\\)/g,
     isStatic: false
   }
 ];
 const unexpectedStaticPackages = new Set();
 const dynamicPackages = new Set();
-const processEnvFiles = [];
+const unsafeProcessEnvFiles = [];
 const unguardedViteEnvFiles = [];
 
 function resolveModule(fromFile, specifier) {
@@ -177,7 +191,12 @@ function walkModule(relativePath) {
     return;
   }
   const source = fs.readFileSync(absolutePath, "utf8");
-  if (/\bprocess\.env\b/.test(source)) processEnvFiles.push(normalized);
+  if (
+    /\bprocess\.env\b/.test(source) &&
+    !/typeof\s+process\s*!==?\s*["']undefined["']/.test(source)
+  ) {
+    unsafeProcessEnvFiles.push(normalized);
+  }
   if (/\bimport\.meta\.env\b/.test(source) && !/typeof\s+import\.meta\.env\s*!==?\s*["']undefined["']/.test(source)) {
     unguardedViteEnvFiles.push(normalized);
   }
@@ -200,7 +219,7 @@ walkModule("src/bootstrap.js");
 walkModule("src/main.js");
 check("Bootstrap and app ESM import graphs have no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
 check("No unresolved bare package imports in static ESM", unexpectedStaticPackages.size === 0, `Static bare imports cannot run from raw Pages: ${[...unexpectedStaticPackages].join(", ")}`);
-check("No Node process.env lookups in browser module graph", processEnvFiles.length === 0, `process.env references in browser modules: ${processEnvFiles.join(", ")}`);
+check("No unguarded Node process.env lookups in browser module graph", unsafeProcessEnvFiles.length === 0, `Unguarded process.env references in browser modules: ${unsafeProcessEnvFiles.join(", ")}`);
 check("Vite import.meta.env access is guarded for native Pages modules", unguardedViteEnvFiles.length === 0, `Ungarded import.meta.env references: ${unguardedViteEnvFiles.join(", ")}`);
 check("Bare dynamic imports are limited to PeerJS, JSZip, and Node-only fs/path", [...dynamicPackages].every((name) => ["peerjs", "jszip", "fs", "path"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
 check("ESM dependency graph was traversed", visited.size > 50, `Only ${visited.size} source modules were reached; expected a non-trivial app graph.`);
