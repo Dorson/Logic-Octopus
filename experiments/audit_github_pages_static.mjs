@@ -130,6 +130,7 @@ check("Vite build base is relative", /base:\s*['"]\.\/['"]/.test(vite));
 check("Vite config derives project root from import.meta.url", vite.includes("fileURLToPath(import.meta.url)") && !vite.includes("__dirname"));
 check("WASM loader tries the source-branch and Vite public paths", structs.includes('new URL("public/simd.wasm", document.baseURI)') && structs.includes('new URL("simd.wasm", document.baseURI)'));
 check("WASM loader requires callable exports before enabling acceleration", structs.includes("hasCallableExport") && structs.includes("native JS/SWAR remains active"));
+check("Empty WASM placeholder stops fallback probing instead of causing a second 404", structs.includes("WASM module at") && structs.includes("return false;") && structs.includes("Do not fetch a second, known-missing deployment path."));
 check("VFS IndexedDB initialization has a bounded timeout", vfsIdb.includes("VFS IndexedDB open timed out") && vfsIdb.includes("}, 5000)"));
 check("VFS IndexedDB blocked-open path falls back instead of hanging", vfsIdb.includes("request.onblocked") && vfsIdb.includes("using the in-memory fallback"));
 check("VFS IndexedDB closes late connections after fallback", vfsIdb.includes("Close the late connection"));
