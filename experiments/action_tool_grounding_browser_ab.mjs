@@ -278,17 +278,6 @@ function summarize(rows) {
     fallbackSelections: fallbackCount,
     correctFallbackSelections: fallback.filter(row => row.correct).length,
     fallbackAccuracy: fallback.filter(row => row.correct).length / Math.max(1, fallbackCount),
-    intentRouting: {
-      correct: intent.filter(row => row.correct).length,
-      total: intent.length,
-      accuracy: intent.filter(row => row.correct).length / Math.max(1, intent.length),
-      fsWriteAccuracy: intent.filter(row => row.expected === "fs_write" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "fs_write").length),
-      uiInspectAccuracy: intent.filter(row => row.expected === "UI_inspect" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "UI_inspect").length),
-      selectedByTool: {
-        fs_write: intent.filter(row => row.selected === "fs_write").length,
-        UI_inspect: intent.filter(row => row.selected === "UI_inspect").length
-      }
-    },
     fsReadBiasSelections: fallback.filter(row => row.selected === "fs_read").length,
     semanticFallbackCount: fallback.filter(row => row.usedSemanticFallback).length,
     intentRouting: {
