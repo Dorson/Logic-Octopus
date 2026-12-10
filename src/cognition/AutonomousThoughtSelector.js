@@ -38,20 +38,9 @@ export class AutonomousThoughtSelector {
     this.inquiryHistory = [];
     this.maxInquiryHistory = 100;
 
-    // Empirical Verification Yield per inquiry pattern (Laplace smoothed)
-    // type -> { total: number, verified: number, revised: number, disproven: number, meanEvidenceGain: number }
-    this.yieldByType = new Map([
-      ["CAUSAL_TEST", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.65 }],
-      ["EMPIRICAL_GROUNDING", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
-      ["DEDUCTIVE_ENTAILMENT", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
-      ["FRONTIER_EXPLORATION", { total: 3, verified: 2, revised: 1, disproven: 0, meanEvidenceGain: 0.55 }],
-      ["TAXONOMY_AXIOM", { total: 3, verified: 2, revised: 0, disproven: 1, meanEvidenceGain: 0.50 }],
-      ["ANALOGICAL_MAPPING", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.45 }],
-      ["TOPOLOGICAL_VOID", { total: 2, verified: 1, revised: 1, disproven: 0, meanEvidenceGain: 0.60 }],
-      ["DIALECTIC_SYNTHESIS", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.75 }],
-      ["COUNTERFACTUAL_PROBE", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.70 }],
-      ["CURRICULUM_PERTURBATION", { total: 4, verified: 3, revised: 1, disproven: 0, meanEvidenceGain: 0.72 }],
-    ]);
+    // Verification yield begins empty. Historical rates must be earned from validated outcomes.
+    // Unknown inquiry types use a neutral Laplace prior in candidate scoring.
+    this.yieldByType = new Map();
 
     // Useful work gating threshold: minimum Q-utility required to warrant active exploration
     this.minUsefulWorkThreshold = config.minUsefulWorkThreshold !== undefined ? config.minUsefulWorkThreshold : 0.32;
@@ -59,10 +48,12 @@ export class AutonomousThoughtSelector {
     this.hasUsefulWork = true;
     this.lastSelectedInquiry = null;
 
-    // Epistemic Maturity & Wisdom Progression: Starts as a child / nascent entity (0.05)
-    // and compounds step-by-step with every verified thought conclusion and core update.
+    // Experience records completed internal inquiry cycles; wisdom is reserved for
+    // outcomes authenticated by a one-time independent-evidence receipt.
+    this.experienceScore = 0;
+    this.validatedEvidenceCount = 0;
     this.epistemicMaturity = 0.05; // [0.0, 1.0]
-    this.wisdomScore = 0;         // Integer counter of verified advancements
+    this.wisdomScore = 0;
     this.wisdomTitle = "Level 0: Tabula Rasa (Nascent Entity)";
 
     // Weights for composite epistemic utility evaluation
@@ -607,28 +598,54 @@ export class AutonomousThoughtSelector {
    * @param {object} outcome The outcome report from ThoughtChainEngine
    */
   recordInquiryOutcome(inquiry, outcome = {}) {
-    if (!inquiry) return;
+    if (!inquiry) return null;
 
     const inqType = inquiry.type || "FRONTIER_EXPLORATION";
-    const status = outcome.verificationStatus || outcome.status || "FRONTIER";
-    const actualEvidenceGain = typeof outcome.evidenceGainActual === "number" ? outcome.evidenceGainActual : 0.5;
-    const coreUpdates = outcome.coreUpdatesApplied || {};
+    const reportedStatus = outcome.verificationStatus || outcome.status || "FRONTIER";
+    const ledger = this.agent?.epistemicEvidenceLedger;
+    let validation = null;
 
-    // 1. Update Empirical Verification Yield for this pattern
-    let stat = this.yieldByType.get(inqType);
-    if (!stat) {
-      stat = { total: 0, verified: 0, revised: 0, disproven: 0, meanEvidenceGain: 0.5 };
-      this.yieldByType.set(inqType, stat);
+    // A caller-supplied status or score is not evidence. The ledger must consume
+    // a one-time receipt bound to this inquiry and return its own validation result.
+    if (ledger && typeof ledger.consumeReceipt === "function" && outcome.evidenceReceipt) {
+      try {
+        validation = ledger.consumeReceipt(outcome.evidenceReceipt, inquiry.seed || "");
+      } catch (_) {
+        validation = null;
+      }
     }
 
+    const evidenceValidated = validation?.validated === true;
+    const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
+    const status = evidenceValidated && allowedStatuses.has(validation.status)
+      ? validation.status
+      : "UNVERIFIED";
+    const actualEvidenceGain = evidenceValidated && Number.isFinite(validation.evidenceGain)
+      ? Math.max(0, Math.min(1, validation.evidenceGain))
+      : 0;
+    const coreUpdates = evidenceValidated ? (outcome.coreUpdatesApplied || {}) : {};
+
+    // This counter means only that an inquiry cycle was completed. It is not wisdom.
+    this.experienceScore = Math.max(0, Number(this.experienceScore) || 0) + 1;
+    if (evidenceValidated) this.validatedEvidenceCount = Math.max(0, Number(this.validatedEvidenceCount) || 0) + 1;
+
+    // 1. Update empirical yield only from ledger-authenticated outcomes.
+    let stat = this.yieldByType.get(inqType);
+    if (!stat) {
+      stat = { total: 0, verified: 0, revised: 0, disproven: 0, unverified: 0, meanEvidenceGain: 0.5 };
+      this.yieldByType.set(inqType, stat);
+    }
     stat.total++;
-    if (status === "PROVEN" || status === "VERIFIED") stat.verified++;
-    else if (status === "REVISED" || status === "TENSION_RESOLVED") stat.revised++;
-    else if (status === "DISPROVEN") stat.disproven++;
+    if (!evidenceValidated) {
+      stat.unverified = (stat.unverified || 0) + 1;
+    } else {
+      if (status === "PROVEN" || status === "VERIFIED") stat.verified++;
+      else if (status === "REVISED" || status === "TENSION_RESOLVED") stat.revised++;
+      else if (status === "DISPROVEN") stat.disproven++;
+      stat.meanEvidenceGain = Number((stat.meanEvidenceGain * 0.85 + actualEvidenceGain * 0.15).toFixed(3));
+    }
 
-    stat.meanEvidenceGain = Number((stat.meanEvidenceGain * 0.85 + actualEvidenceGain * 0.15).toFixed(3));
-
-    // 2. Add to Visited Signatures FIFO buffer (anti-circularity tracking)
+    // 2. Add the inquiry to the anti-circularity signatures regardless of verification.
     const visitedSDR = inquiry.sdr ? inquiry.sdr.clone() : SDR.simHash(inquiry.seed || "");
     this.visitedSignatures.push({
       seed: inquiry.seed || "",
@@ -644,29 +661,25 @@ export class AutonomousThoughtSelector {
       }
     }
 
-    // 3. Step-by-Step Epistemic Maturity & Wisdom Progression
-    // Every verified conclusion, resolved contradiction, or core update advances wisdom
+    // 3. Wisdom progression is gated by independent evidence, not internal labels.
     let wisdomDelta = 0;
-    if (status === "PROVEN" || status === "VERIFIED") wisdomDelta += 2;
-    if (status === "REVISED") wisdomDelta += 3; // Learning from error is doubly informative!
-    if (status === "TENSION_RESOLVED") wisdomDelta += 4; // Dialectic resolution of contradiction is maximally informative!
-    if (Array.isArray(outcome.dialecticTriads) && outcome.dialecticTriads.length > 0) wisdomDelta += 2;
-    if (coreUpdates.logicCore) wisdomDelta += 1;
-    if (coreUpdates.worldModelCore) wisdomDelta += 1;
-    if (coreUpdates.memoryCore) wisdomDelta += 1;
-    if (coreUpdates.languageCore) wisdomDelta += 1;
-    if (coreUpdates.dynamicCortices) wisdomDelta += 1;
-
+    if (evidenceValidated) {
+      if (status === "PROVEN" || status === "VERIFIED") wisdomDelta += 2;
+      if (status === "REVISED") wisdomDelta += 3;
+      if (status === "TENSION_RESOLVED") wisdomDelta += 4;
+      if (Array.isArray(outcome.dialecticTriads) && outcome.dialecticTriads.length > 0) wisdomDelta += 2;
+      if (coreUpdates.logicCore) wisdomDelta += 1;
+      if (coreUpdates.worldModelCore) wisdomDelta += 1;
+      if (coreUpdates.memoryCore) wisdomDelta += 1;
+      if (coreUpdates.languageCore) wisdomDelta += 1;
+      if (coreUpdates.dynamicCortices) wisdomDelta += 1;
+    }
     this.wisdomScore += wisdomDelta;
 
-    // Epistemic Maturity Curve: smooth logistic progression from nascent 0.05 to 1.0
-    // At ~150 wisdom points, entity reaches mature level
     const progress = this.wisdomScore / 150.0;
     this.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
-
     this.wisdomTitle = this.getMaturityTitle();
 
-    // Sync to AgentCore
     if (this.agent) {
       this.agent.epistemicMaturity = this.epistemicMaturity;
       this.agent.wisdomScore = this.wisdomScore;
@@ -676,52 +689,64 @@ export class AutonomousThoughtSelector {
       }
     }
 
-    // 4. Record to inquiry history
+    // 4. Preserve both the claimed label and the authenticated status for auditability.
     this.inquiryHistory.push({
       seed: inquiry.seed,
       type: inqType,
       status,
+      reportedStatus,
+      evidenceValidated,
       actualEvidenceGain,
       wisdomDelta,
       timestamp: Date.now()
     });
+    if (this.inquiryHistory.length > this.maxInquiryHistory) this.inquiryHistory.shift();
 
-    if (this.inquiryHistory.length > this.maxInquiryHistory) {
-      this.inquiryHistory.shift();
-    }
-
-    // 5. Multi-Scale Temporal Attractor Dynamics Update
+    // 5. Only authenticated outcomes may strengthen temporal attractors.
     if (this.temporalEngine) {
-      const coreConcept = inquiry.concept || (typeof this.agent?.thoughtChain?.constructor?.distillCoreConcept === "function" 
-        ? this.agent.thoughtChain.constructor.distillCoreConcept(inquiry.seed) 
-        : inquiry.seed);
+      const coreConcept = inquiry.concept || (
+        typeof this.agent?.thoughtChain?.constructor?.distillCoreConcept === "function"
+          ? this.agent.thoughtChain.constructor.distillCoreConcept(inquiry.seed)
+          : inquiry.seed
+      );
       if (coreConcept) {
-        const isVerified = status === "PROVEN" || status === "VERIFIED" || status === "TENSION_RESOLVED";
+        const isVerified = evidenceValidated && (status === "PROVEN" || status === "VERIFIED" || status === "TENSION_RESOLVED");
         this.temporalEngine.recordActivation(coreConcept, isVerified ? 0.9 : 0.45);
         this.temporalEngine.stepTemporalDynamics();
       }
     }
 
-    // 6. Dynamic Meta-Tuner Multi-Objective Gradient Adaptation
+    // 6. Do not feed caller-provided progress into the meta-learner.
     if (this.agent?.metaLearner && typeof this.agent.metaLearner.recordEpistemicOutcome === "function") {
-      const entropyDelta = (status === "PROVEN" || status === "VERIFIED")
-        ? -0.045
-        : (status === "REVISED" || status === "TENSION_RESOLVED")
-        ? -0.055
-        : (status === "DISPROVEN")
-        ? -0.020
-        : 0.002;
+      const entropyDelta = evidenceValidated
+        ? (status === "PROVEN" || status === "VERIFIED") ? -0.045
+          : (status === "REVISED" || status === "TENSION_RESOLVED") ? -0.055
+          : (status === "DISPROVEN") ? -0.020 : 0
+        : 0;
       this.agent.metaLearner.recordEpistemicOutcome(actualEvidenceGain, entropyDelta, {
         seed: inquiry.seed,
         type: inqType,
-        status
+        status,
+        reportedStatus
       });
     }
 
     bus.emit("SYS_LOG", {
-      type: "WISDOM",
-      msg: `[Wisdom Advancement] Thought outcome: ${status} (+${wisdomDelta} wisdom pts, Total: ${this.wisdomScore}). Maturity: ${this.wisdomTitle} (${Math.round(this.epistemicMaturity * 100)}%).`
+      type: evidenceValidated ? "WISDOM" : "EXPERIENCE",
+      msg: evidenceValidated
+        ? `[Validated Learning] ${status} (+${wisdomDelta} wisdom pts, Total: ${this.wisdomScore}). Maturity: ${this.wisdomTitle} (${Math.round(this.epistemicMaturity * 100)}%).`
+        : `[Inquiry Recorded] Internal outcome ${reportedStatus} is unverified; experience +1, wisdom unchanged (${this.wisdomScore}).`
     });
+
+    return {
+      status,
+      reportedStatus,
+      evidenceValidated,
+      actualEvidenceGain,
+      experienceScore: this.experienceScore,
+      wisdomScore: this.wisdomScore,
+      wisdomDelta
+    };
   }
 
   /**
@@ -755,6 +780,8 @@ export class AutonomousThoughtSelector {
       epistemicMaturity: this.epistemicMaturity,
       maturityPct: Math.round(this.epistemicMaturity * 100),
       wisdomScore: this.wisdomScore,
+      experienceScore: this.experienceScore,
+      validatedEvidenceCount: this.validatedEvidenceCount,
       wisdomTitle: this.wisdomTitle,
       hasUsefulWork: this.hasUsefulWork,
       consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
