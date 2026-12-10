@@ -5,6 +5,7 @@ export const VFS_IDB = {
   memStore: new Map(),
 
   async init() {
+    if (this.db) return true;
     if (typeof indexedDB === "undefined") {
       this.db = null;
       return false;
