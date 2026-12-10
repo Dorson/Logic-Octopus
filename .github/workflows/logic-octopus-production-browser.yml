@@ -98,7 +98,8 @@ jobs:
 
           const base = process.env.PAGES_URL;
           const sourceWorker = await fs.readFile("public/sw.js", "utf8");
-          const expectedCache = sourceWorker.match(/CACHE_NAME\\s*=\\s*['"]([^'"]+)['"]/)?.[1];
+          const cacheNameLine = sourceWorker.split("\n").find((line) => line.startsWith("const CACHE_NAME = "));
+          const expectedCache = cacheNameLine?.match(/\'([^\']+)\'/)?.[1];
           if (!expectedCache) throw new Error("Could not read the expected service-worker cache version.");
 
           for (let attempt = 1; attempt <= 60; attempt++) {
