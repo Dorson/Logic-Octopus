@@ -150,7 +150,7 @@ export class PeerSwarm {
     this.syncCount = 0;
     this.seenFilter = new BloomFilter(4096);
     this.seenCount = 0;
-    this._recentSeenMessages = new Map();
+    this._hotDuplicateMessages = new Map();
     this.transport = "NONE";
     this.bc = null;
     this.expertise = SDR.acquire();
@@ -264,7 +264,7 @@ export class PeerSwarm {
       }
     }
     this.peers.clear();
-    if (this._recentSeenMessages) this._recentSeenMessages.clear();
+    if (this._hotDuplicateMessages) this._hotDuplicateMessages.clear();
   }
 
   _boot() {
@@ -742,34 +742,15 @@ export class PeerSwarm {
     if (msg.targetId && msg.targetId !== this.myId) return;
     if (this.blacklist.has(msg.id)) return;
 
-    // Deduplicate before rate accounting: replays are not new peer activity.
-    // The bounded exact LRU makes common duplicate bursts O(1); the Bloom filter
-    // retains longer-lived deduplication without unbounded per-message storage.
+    // Fast-path only IDs already confirmed as duplicates. New unique messages
+    // do not enter this Map, so normal traffic pays only one bounded lookup.
     const key = msg.msgId || `${msg.id}_${msg.t}`;
-    const recentSeen = this._recentSeenMessages || (this._recentSeenMessages = new Map());
-    if (recentSeen.has(key)) {
-      recentSeen.delete(key);
-      recentSeen.set(key, true);
+    const hotDuplicates = this._hotDuplicateMessages || (this._hotDuplicateMessages = new Map());
+    if (hotDuplicates.has(key)) {
+      hotDuplicates.delete(key);
+      hotDuplicates.set(key, true);
       return;
     }
-
-    if (this.seenFilter.load > 0.8) {
-      this.seenFilter = new BloomFilter(4096);
-    }
-    if (this.seenFilter.has(key)) {
-      recentSeen.set(key, true);
-      if (recentSeen.size > 2048) {
-        recentSeen.delete(recentSeen.keys().next().value);
-      }
-      return;
-    }
-
-    recentSeen.set(key, true);
-    if (recentSeen.size > 2048) {
-      recentSeen.delete(recentSeen.keys().next().value);
-    }
-    this.seenFilter.add(key);
-    this.seenCount++;
 
     // Rate Limiting & Sybil Resistance
     let stats = this.peerStats.get(msg.id);
@@ -798,6 +779,22 @@ export class PeerSwarm {
       this._adjRep(msg.id, -0.01); // Penalize for spam
       return;
     }
+
+    // Apply the longer-lived Bloom filter after rate limiting. On a hit, retain
+    // this specific duplicate in a small exact cache so a replay burst bypasses
+    // all subsequent rate accounting without storing every new message ID.
+    if (this.seenFilter.load > 0.8) {
+      this.seenFilter = new BloomFilter(4096);
+    }
+    if (this.seenFilter.has(key)) {
+      hotDuplicates.set(key, true);
+      if (hotDuplicates.size > 1024) {
+        hotDuplicates.delete(hotDuplicates.keys().next().value);
+      }
+      return;
+    }
+    this.seenFilter.add(key);
+    this.seenCount++;
 
     // Decrement TTL
     if (msg.ttl !== undefined) {

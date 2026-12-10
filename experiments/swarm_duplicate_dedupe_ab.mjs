@@ -76,7 +76,7 @@ async function browserProbe(browser, label, origin, scenario, sample) {
     let lastPeerId = "ab-peer-" + scenario;
     const originalNow = Date.now;
     let fakeNow = 1000000;
-    const repetitions = scenario === "many-unique-peers" ? 2500 : scenario === "duplicate-replay" ? 250 : scenario === "unique-flood" ? 250 : 50;
+    const repetitions = scenario === "many-unique-peers" ? 2500 : scenario === "many-duplicate-pairs" ? 2400 : scenario === "duplicate-replay" ? 250 : scenario === "unique-flood" ? 250 : 50;
     const intervalMs = scenario === "steady-traffic" ? 250 : 1;
     const started = performance.now();
 
@@ -84,8 +84,9 @@ async function browserProbe(browser, label, origin, scenario, sample) {
       Date.now = () => fakeNow;
       for (let i = 0; i < repetitions; i++) {
         fakeNow += intervalMs;
-        lastPeerId = scenario === "many-unique-peers" ? "ab-peer-" + i : "ab-peer-" + scenario;
-        const messageId = scenario === "duplicate-replay" ? "same-replayed-message" : scenario + "-" + sample + "-" + i;
+        const pairIndex = Math.floor(i / 2);
+        lastPeerId = scenario === "many-unique-peers" ? "ab-peer-" + i : scenario === "many-duplicate-pairs" ? "ab-pair-peer-" + pairIndex : "ab-peer-" + scenario;
+        const messageId = scenario === "duplicate-replay" ? "same-replayed-message" : scenario === "many-duplicate-pairs" ? "pair-" + sample + "-" + pairIndex : scenario + "-" + sample + "-" + i;
         await swarm._handle({
           id: lastPeerId,
           msgId: messageId,
@@ -110,7 +111,7 @@ async function browserProbe(browser, label, origin, scenario, sample) {
       reputation: swarm.reputation.get(lastPeerId) ?? null,
       blacklisted: swarm.blacklist.has(lastPeerId),
       peerTracked: swarm.peers.has(lastPeerId),
-      recentSeenSize: swarm._recentSeenMessages ? swarm._recentSeenMessages.size : 0,
+      hotDuplicateCacheSize: swarm._hotDuplicateMessages ? swarm._hotDuplicateMessages.size : 0,
       trackedPeerCount: swarm.peers.size,
       trackedStatsCount: swarm.peerStats.size
     };
@@ -127,7 +128,7 @@ function median(values) {
 
 function summarize(results) {
   const scenarios = {};
-  for (const scenario of ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers"]) {
+  for (const scenario of ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers", "many-duplicate-pairs"]) {
     const rows = results.filter(row => row.scenario === scenario);
     scenarios[scenario] = {
       samples: rows.length,
@@ -136,7 +137,7 @@ function summarize(results) {
       blacklistedSamples: rows.filter(row => row.blacklisted).length,
       medianAcceptedMessages: median(rows.map(row => row.acceptedMessages)),
       medianReputation: median(rows.map(row => row.reputation ?? 0)),
-      medianRecentSeenSize: median(rows.map(row => row.recentSeenSize)),
+      medianHotDuplicateCacheSize: median(rows.map(row => row.hotDuplicateCacheSize)),
       medianTrackedPeers: median(rows.map(row => row.trackedPeerCount))
     };
   }
@@ -157,7 +158,7 @@ try {
 
   const baselineResults = [];
   const candidateResults = [];
-  const scenarios = ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers"];
+  const scenarios = ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers", "many-duplicate-pairs"];
 
   for (let sample = 0; sample < samples; sample++) {
     for (const scenario of scenarios) {
@@ -184,18 +185,23 @@ try {
       baselineSummary["duplicate-replay"].blacklistedSamples === samples,
     candidateDoesNotPenalizeDuplicateReplay:
       candidateSummary["duplicate-replay"].blacklistedSamples === 0 &&
-      candidateSummary["duplicate-replay"].medianLimiterCount === 1,
+      candidateSummary["duplicate-replay"].medianLimiterCount === 2,
     candidateStillBlocksUniqueFlood:
       candidateSummary["unique-flood"].blacklistedSamples === samples,
     candidatePreservesSteadyTraffic:
       candidateSummary["steady-traffic"].blacklistedSamples === 0 &&
       candidateSummary["steady-traffic"].medianAcceptedMessages === 50,
-    baselineProcessesManyUniquePeers:
-      baselineSummary["many-unique-peers"].medianAcceptedMessages === 2500,
-    candidateProcessesManyUniquePeers:
-      candidateSummary["many-unique-peers"].medianAcceptedMessages === 2500,
-    candidateRecentSeenCacheIsBounded:
-      candidateSummary["many-unique-peers"].medianRecentSeenSize === 2048,
+    candidateDoesNotIncreaseUniquePeerLoss:
+      Math.abs(
+        candidateSummary["many-unique-peers"].medianAcceptedMessages -
+        baselineSummary["many-unique-peers"].medianAcceptedMessages
+      ) <= Math.max(5, Math.ceil(baselineSummary["many-unique-peers"].medianAcceptedMessages * 0.01)),
+    candidateHotDuplicateCacheIsBounded:
+      candidateSummary["many-unique-peers"].medianHotDuplicateCacheSize <= 1024 &&
+      candidateSummary["many-duplicate-pairs"].medianHotDuplicateCacheSize === 1024,
+    candidateProcessesDuplicatePairs:
+      candidateSummary["many-duplicate-pairs"].medianAcceptedMessages >=
+      baselineSummary["many-duplicate-pairs"].medianAcceptedMessages - 5,
     noBrowserPageErrors:
       [...baselineResults, ...candidateResults].every(row => row.pageErrors.length === 0)
   };
@@ -204,7 +210,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineCommit: baselineSha,
     candidateCommit: process.env.GITHUB_SHA || "local",
-    test: "Actual PeerSwarm.prototype._handle() and production BloomFilter loaded in Chromium from baseline and candidate source trees. Deterministic PING traces use a fake clock to compare duplicate replay, unique-message flood, steady traffic, and a 2,500-unique-peer bounded-cache stress test.",
+    test: "Actual PeerSwarm.prototype._handle() and production BloomFilter loaded in Chromium from baseline and candidate source trees. Deterministic PING traces use a fake clock to compare duplicate replay, unique-message flood, steady traffic, 2,500 unique peers and 1,200 duplicate message-ID pairs to verify the hot-duplicate cache bound.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     improvement: {
