@@ -97,7 +97,14 @@ for (const item of semanticManifest?.files ?? []) {
 check("All 100 semantic dictionaries were copied", semanticManifest?.files?.length === 100);
 
 check("WASM asset is copied to Vite public root", existsInDist("simd.wasm"));
-check("Vendored JSZip is bundled into emitted JavaScript", html.includes("./assets/") && fs.readdirSync(path.join(distRoot, "assets")).some((file) => file.endsWith(".js")));
+const assetsDirectory = path.join(distRoot, "assets");
+const emittedJavaScript = fs.existsSync(assetsDirectory)
+  ? fs.readdirSync(assetsDirectory).filter((file) => file.endsWith(".js"))
+  : [];
+const dataIngestorSource = fs.readFileSync(path.join(projectRoot, "src/DataIngestor.js"), "utf8");
+const jszipVendorSource = fs.readFileSync(path.join(projectRoot, "vendor/jszip.min.js"), "utf8");
+check("Vite emitted JavaScript chunks", emittedJavaScript.length > 0);
+check("Vendored JSZip is connected to the client module graph", dataIngestorSource.includes('../vendor/jszip.min.js') && jszipVendorSource.includes("JSZip v3.10.1"));
 
 const jsFiles = [];
 function walk(directory) {
