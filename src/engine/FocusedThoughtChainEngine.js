@@ -1380,7 +1380,7 @@ export class FocusedThoughtChainEngine {
       const flywheel = this.agent?.flywheelEngine || longHorizonFlywheelEngine;
       try {
         flywheel.stepCycle({
-          theoremsProven: provenSteps.length,
+          internalSupportSteps: provenSteps.length,
           functorFidelity: 0.95
         });
       } catch (e) {}
@@ -1661,21 +1661,22 @@ export class FocusedThoughtChainEngine {
     );
 
     // Determine verification status and evidence gain actual
+    // These are outcomes of internal model processing, not independent factual verification.
     let verificationStatus = "FRONTIER";
     if (revisionResult.dialecticTriads && revisionResult.dialecticTriads.length > 0) {
-      verificationStatus = "TENSION_RESOLVED";
+      verificationStatus = "CONTEXT_PARTITIONED";
     } else if (revisionResult.revisedSteps.some(s => s.tag === "[PROVEN]")) {
-      verificationStatus = "PROVEN";
+      verificationStatus = "INTERNAL_SUPPORT";
     } else if (revisionResult.mindChangedCount > 0) {
-      verificationStatus = "REVISED";
+      verificationStatus = "MODEL_REVISED";
     } else if (revisionResult.revisedSteps.some(s => s.tag === "[DISPROVEN]")) {
-      verificationStatus = "DISPROVEN";
+      verificationStatus = "INTERNAL_COUNTEREVIDENCE";
     }
 
-    const provenCount = revisionResult.revisedSteps.filter(s => s.tag === "[PROVEN]").length;
-    const evidenceGainActual = Number((
+    const internalSupportCount = revisionResult.revisedSteps.filter(s => s.tag === "[PROVEN]").length;
+    const internalProgressScore = Number((
       cloudResult.cloudCoherence * 0.5 +
-      (provenCount / Math.max(1, revisionResult.revisedSteps.length)) * 0.4 +
+      (internalSupportCount / Math.max(1, revisionResult.revisedSteps.length)) * 0.4 +
       (revisionResult.mindChangedCount > 0 ? 0.2 : 0) +
       (revisionResult.dialecticTriads && revisionResult.dialecticTriads.length > 0 ? 0.15 : 0)
     ).toFixed(3));
@@ -1684,7 +1685,7 @@ export class FocusedThoughtChainEngine {
     const coreUpdatesApplied = await this.applyByproductLearning(cleanPremise, revisionResult.revisedSteps, conclusionObj, branchDecisions, {
       ...options,
       verificationStatus,
-      evidenceGainActual,
+      internalProgressScore,
       mindChangedCount: revisionResult.mindChangedCount,
       dialecticTriads: revisionResult.dialecticTriads
     }) || {};
@@ -1705,7 +1706,7 @@ export class FocusedThoughtChainEngine {
       dialecticTriads: revisionResult.dialecticTriads || [],
       toolsSelected,
       coreUpdatesApplied,
-      evidenceGainActual,
+      internalProgressScore,
       verificationStatus,
       suggestedNextInquiries: [
         conclusionObj.nextThoughtSeed,
