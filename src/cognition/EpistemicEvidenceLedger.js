@@ -69,6 +69,9 @@ function isUnsafeIpv6Host(host) {
   // Accept only global-unicast IPv6. This excludes ULA, link-local, multicast,
   // reserved transition ranges and other non-public address classes.
   if ((groups[0] & 0xe000) !== 0x2000) return true;
+  // IANA reserves 3f00::/9 rather than assigning it as public unicast.
+  // This includes the 3fff::/20 documentation prefix (RFC 9637).
+  if (groups[0] >= 0x3f00) return true;
 
   // Documentation, benchmarking, Teredo and 6to4 address blocks are not public
   // source destinations and can encode or route to non-public IPv4 endpoints.
