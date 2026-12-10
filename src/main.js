@@ -242,40 +242,7 @@ window.onload = async () => {
     }
   }, 1000);
 
-  // Unregister Service Workers to prevent caching issues in dev environment
-  if ("serviceWorker" in navigator) {
-    const isDev =
-      window.location.hostname === "localhost" ||
-      window.location.hostname === "127.0.0.1" ||
-      window.location.hostname.includes("run.app") ||
-      window.location.hostname.includes("ais-dev") ||
-      window.location.hostname.includes("ais-pre") ||
-      // Vite injects import.meta.env; raw GitHub Pages ESM modules do not.
-      (typeof import.meta.env !== "undefined" && import.meta.env.DEV === true);
-
-    if (isDev) {
-      navigator.serviceWorker.getRegistrations().then((regs) => {
-        for (let r of regs) {
-          r.unregister().then(() => {
-            console.log("Dev/Preview Service Worker unregistered successfully.");
-          });
-        }
-      });
-      if (window.caches) {
-        caches.keys().then((keys) => {
-          for (let key of keys) {
-            caches.delete(key).then(() => {
-              console.log("Dev cache cleared:", key);
-            });
-          }
-        });
-      }
-    } else {
-      navigator.serviceWorker
-        .register("./sw.js")
-        .catch((err) => console.error("SW Reg failed:", err));
-    }
-  }
+  // Service-worker registration runs in index.html before this ESM graph is imported.
 
   // DOM Event Listeners
   const btnEscapeStalls = document.getElementById("btn-escape-stalls");
