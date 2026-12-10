@@ -1022,7 +1022,32 @@ window.PeerJSReady = new Promise((resolve) => {
     host.includes("ais-dev") ||
     host.includes("ais-pre");
 
-  if (!isDevelopmentHost && "serviceWorker" in navigator) {
+  if ("serviceWorker" in navigator && isDevelopmentHost) {
+    // Remove only this app's worker/cache on local preview hosts, never other apps'.
+    try {
+      const appWorkerUrl = new URL("./sw.js", document.baseURI).href;
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(
+        registrations
+          .filter((registration) =>
+            [registration.active, registration.installing, registration.waiting].some(
+              (worker) => worker && worker.scriptURL === appWorkerUrl
+            )
+          )
+          .map((registration) => registration.unregister())
+      );
+      if ("caches" in window) {
+        const cacheKeys = await caches.keys();
+        await Promise.all(
+          cacheKeys
+            .filter((key) => key.startsWith("logic-octopus-"))
+            .map((key) => caches.delete(key))
+        );
+      }
+    } catch (error) {
+      console.warn("Development cache cleanup skipped:", error);
+    }
+  } else if ("serviceWorker" in navigator) {
     try {
       await navigator.serviceWorker.register("./sw.js");
       // Let the worker claim this page before the app's large ESM graph loads.
