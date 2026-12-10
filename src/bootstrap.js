@@ -1,6 +1,7 @@
 // GitHub Pages + Vite startup bootstrap.
 // Keep this as an external module entry so Vite can rewrite its dynamic import
 // and emit the application graph into dist/ during production builds.
+async function bootstrap() {
 const host = window.location.hostname;
 const isDevelopmentHost =
   host === "localhost" ||
@@ -62,9 +63,31 @@ if ("serviceWorker" in navigator && isDevelopmentHost) {
 }
 
 try {
-  await import("./main.js");
+  const main = await import("./main.js");
+  const startApplication = () => {
+    main.initializeLogicOctopus().catch((error) => {
+      console.error("Logic Octopus startup failed:", error);
+      const status = document.getElementById("ui-sys-text");
+      if (status) status.textContent = `Startup failed: ${error.message || error}`;
+    });
+  };
+
+  // The dynamic import may finish before or after the browser's load event.
+  // Start exactly once in either case without relying on assigning window.onload.
+  if (document.readyState === "complete") {
+    startApplication();
+  } else {
+    window.addEventListener("load", startApplication, { once: true });
+  }
 } catch (error) {
-  console.error("Logic Octopus startup failed:", error);
+  console.error("Logic Octopus module loading failed:", error);
   const status = document.getElementById("ui-sys-text");
   if (status) status.textContent = `Startup failed: ${error.message || error}`;
 }
+}
+
+bootstrap().catch((error) => {
+  console.error("Logic Octopus bootstrap failed:", error);
+  const status = document.getElementById("ui-sys-text");
+  if (status) status.textContent = `Startup failed: ${error.message || error}`;
+});
