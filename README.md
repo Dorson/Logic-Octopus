@@ -1,6 +1,12 @@
 # Logic Octopus
 
-An autonomous software AI system with an infinite cognitive flow architecture, vectorized hyperdimensional computing, and a biologically inspired thinking paradigm.
+An autonomous Digital Entity with an infinite cognitive flow architecture.
+
+
+Computation is done in Bitwise operations to make it fast and possible to run on CPU !
+
+
+Biologically inspired thinking chain of thougth that is continus, reflective and infinite. Thought output is an input for the next thought.
 
 IT IS A COMPUTER SCIENCE EXPERIMENT ! NO HYPE, real code !
 
