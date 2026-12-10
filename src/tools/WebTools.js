@@ -177,7 +177,7 @@ export function registerWebTools(forge) {
             if (capture?.recorded) {
               const obs = capture.observation;
               observationNote =
-                `\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
+                `\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; Excerpt SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
             }
           }
         } catch (captureError) {
