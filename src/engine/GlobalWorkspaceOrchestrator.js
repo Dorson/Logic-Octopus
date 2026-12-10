@@ -173,13 +173,18 @@ export class GlobalWorkspaceOrchestrator {
     // Ignition occurs when the non-linear ignition response exceeds the conscious threshold
     const ignitionThreshold = this.candidates.size === 1 ? 0.25 : 0.45;
     if (bestCandidate && bestScore > ignitionThreshold) {
-        // Empirically verify assumption before workspace entry
+        // Assess internal consistency before workspace entry. This signal is not
+        // independent evidence that the underlying external-world claim is false.
         if (this.agent && this.agent.assumptionVerifier && !options.skipVerification) {
-            const verification = this.agent.assumptionVerifier.verifyWorkspaceCandidate(winningModule, bestCandidate);
-            if (verification.status === "REFUTED" && !verification.verified && verification.confidence < 0.1) {
-                // If assumption fails verification, purge false bits and penalize saliency
+            const assessment = this.agent.assumptionVerifier.verifyWorkspaceCandidate(winningModule, bestCandidate);
+            if (
+                assessment.internalStatus === "INTERNAL_REFUTATION" &&
+                !assessment.internallySupported &&
+                assessment.confidence < 0.1
+            ) {
+                // Adjust the internal candidate representation and reduce saliency.
                 this.agent.assumptionVerifier.refuteAndCorrect(bestCandidate, contextSDR);
-                bestScore *= verification.confidence;
+                bestScore *= assessment.confidence;
             }
         }
 
