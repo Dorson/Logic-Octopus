@@ -42,6 +42,7 @@ if (!fs.existsSync(distRoot)) {
 
 const html = readDist("index.html");
 const worker = readDist("sw.js");
+const publicManifestText = fs.existsSync(path.join(projectRoot, "public/manifest.json")) ? fs.readFileSync(path.join(projectRoot, "public/manifest.json"), "utf8") : "";
 const manifestText = readDist("manifest.json");
 let manifest = null;
 try {
@@ -62,6 +63,7 @@ for (const reference of references) {
   check(`Built HTML asset exists: ${clean}`, existsInDist(reference));
 }
 
+check("PWA manifest is supplied from Vite public directory", Boolean(publicManifestText));
 check("Built manifest has relative launch URL", manifest?.start_url === "./");
 check("Built manifest has relative scope", manifest?.scope === "./");
 check("Built manifest icons are relative", manifest?.icons?.length > 0 && manifest.icons.every((icon) => icon.src.startsWith("./")));
