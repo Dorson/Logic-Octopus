@@ -34,6 +34,12 @@ jobs:
       - name: Install application dependencies
         run: npm ci --no-audit --no-fund
 
+      - name: Audit candidate source-branch contract
+        run: npm run audit:pages
+
+      - name: Build and audit candidate production bundle
+        run: npm run build
+
       - name: Create immutable baseline worktree
         run: |
           git worktree add "$BASELINE_ROOT" "$BASELINE_SHA"
