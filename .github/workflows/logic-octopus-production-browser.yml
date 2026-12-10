@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: logic-octopus-pages-validation-${{ github.ref }}
@@ -40,6 +41,52 @@ jobs:
 
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
+
+      - name: Wait for GitHub Pages deployment for this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+
+          const repository = process.env.GITHUB_REPOSITORY;
+          const expectedSha = process.env.GITHUB_SHA;
+          const token = process.env.GITHUB_TOKEN;
+          const apiUrl = `https://api.github.com/repos/${repository}/actions/runs?head_sha=${expectedSha}&per_page=100`;
+
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            const response = await fetch(apiUrl, {
+              headers: {
+                Accept: "application/vnd.github+json",
+                Authorization: `Bearer ${token}`,
+                "X-GitHub-Api-Version": "2022-11-28"
+              },
+              cache: "no-store"
+            });
+            if (!response.ok) {
+              throw new Error(`GitHub Actions API returned HTTP ${response.status}: ${await response.text()}`);
+            }
+
+            const payload = await response.json();
+            const pagesRuns = (payload.workflow_runs || [])
+              .filter((run) => run.head_sha === expectedSha && run.name === "pages build and deployment")
+              .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+            const pagesRun = pagesRuns[0];
+
+            if (pagesRun?.status === "completed") {
+              if (pagesRun.conclusion !== "success") {
+                throw new Error(`GitHub Pages workflow ${pagesRun.id} finished with ${pagesRun.conclusion}.`);
+              }
+              console.log(`GitHub Pages build/deploy completed successfully for ${expectedSha} (run ${pagesRun.id}).`);
+              process.exit(0);
+            }
+
+            console.log(`Waiting for Pages deployment for ${expectedSha} (attempt ${attempt}/90; status ${pagesRun?.status || "not started"}).`);
+            await delay(10000);
+          }
+
+          throw new Error(`Timed out waiting for the GitHub Pages workflow for ${expectedSha}.`);
+          NODE
 
       - name: Wait for the matching GitHub Pages assets
         env:
