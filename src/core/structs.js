@@ -938,57 +938,68 @@ export class SDR {
   static _wasmModule = null;
   static WASM_ENABLED = false;
 
-  static async initWasm(wasmPath = "/simd.wasm") {
-    if (SDR.WASM_ENABLED) return true;
-    try {
-      let buffer = null;
-      if (typeof fetch === "function") {
-        try {
-          const response = await fetch(wasmPath);
-          if (response.ok) {
-            const tempBuffer = await response.arrayBuffer();
-            const bytes = new Uint8Array(tempBuffer);
-            if (
-              bytes.length >= 4 &&
-              bytes[0] === 0x00 &&
-              bytes[1] === 0x61 &&
-              bytes[2] === 0x73 &&
-              bytes[3] === 0x6d
-            ) {
-              buffer = tempBuffer;
-            }
-          }
-        } catch (fErr) {
-          // Fetch failed; use inline fallback
-        }
-      }
-
-      if (!buffer) {
-        const wasmBase64 = "AGFzbQEAAAA=";
-        if (typeof atob === "function") {
-          const binaryString = atob(wasmBase64);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let i = 0; i < binaryString.length; i++) {
-            bytes[i] = binaryString.charCodeAt(i);
-          }
-          buffer = bytes.buffer;
-        } else if (typeof Buffer !== "undefined") {
-          buffer = Buffer.from(wasmBase64, "base64").buffer;
-        }
-      }
-
-      if (buffer) {
-        const module = await WebAssembly.instantiate(buffer, {});
-        SDR._wasmModule = module.instance.exports;
-        SDR.WASM_ENABLED = true;
-        return true;
-      }
-      return false;
-    } catch (e) {
-      console.warn("WASM SIMD module failed to load, falling back to JS.", e);
+  static async initWasm(wasmPath = null) {
+    if (SDR.WASM_ENABLED && SDR._wasmModule) return true;
+    if (typeof fetch !== "function" || typeof WebAssembly === "undefined") {
+      SDR._wasmModule = null;
       SDR.WASM_ENABLED = false;
       return false;
     }
+
+    const candidates = [];
+    if (wasmPath) candidates.push(wasmPath);
+    if (typeof document !== "undefined" && document.baseURI) {
+      // Raw source-branch Pages serves public/ as a visible folder. Vite copies
+      // public/ contents to the site root for a compiled deployment.
+      candidates.push(new URL("public/simd.wasm", document.baseURI).href);
+      candidates.push(new URL("simd.wasm", document.baseURI).href);
+    } else {
+      candidates.push("public/simd.wasm", "simd.wasm");
+    }
+
+    for (const url of [...new Set(candidates)]) {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) continue;
+
+        const buffer = await response.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        if (
+          bytes.length < 8 ||
+          bytes[0] !== 0x00 ||
+          bytes[1] !== 0x61 ||
+          bytes[2] !== 0x73 ||
+          bytes[3] !== 0x6d
+        ) {
+          continue;
+        }
+
+        const module = await WebAssembly.instantiate(buffer, {});
+        const exports = module.instance.exports;
+        const hasCallableExport = Object.values(exports).some(
+          (value) => typeof value === "function"
+        );
+
+        // An empty, valid WASM module is not a SIMD accelerator. Do not mark
+        // acceleration enabled unless the module exposes callable operations.
+        if (!hasCallableExport) {
+          console.warn(
+            `WASM module at ${url} has no callable exports; native JS/SWAR remains active.`
+          );
+          continue;
+        }
+
+        SDR._wasmModule = exports;
+        SDR.WASM_ENABLED = true;
+        return true;
+      } catch (error) {
+        console.warn(`WASM candidate failed (${url}); trying the next path.`, error);
+      }
+    }
+
+    SDR._wasmModule = null;
+    SDR.WASM_ENABLED = false;
+    return false;
   }
 
   static {
