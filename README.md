@@ -76,6 +76,8 @@ Run the static path/import audit without GitHub Actions:
 npm run audit:pages
 ```
 
+`npm run build` automatically runs the `dist/` deployment audit after Vite emits the production bundle.
+
 Run a browser smoke test against the live Pages deployment (requires Playwright Chromium):
 
 ```bash
