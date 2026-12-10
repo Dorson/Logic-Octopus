@@ -995,7 +995,7 @@ export class KnowledgeManager {
       }
     }
 
-    const resolvedAny = this._awardResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts);
+    const resolvedAny = this._recordResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts);
     // A structured conflict disappearing is a state transition, not independent evidence.
     this.agent?.cognition?.updateConflictEntropy?.({ conflictStateChanged: resolvedAny });
   }
