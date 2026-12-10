@@ -15867,7 +15867,40 @@ export class SelfTest {
         throw new Error("Context partition hid an unresolved structured conflict from global uncertainty reporting");
       }
 
-      // 6. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
+      // 6. Explicit evidence events are accepted once and cannot erase unresolved conflicts.
+      // This mock tests the consumer contract only; it is not an external evidence source.
+      const priorLedger = agent.epistemicEvidenceLedger;
+      const priorEvidenceEntropy = agent.entropy;
+      const priorEvidenceCoherence = agent.coherence;
+      const validationRecord = Object.freeze({ validated: true, status: "VERIFIED", evidenceGain: 0.5 });
+      agent.epistemicEvidenceLedger = {
+        isValidationRecord: record => record === validationRecord
+      };
+      const firstEvidenceApply = agent.cognition.applyValidatedEvidenceDelta(validationRecord);
+      const entropyAfterFirstEvidenceApply = agent.entropy;
+      const coherenceAfterFirstEvidenceApply = agent.coherence;
+      const secondEvidenceApply = agent.cognition.applyValidatedEvidenceDelta(validationRecord);
+      const hadUnresolvedEvidenceConflict = agent.cognition._collectConflictState().unresolvedCount > 0;
+      agent.epistemicEvidenceLedger = priorLedger;
+      agent.entropy = priorEvidenceEntropy;
+      agent.coherence = priorEvidenceCoherence;
+      if (!firstEvidenceApply.applied || secondEvidenceApply.applied) {
+        throw new Error("Authenticated evidence event was not idempotent");
+      }
+      if (
+        hadUnresolvedEvidenceConflict &&
+        (entropyAfterFirstEvidenceApply < priorEvidenceEntropy || coherenceAfterFirstEvidenceApply > priorEvidenceCoherence)
+      ) {
+        throw new Error("Validated evidence event incorrectly erased an unresolved conflict or increased certainty");
+      }
+      if (
+        !hadUnresolvedEvidenceConflict &&
+        !(entropyAfterFirstEvidenceApply < priorEvidenceEntropy && coherenceAfterFirstEvidenceApply > priorEvidenceCoherence)
+      ) {
+        throw new Error("Validated evidence event did not produce the bounded positive-control update");
+      }
+
+      // 7. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
       const candidates = agent.thoughtSelector.gatherCandidateInquiries({
         unresolvedFrontiers: ["quantum_decoherence"]
       });
