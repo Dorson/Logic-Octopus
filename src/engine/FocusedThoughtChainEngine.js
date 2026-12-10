@@ -60,8 +60,8 @@ export class FocusedThoughtChainEngine {
 
   /**
    * Step 1: Evaluates the epistemic boundary of a thought premise.
-   * Discerning known concepts (high familiarity/belief) from uncertain and unknown ones.
-   * Binds antecedent thought outputs directly as data inputs for grounding boundaries.
+   * Separates externally validated concepts from provisional internal support and unknown concepts.
+   * Binds antecedent thought outputs as data inputs without promoting internal hypotheses to facts.
    * @param {string} text
    * @param {object} [inputParams]
    * @returns {{ known: Array<object>, uncertain: Array<object>, unknown: Array<object>, allTokens: Array<string> }}
@@ -97,8 +97,11 @@ export class FocusedThoughtChainEngine {
       }
     }
 
-    const antecedentVerified = new Set(
-      (inputParams?.antecedentOutput?.verifiedConcepts || []).map(c => c.toLowerCase())
+    const antecedentValidated = new Set(
+      (inputParams?.antecedentOutput?.validatedConcepts || []).map(c => c.toLowerCase())
+    );
+    const antecedentInternalSupport = new Set(
+      (inputParams?.antecedentOutput?.internallySupportedConcepts || []).map(c => c.toLowerCase())
     );
     const antecedentFrontiers = new Set(
       (inputParams?.antecedentOutput?.unresolvedFrontiers || []).map(c => c.toLowerCase())
@@ -113,9 +116,13 @@ export class FocusedThoughtChainEngine {
       const hash = Sys.hash(token);
       const node = graph?.nodes?.get(hash);
 
-      if (antecedentVerified.has(token)) {
-        // Formally proven in antecedent thought output: promote to known axiom
-        known.push({ word: token, node, familiarity: 0.90, belief: 0.92, source: "antecedent_verified" });
+      if (antecedentValidated.has(token)) {
+        // Only claim-level evidence validated by the external evidence pipeline may
+        // promote an antecedent concept directly into the known boundary set.
+        known.push({ word: token, node, familiarity: 0.90, belief: 0.92, source: "antecedent_evidence_validated" });
+      } else if (antecedentInternalSupport.has(token)) {
+        // A prior model-supported concept remains a hypothesis, not a known axiom.
+        uncertain.push({ word: token, node, familiarity: 0.35, belief: Math.min(0.55, Number(node?.blf) || 0.5), source: "antecedent_internal_support" });
       } else if (antecedentFrontiers.has(token)) {
         // Frontier flagged in antecedent thought: prioritize as uncertain target
         uncertain.push({ word: token, node, familiarity: 0.20, belief: 0.40, source: "antecedent_frontier" });
@@ -1163,7 +1170,7 @@ export class FocusedThoughtChainEngine {
 
   /**
    * Step 6: Conclusion Synthesis & Next-Thought Provocation (Infinite Thought Loop).
-   * Synthesizes an articulate conclusion from verified steps and formulates the seed inquiry for the next thought.
+   * Summarizes internal support / candidate syntheses and formulates the next inquiry without claiming factual verification.
    * @param {string} premiseText
    * @param {Array<object>} revisedSteps
    * @param {object} cloudResult
@@ -1171,30 +1178,30 @@ export class FocusedThoughtChainEngine {
    * @returns {{ conclusionText: string, nextThoughtSeed: string, conclusionSDR: SDR }}
    */
   synthesizeConclusionAndProvokeNext(premiseText, revisedSteps, cloudResult, branchDecisions = []) {
-    const provenConcepts = revisedSteps.filter(s => s.tag === "[PROVEN]").map(s => s.concept);
+    const internallySupportedConcepts = revisedSteps.filter(s => s.tag === "[PROVEN]").map(s => s.concept);
     const revisedConcepts = revisedSteps.filter(s => s.revised).map(s => s.concept);
     const frontierConcepts = revisedSteps.filter(s => s.stage === "FRONTIER").map(s => s.concept);
     const dialecticTriads = revisedSteps.filter(s => s.dialecticTriad).map(s => s.dialecticTriad);
 
     const cleanSummary = FocusedThoughtChainEngine.distillCoreConcept(premiseText);
-    const targetConcept = cleanSummary && cleanSummary.length > 2 ? cleanSummary : (provenConcepts[0] || "adaptive intelligence");
+    const targetConcept = cleanSummary && cleanSummary.length > 2 ? cleanSummary : (internallySupportedConcepts[0] || "adaptive intelligence");
     const capTarget = NaturalLanguageSynthesizer.capitalize(targetConcept);
 
     let conclusionText = "";
     if (dialecticTriads.length > 0) {
       const topTriad = dialecticTriads[0];
-      conclusionText = `Dialectic resolution: ${topTriad.synthesis} (Cloud Coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
+      conclusionText = `Candidate dialectic synthesis (not factually resolved): ${topTriad.synthesis} (internal cloud coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
     } else if (revisedConcepts.length > 0) {
-      conclusionText = `Epistemic inquiry resolved relational tension across [${revisedConcepts.slice(0, 2).join(", ")}], establishing structural stability for ${targetConcept} (Cloud Coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
-    } else if (provenConcepts.length > 0) {
+      conclusionText = `Internal model revision generated a new relational hypothesis across [${revisedConcepts.slice(0, 2).join(", ")}] for further testing in ${targetConcept} (internal cloud coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
+    } else if (internallySupportedConcepts.length > 0) {
       const topNode = (this.agent?.graph && targetConcept)
         ? this.agent.graph.nodes.get(this.agent.graph.findId(targetConcept))
         : (revisedSteps[0]?.node || null);
       const deepExp = NaturalLanguageSynthesizer.synthesizeDeepReasoning(targetConcept, topNode, { agent: this.agent });
       const cleanDeepExp = String(deepExp || "").slice(0, 180).trim().replace(/[.!?]+$/, "");
-      conclusionText = `${cleanDeepExp}.`;
+      conclusionText = `Internally supported hypothesis: ${cleanDeepExp}.`;
     } else {
-      conclusionText = `Frontier exploration established initial semantic constraints for ${targetConcept} (Cloud Coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
+      conclusionText = `Frontier exploration generated preliminary semantic constraints for ${targetConcept} (internal cloud coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
     }
 
     if (branchDecisions.length > 0 && branchDecisions[0]?.method) {
@@ -1676,7 +1683,10 @@ export class FocusedThoughtChainEngine {
       premise: cleanPremise,
       conclusionText: conclusionObj.conclusionText,
       conclusionSDR: conclusionObj.conclusionSDR,
-      verifiedConcepts: provenConcepts,
+      // Kept empty for compatibility; internal support must not enter the validated set.
+      validatedConcepts: [],
+      verifiedConcepts: [],
+      internallySupportedConcepts,
       unresolvedFrontiers: frontierConcepts,
       dialecticTriads: revisionResult.dialecticTriads || [],
       toolsSelected,
@@ -1715,7 +1725,8 @@ export class FocusedThoughtChainEngine {
       chainId: this.totalChainsFormulated,
       premise: cleanPremise,
       status: verificationStatus,
-      evidenceGain: internalProgressScore,
+      evidenceGain: 0,
+      internalProgressScore,
       tools: toolsSelected,
       stepCount: revisionResult.revisedSteps.length,
       conclusion: conclusionObj.conclusionText,
@@ -1725,7 +1736,7 @@ export class FocusedThoughtChainEngine {
 
     bus.emit("SYS_LOG", {
       type: "THK_CHAIN",
-      msg: `[Thought Chain #${this.totalChainsFormulated} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Evidence Gain: ${internalProgressScore.toFixed(2)}]
+      msg: `[Thought Chain #${this.totalChainsFormulated} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Internal Progress: ${internalProgressScore.toFixed(2)}]
   Tools Selected: [${toolsSelected.join(", ")}]
   Demand-Driven Core Updates: [${updatedCoresList.join(", ") || "None"}]
   Steps: ${revisionResult.revisedSteps.length} | Branches Evaluated: ${branchDecisions.length * 3} | Mind-Changes: ${revisionResult.mindChangedCount}
