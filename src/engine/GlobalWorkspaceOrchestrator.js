@@ -176,7 +176,7 @@ export class GlobalWorkspaceOrchestrator {
         // Empirically verify assumption before workspace entry
         if (this.agent && this.agent.assumptionVerifier && !options.skipVerification) {
             const verification = this.agent.assumptionVerifier.verifyWorkspaceCandidate(winningModule, bestCandidate);
-            if (!verification.verified && verification.confidence < 0.1) {
+            if (verification.status === "REFUTED" && !verification.verified && verification.confidence < 0.1) {
                 // If assumption fails verification, purge false bits and penalize saliency
                 this.agent.assumptionVerifier.refuteAndCorrect(bestCandidate, contextSDR);
                 bestScore *= verification.confidence;
