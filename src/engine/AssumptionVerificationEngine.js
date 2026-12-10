@@ -47,7 +47,7 @@ export class AssumptionVerificationEngine {
    * 6. Poincaré Hyperbolic Geodesic Bounds
    * @param {string} label Label/description of the assumption
    * @param {SDR} assumptionSDR The SDR representing the assumption
-   * @param {Object} [options] Options for deep interventional or counterfactual verification
+   * @param {Object} [options] Internal context / causal-model inputs used for consistency assessment
    * @returns {{ verified: boolean, internallySupported: boolean, internalStatus: string, epistemicLevel: string, independentEvidenceValidated: false, claimTruthStatus: "UNVERIFIED", confidence: number, spuriousness: number, logOdds: number, sprtDecision: string, reason: string }}
    */
   verifyAssumption(label, assumptionSDR, options = {}) {
@@ -174,22 +174,22 @@ export class AssumptionVerificationEngine {
 
     // Wald's sequential decision is an internal-consistency decision. It does not
     // measure independent source agreement or externally verified claim truth.
-    let sprtDecision = "CONTINUE_SAMPLING";
+    let sprtDecision = "CONTINUE_INTERNAL_ASSESSMENT";
     if (logOdds >= this.sprtUpperThreshold) {
-      sprtDecision = "ACCEPT_H1_VERIFIED";
+      sprtDecision = "ACCEPT_H1_INTERNAL_SUPPORT";
     } else if (logOdds <= this.sprtLowerThreshold) {
-      sprtDecision = "ACCEPT_H0_REFUTED";
+      sprtDecision = "ACCEPT_H0_INTERNAL_REFUTATION";
     }
 
     const confidence = 1.0 / (1.0 + Math.exp(-logOdds));
     const internallySupported =
       confidence >= 0.5 &&
       spuriousness <= 0.5 &&
-      sprtDecision === "ACCEPT_H1_VERIFIED";
+      sprtDecision === "ACCEPT_H1_INTERNAL_SUPPORT";
     // `verified` is a deprecated compatibility alias used by internal safety /
     // deduction gates. It must never be treated as an independent evidence receipt.
     const verified = internallySupported;
-    const isInconclusiveDecision = sprtDecision === "CONTINUE_SAMPLING";
+    const isInconclusiveDecision = sprtDecision === "CONTINUE_INTERNAL_ASSESSMENT";
 
     if (internallySupported) {
       this.internalSupportCount++;
@@ -225,8 +225,7 @@ export class AssumptionVerificationEngine {
       internallySupported,
       internalStatus,
       status: internalStatus,
-      legacyStatus: internallySupported ? "VERIFIED" : (isInconclusiveDecision ? "INCONCLUSIVE" : "REFUTED"),
-      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+          epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
       independentEvidenceValidated: false,
       claimTruthStatus: "UNVERIFIED",
       confidence,
@@ -322,7 +321,7 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Verifies a candidate thought for the Global Workspace before attention broadcast.
+   * Scores a candidate thought's internal consistency before workspace attention broadcast.
    */
   verifyWorkspaceCandidate(moduleName, candidateSDR) {
     return this.verifyAssumption(`GW_${moduleName}`, candidateSDR, {
@@ -331,8 +330,8 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Refutes false assumptions in-place using Bitwise Inversion and Method of Difference,
-   * while actively propagating falsification down belief networks.
+   * Adjusts an internal concept representation using a candidate counterexample.
+   * This operation is not independent proof that the external-world claim is false.
    * @param {SDR} assumptionSDR SDR to mutate/correct
    * @param {SDR} counterExampleSDR Counter-example evidence SDR
    * @param {string} [assumptionLabel] Optional label of the refuted concept
@@ -597,7 +596,7 @@ export class AssumptionVerificationEngine {
    * 5. Walton Scheme & Fallacy Engine structural integrity
    * @param {string} assumptionText Natural language description of assumption
    * @param {SDR} [assumptionSDR] Optional pre-encoded SDR
-   * @returns {{ verified: boolean, epistemicTrustScore: number, subsystemScores: Object, redFlags: string[], explanation: string }}
+   * @returns {{ verified: boolean, internallySupported: boolean, epistemicLevel: string, independentEvidenceValidated: false, epistemicTrustScore: number, subsystemScores: Object, redFlags: string[], explanation: string }}
    */
   crossVerifyAssumptionWithSelfReasoning(assumptionText, assumptionSDR = null, options = {}) {
     if (!assumptionText) {
