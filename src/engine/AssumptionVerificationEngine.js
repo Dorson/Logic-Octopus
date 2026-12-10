@@ -47,7 +47,7 @@ export class AssumptionVerificationEngine {
    */
   verifyAssumption(label, assumptionSDR, options = {}) {
     if (!assumptionSDR) {
-      return { verified: false, confidence: 0, spuriousness: 1.0, logOdds: -10, sprtDecision: "ACCEPT_H0_REFUTED", reason: "Null assumption SDR" };
+      return { verified: false, status: "REFUTED", confidence: 0, spuriousness: 1.0, logOdds: -10, sprtDecision: "ACCEPT_H0_REFUTED", reason: "Null assumption SDR" };
     }
 
     const contextSDR = "contextSDR" in options ? options.contextSDR : (this.agent && this.agent.ctxSDR);
