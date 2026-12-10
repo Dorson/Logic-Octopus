@@ -167,12 +167,14 @@ export class SemanticDataLoader {
         if (typeof window !== "undefined" && window.location) {
           try {
             if (document.baseURI) {
+              // Source-branch Pages exposes the repository public/ folder; a Vite build copies it to the site root.
+              candidateUrls.push(new URL("public/semantic_data/manifest.json", document.baseURI).href);
               candidateUrls.push(new URL("semantic_data/manifest.json", document.baseURI).href);
             }
-            candidateUrls.push(new URL("semantic_data/manifest.json", window.location.origin).href);
+
           } catch (e) {}
         }
-        candidateUrls.push("/semantic_data/manifest.json");
+
         candidateUrls.push("semantic_data/manifest.json");
 
         for (const url of candidateUrls) {
@@ -237,12 +239,14 @@ export class SemanticDataLoader {
         if (typeof window !== "undefined" && window.location) {
           try {
             if (document.baseURI) {
+              // Support both raw source-branch hosting and Vite publicDir output.
+              candidateUrls.push(new URL(`public/semantic_data/${fileName}`, document.baseURI).href);
               candidateUrls.push(new URL(`semantic_data/${fileName}`, document.baseURI).href);
             }
-            candidateUrls.push(new URL(`semantic_data/${fileName}`, window.location.origin).href);
+
           } catch (e) {}
         }
-        candidateUrls.push(`/semantic_data/${fileName}`);
+
         candidateUrls.push(`semantic_data/${fileName}`);
 
         // Direct fetch with HTML detection
