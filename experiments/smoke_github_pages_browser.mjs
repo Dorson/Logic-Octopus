@@ -159,6 +159,34 @@ try {
     }
   }
 
+  // Verify a cold navigation can boot again from the service-worker cache.
+  let offlineReloadPassed = false;
+  if (diagnostics.serviceWorkerControlled && diagnostics.logicOctopusCaches.length > 0) {
+    try {
+      await context.setOffline(true);
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+      await page.waitForFunction(
+        () => Boolean(
+          window.Octopus &&
+          window.Octopus.thoughtChain &&
+          window.Octopus.cognition &&
+          typeof window.Octopus.handleUser === "function"
+        ),
+        null,
+        { timeout: 90000 }
+      );
+      offlineReloadPassed = await page.evaluate(() =>
+        Boolean(navigator.serviceWorker?.controller && window.Octopus)
+      );
+    } catch (error) {
+      warnings.push(`Offline reload failed: ${error.message}`);
+    } finally {
+      await context.setOffline(false);
+    }
+  }
+  checks.push(["Offline reload restores the cognitive application", offlineReloadPassed]);
+  console.log(`${offlineReloadPassed ? "PASS" : "FAIL"}  Offline reload restores the cognitive application`);
+
   console.log("\n[Pages smoke] Browser errors:");
   for (const error of pageErrors) console.log(`- ${error}`);
   for (const error of failedAppRequests) console.log(`- ${error}`);
