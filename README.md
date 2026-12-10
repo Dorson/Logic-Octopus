@@ -61,7 +61,9 @@ npm run start
 The source-branch deployment is served below the repository path (for example, `/<repository>/`), not from the domain root. Keep app, service-worker, PWA, and semantic-data URLs relative to the application base.
 
 - The source-branch app loads native ES modules from `src/`. Semantic dictionaries are served from `public/semantic_data/`; a Vite build copies those files to `semantic_data/`.
-- The service worker registers before the app module graph loads. After the first successful online load, it caches same-scope modules and data for subsequent offline visits.
+- `src/bootstrap.js` is the external module entry used by both native Pages modules and Vite. It registers the service worker before loading the cognitive module graph.
+- The canonical service worker lives in `public/sw.js` so Vite copies it into `dist/`; the root `sw.js` delegates to it for source-branch Pages. It discovers stylesheet/module assets from `index.html`, revalidates executable assets while online, and uses cached responses offline.
+- Semantic dictionaries are cached as they are loaded. The browser smoke test also performs an offline reload after a successful online boot.
 - JSZip is vendored in `vendor/`. PeerJS is the only external runtime CDN dependency and Hive Swarm networking degrades gracefully when it is unavailable.
 - GitHub Pages is static hosting. The Node API used by `patch_code` and `rollback_code` is unavailable there; those operations require `npm run dev`.
 - Never inject provider API secrets into browser bundles. A public static site cannot keep a browser-side API key secret.
