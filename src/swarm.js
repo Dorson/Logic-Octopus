@@ -2,6 +2,15 @@ import { BitwiseSemanticCloud } from "./intel/BitwiseSemanticCloud.js";
 import { NaturalLanguageSynthesizer } from "./cognition/NaturalLanguageSynthesizer.js";
 async function getPeerClass() {
   if (typeof window !== "undefined" && window.Peer) return window.Peer;
+
+  // GitHub Pages loads PeerJS asynchronously so a CDN outage never blocks boot.
+  if (typeof window !== "undefined" && window.PeerJSReady) {
+    const loadedPeer = await window.PeerJSReady;
+    if (loadedPeer) return loadedPeer;
+  }
+
+  // Vite builds bundle this dependency as a local fallback. Native source-branch
+  // Pages may not resolve bare package specifiers; the catch below is intentional.
   try {
     const pkg = await import("peerjs");
     return pkg.Peer || pkg.default?.Peer || pkg.default || (typeof window !== "undefined" ? window.Peer : null);
