@@ -153,7 +153,9 @@ export class LongHorizonFlywheelEngine {
       evidenceLedger &&
       typeof evidenceLedger.isValidationRecord === "function" &&
       evidenceLedger.isValidationRecord(evidenceValidation) &&
-      evidenceValidation?.validated === true
+      evidenceValidation?.validated === true &&
+      Number.isFinite(evidenceValidation.evidenceGain) &&
+      evidenceValidation.evidenceGain > 0
     );
 
     let smcCompacted = 0;
