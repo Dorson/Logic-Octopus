@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 25
     env:
       BASELINE_SHA: 72af3db0b180317b94943a01e1338854eac54d41
-      BASELINE_ROOT: ${{ runner.temp }}/logic-octopus-baseline
+      BASELINE_ROOT: ${{ github.workspace }}/../logic-octopus-baseline/logic-octopus-baseline
       SWARM_AB_SAMPLES: "7"
     steps:
       - name: Checkout candidate experiment
