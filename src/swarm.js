@@ -163,14 +163,21 @@ export class PeerSwarm {
       if (id) UI.log("SYS", "Cryptographic Swarm Identity initialized.");
     });
 
-    this._checkPeerJSInterval = setInterval(async () => {
+    // The CDN script is loaded before the app module. Resolve PeerJS once instead
+    // of polling every 200ms forever when a static/offline deployment has no CDN.
+    Promise.resolve().then(async () => {
       const PeerClass = await getPeerClass();
+      if (this._destroyed) return;
       if (PeerClass) {
-        clearInterval(this._checkPeerJSInterval);
         this.PeerClass = PeerClass;
         this._boot();
+      } else {
+        UI.log(
+          "WARN",
+          "PeerJS is unavailable; the local cognitive engine continues without Hive Swarm networking."
+        );
       }
-    }, 200);
+    });
 
     if (this.agent && this.agent.scheduler) {
        this.agent.scheduler.registerTask("swarmHeartbeat", 5000, async () => {
@@ -208,7 +215,6 @@ export class PeerSwarm {
 
   destroy() {
     this._destroyed = true;
-    if (this._checkPeerJSInterval) clearInterval(this._checkPeerJSInterval);
     if (this._heartbeatInterval) clearInterval(this._heartbeatInterval);
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
@@ -264,7 +270,7 @@ export class PeerSwarm {
       candidateId = `lo16-hive-node-${Sys.shortId(Sys.uuid())}`;
     }
 
-    const PeerClass = this.PeerClass || (await getPeerClass());
+    const PeerClass = this.PeerClass;
     if (!PeerClass) {
       UI.log("ERR", "PeerJS class unavailable for WebRTC mesh.");
       return;
