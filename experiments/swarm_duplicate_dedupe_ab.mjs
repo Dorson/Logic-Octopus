@@ -73,10 +73,10 @@ async function browserProbe(browser, label, origin, scenario, sample) {
     }
 
     const swarm = makeSwarm();
-    const peerId = "ab-peer-" + scenario;
+    let lastPeerId = "ab-peer-" + scenario;
     const originalNow = Date.now;
     let fakeNow = 1000000;
-    const repetitions = scenario === "duplicate-replay" ? 250 : scenario === "unique-flood" ? 250 : 50;
+    const repetitions = scenario === "many-unique-peers" ? 2500 : scenario === "duplicate-replay" ? 250 : scenario === "unique-flood" ? 250 : 50;
     const intervalMs = scenario === "steady-traffic" ? 250 : 1;
     const started = performance.now();
 
@@ -84,9 +84,10 @@ async function browserProbe(browser, label, origin, scenario, sample) {
       Date.now = () => fakeNow;
       for (let i = 0; i < repetitions; i++) {
         fakeNow += intervalMs;
+        lastPeerId = scenario === "many-unique-peers" ? "ab-peer-" + i : "ab-peer-" + scenario;
         const messageId = scenario === "duplicate-replay" ? "same-replayed-message" : scenario + "-" + sample + "-" + i;
         await swarm._handle({
-          id: peerId,
+          id: lastPeerId,
           msgId: messageId,
           type: "PING",
           t: fakeNow,
@@ -97,7 +98,7 @@ async function browserProbe(browser, label, origin, scenario, sample) {
       Date.now = originalNow;
     }
 
-    const stats = swarm.peerStats.get(peerId);
+    const stats = swarm.peerStats.get(lastPeerId);
     return {
       scenario,
       repetitions,
@@ -108,7 +109,10 @@ async function browserProbe(browser, label, origin, scenario, sample) {
       estimatedRate: Number((stats ? stats.rate : 0).toFixed(3)),
       reputation: swarm.reputation.get(peerId) ?? null,
       blacklisted: swarm.blacklist.has(peerId),
-      peerTracked: swarm.peers.has(peerId)
+      peerTracked: swarm.peers.has(lastPeerId),
+      recentSeenSize: swarm._recentSeenMessages ? swarm._recentSeenMessages.size : 0,
+      trackedPeerCount: swarm.peers.size,
+      trackedStatsCount: swarm.peerStats.size
     };
   }, { scenario, sample });
 
@@ -123,7 +127,7 @@ function median(values) {
 
 function summarize(results) {
   const scenarios = {};
-  for (const scenario of ["duplicate-replay", "unique-flood", "steady-traffic"]) {
+  for (const scenario of ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers"]) {
     const rows = results.filter(row => row.scenario === scenario);
     scenarios[scenario] = {
       samples: rows.length,
@@ -131,7 +135,9 @@ function summarize(results) {
       medianLimiterCount: median(rows.map(row => row.limiterCount)),
       blacklistedSamples: rows.filter(row => row.blacklisted).length,
       medianAcceptedMessages: median(rows.map(row => row.acceptedMessages)),
-      medianReputation: median(rows.map(row => row.reputation ?? 0))
+      medianReputation: median(rows.map(row => row.reputation ?? 0)),
+      medianRecentSeenSize: median(rows.map(row => row.recentSeenSize)),
+      medianTrackedPeers: median(rows.map(row => row.trackedPeerCount))
     };
   }
   return scenarios;
@@ -151,7 +157,7 @@ try {
 
   const baselineResults = [];
   const candidateResults = [];
-  const scenarios = ["duplicate-replay", "unique-flood", "steady-traffic"];
+  const scenarios = ["duplicate-replay", "unique-flood", "steady-traffic", "many-unique-peers"];
 
   for (let sample = 0; sample < samples; sample++) {
     for (const scenario of scenarios) {
@@ -184,6 +190,12 @@ try {
     candidatePreservesSteadyTraffic:
       candidateSummary["steady-traffic"].blacklistedSamples === 0 &&
       candidateSummary["steady-traffic"].medianAcceptedMessages === 50,
+    baselineProcessesManyUniquePeers:
+      baselineSummary["many-unique-peers"].medianAcceptedMessages === 2500,
+    candidateProcessesManyUniquePeers:
+      candidateSummary["many-unique-peers"].medianAcceptedMessages === 2500,
+    candidateRecentSeenCacheIsBounded:
+      candidateSummary["many-unique-peers"].medianRecentSeenSize === 2048,
     noBrowserPageErrors:
       [...baselineResults, ...candidateResults].every(row => row.pageErrors.length === 0)
   };
@@ -192,7 +204,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineCommit: baselineSha,
     candidateCommit: process.env.GITHUB_SHA || "local",
-    test: "Actual PeerSwarm.prototype._handle() loaded in Chromium from baseline and candidate source trees. Deterministic PING traces use a fake clock and isolated state to compare duplicate replay, unique-message flood, and steady traffic.",
+    test: "Actual PeerSwarm.prototype._handle() and production BloomFilter loaded in Chromium from baseline and candidate source trees. Deterministic PING traces use a fake clock to compare duplicate replay, unique-message flood, steady traffic, and a 2,500-unique-peer bounded-cache stress test.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     improvement: {

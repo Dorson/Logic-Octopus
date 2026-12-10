@@ -150,6 +150,7 @@ export class PeerSwarm {
     this.syncCount = 0;
     this.seenFilter = new BloomFilter(4096);
     this.seenCount = 0;
+    this._recentSeenMessages = new Map();
     this.transport = "NONE";
     this.bc = null;
     this.expertise = SDR.acquire();
@@ -263,6 +264,7 @@ export class PeerSwarm {
       }
     }
     this.peers.clear();
+    if (this._recentSeenMessages) this._recentSeenMessages.clear();
   }
 
   _boot() {
@@ -740,13 +742,32 @@ export class PeerSwarm {
     if (msg.targetId && msg.targetId !== this.myId) return;
     if (this.blacklist.has(msg.id)) return;
 
-    // Deduplicate before rate accounting: duplicate/replayed packets are not
-    // new peer activity and must not consume reputation or rate-limit budget.
+    // Deduplicate before rate accounting: replays are not new peer activity.
+    // The bounded exact LRU makes common duplicate bursts O(1); the Bloom filter
+    // retains longer-lived deduplication without unbounded per-message storage.
     const key = msg.msgId || `${msg.id}_${msg.t}`;
+    const recentSeen = this._recentSeenMessages || (this._recentSeenMessages = new Map());
+    if (recentSeen.has(key)) {
+      recentSeen.delete(key);
+      recentSeen.set(key, true);
+      return;
+    }
+
     if (this.seenFilter.load > 0.8) {
       this.seenFilter = new BloomFilter(4096);
     }
-    if (this.seenFilter.has(key)) return;
+    if (this.seenFilter.has(key)) {
+      recentSeen.set(key, true);
+      if (recentSeen.size > 2048) {
+        recentSeen.delete(recentSeen.keys().next().value);
+      }
+      return;
+    }
+
+    recentSeen.set(key, true);
+    if (recentSeen.size > 2048) {
+      recentSeen.delete(recentSeen.keys().next().value);
+    }
     this.seenFilter.add(key);
     this.seenCount++;
 
