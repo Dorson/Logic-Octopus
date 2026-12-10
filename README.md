@@ -2,6 +2,8 @@
 
 An autonomous software AI system with an infinite cognitive flow architecture, vectorized hyperdimensional computing, and a biologically inspired thinking paradigm.
 
+IT IS A COMPUTER SCIENCE EXPERIMENT ! NO HYPE, real code !
+
 ---
 
 ## Core Mandates & Architecture
