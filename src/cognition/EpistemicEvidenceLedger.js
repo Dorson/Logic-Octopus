@@ -71,9 +71,9 @@ function safeHttpUrl(rawValue) {
 }
 
 /**
- * Stores traceable source observations. This class deliberately does NOT decide
- * whether a claim is true and does NOT issue validation receipts. A successful
- * fetch proves only that a browser received content from a URL at a point in time.
+ * Stores client-reported source observations. This class deliberately does NOT decide
+ * whether a claim is true and does NOT issue validation receipts. The browser-side
+ * response metadata is not a signed server attestation and may not prove source identity.
  */
 export class EpistemicEvidenceLedger {
   constructor(agent, options = {}) {
@@ -215,7 +215,8 @@ export class EpistemicEvidenceLedger {
       status: "OBSERVED",
       epistemicStatus: "UNVERIFIED_SOURCE_OBSERVATION",
       evidenceValidated: false,
-      captureMethod: "CLIENT_WEB_FETCH",
+      captureMethod: "CLIENT_WEB_FETCH_ADAPTER",
+      captureTrust: "UNATTESTED_CLIENT_METADATA",
       requestedUrl: requested.href,
       finalUrl: final.href,
       sourceHost: final.hostname,
