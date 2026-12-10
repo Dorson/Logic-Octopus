@@ -13,6 +13,73 @@ function cleanText(value, maxLength = 240) {
   return String(value ?? "").replace(/\s+/g, " ").trim().slice(0, maxLength);
 }
 
+function isUnsafeIpv4Octets(octets) {
+  if (!Array.isArray(octets) || octets.length !== 4) return true;
+  const [a, b, c] = octets;
+  if (!octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return true;
+
+  return (
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)))) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113)
+  );
+}
+
+function parseIpv6Groups(host) {
+  const parts = String(host || "").split("::");
+  if (parts.length > 2) return null;
+
+  const parseSide = side => {
+    if (!side) return [];
+    const groups = side.split(":").map(part => {
+      if (!/^[0-9a-f]{1,4}$/i.test(part)) return null;
+      return Number.parseInt(part, 16);
+    });
+    return groups.some(value => value === null) ? null : groups;
+  };
+
+  const left = parseSide(parts[0]);
+  const right = parseSide(parts.length === 2 ? parts[1] : "");
+  if (!left || !right) return null;
+
+  const missing = 8 - left.length - right.length;
+  if ((parts.length === 1 && missing !== 0) || (parts.length === 2 && missing < 1)) return null;
+  return [...left, ...Array(missing).fill(0), ...right];
+}
+
+function isUnsafeIpv6Host(host) {
+  const groups = parseIpv6Groups(host);
+  if (!groups) return true;
+
+  const allZero = groups.every(group => group === 0);
+  const loopback = groups.slice(0, 7).every(group => group === 0) && groups[7] === 1;
+  const ipv4MappedOrCompatible =
+    groups.slice(0, 5).every(group => group === 0) &&
+    (groups[5] === 0xffff || groups[5] === 0);
+
+  // Reject unspecified, loopback, IPv4-compatible and IPv4-mapped literals.
+  // The mapped forms can conceal RFC1918 / loopback destinations in hexadecimal.
+  if (allZero || loopback || ipv4MappedOrCompatible) return true;
+
+  // Accept only global-unicast IPv6. This excludes ULA, link-local, multicast,
+  // reserved transition ranges and other non-public address classes.
+  if ((groups[0] & 0xe000) !== 0x2000) return true;
+
+  // Documentation, benchmarking, Teredo and 6to4 address blocks are not public
+  // source destinations and can encode or route to non-public IPv4 endpoints.
+  if (
+    (groups[0] === 0x2001 && (groups[1] <= 0x01ff || groups[1] === 0x0db8)) ||
+    groups[0] === 0x2002
+  ) return true;
+
+  return false;
+}
+
 function safeHttpUrl(rawValue) {
   try {
     const url = new URL(String(rawValue || ""));
@@ -26,28 +93,12 @@ function safeHttpUrl(rawValue) {
       host.endsWith(".localhost") ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
-      (isIpv6 && (
-        host === "::1" ||
-        host.startsWith("fc") ||
-        host.startsWith("fd") ||
-        host.startsWith("fe80:") ||
-        host.startsWith("ff")
-      ))
+      (isIpv6 && isUnsafeIpv6Host(host))
     ) return null;
 
     const octets = host.split(".").map(Number);
     const isIpv4 = octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
-    if (isIpv4) {
-      const [a, b, c] = octets;
-      if (
-        a === 0 || a === 10 || a === 127 || a >= 224 ||
-        (a === 100 && b >= 64 && b <= 127) ||
-        (a === 169 && b === 254) ||
-        (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && (b === 168 || (b === 0 && c === 0))) ||
-        (a === 198 && (b === 18 || b === 19))
-      ) return null;
-    }
+    if (isIpv4 && isUnsafeIpv4Octets(octets)) return null;
 
     const redactedQueryKeys = [];
     for (const key of Array.from(url.searchParams.keys())) {
