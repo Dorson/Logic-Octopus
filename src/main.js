@@ -250,7 +250,8 @@ window.onload = async () => {
       window.location.hostname.includes("run.app") ||
       window.location.hostname.includes("ais-dev") ||
       window.location.hostname.includes("ais-pre") ||
-      import.meta.env.DEV;
+      // Vite injects import.meta.env; raw GitHub Pages ESM modules do not.
+      (typeof import.meta.env !== "undefined" && import.meta.env.DEV === true);
 
     if (isDev) {
       navigator.serviceWorker.getRegistrations().then((regs) => {
