@@ -43,13 +43,18 @@ test("source URL preflight rejects literal non-public IPv6 destinations", () => 
       "http://[ff02::1]/",
       "http://[2001:db8::1]/",
       "http://[2001:0::1]/",
-      "http://[2002:7f00:1::1]/"
+      "http://[2002:7f00:1::1]/",
+      "http://[3f00::1]/",
+      "http://[3f80::1]/",
+      "http://[3fff::1]/",
+      "http://[3fff:000f:ffff::1]/"
     ];
     for (const url of rejected) {
       assert.equal(ledger.isAdmissibleSourceUrl(url), false, `Expected private/reserved URL to be rejected: ${url}`);
     }
 
     assert.equal(ledger.isAdmissibleSourceUrl("https://[2001:4860:4860::8888]/"), true);
+    assert.equal(ledger.isAdmissibleSourceUrl("https://[3eff::1]/"), true, "3f00::/9 boundary must not overreach into preceding global-unicast space");
     assert.equal(ledger.isAdmissibleSourceUrl("https://8.8.8.8/"), true);
   } finally {
     ledger.destroy();
