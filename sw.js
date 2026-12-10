@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-octopus-v16.22';
+const CACHE_NAME = 'logic-octopus-v16.23';
 const ASSETS = [
   './',
   './index.html',
@@ -84,7 +84,7 @@ self.addEventListener('fetch', (e) => {
 
   e.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await cache.match(request);
+    const cached = await cache.match(request, { ignoreSearch: true });
     if (cached) return cached;
 
     try {
