@@ -1,0 +1,95 @@
+name: Logic Octopus production build and live Pages browser test
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: logic-octopus-pages-validation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  production-and-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked application dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Audit source-branch GitHub Pages contract
+        run: npm run audit:pages
+
+      - name: Build and audit production Vite bundle
+        run: npm run build
+
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Wait for the matching GitHub Pages assets
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs/promises";
+          import { setTimeout as delay } from "node:timers/promises";
+
+          const base = process.env.PAGES_URL;
+          const sourceWorker = await fs.readFile("public/sw.js", "utf8");
+          const expectedCache = sourceWorker.match(/CACHE_NAME\\s*=\\s*['"]([^'"]+)['"]/)?.[1];
+          if (!expectedCache) throw new Error("Could not read the expected service-worker cache version.");
+
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const [indexResponse, workerResponse, manifestResponse] = await Promise.all([
+                fetch(base, { cache: "no-store" }),
+                fetch(new URL("public/sw.js", base), { cache: "no-store" }),
+                fetch(new URL("public/manifest.json", base), { cache: "no-store" })
+              ]);
+
+              if (indexResponse.ok && workerResponse.ok && manifestResponse.ok) {
+                const worker = await workerResponse.text();
+                const manifest = await manifestResponse.json();
+                if (worker.includes(expectedCache) && manifest.start_url === "./") {
+                  console.log(`Live Pages assets match ${expectedCache}; index, worker and manifest are reachable.`);
+                  process.exit(0);
+                }
+              }
+            } catch (error) {
+              console.log(`Pages not updated yet (attempt ${attempt}/60): ${error.message}`);
+            }
+            await delay(5000);
+          }
+          throw new Error("Timed out waiting for the current Pages deployment to publish the matching service worker and PWA manifest.");
+          NODE
+
+      - name: Run real Chromium smoke test against GitHub Pages
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+        run: npm run smoke:pages 2>&1 | tee browser-smoke.log
+
+      - name: Upload production bundle and browser log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logic-octopus-production-browser-report
+          path: |
+            browser-smoke.log
+            dist/
+          if-no-files-found: warn
+          retention-days: 7
