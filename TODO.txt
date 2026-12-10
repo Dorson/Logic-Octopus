@@ -1698,3 +1698,62 @@
 - [x] Mounted interactive Card 112 (`MEANFLOW: JVP AVERAGE VELOCITY & 1-NFE TRANSPORT`) in `public/topological_intelligence_experiment.html` and verified `pageErrors=[]`, `flywheelErrors=[]`, monotonic wisdom compounding (`agentWisdomSeries: 0..37`), monotonic coherence ascent (`0.50 -> 0.735`), monotonic entropy contraction (`entropySeries: 0.50 -> 0.2375`), `meanflowAudit` (`mfMounted=true`, `maxContinuityErr=5.23e-8`, `maxBwdJvpErr=9.16e-16`, `maxFwdJvpErr=9.93e-16`, `maxSemigroupErr=9.16e-16`, `max1vs2NfeErr=4.97e-16`, `max1vsRK4Err=7.09e-7`, `maxRoundTripErr=1.12e-15`, `meanJvpMagnitude=2.241`, `mfCapture1=72.8%`, `mfCapture2=78.6%`, `eulerCapture1=0%`, `indCapture1=7.9%`, `mmdGain1VsEuler=69.54x`, `mmdGain1VsInd=31.69x`, `lmfGain=45.55x`, `weightL1MF1=0.0885`, `deltaEntropyMF1Bits=-0.8298b`, `deltaEntropyMF2Bits=-1.0603b`, `flareQuarantined=true`, `syncStallMs=0`, `postDestroySlabSum=0`), `semanticPhase746Audit` (`icsPluralVerbMismatchCount=0`, `irregularPluralSingularVerbCount=0`, `quarantinedTokenLeakCount=0`, `bareSingularSystemSubjectCount=0`), and Card 112 live controls (`MF EXACT: CONT 5.23e-8 · JVP 9.93e-16 · SG 9.16e-16`, `MF A/B: 1N 71.6% · 2N 76.9% · 71.3x`, `MF JVP: 49.67x TIGHTER · ΔH -1.04b`, `MF VETO: 500/500 FLARES ➔ ΔH: -3.97b · 3.92ms`, `MF SPEED: 1.7736 µs · JVP FLOW`).
 - [x] Verified 100% clean compilation, zero lint errors, and zero cognitive stalls (0.0ms).
 
+---
+
+## Priority Handoff — Full Application Runtime, Integration & Release Readiness (2026-12-10)
+
+> **Priority P0: Stop adding speculative cognitive engines/features until the complete application is reproducibly running locally.** The current bottleneck is integration and runtime verification, not a lack of proposed algorithms. GitHub Actions quota is exhausted. Use the complete local checkout, local Node/Vite, and local Chromium. Do not use Replit.
+
+### P0.1 — Restore a complete, executable repository checkout
+
+- [ ] Obtain a full, non-shallow clone of the private repository, including Git history and remote refs. The local A/B runner uses pinned historical commits and git worktree; a ZIP or source-only snapshot is insufficient.
+- [ ] Fetch and check out PR #19 branch evidence/goal-task-sequencing. At the handoff point the candidate was 7c66fac9bda2c2cf6983f84c17ffd7458b42b793; after this TODO update, use the actual latest branch HEAD from GitHub rather than hard-coding that earlier SHA.
+- [ ] Verify git status --short, git remote -v, git rev-parse HEAD, and that every pinned baseline referenced by run_local_validation.sh exists locally. Do not mistake a partial/shallow clone for a complete checkout.
+- [ ] Keep all credentials in an untracked local .env. Never commit API keys, passwords, user data, or .env files. .env.example is the configuration template.
+
+### P0.2 — Repair reproducible dependency installation
+
+- [ ] Reconcile package.json and package-lock.json. At the handoff point, package.json declares playwright: ^1.65.1 in devDependencies, but the root package-lock.json dev-dependency map does not contain Playwright (and no matching lock entry was verified). local_validation_prereqs.sh explicitly detects this mismatch and falls back to npm install.
+- [ ] With working npm registry access, regenerate/update the lockfile using the declared project dependencies; verify Playwright is present in both the root lock metadata and packages["node_modules/playwright"]. Commit the corrected lockfile so a clean install is deterministic.
+- [ ] Verify a clean dependency install (npm ci after the lock is corrected), npm ls --depth=0 --include=dev, Node version compatibility, and the project-local Playwright Chromium binary. Install Chromium with npx playwright install chromium only when it is not already cached.
+- [ ] Record the Node/npm versions and install output. Do not silently use global Vite/TypeScript or stale node_modules from another project.
+
+### P0.3 — Start and exercise the real application, not extracted methods
+
+The repository's actual development entry point is npm run dev (tsx server.ts). server.ts creates a Vite middleware server and listens on port 3000.
+
+- [ ] Run npm run dev, open http://127.0.0.1:3000 in Chromium, and verify that the real index.html, CSS, src/main.js module graph, and application boot sequence load.
+- [ ] Capture browser console errors, uncaught exceptions, unhandled rejections, failed network requests, failed module imports, and the visible system boot status. A page returning HTTP 200 is not sufficient evidence that the digital entity initialized.
+- [ ] Exercise real application interactions: submit a simple user turn; select and execute a deterministic tool action; create/read/write a local VFS file; execute a multi-step goal with an explicit dependency; verify that downstream work waits for its prerequisite; reload and verify that active goal/sequence state is restored; verify safe behavior when no swarm peers are connected.
+- [ ] Run a second smoke against the production output: npm run build, stop the dev server, run npm run start, and exercise the built application in Chromium. Confirm static assets resolve and no critical runtime errors occur.
+- [ ] Test core flows without requiring paid external model calls. Test API-backed functionality separately with valid local credentials, and clearly distinguish missing credentials/provider outages from application defects.
+
+### P0.4 — Run the complete local validation and build gates
+
+- [ ] Run npm run test:epistemic and node experiments/intent_interpreter_contract.mjs.
+- [ ] Run npm run test:local (run_local_validation.sh). It starts the candidate plus pinned baseline applications on separate local ports and runs the full set of dispatch, cache freshness, concurrent turns, dialogue context, fact recall/correction/polarity, locator, temporal fact, goal sequencing, tool-choice, semantic-fallback, and dispatch-guard Chromium A/B suites.
+- [ ] Ensure the checkout has full Git history and all pinned refs. local_validation_prereqs.sh attempts to fetch missing baseline history from origin; this will fail in an offline environment.
+- [ ] Separately run npm run lint and npm run build. The consolidated run_local_validation.sh does not replace these two commands.
+- [ ] Keep the generated reports, Vite logs, browser console/page-error logs, and a concise summary containing the tested candidate SHA. Record every failure and fix it before rerunning.
+- [ ] Compare baseline and candidate using the same browser, runtime, prompts, and resources. Require the baseline to reproduce each claimed defect and the candidate to remove it without regressing existing controls. Do not treat source parsing, helper-only tests, method extraction, or a stale report as a full application pass.
+
+### P0.5 — Verify the existing production changes in the real application
+
+These changes are already present on PR #19 and are **not yet fully validated in the complete application at the time of this handoff**. Preserve them while testing; do not rewrite them merely to make a harness pass.
+
+- [ ] **Goal hierarchy readiness:** GoalTaskReadiness.js and GoalManager must prevent a child/grandchild from running beneath a suspended or dependency-blocked ancestor. Existing evidence is 27/27 focused method/readiness gates, not a full app run.
+- [ ] **Atomic load shedding:** MetaprocessManager._balanceLoad() must preserve every sibling step in the active logical sequence when the currently selected goal is a child. Existing isolated A/B replay reproduced baseline shedding all 3 steps and retaining all 3 in the candidate.
+- [ ] **Swarm argument integrity:** tasks with explicit args or argsTemplate must not be delegated through the legacy swarm TASK_REQUEST protocol that transmits only description and tool. Existing source-level route replay passed 5/5 cases; confirm actual execution and exact argument delivery in the browser app.
+- [ ] **Goal-state persistence:** GoalManager._saveToVFS() must preserve dependency, sequence, suspension, delegation/recovery, sequenceFailure, and lastToolResult metadata. The latest candidate adds these fields; the exact production save/load methods passed an isolated VFS round-trip. Confirm actual IndexedDB/VFS persistence across a full page reload.
+- [ ] Check that current-goal selection, queue dequeue, ActionStream execution, metaprocess scheduling, retries, and parent completion agree on one goal/sequence owner. A successful helper test must not hide a mismatch between these real consumers.
+
+### P1 — Improve delivery discipline after the runtime gate is green
+
+- [ ] Stop creating new benchmarks unless they expose a specific production defect and the benchmark is needed to prevent that defect recurring.
+- [ ] For each next improvement: write a failing reproduction against the current baseline, make the smallest production fix, run the focused test, then run the relevant full-app browser regression. Commit only after the actual source is shown to fix the defect.
+- [ ] Review PR #19's unusually broad accumulated scope before merging (258 commits and 50 changed files at the handoff point). Preserve the pinned baselines and verified fixes; split or stage the integration only if that can be done without losing traceability or creating a less-tested state.
+- [ ] Do not merge based only on PR mergeability, source inspection, helper tests, or GitHub Actions status. Merge only after the full local validation, lint, production build, and production-browser smoke pass on the exact final commit.
+
+### Current evidence boundary
+
+At the handoff point, the full application had **not** been launched in the available assistant environment: there was no complete local checkout or full node_modules, GitHub/npm network access from that local runtime failed, and the available saved ZIP was only a helper lab rather than the application. The focused tests described above are not substitutes for the P0 full-app run. The next developer/AI should start with P0.1 and P0.2, then run the application before proposing further feature work.
