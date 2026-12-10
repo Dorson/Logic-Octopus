@@ -1,15 +1,12 @@
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import {defineConfig} from 'vite';
 
-export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, '.', '');
+export default defineConfig(() => {
   return {
     // Build output must work when hosted below /<repository>/ on GitHub Pages.
     base: './',
     plugins: [],
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
-    },
+    // Never inject API secrets into browser bundles. Static Pages has no secret store.
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
