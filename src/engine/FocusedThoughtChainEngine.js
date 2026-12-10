@@ -1696,6 +1696,12 @@ export class FocusedThoughtChainEngine {
       dialecticTriads: revisionResult.dialecticTriads
     }) || {};
 
+    if (evidenceValidation && this.agent?.cognition?.applyValidatedEvidenceDelta) {
+      try {
+        this.agent.cognition.applyValidatedEvidenceDelta(evidenceValidation);
+      } catch (_) {}
+    }
+
     const elapsedMs = performance.now() - startTime;
 
     // Package output parameters for the next thought in the infinite chain
