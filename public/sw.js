@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-octopus-v16.26';
+const CACHE_NAME = 'logic-octopus-v16.27';
 const ASSETS = [
   "./index.html",
   "./manifest.json",
@@ -20,7 +20,7 @@ self.addEventListener('install', (e) => {
 
     await cache.put(indexUrl, indexResponse.clone());
     const html = await indexResponse.text();
-    const htmlAssets = [...html.matchAll(/(?:src|href)\\s*=\\s*["']([^"']+)["']/gi)]
+    const htmlAssets = [...html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
       .map((match) => match[1]);
 
     // The source-branch site uses /src and /index.css; a Vite build uses
@@ -46,17 +46,16 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  self.clients.claim();
-  e.waitUntil(
-    caches.keys().then((keyList) => {
-      // CacheStorage is shared by the whole origin. Only retire this app's old caches.
-      return Promise.all(keyList.map((key) => {
-        if (key.startsWith('logic-octopus-') && key !== CACHE_NAME) {
-          return caches.delete(key);
-        }
-      }));
-    })
-  );
+  e.waitUntil((async () => {
+    await self.clients.claim();
+    const keyList = await caches.keys();
+    // CacheStorage is shared by the whole origin. Only retire this app's old caches.
+    await Promise.all(keyList.map((key) => {
+      if (key.startsWith('logic-octopus-') && key !== CACHE_NAME) {
+        return caches.delete(key);
+      }
+    }));
+  })());
 });
 
 self.addEventListener('fetch', (e) => {
