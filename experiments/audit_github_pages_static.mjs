@@ -71,6 +71,7 @@ check("Source-branch service worker delegates to canonical public worker", swEnt
 check("Vite public directory contains canonical service worker", fs.existsSync(path.join(root, "public/sw.js")));
 check("HTML uses an external Vite module entry", index.includes('src="./src/bootstrap.js"'));
 check("Vite bootstrap registers the service worker before loading main", bootstrap.indexOf('navigator.serviceWorker.register(new URL("./sw.js", document.baseURI).href)') < bootstrap.indexOf('await import("./main.js")'));
+check("Service worker discovers source and Vite HTML assets dynamically", sw.includes("const htmlAssets") && sw.includes("hashed /assets chunks"));
 check("Service worker declares an asset list", Boolean(assetsBlock));
 const precacheAssets = assetsBlock
   ? [...assetsBlock[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1])
@@ -185,8 +186,9 @@ function walkModule(relativePath) {
   }
 }
 
+walkModule("src/bootstrap.js");
 walkModule("src/main.js");
-check("Entry-point ESM import graph has no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
+check("Bootstrap and app ESM import graphs have no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
 check("No unresolved bare package imports in static ESM", unexpectedStaticPackages.size === 0, `Static bare imports cannot run from raw Pages: ${[...unexpectedStaticPackages].join(", ")}`);
 check("No Node/Vite environment lookups in browser module graph", runtimeEnvFiles.length === 0, `Runtime environment references in browser modules: ${runtimeEnvFiles.join(", ")}`);
 check("Bare dynamic imports are limited to PeerJS, JSZip, and Node-only fs/path", [...dynamicPackages].every((name) => ["peerjs", "jszip", "fs", "path"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
