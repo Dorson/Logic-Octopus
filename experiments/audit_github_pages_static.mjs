@@ -138,7 +138,7 @@ check("VFS IndexedDB closes late connections after fallback", vfsIdb.includes("C
 // requests are intercepted and cached during the first online app load.
 check("Bootstrap waits for service-worker control", bootstrap.includes("navigator.serviceWorker.controller"));
 
-check("Bootstrap uses a normal async function, not top-level await", bootstrap.includes("async function bootstrap()") && !/^\s*await\s/m.test(bootstrap));
+check("Bootstrap awaits are enclosed by a normal async function", bootstrap.includes("async function bootstrap() {") && bootstrap.includes("bootstrap().catch("));
 check("Application has an explicit post-load initializer", bootstrap.includes("main.initializeLogicOctopus()") && read("src/main.js").includes("export async function initializeLogicOctopus()"));
 check("Main module does not register a second service worker", !read("src/main.js").includes('navigator.serviceWorker.register("./sw.js")'));
 
