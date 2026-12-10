@@ -118,6 +118,7 @@ check("Vite build base is relative", /base:\s*['"]\.\/['"]/.test(vite));
 // requests are intercepted and cached during the first online app load.
 check("Service worker registration precedes app module import", index.indexOf('navigator.serviceWorker.register("./sw.js")') >= 0 && index.indexOf('navigator.serviceWorker.register("./sw.js")') < index.indexOf('await import("./src/main.js")'));
 check("Bootstrap waits for service-worker control", index.includes("navigator.serviceWorker.controller"));
+check("Bootstrap uses top-level await before the app load handler", !index.includes("(async () =>") && index.includes("await import(\"./src/main.js\")") && read("src/main.js").includes("window.onload = async"));
 check("Main module does not register a second service worker", !read("src/main.js").includes('navigator.serviceWorker.register("./sw.js")'));
 
 // Recursively verify every relative static/dynamic ESM import reachable from main.js.
