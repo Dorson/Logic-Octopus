@@ -9,19 +9,30 @@ const browser = await chromium.launch({
   args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
 });
 const pageErrors = [];
+const observedRequests = [];
 
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+    serviceWorkers: "block"
+  });
   const page = await context.newPage();
   page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("request", request => {
+    if (request.url().includes("__web_fetch_")) {
+      observedRequests.push({
+        url: request.url(),
+        method: request.method(),
+        resourceType: request.resourceType()
+      });
+    }
+  });
   await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
 
   const registered = await page.evaluate(async () => {
     const { registerWebTools } = await import("/src/tools/WebTools.js");
     const handlers = new Map();
     const ledger = {
-      // The fixture URL is admitted by this test double. All network behavior
-      // below is exercised by Chromium, not simulated by the ledger.
       isAdmissibleSourceUrl: value => /^https?:\/\//i.test(String(value)),
       recordWebObservation: async () => ({ recorded: false })
     };
@@ -35,16 +46,18 @@ try {
   });
   assert.equal(registered, true, "web_fetch tool should register");
 
-  // Positive control: this same-origin redirect must be followed by the browser's
-  // default fetch behavior. It proves the target route is reachable and the test
-  // fixture can detect redirect following (so CORS cannot explain a blocked target).
+  // This control uses the browser's explicit standard redirect:follow behavior.
+  // It must reach the second same-origin route to validate the fixture itself.
   const controlStart = new URL("/__web_fetch_control_start", baseUrl).href;
   const controlTarget = new URL("/__web_fetch_control_target", baseUrl).href;
   let controlStartHits = 0;
   let controlTargetHits = 0;
   await page.route(controlStart, async route => {
     controlStartHits++;
-    await route.fulfill({ status: 302, headers: { location: controlTarget }, body: "control redirect" });
+    await route.fulfill({
+      status: 302,
+      headers: { Location: controlTarget }
+    });
   });
   await page.route(controlTarget, async route => {
     controlTargetHits++;
@@ -55,8 +68,16 @@ try {
     });
   });
   const controlOutput = await page.evaluate(async url => {
-    const response = await fetch(url);
-    return await response.text();
+    try {
+      const response = await fetch(url, { redirect: "follow" });
+      return {
+        status: response.status,
+        responseUrl: response.url,
+        body: await response.text()
+      };
+    } catch (error) {
+      return { error: error?.message || String(error) };
+    }
   }, controlStart);
 
   // The actual web_fetch path must reject a redirect before contacting its target.
@@ -66,7 +87,10 @@ try {
   let redirectTargetHits = 0;
   await page.route(redirectStart, async route => {
     redirectStartHits++;
-    await route.fulfill({ status: 302, headers: { location: redirectTarget }, body: "hostile redirect" });
+    await route.fulfill({
+      status: 302,
+      headers: { Location: redirectTarget }
+    });
   });
   await page.route(redirectTarget, async route => {
     redirectTargetHits++;
@@ -78,7 +102,6 @@ try {
   });
   const redirectOutput = await page.evaluate(url => window.__invokeWebFetch(url), redirectStart);
 
-  // Same-origin cookie and referrer checks use the real browser request headers.
   const cookieUrl = new URL("/__web_fetch_cookie_check", baseUrl).href;
   let cookieHeader = "";
   let referrerHeader = "";
@@ -100,7 +123,10 @@ try {
   const directOutput = await page.evaluate(url => window.__invokeWebFetch(url), cookieUrl);
 
   const gates = {
-    defaultFetchPositiveControlFollowsRedirect: controlStartHits === 1 && controlTargetHits === 1 && controlOutput.includes("default redirect followed"),
+    defaultFetchPositiveControlFollowsRedirect: controlStartHits === 1 &&
+      controlTargetHits === 1 &&
+      controlOutput?.status === 200 &&
+      controlOutput?.body?.includes("default redirect followed"),
     webFetchRequestsInitialSourceOnce: redirectStartHits === 1,
     webFetchDoesNotContactRedirectTarget: redirectTargetHits === 0,
     sameOriginSessionCookieOmitted: !cookieHeader.includes("octopus_test_session"),
@@ -112,13 +138,17 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Chromium integration test with real WebTools registration and real same-origin route interception. A default-fetch positive control proves redirect following is possible; the tested web_fetch must reject before target contact.",
+    design: "Chromium integration test with real WebTools registration and real same-origin route interception. Explicit redirect:follow positive control demonstrates that the test harness can follow redirects; web_fetch must reject before target contact.",
     control: {
+      startUrl: controlStart,
+      targetUrl: controlTarget,
       initialRequestCount: controlStartHits,
       targetRequestCount: controlTargetHits,
       output: controlOutput
     },
     redirect: {
+      startUrl: redirectStart,
+      targetUrl: redirectTarget,
       initialRequestCount: redirectStartHits,
       targetRequestCount: redirectTargetHits,
       output: String(redirectOutput).slice(0, 500)
@@ -128,13 +158,14 @@ try {
       referrerHeaderPresent: Boolean(referrerHeader),
       output: String(directOutput).slice(0, 500)
     },
+    observedRequests,
     pageErrors,
     gates,
     promotionEligible: Object.values(gates).every(Boolean)
   };
   await mkdir("artifacts/web-fetch-security", { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ gates, promotionEligible: report.promotionEligible, reportPath }, null, 2));
+  console.log(JSON.stringify({ gates, control: report.control, redirect: report.redirect, directFetch: report.directFetch, observedRequests, promotionEligible: report.promotionEligible, reportPath }, null, 2));
 
   await context.close();
   assert.equal(report.promotionEligible, true, "web-fetch isolation browser regression must satisfy every gate");
