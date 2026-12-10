@@ -3344,7 +3344,7 @@ Converged into Stable Basin: ${res.converged ? "TRUE (Associative Attractor Mini
         const res = verifier.verifyAssumption(hypothesisStr, hypSDR);
         return `Bayesian Assumption Verification Report:
 Hypothesis: "${hypothesisStr}"
-Status: ${res.verified ? "VERIFIED (Empirically Coherent)" : "REFUTED (Dissonant / Spurious)"}
+Status: ${res.status === "INCONCLUSIVE" ? "INCONCLUSIVE (Requires More Evidence)" : res.verified ? "VERIFIED (Empirically Coherent)" : "REFUTED (Dissonant / Spurious)"}
 Posterior Confidence: ${(res.confidence * 100).toFixed(1)}%
 Accumulated Log-Odds: ${res.logOdds.toFixed(2)}
 Wald SPRT State: ${res.sprtDecision}
