@@ -127,7 +127,7 @@ window.addEventListener("unhandledrejection", (event) => {
   );
 });
 
-window.onload = async () => {
+export async function initializeLogicOctopus() {
   if (window._profilerInterval) clearInterval(window._profilerInterval);
   if (window._bitIntelInterval) clearInterval(window._bitIntelInterval);
 
