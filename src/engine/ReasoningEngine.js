@@ -723,7 +723,7 @@ export class ReasoningEngine {
         predictedNextState,
         { contextSDR: preActionSDR, silent: true }
       );
-      if (!verification.verified && verification.confidence < 0.2 && verification.spuriousness > 0.75) {
+      if (verification.status === "REFUTED" && !verification.verified && verification.confidence < 0.2 && verification.spuriousness > 0.75) {
         bus.emit("SYS_LOG", {
           type: "WARN",
           msg: `ReasoningEngine: Aborted execution of tool [${name}]. Predicted state transition refuted by epistemic verifier (Spuriousness: ${(verification.spuriousness * 100).toFixed(1)}%).`,
