@@ -160,11 +160,11 @@ export class LongHorizonFlywheelEngine {
 
     let smcCompacted = 0;
     let mdlfStep = null;
-    if ((rawEntropy > this.lastEntropy || newEvidenceArrived) && mdlf && typeof mdlf.stepWisdomLyapunov === "function" && unresolvedCount === 0) {
+    // Internal sampler / representation movement is not evidence gain.
+    // MDLF learning advances only after this cycle consumes a validated receipt.
+    if (newEvidenceArrived && mdlf && typeof mdlf.stepWisdomLyapunov === "function" && unresolvedCount === 0) {
       mdlfStep = mdlf.stepWisdomLyapunov({
-        evidenceGain: newEvidenceArrived && Number.isFinite(evidenceValidation.evidenceGain)
-          ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain))
-          : 0.35,
+        evidenceGain: Math.max(0, Math.min(1, evidenceValidation.evidenceGain)),
         contradictionResolved: false,
         noiseLevel: Math.max(0.0, rawEntropy - this.lastEntropy),
       });
