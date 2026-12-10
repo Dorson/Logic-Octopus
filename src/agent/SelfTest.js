@@ -15423,12 +15423,23 @@ export class SelfTest {
         sdr: SDR.simHash(testSeed)
       };
 
-      // Record inquiry outcome to visit this semantic trajectory
-      selector.recordInquiryOutcome(testInquiry, {
+      // An internal PROVEN label must record experience, not fabricate validated wisdom.
+      const wisdomBeforeUnverifiedOutcome = selector.wisdomScore;
+      const unverifiedOutcome = selector.recordInquiryOutcome(testInquiry, {
         verificationStatus: "PROVEN",
         evidenceGainActual: 0.75,
         coreUpdatesApplied: { logicCore: true, worldModelCore: true }
       });
+      if (
+        !unverifiedOutcome ||
+        unverifiedOutcome.status !== "UNVERIFIED" ||
+        unverifiedOutcome.evidenceValidated ||
+        unverifiedOutcome.wisdomDelta !== 0 ||
+        selector.wisdomScore !== wisdomBeforeUnverifiedOutcome
+      ) {
+        SDR.release(testInquiry.sdr);
+        throw new Error("Unverified caller-supplied PROVEN label incorrectly advanced epistemic wisdom");
+      }
       SDR.release(testInquiry.sdr);
 
       // Re-evaluating the identical seed should incur strong circularity penalty
@@ -15463,7 +15474,7 @@ export class SelfTest {
       }
 
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
-      const initialMaturity = agent.thoughtSelector.epistemicMaturity;
+      const initialExperienceScore = agent.thoughtSelector.experienceScore || 0;
 
       // 1. Formulate Thought Chain with explicit inputParams
       const thought1 = await agent.thoughtChain.formulateThoughtChain(
@@ -15502,15 +15513,19 @@ export class SelfTest {
         }
       }
 
-      // B. Epistemic Growth: Wisdom Score and Epistemic Maturity advance
+      // B. Experience advances after internal work; wisdom does not advance without a receipt.
+      const newExperienceScore = agent.thoughtSelector.experienceScore || 0;
       const newWisdomScore = agent.thoughtSelector.wisdomScore;
-      if (newWisdomScore <= initialWisdomScore) {
-        throw new Error(`Expected wisdom score to advance, prior: ${initialWisdomScore}, current: ${newWisdomScore}`);
+      if (newExperienceScore <= initialExperienceScore) {
+        throw new Error(`Expected completed inquiry to advance experience, prior: ${initialExperienceScore}, current: ${newExperienceScore}`);
+      }
+      if (newWisdomScore !== initialWisdomScore) {
+        throw new Error(`Unverified thought chain changed wisdom, prior: ${initialWisdomScore}, current: ${newWisdomScore}`);
       }
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
-      if (!wisdomStatus || typeof wisdomStatus.maturityPct !== "number") {
-        throw new Error("Invalid wisdom status report");
+      if (!wisdomStatus || typeof wisdomStatus.maturityPct !== "number" || wisdomStatus.experienceScore < newExperienceScore) {
+        throw new Error("Invalid experience / wisdom status report");
       }
 
       // 4. Verify Continuous Thought Progression via AutonomousThoughtSelector
@@ -15519,9 +15534,9 @@ export class SelfTest {
         throw new Error("Continuous thought loop failed to step with thought selector");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 634 Test] Verified Step-by-Step Epistemic Growth & Interconnected Thought Chaining: Output-to-input parameter binding, dynamic WorldModel and Language cortices, demand-driven core updates, and organic wisdom maturation from nascent baseline.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 634 Test] Verified thought-chain experience recording, no wisdom inflation without independent evidence, output-to-input parameter binding, and demand-driven provisional core updates.\n`);
 
-      return `Phase 634 verified: Step-by-Step Epistemic Growth operational; verified parameter-bound thought chaining, demand-driven updates to Logic/WorldModel/Memory/Language cores, dynamic cortex adaptation, and organic wisdom maturation (Wisdom Score: ${newWisdomScore}, Maturity: ${wisdomStatus.wisdomTitle}).`;
+      return `Phase 634 verified: Thought-chain execution and experience tracking operational; parameter-bound chaining and provisional core updates completed while wisdom remained unchanged without an evidence receipt (Experience: ${newExperienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 635: Cognitive Tools Dispatch (Logic, World Model, Memory, Language, Wisdom), Chained Parameter Inputs & Epistemic Maturation Verification", async (agent) => {
@@ -15677,6 +15692,7 @@ export class SelfTest {
 
       // 3. Active Inquiry Selection & Continuous Thought Progression
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
+      const initialExperienceScore = agent.thoughtSelector.experienceScore || 0;
       const initialVisitedCount = agent.thoughtSelector.visitedSignatures.length;
 
       const activeThoughtResult = await agent.thoughtChain.stepContinuousThoughtLoop();
@@ -15693,8 +15709,11 @@ export class SelfTest {
         throw new Error("Visited anti-circularity signatures buffer was not updated after thought execution");
       }
 
-      if (agent.thoughtSelector.wisdomScore <= initialWisdomScore) {
-        throw new Error(`Wisdom score did not advance: prior ${initialWisdomScore}, current ${agent.thoughtSelector.wisdomScore}`);
+      if ((agent.thoughtSelector.experienceScore || 0) <= initialExperienceScore) {
+        throw new Error("Active thought execution did not record a completed inquiry experience");
+      }
+      if (agent.thoughtSelector.wisdomScore !== initialWisdomScore) {
+        throw new Error("Unverified active thought execution incorrectly advanced wisdom");
       }
 
       // 5. Verify Asynchronous Interplay Telemetry & Swarm Natural Language Gossip
@@ -15705,9 +15724,9 @@ export class SelfTest {
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 636 Test] Verified Multi-Source Inquiry Gating (User Dialogue, Swarm Gossip, Logic, Graph), Quiescent Consolidation (Resting when work lacks high evidence), Continuous Thought Chaining with Anti-Circularity Visited Signatures, and Organic Epistemic Maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 636 Test] Verified multi-source inquiry gating, quiescent consolidation, experience tracking, anti-circularity signatures, and no unsupported wisdom increase.\n`);
 
-      return `Phase 636 verified: Multi-Source Inquiry Gating, Quiescent Consolidation & Continuous Thought Progression operational; verified candidate sources (Dialogue, Swarm, Logic, Graph), quiescence gating, anti-circularity buffer, and epistemic maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 636 verified: Multi-source inquiry gating, quiescence, continuous thought progression and anti-circularity tracking operational; completed internal work records experience without unsupported wisdom gains (Experience: ${wisdomStatus.experienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 637: Dialectic Contradiction Resolution, Higher-Order Synthesis & Causal Potentiation Verification", async (agent) => {
@@ -15753,28 +15772,53 @@ export class SelfTest {
         throw new Error(`Conclusion text failed to articulate dialectic synthesis: "${conclusionObj.conclusionText}"`);
       }
 
-      // 4. Verify Byproduct Learning Potentiation (Causal Discovery & Logic Engine)
+      // 4. Generated dialectic output is a context partition, not empirical resolution.
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
+      const initialResolvedCount = agent.dialecticFlywheel?.totalParadoxesResolved || 0;
+      const priorFlywheelEntropy = agent.dialecticFlywheel?.currentEntropy;
+      const priorAgentEntropy = agent.entropy;
       const byproductOutcome = await agent.thoughtChain.applyByproductLearning(
         "order versus entropy",
         revRes.revisedSteps,
         conclusionObj,
         [],
         {
-          verificationStatus: "TENSION_RESOLVED",
-          evidenceGainActual: 0.85,
+          verificationStatus: "CONTEXT_PARTITIONED",
+          internalProgressScore: 0.85,
           mindChangedCount: revRes.mindChangedCount,
           dialecticTriads: revRes.dialecticTriads
         }
       );
-      if (!byproductOutcome || !byproductOutcome.worldModelCore || !byproductOutcome.logicCore) {
-        throw new Error("Byproduct learning failed to potentiate worldModelCore or logicCore on dialectic synthesis");
+      if (!byproductOutcome || typeof byproductOutcome !== "object") {
+        throw new Error("Byproduct learning failed to return its internal-processing report");
+      }
+      if (agent.thoughtSelector.wisdomScore !== initialWisdomScore) {
+        throw new Error("Generated dialectic triad incorrectly advanced wisdom without independent evidence");
+      }
+      if ((agent.dialecticFlywheel?.totalParadoxesResolved || 0) !== initialResolvedCount) {
+        throw new Error("Generated dialectic triad was counted as an independently resolved factual paradox");
       }
 
-      // 5. Verify Accelerated Epistemic Maturity on TENSION_RESOLVED (+4 points)
-      const postWisdomScore = agent.thoughtSelector.wisdomScore;
-      if (postWisdomScore < initialWisdomScore + 4) {
-        throw new Error(`Expected at least +4 wisdom points for TENSION_RESOLVED, got ${postWisdomScore - initialWisdomScore}`);
+      const partitionResult = agent.dialecticFlywheel.synthesizeContradiction(
+        { statement: "isolated systems increase entropy", context: "equilibrium regime", confidence: 0.91 },
+        { statement: "local order can increase", context: "open-system regime", confidence: 0.91 },
+        "Phase637Synthetic"
+      );
+      if (
+        partitionResult.resolutionStatus !== "CONTEXT_PARTITIONED" ||
+        partitionResult.epistemicallyResolved !== false ||
+        partitionResult.evidenceGrounded !== false ||
+        partitionResult.entropyDelta !== 0 ||
+        agent.thoughtSelector.wisdomScore !== initialWisdomScore ||
+        (agent.dialecticFlywheel?.totalParadoxesResolved || 0) !== initialResolvedCount
+      ) {
+        throw new Error("Synthetic context partition incorrectly created factual-resolution, entropy, or wisdom credit");
+      }
+      if (Number.isFinite(priorFlywheelEntropy) && agent.dialecticFlywheel.currentEntropy !== priorFlywheelEntropy) {
+        throw new Error("Context partition changed persistent flywheel entropy");
+      }
+      if (Number.isFinite(priorAgentEntropy) && agent.entropy !== priorAgentEntropy) {
+        throw new Error("Context partition contracted global agent entropy");
       }
 
       // 6. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
@@ -15788,9 +15832,9 @@ export class SelfTest {
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 637 Test] Verified Dialectic Contradiction Resolution, Higher-Order Synthesis & Causal Potentiation: Pass 3 detects antithesis, forms dialectic triad, articulates synthesis in conclusion, potentiates World Model and Logic cores, and accelerates epistemic wisdom maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 637 Test] Verified dialectic hypothesis generation and context partitioning while preserving unresolved factual status and withholding unsupported wisdom / entropy credit.\n`);
 
-      return `Phase 637 verified: Dialectic Contradiction Resolution & Higher-Order Synthesis operational; verified Pass 3 dialectic triad (thesis: "${topTriad.thesis}", antithesis: "${topTriad.antithesis}"), causal potentiation, and accelerated wisdom advancement (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 637 verified: Dialectic hypothesis generation operational; Pass 3 forms a triad, but context partitioning remains explicitly unverified and does not award wisdom or contract persistent entropy (Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 642: Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry", async (agent) => {
