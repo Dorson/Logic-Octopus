@@ -1302,6 +1302,7 @@ export class FocusedThoughtChainEngine {
     const internalProgressScore = Number.isFinite(options.internalProgressScore)
       ? Math.max(0, Math.min(1, options.internalProgressScore))
       : 0;
+    const evidenceValidation = options.evidenceValidation || null;
 
     // 1. Update Short-Term Functional Memory (Working Attention Buffer)
     const memoryItem = {
@@ -1390,7 +1391,8 @@ export class FocusedThoughtChainEngine {
       try {
         flywheel.stepCycle({
           internalSupportSteps: provenSteps.length,
-          functorFidelity: 0.95
+          functorFidelity: 0.95,
+          evidenceValidation
         });
       } catch (e) {}
     }
@@ -1501,6 +1503,7 @@ export class FocusedThoughtChainEngine {
         {
           verificationStatus,
           internalProgressScore,
+          evidenceValidation,
           dialecticTriads: options.dialecticTriads || [],
           coreUpdatesApplied: {
             logicCore: logicUpdated,
@@ -1591,6 +1594,22 @@ export class FocusedThoughtChainEngine {
     this.totalChainsFormulated++;
     const startTime = performance.now();
     const cleanPremise = premiseText.trim();
+    const evidenceLedger = this.agent?.epistemicEvidenceLedger;
+    let evidenceValidation = null;
+    if (evidenceLedger && typeof evidenceLedger.consumeReceipt === "function" && options.evidenceReceipt) {
+      try {
+        const candidateValidation = evidenceLedger.consumeReceipt(options.evidenceReceipt, cleanPremise);
+        if (
+          candidateValidation?.validated === true &&
+          typeof evidenceLedger.isValidationRecord === "function" &&
+          evidenceLedger.isValidationRecord(candidateValidation)
+        ) {
+          evidenceValidation = candidateValidation;
+        }
+      } catch (_) {
+        evidenceValidation = null;
+      }
+    }
     const contextSDR = options.contextSDR || this.agent?.ctxSDR || null;
     const inputParams = options.inputParams || {
       source: "INIT",
@@ -1666,6 +1685,8 @@ export class FocusedThoughtChainEngine {
     // 8. Apply Byproduct Learning (Demand-driven core updates across Logic, World Model, Memory, Language, Cortices)
     const coreUpdatesApplied = await this.applyByproductLearning(cleanPremise, revisionResult.revisedSteps, conclusionObj, branchDecisions, {
       ...options,
+      evidenceReceipt: undefined,
+      evidenceValidation,
       verificationStatus,
       internalProgressScore,
       mindChangedCount: revisionResult.mindChangedCount,
@@ -1708,12 +1729,13 @@ export class FocusedThoughtChainEngine {
           conclusionText: conclusionObj.conclusionText,
           verificationStatus,
           internalProgressScore,
+          evidenceValidation,
           steps: revisionResult.revisedSteps,
           dialecticTriads: revisionResult.dialecticTriads || [],
           toolsSelected,
           coreUpdatesApplied,
           suggestedNextInquiries: this.lastOutputParams.suggestedNextInquiries
-        }, options);
+        }, { ...options, evidenceReceipt: undefined, evidenceValidation });
       } catch (artErr) {
         console.warn("Artifact synthesis error:", artErr);
       }
