@@ -8,13 +8,17 @@ import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesi
 
 /**
  * AssumptionVerificationEngine
- * Explicitly tests, verifies, or refutes assumptions before action execution or memory commitment.
- * Integrates Pearl's Do-Calculus, Bitwise Entailment, Hopfield Topological Energy,
- * Wald's Sequential Probability Ratio Test (SPRT), and Epistemic Falsification.
+ * Assesses internal representational consistency before reasoning or action selection.
+ * Its Bayesian / geometric signals are derived from the agent's own models and memory;
+ * they do not establish external fact truth or independent source corroboration.
  */
 export class AssumptionVerificationEngine {
   constructor(agent) {
     this.agent = agent;
+    // These are internal-consistency counters, not counts of externally verified facts.
+    this.internalSupportCount = 0;
+    this.internalRefutationCount = 0;
+    // Deprecated compatibility counters retained for existing dashboards.
     this.verifiedCount = 0;
     this.refutedCount = 0;
     this.verificationHistory = [];
@@ -32,8 +36,10 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Empirically verifies an assumption SDR against active memory context and do-calculus causal models.
-   * Grounded in Bayesian Log-Odds Evidence Fusion across 6 rigorous mathematical criteria:
+   * Scores whether an assumption representation is internally consistent with the agent's
+   * current context, graph geometry, and internal predictive models. These signals are not
+   * independent observations and do not establish whether an external-world claim is true.
+   * The returned legacy `verified` boolean means internal support only.
    * 1. Bitwise Logical Entailment
    * 2. Hopfield Energy Topological Coherence
    * 3. Pearl Do-Calculus Causal Exogeneity
@@ -43,11 +49,27 @@ export class AssumptionVerificationEngine {
    * @param {string} label Label/description of the assumption
    * @param {SDR} assumptionSDR The SDR representing the assumption
    * @param {Object} [options] Options for deep interventional or counterfactual verification
-   * @returns {{ verified: boolean, confidence: number, spuriousness: number, logOdds: number, sprtDecision: string, reason: string }}
+   * @returns {{ verified: boolean, internallySupported: boolean, internalStatus: string, epistemicLevel: string, independentEvidenceValidated: false, claimTruthStatus: "UNVERIFIED", confidence: number, spuriousness: number, logOdds: number, sprtDecision: string, reason: string }}
    */
   verifyAssumption(label, assumptionSDR, options = {}) {
     if (!assumptionSDR) {
-      return { verified: false, status: "REFUTED", confidence: 0, spuriousness: 1.0, logOdds: -10, sprtDecision: "ACCEPT_H0_REFUTED", reason: "Null assumption SDR" };
+      return {
+        label: String(label || ""),
+        verified: false,
+        internallySupported: false,
+        internalStatus: "INCONCLUSIVE",
+        status: "INCONCLUSIVE",
+        epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+        independentEvidenceValidated: false,
+        claimTruthStatus: "UNVERIFIED",
+        confidence: 0,
+        spuriousness: 1.0,
+        logOdds: 0,
+        sprtDecision: "INVALID_INPUT",
+        internalDecision: "INCONCLUSIVE",
+        reason: "Null assumption SDR; no claim was assessed.",
+        verificationSentence: "Internal consistency assessment skipped: no assumption representation was supplied."
+      };
     }
 
     const contextSDR = "contextSDR" in options ? options.contextSDR : (this.agent && this.agent.ctxSDR);
@@ -151,7 +173,8 @@ export class AssumptionVerificationEngine {
       }
     }
 
-    // Wald's SPRT Decision
+    // Wald's sequential decision is an internal-consistency decision. It does not
+    // measure independent source agreement or externally verified claim truth.
     let sprtDecision = "CONTINUE_SAMPLING";
     if (logOdds >= this.sprtUpperThreshold) {
       sprtDecision = "ACCEPT_H1_VERIFIED";
@@ -159,72 +182,67 @@ export class AssumptionVerificationEngine {
       sprtDecision = "ACCEPT_H0_REFUTED";
     }
 
-    // Convert accumulated Log-Odds to Exact Posterior Confidence via Sigmoid: P = 1 / (1 + e^-logOdds)
     const confidence = 1.0 / (1.0 + Math.exp(-logOdds));
-    // A posterior at or above 0.5 is not sufficient for verification while the
-    // sequential test is still sampling. Only an explicit H1 boundary crossing
-    // may count as verified; an unresolved test must remain inconclusive.
-    const verified = confidence >= 0.5 && spuriousness <= 0.5 && sprtDecision === "ACCEPT_H1_VERIFIED";
+    const internallySupported =
+      confidence >= 0.5 &&
+      spuriousness <= 0.5 &&
+      sprtDecision === "ACCEPT_H1_VERIFIED";
+    // `verified` is a deprecated compatibility alias used by internal safety /
+    // deduction gates. It must never be treated as an independent evidence receipt.
+    const verified = internallySupported;
     const isInconclusiveDecision = sprtDecision === "CONTINUE_SAMPLING";
 
-    if (verified) {
+    if (internallySupported) {
+      this.internalSupportCount++;
       this.verifiedCount++;
     } else if (!isInconclusiveDecision) {
+      this.internalRefutationCount++;
       this.refutedCount++;
     }
 
-    const status = verified ? "VERIFIED" : (isInconclusiveDecision ? "INCONCLUSIVE" : "REFUTED");
-    const verificationSentence = `Assumption Verification [${label}]: ${status} via Bayesian Log-Odds Fusion (Confidence: ${(confidence * 100).toFixed(1)}%, Log-Odds: ${logOdds.toFixed(2)}, Decision: ${sprtDecision}).`;
+    const internalStatus = internallySupported
+      ? "INTERNAL_SUPPORT"
+      : (isInconclusiveDecision ? "INCONCLUSIVE" : "INTERNAL_REFUTATION");
+    const verificationSentence =
+      `Internal Consistency Assessment [${label}]: ${internalStatus}. ` +
+      `Claim truth remains UNVERIFIED; independent evidence was not assessed. ` +
+      `Internal confidence: ${(confidence * 100).toFixed(1)}%, log-odds: ${logOdds.toFixed(2)}.`;
 
     const caveatStr = failureReasons.length > 0 ? failureReasons.join("; ") : "";
-    const reasonText = verified
+    const reasonText = internallySupported
       ? (caveatStr
-          ? `Verified coherent via Bayesian evidence fusion (caveat: ${caveatStr})`
-          : "Verified coherent via Bayesian evidence fusion")
+          ? `Internal model checks support this representation (caveat: ${caveatStr}). No independent claim verification was performed.`
+          : "Internal model checks support this representation. No independent claim verification was performed.")
       : (isInconclusiveDecision
-          ? "Insufficient evidence; sampling must continue."
-          : (caveatStr || "Refuted by Bayesian evidence threshold"));
+          ? "Internal checks are inconclusive; this claim remains unverified."
+          : (caveatStr
+              ? `Internal model checks found inconsistency (${caveatStr}); this does not independently disprove the external claim.`
+              : "Internal model checks found inconsistency; this does not independently disprove the external claim."));
 
     const record = {
       label,
+      // Legacy compatibility alias: means only that internal checks crossed H1.
       verified,
+      internallySupported,
+      internalStatus,
+      status: internalStatus,
+      legacyStatus: internallySupported ? "VERIFIED" : (isInconclusiveDecision ? "INCONCLUSIVE" : "REFUTED"),
+      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
       confidence,
       spuriousness,
       logOdds,
       sprtDecision,
-      status,
+      internalDecision: internalStatus,
       reason: reasonText,
       verificationSentence,
       timestamp: Date.now()
     };
 
-    // Fast O(1) Bitwise Hash Ring Deduplicator to prevent duplicate crystallization spam
-    const sentHash = Sys.murmur32(verificationSentence, 0x1337);
-    let isDuplicate = false;
-    if (!this._crystallizedRing) {
-      this._crystallizedRing = new Uint32Array(32);
-      this._ringIdx = 0;
-    }
-    for (let r = 0; r < 32; r++) {
-      if (this._crystallizedRing[r] === sentHash) {
-        isDuplicate = true;
-        break;
-      }
-    }
-
-    if (!isDuplicate) {
-      this._crystallizedRing[this._ringIdx] = sentHash;
-      this._ringIdx = (this._ringIdx + 1) & 31;
-
-      if (this.agent?.graph && verified && confidence > 0.6) {
-        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-          verificationSentence,
-          this.agent.graph,
-          { blf: confidence, assumptionVerified: true }
-        );
-      }
-    }
-
+    // Internal assessment notes stay in this bounded audit history. They are not
+    // crystallized into the shared knowledge graph: doing so would turn a model's
+    // own consistency statement into apparent supporting evidence for future claims.
     this.verificationHistory.push(record);
     if (this.verificationHistory.length > this.maxHistory) {
       this.verificationHistory.shift();
@@ -232,19 +250,25 @@ export class AssumptionVerificationEngine {
 
     if (!options.silent) {
       bus.emit("SYS_LOG", {
-        type: verified ? "VERIFY_OK" : (isInconclusiveDecision ? "VERIFY_PENDING" : "VERIFY_REFUTED"),
-        msg: `Assumption Verification [${label}]: ${status} (Conf: ${(confidence * 100).toFixed(1)}%, LogOdds: ${logOdds.toFixed(2)}, SPRT: ${sprtDecision}, Spuriousness: ${(spuriousness * 100).toFixed(1)}%). ${record.reason}`
+        type: internallySupported ? "INTERNAL_SUPPORT" : (isInconclusiveDecision ? "VERIFY_PENDING" : "INTERNAL_REFUTATION"),
+        msg: `Internal Consistency Assessment [${label}]: ${internalStatus} (internal confidence: ${(confidence * 100).toFixed(1)}%, log-odds: ${logOdds.toFixed(2)}, spuriousness: ${(spuriousness * 100).toFixed(1)}%). Claim truth remains UNVERIFIED. ${record.reason}`
       });
     }
 
-    bus.emit("ASSUMPTION_VERIFIED", {
+    const assessmentEvent = {
       label,
-      verified,
+      verified, // deprecated alias for internal support only
+      internallySupported,
+      internalStatus,
       confidence,
-      status,
+      status: internalStatus,
+      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
       reason: record.reason,
       sprtDecision
-    });
+    };
+    bus.emit("ASSUMPTION_CONSISTENCY_ASSESSED", assessmentEvent);
 
     return record;
   }
@@ -258,8 +282,20 @@ export class AssumptionVerificationEngine {
    * @returns {{ status: "ACCEPT_H1"|"ACCEPT_H0"|"INCONCLUSIVE", finalLogOdds: number, stepsTaken: number }}
    */
   sequentialHypothesisTest(hypothesisLabel, candidateSDR, evidenceStream = []) {
+    const buildResult = (status, finalLogOdds, stepsTaken) => ({
+      status, // legacy decision label for compatibility
+      internalStatus: status === "ACCEPT_H1"
+        ? "INTERNAL_SUPPORT"
+        : (status === "ACCEPT_H0" ? "INTERNAL_REFUTATION" : "INCONCLUSIVE"),
+      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
+      finalLogOdds,
+      stepsTaken
+    });
+
     if (!candidateSDR || !evidenceStream.length) {
-      return { status: "INCONCLUSIVE", finalLogOdds: 0, stepsTaken: 0 };
+      return buildResult("INCONCLUSIVE", 0, 0);
     }
 
     let cumLogOdds = 0.0;
@@ -276,14 +312,14 @@ export class AssumptionVerificationEngine {
       cumLogOdds += logRatio;
 
       if (cumLogOdds >= this.sprtUpperThreshold) {
-        return { status: "ACCEPT_H1", finalLogOdds: cumLogOdds, stepsTaken };
+        return buildResult("ACCEPT_H1", cumLogOdds, stepsTaken);
       }
       if (cumLogOdds <= this.sprtLowerThreshold) {
-        return { status: "ACCEPT_H0", finalLogOdds: cumLogOdds, stepsTaken };
+        return buildResult("ACCEPT_H0", cumLogOdds, stepsTaken);
       }
     }
 
-    return { status: "INCONCLUSIVE", finalLogOdds: cumLogOdds, stepsTaken };
+    return buildResult("INCONCLUSIVE", cumLogOdds, stepsTaken);
   }
 
   /**
@@ -319,7 +355,7 @@ export class AssumptionVerificationEngine {
 
     bus.emit("SYS_LOG", {
       type: "EPISTEMIC",
-      msg: `Assumption Verification: Applied Bitwise Method of Difference to purge false assumption bits${assumptionLabel ? ` for [${assumptionLabel}]` : ""}.`
+      msg: `Internal representation update: applied Bitwise Method of Difference using a candidate counterexample${assumptionLabel ? ` for [${assumptionLabel}]` : ""}. This is not independent proof that the external claim is false.`
     });
   }
 
