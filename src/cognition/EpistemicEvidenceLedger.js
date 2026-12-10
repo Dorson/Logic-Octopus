@@ -203,7 +203,8 @@ export class EpistemicEvidenceLedger {
 
     await this._ensureLoaded();
 
-    const contentHash = await this._sha256(sourceText);
+    const excerpt = cleanText(input.excerpt || sourceText, MAX_EXCERPT_CHARS);
+    const contentHash = await this._sha256(excerpt);
     const observation = Object.freeze({
       schemaVersion: 1,
       id: `obs_${Sys.uuid()}`,
@@ -234,8 +235,8 @@ export class EpistemicEvidenceLedger {
       textLength: sourceText.length,
       contentHash,
       hashAlgorithm: contentHash ? "SHA-256" : "UNAVAILABLE",
-      hashScope: "EXTRACTED_SEMANTIC_TEXT",
-      excerpt: cleanText(input.excerpt || sourceText, MAX_EXCERPT_CHARS)
+      hashScope: "PERSISTED_EXCERPT",
+      excerpt
     });
 
     this.observations.push(observation);
@@ -274,6 +275,20 @@ export class EpistemicEvidenceLedger {
     await this._ensureLoaded();
     const item = this.observations.find(record => record.id === id);
     return item ? { ...item } : null;
+  }
+
+  async verifyObservationFingerprint(id) {
+    const item = await this.getObservation(id);
+    if (!item || !item.contentHash || item.hashScope !== "PERSISTED_EXCERPT") {
+      return { valid: false, verifiable: false, reason: "missing SHA-256 excerpt fingerprint" };
+    }
+    const recomputed = await this._sha256(item.excerpt || "");
+    return {
+      valid: Boolean(recomputed && recomputed === item.contentHash),
+      verifiable: Boolean(recomputed),
+      scope: item.hashScope,
+      contentHash: item.contentHash
+    };
   }
 
   /**
