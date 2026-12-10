@@ -156,7 +156,7 @@ export function registerWebTools(forge) {
         );
         const finalUrl = response.url || url;
 
-        let observationNote = "\\n[Source Observation] Not recorded; this fetch is not evidence.";
+        let observationNote = "\n[Source Observation] Not recorded; this fetch is not evidence.";
         try {
           const ledger = forge.agent?.epistemicEvidenceLedger;
           if (ledger && typeof ledger.recordWebObservation === "function" && sourceText.length >= 20) {
@@ -177,14 +177,14 @@ export function registerWebTools(forge) {
             if (capture?.recorded) {
               const obs = capture.observation;
               observationNote =
-                `\\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
+                `\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
             }
           }
         } catch (captureError) {
-          observationNote = `\\n[Source Observation] Capture failed: ${captureError?.message || "unknown error"}.`;
+          observationNote = `\n[Source Observation] Capture failed: ${captureError?.message || "unknown error"}.`;
         }
 
-        return `[Extracted Semantic Content from ${finalUrl}]:\\n${displayText}...${observationNote}`;
+        return `[Extracted Semantic Content from ${finalUrl}]:\n${displayText}...${observationNote}`;
       } catch (e) {
         return `Fetch Error: ${e.message} (Note: Direct native fetch may be blocked by CORS unless the target server allows it)`;
       }
