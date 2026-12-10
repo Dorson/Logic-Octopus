@@ -23,11 +23,12 @@ export class AssumptionVerificationEngine {
     this.verificationHistory = [];
     this.maxHistory = 200;
 
-    // Wald's SPRT Thresholds (alpha = 0.01, beta = 0.05)
+    // Sequential thresholds applied to internal SDR/model consistency scores.
+    // These are not calibrated external fact-verification error bounds.
     this.sprtAlpha = 0.01;
     this.sprtBeta = 0.05;
-    this.sprtUpperThreshold = Math.log((1.0 - this.sprtBeta) / this.sprtAlpha); // ~ 4.55 (Accept H1)
-    this.sprtLowerThreshold = Math.log(this.sprtBeta / (1.0 - this.sprtAlpha)); // ~ -2.98 (Accept H0)
+    this.sprtUpperThreshold = Math.log((1.0 - this.sprtBeta) / this.sprtAlpha);
+    this.sprtLowerThreshold = Math.log(this.sprtBeta / (1.0 - this.sprtAlpha));
   }
 
   destroy() {
@@ -272,12 +273,12 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Wald's Sequential Probability Ratio Test (SPRT) over a stream of evidence SDRs:
-   * Continues accumulating log-likelihood ratios until reaching upper threshold A or lower threshold B.
-   * @param {string} hypothesisLabel 
-   * @param {SDR} candidateSDR 
-   * @param {SDR[]} evidenceStream Array of contextual observation SDRs
-   * @returns {{ status: "ACCEPT_H1"|"ACCEPT_H0"|"INCONCLUSIVE", finalLogOdds: number, stepsTaken: number }}
+   * Sequentially compares candidate and observation SDR representations.
+   * Similarity results are internal model matches, not independent source corroboration.
+   * @param {string} hypothesisLabel
+   * @param {SDR} candidateSDR
+   * @param {SDR[]} evidenceStream Array of contextual SDR samples
+   * @returns {{ status: "ACCEPT_H1"|"ACCEPT_H0"|"INCONCLUSIVE", internalStatus: string, epistemicLevel: "INTERNAL_CONSISTENCY_ONLY", independentEvidenceValidated: false, claimTruthStatus: "UNVERIFIED", finalLogOdds: number, stepsTaken: number }}
    */
   sequentialHypothesisTest(hypothesisLabel, candidateSDR, evidenceStream = []) {
     const buildResult = (status, finalLogOdds, stepsTaken) => ({
@@ -794,9 +795,10 @@ export class AssumptionVerificationEngine {
 
     const bayesResult = this.verifyAssumption(assumptionText, sdr, verifyOpts);
     subsystemScores.causalSoundness = bayesResult.confidence;
-    const isHardFalsification = bayesResult.reason && !bayesResult.reason.includes("OOD distance");
-    if (!bayesResult.verified && bayesResult.confidence < 0.3 && isHardFalsification) {
-      redFlags.push(`Bayesian Evidence Falsification: ${bayesResult.reason}`);
+    const isStrongInternalMismatch =
+      bayesResult.reason && !bayesResult.reason.includes("OOD distance");
+    if (!bayesResult.internallySupported && bayesResult.confidence < 0.3 && isStrongInternalMismatch) {
+      redFlags.push(`Bayesian Internal-Consistency Warning: ${bayesResult.reason}`);
     }
 
     if (acquiredDomainCtx && domainCtx) {
