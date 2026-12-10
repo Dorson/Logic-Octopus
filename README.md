@@ -6,12 +6,15 @@ An autonomous Digital Entity with an infinite cognitive flow architecture.
 Computation is done in Bitwise operations to make it fast and possible to run on CPU !
 
 
+
+
 Biologically inspired thinking chain of thougth that is continus, reflective and infinite. Thought output is an input for the next thought.
 
 IT IS A COMPUTER SCIENCE EXPERIMENT ! NO HYPE, real code !
 
 
-Try Latest Version :
+Try Latest Version here :
+Runs in the browser window. No need to download anything.
 
 https://dorson.github.io/Logic-Octopus/
 
