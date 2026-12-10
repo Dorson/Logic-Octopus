@@ -1,0 +1,416 @@
+{
+  "baseline": {
+    "label": "baseline",
+    "pageErrors": [],
+    "hasCard123": true,
+    "metrics": {
+      "antiNegFalsePositives": 0,
+      "negDetails": [
+        {
+          "s": "Thermal expansion does not increase material density.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Entropy cannot spontaneously decrease in isolated closed systems.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Consequences never precede physical causes.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Suffering does not promote human flourishing.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        }
+      ],
+      "realViolationQuarantined": true,
+      "lateGraphMatch": "TRUE",
+      "shiftedReSynthesized": true,
+      "wisdomSynchronized": true,
+      "entropyTrace": [
+        0.3831,
+        0.3295,
+        0.2797,
+        0.2568,
+        0.2196
+      ],
+      "flywheelWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "tsWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "entropyViolations": 0,
+      "synthLatencyMs": 11.01,
+      "openReplies": [
+        {
+          "query": "Does dark matter emit X-rays?",
+          "text": "I cannot confirm or refute that claim regarding dark, matter, and emit because no verified supporting evidence is available yet."
+        },
+        {
+          "query": "What does Phase 756 SOCM optimize?",
+          "text": "I do not currently have verified factual evidence regarding phase, socm, and optimize to answer that conclusively."
+        }
+      ],
+      "scaffoldLeakCount": 0,
+      "mdlfMounted": true,
+      "mdlfExact": {
+        "valid": true,
+        "probeCount": 800,
+        "estMeanX": -1.4399,
+        "estMeanY": 1.1888,
+        "meanErr": 0.0103,
+        "estVarPerAxis": 0.19629,
+        "exactVarPerAxis": 0.19494,
+        "varErr": 0.00135,
+        "meanDisp": 1.97,
+        "maxBregmanErr": 1.67e-16,
+        "maxBoundaryIdErr": 4.58e-16,
+        "maxSemigroupErr": 4.97e-16,
+        "maxLyapunovFdErr": 1.63e-9,
+        "maxPacMonoViolation": 0,
+        "klMonotonicRatePct": 100,
+        "terminalPacBound": 0.07409,
+        "pacCvGain": 48.61,
+        "syncStallMs": 0
+      },
+      "mdlfAB": {
+        "valid": true,
+        "batchSize": 220,
+        "nParticles": 1000,
+        "mdlfCapture1": 94.4,
+        "mdlfCapture2": 97.3,
+        "baseCapture1": 24.9,
+        "gdCapture1": 0,
+        "gdCapture2": 46.8,
+        "mdlfMMD2_1": 0.00643,
+        "mdlfMMD2_2": 0.00641,
+        "baseMMD2_1": 0.13206,
+        "gdMMD2_1": 1.1001,
+        "mmdGain1VsBase": 20.53,
+        "mmdGain1VsGD": 171.02,
+        "lMdlfSemi": 0.026369,
+        "lGdSemi": 1.1009,
+        "semiGain": 41.75,
+        "lMdlfLyap": 0.013365,
+        "lGdLyap": 2.543856,
+        "lyapGain": 190.34,
+        "empWeightsMDLF1": [
+          0.358,
+          0.293,
+          0.229,
+          0.12
+        ],
+        "weightL1MDLF1": 0.103,
+        "weightL1MDLF2": 0.1135,
+        "deltaEntropyMDLF1Bits": -2.1786,
+        "deltaEntropyMDLF2Bits": -2.3145,
+        "contradictionCycles": 20,
+        "mdlfLyapViolations": 0,
+        "uncLyapViolations": 5,
+        "wisdomRegressionsMdlf": 0,
+        "wisdomRegressionsUnc": 5,
+        "mdlfTerminalWisdom": 49.26,
+        "uncTerminalWisdom": 12.82,
+        "mdlfWisdomGainRatio": 3.84,
+        "mdlfTerminalLyap": 0.4624,
+        "uncTerminalLyap": 0.6511,
+        "mdlfDeltaEntropyCycle": -0.4293,
+        "uncDeltaEntropyCycle": -0.867,
+        "syncStallMs": 0
+      },
+      "mdlfVeto": {
+        "quarantined": true,
+        "valid": false,
+        "trials": 500,
+        "vetoes": 500,
+        "deltaEntropyBits": -3.9652,
+        "elapsedMs": 0.505,
+        "syncStallMs": 0
+      },
+      "mdlfSpeed": {
+        "iterations": 50000,
+        "elapsedMs": 561.105,
+        "meanUs": 11.2221,
+        "checksum": 5650288
+      }
+    },
+    "card123": {
+      "exactBadge": "MDLF EXACT: BREG 1.94e-16 · DB 1.99e-9 · CV 48.61x",
+      "abBadge": "MDLF A/B: 1N 94.4% · 2N 97.3% · 171.0x",
+      "wisdomBadge": "WISDOM 20C: VIOL 0/20 · W 49.3 (3.84x)",
+      "vetoBadge": "MDLF VETO: 500/500 FLARES ➔ ΔH: -3.97b · 1.02ms",
+      "speedBadge": "MDLF SPEED: 2.3106 µs · LYAP MDLF",
+      "outputText": "Flat Typed-Array MDLF Bregman Transport X(x,τ_A→τ_B): ● Nominal · Zero-Allocation Step50,000 MDLF Evaluations · Mean Latency: 2.3106 µs < 35.0 µs (Checksum 640841)."
+    }
+  },
+  "candidate": {
+    "label": "candidate",
+    "pageErrors": [],
+    "hasCard123": true,
+    "metrics": {
+      "antiNegFalsePositives": 0,
+      "negDetails": [
+        {
+          "s": "Thermal expansion does not increase material density.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Entropy cannot spontaneously decrease in isolated closed systems.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Consequences never precede physical causes.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        },
+        {
+          "s": "Suffering does not promote human flourishing.",
+          "belnap": "TRUE",
+          "reason": "Corroborated negative axiom"
+        }
+      ],
+      "realViolationQuarantined": true,
+      "lateGraphMatch": "TRUE",
+      "shiftedReSynthesized": true,
+      "wisdomSynchronized": true,
+      "entropyTrace": [
+        0.3831,
+        0.3295,
+        0.2797,
+        0.2568,
+        0.2196
+      ],
+      "flywheelWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "tsWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "entropyViolations": 0,
+      "synthLatencyMs": 74.825,
+      "openReplies": [
+        {
+          "query": "Does dark matter emit X-rays?",
+          "text": "I cannot confirm or refute that claim regarding dark, matter, and emit because no verified supporting evidence is available yet."
+        },
+        {
+          "query": "What does Phase 756 SOCM optimize?",
+          "text": "I do not currently have verified factual evidence regarding phase, socm, and optimize to answer that conclusively."
+        }
+      ],
+      "scaffoldLeakCount": 0,
+      "mdlfMounted": true,
+      "mdlfExact": {
+        "valid": true,
+        "probeCount": 800,
+        "estMeanX": -1.4399,
+        "estMeanY": 1.1888,
+        "meanErr": 0.0103,
+        "estVarPerAxis": 0.19629,
+        "exactVarPerAxis": 0.19494,
+        "varErr": 0.00135,
+        "meanDisp": 1.97,
+        "maxBregmanErr": 1.67e-16,
+        "maxBoundaryIdErr": 4.58e-16,
+        "maxSemigroupErr": 4.97e-16,
+        "maxLyapunovFdErr": 1.63e-9,
+        "maxPacMonoViolation": 0,
+        "klMonotonicRatePct": 100,
+        "terminalPacBound": 0.07409,
+        "pacCvGain": 48.61,
+        "syncStallMs": 0
+      },
+      "mdlfAB": {
+        "valid": true,
+        "batchSize": 220,
+        "nParticles": 1000,
+        "mdlfCapture1": 94.4,
+        "mdlfCapture2": 97.3,
+        "baseCapture1": 24.9,
+        "gdCapture1": 0,
+        "gdCapture2": 46.8,
+        "mdlfMMD2_1": 0.00643,
+        "mdlfMMD2_2": 0.00641,
+        "baseMMD2_1": 0.13206,
+        "gdMMD2_1": 1.1001,
+        "mmdGain1VsBase": 20.53,
+        "mmdGain1VsGD": 171.02,
+        "lMdlfSemi": 0.026369,
+        "lGdSemi": 1.1009,
+        "semiGain": 41.75,
+        "lMdlfLyap": 0.013365,
+        "lGdLyap": 2.543856,
+        "lyapGain": 190.34,
+        "empWeightsMDLF1": [
+          0.358,
+          0.293,
+          0.229,
+          0.12
+        ],
+        "weightL1MDLF1": 0.103,
+        "weightL1MDLF2": 0.1135,
+        "deltaEntropyMDLF1Bits": -2.1786,
+        "deltaEntropyMDLF2Bits": -2.3145,
+        "contradictionCycles": 20,
+        "mdlfLyapViolations": 0,
+        "uncLyapViolations": 5,
+        "wisdomRegressionsMdlf": 0,
+        "wisdomRegressionsUnc": 5,
+        "mdlfTerminalWisdom": 49.26,
+        "uncTerminalWisdom": 12.82,
+        "mdlfWisdomGainRatio": 3.84,
+        "mdlfTerminalLyap": 0.4624,
+        "uncTerminalLyap": 0.6511,
+        "mdlfDeltaEntropyCycle": -0.4293,
+        "uncDeltaEntropyCycle": -0.867,
+        "syncStallMs": 0
+      },
+      "mdlfVeto": {
+        "quarantined": true,
+        "valid": false,
+        "trials": 500,
+        "vetoes": 500,
+        "deltaEntropyBits": -3.9652,
+        "elapsedMs": 0.595,
+        "syncStallMs": 0
+      },
+      "mdlfSpeed": {
+        "iterations": 50000,
+        "elapsedMs": 566.435,
+        "meanUs": 11.3287,
+        "checksum": 5650288
+      }
+    },
+    "card123": {
+      "exactBadge": "MDLF EXACT: BREG 1.94e-16 · DB 1.99e-9 · CV 48.61x",
+      "abBadge": "MDLF A/B: 1N 94.4% · 2N 97.3% · 171.0x",
+      "wisdomBadge": "WISDOM 20C: VIOL 0/20 · W 49.3 (3.84x)",
+      "vetoBadge": "MDLF VETO: 500/500 FLARES ➔ ΔH: -3.97b · 0.91ms",
+      "speedBadge": "MDLF SPEED: 2.5775 µs · LYAP MDLF",
+      "outputText": "Flat Typed-Array MDLF Bregman Transport X(x,τ_A→τ_B): ● Nominal · Zero-Allocation Step50,000 MDLF Evaluations · Mean Latency: 2.5775 µs < 35.0 µs (Checksum 640841)."
+    }
+  },
+  "comparison": {
+    "baseline": {
+      "antiNegFalsePositives": 0,
+      "lateGraphMatch": "TRUE",
+      "shiftedReSynthesized": true,
+      "wisdomSynchronized": true,
+      "scaffoldLeakCount": 0,
+      "openReplies": [
+        {
+          "query": "Does dark matter emit X-rays?",
+          "text": "I cannot confirm or refute that claim regarding dark, matter, and emit because no verified supporting evidence is available yet."
+        },
+        {
+          "query": "What does Phase 756 SOCM optimize?",
+          "text": "I do not currently have verified factual evidence regarding phase, socm, and optimize to answer that conclusively."
+        }
+      ],
+      "entropyTrace": [
+        0.3831,
+        0.3295,
+        0.2797,
+        0.2568,
+        0.2196
+      ],
+      "flywheelWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "tsWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ]
+    },
+    "candidate": {
+      "antiNegFalsePositives": 0,
+      "lateGraphMatch": "TRUE",
+      "shiftedReSynthesized": true,
+      "wisdomSynchronized": true,
+      "scaffoldLeakCount": 0,
+      "openReplies": [
+        {
+          "query": "Does dark matter emit X-rays?",
+          "text": "I cannot confirm or refute that claim regarding dark, matter, and emit because no verified supporting evidence is available yet."
+        },
+        {
+          "query": "What does Phase 756 SOCM optimize?",
+          "text": "I do not currently have verified factual evidence regarding phase, socm, and optimize to answer that conclusively."
+        }
+      ],
+      "entropyTrace": [
+        0.3831,
+        0.3295,
+        0.2797,
+        0.2568,
+        0.2196
+      ],
+      "flywheelWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "tsWisdomTrace": [
+        6,
+        11,
+        16,
+        20,
+        24
+      ],
+      "mdlf1NfePct": 94.4,
+      "mdlf2NfePct": 97.3,
+      "mdlfViolations": 0,
+      "mdlfWisdomGainRatio": 3.84,
+      "mdlfSpeedUs": 11.3287
+    },
+    "checks": {
+      "candidateZeroPageErrors": true,
+      "candidateNegFalsePositivesEliminated": true,
+      "candidateRealViolationsQuarantined": true,
+      "candidateLateGraphResolved": true,
+      "candidateShiftedEvidenceResynthesized": true,
+      "candidateWisdomSynchronized": true,
+      "candidateZeroEntropyViolations": true,
+      "candidateOpenQueriesZeroScaffoldLeaks": true,
+      "candidateMdlfMounted": true,
+      "candidateMdlfBregmanExact": true,
+      "candidateMdlfBeatsSOCMCapture": true,
+      "candidateMdlfZeroWisdomViolations": true,
+      "candidateMdlfVeto500": true,
+      "candidateMdlfUnder35Us": true,
+      "candidateCard123Interactive": true
+    }
+  }
+}

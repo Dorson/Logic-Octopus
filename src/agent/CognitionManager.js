@@ -66,9 +66,79 @@ export class CognitionManager {
     };
     this._isExecutingTask = false;
     this._lastTaskExecutionTime = 0;
+    this._lastGapScanTime = -Infinity;
+    this._lastPlasticityTime = -Infinity;
+    this._gapScanOffset = 0;
+    this._preConflictEntropy = null;
+    this._lastUnresolvedConflicts = 0;
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
       Profiler.registerEscapeHandler((reason) => this.escapeStall(reason));
     }
+  }
+
+  _collectConflictState() {
+    const a = this.agent;
+    const structured = typeof a?.knowledge?.getStructuredConflictSummary === "function"
+      ? a.knowledge.getStructuredConflictSummary()
+      : { totalConflicts: 0, polarityConflicts: 0, objectConflicts: 0, locatorConflicts: 0 };
+    const jtmsMetrics = typeof a?.truthMaintenanceEngine?.getActiveConflictMetrics === "function"
+      ? a.truthMaintenanceEngine.getActiveConflictMetrics()
+      : { activeNogoodCount: 0, activeExternalNogoodCount: 0, resolvedNogoodCount: 0 };
+    const structuredCount = structured?.totalConflicts || 0;
+    const externalJtmsCount = jtmsMetrics?.activeExternalNogoodCount || 0;
+    return {
+      unresolvedCount: structuredCount + externalJtmsCount,
+      structuredCount,
+      externalJtmsCount,
+      structured,
+      jtmsMetrics
+    };
+  }
+
+  _computeConflictFloor(unresolvedCount, baseEntropy = 0.25) {
+    if (!unresolvedCount || unresolvedCount <= 0) return 0;
+    const base = Number.isFinite(baseEntropy) ? Math.max(0.01, Math.min(0.85, baseEntropy)) : 0.25;
+    const pressure = 1.0 - Math.exp(-0.55 * unresolvedCount);
+    const ceiling = 0.94;
+    return Number((base + (ceiling - base) * pressure).toFixed(4));
+  }
+
+  updateConflictEntropy(options = {}) {
+    const a = this.agent;
+    if (!a) return 0.25;
+    const { unresolvedCount } = this._collectConflictState();
+    const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
+
+    if (unresolvedCount > 0) {
+      if (this._preConflictEntropy === null) {
+        this._preConflictEntropy = prevEntropy;
+      }
+      this._lastUnresolvedConflicts = unresolvedCount;
+      const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+      a.entropy = Math.min(0.95, Math.max(0.02, floor));
+      return a.entropy;
+    }
+
+    if (this._preConflictEntropy !== null || (options.contradictionResolved && this._lastUnresolvedConflicts > 0)) {
+      const basePre = this._preConflictEntropy !== null ? this._preConflictEntropy : prevEntropy;
+      const mdlf = a.mdlfEngine || a.mdlf;
+      if (mdlf && typeof mdlf.stepWisdomLyapunov === "function" && options.stepMdlf !== false) {
+        mdlf.stepWisdomLyapunov({
+          evidenceGain: 0.85,
+          contradictionResolved: true,
+          noiseLevel: 0
+        });
+      }
+      const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+      a.entropy = contracted;
+      a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
+      return a.entropy;
+    }
+
+    this._lastUnresolvedConflicts = 0;
+    return prevEntropy;
   }
 
   escapeStall(reason = "UNKNOWN") {
@@ -133,9 +203,10 @@ export class CognitionManager {
       a.curiosity > 0.7 ? 0.8 : 0.2,
     );
 
-    // Ground scalar entropy & coherence in MDLF PAC-Bayes Lyapunov flow, SVGD, SMC normalized entropy, dialectic synthesis & wisdom growth
+    // Ground scalar entropy & coherence in MDLF PAC-Bayes Lyapunov flow, SVGD, SMC normalized entropy, dialectic synthesis & graph conflict pressure
+    const { unresolvedCount } = this._collectConflictState();
     const wisdomDeltaGain = (a.thoughtSelector?.wisdomScore || 0) > 0 || (a.dialecticFlywheel?.totalParadoxesResolved || 0) > 0 || (a.mdlf?.wisdomLyapunovTotal || 0) > 0;
-    if (wisdomDeltaGain) {
+    if (wisdomDeltaGain && unresolvedCount === 0) {
       a.coherence = Number(Math.min(0.98, Math.max(a.coherence ?? 0.5, (a.coherence ?? 0.5) + 0.015)).toFixed(4));
     }
     const mdlfEntropy = a.mdlf && a.mdlf.totalEvaluations > 0 ? a.mdlf.getNormalizedEntropy() : null;
@@ -186,8 +257,26 @@ export class CognitionManager {
     const wisdomCompaction = Math.min(0.22, ((a.thoughtSelector?.wisdomScore || 0) * 0.004) + ((a.dialecticFlywheel?.totalParadoxesResolved || 0) * 0.03) + pacBonus);
     const targetEntropy = Math.max(0.04, Math.min(0.95, 0.55 * variationalTerm + 0.45 * structuralDisorder - wisdomCompaction));
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
-    const nextEntropy = Number(Math.min(1.0, Math.max(0.02, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-    a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : nextEntropy;
+    if (unresolvedCount > 0) {
+      if (this._preConflictEntropy === null) {
+        this._preConflictEntropy = prevEntropy;
+      }
+      this._lastUnresolvedConflicts = unresolvedCount;
+      const conflictFloor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+      a.entropy = Math.min(0.95, Math.max(0.02, conflictFloor));
+    } else if (this._preConflictEntropy !== null) {
+      const basePre = this._preConflictEntropy;
+      const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+      const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
+      a.entropy = Math.min(contracted, nextEntropy);
+      a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
+    } else {
+      this._lastUnresolvedConflicts = 0;
+      const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
+      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : nextEntropy;
+    }
 
     // FLYWHEEL INTEGRATION: Critical Entropy Overload -> Autonomic Sleep/Consolidation
     if (a.entropy > 0.95 && a.state !== "SLEEPING") {
@@ -207,8 +296,11 @@ export class CognitionManager {
       }
     }
 
-    // Autonomous Curiosity-Driven Goal Selection
-    if (RNG.next() < 0.05 || a.curiosity > 0.9) {
+    const now = performance.now();
+
+    // Autonomous Curiosity-Driven Goal Selection (wall-clock gated to avoid starving UI loop when curiosity > 0.9)
+    if ((now - this._lastGapScanTime) >= 1500 && (RNG.next() < 0.05 || a.curiosity > 0.9)) {
+      this._lastGapScanTime = now;
       this._identifyLogicalGaps();
     }
 
@@ -219,8 +311,9 @@ export class CognitionManager {
     // As throttle approaches 1.0, the chance of running plasticity drops to 0
     const plasticityChance = 0.01 * (1.0 - autopoiesisThrottle);
 
-    // Bitwise Self-Modification (Neuro-Plasticity)
-    if (plasticityChance > 0 && RNG.next() < plasticityChance) {
+    // Bitwise Self-Modification (Neuro-Plasticity, cadence-gated to avoid multi-pass SemanticSpace stalls)
+    if (plasticityChance > 0 && (now - this._lastPlasticityTime) >= 15000 && RNG.next() < plasticityChance) {
+      this._lastPlasticityTime = now;
       const nsrRes = a.reasoning.logicEngine.nsr.matureAsync();
       const transformerRes = BitIntel.transformer.mature();
       const prunedSemantic = semanticSpace.prune();
@@ -244,7 +337,6 @@ export class CognitionManager {
 
     // Guard against concurrent cognitive tasks to maintain epistemic determinism
     // Early exit BEFORE allocating 8 task closures and running Actor-Critic forward policy
-    const now = performance.now();
     if (this._isExecutingTask || (now - (this._lastTaskExecutionTime || 0)) < 2500) {
       return;
     }
@@ -296,8 +388,9 @@ export class CognitionManager {
         action: async () => {
           a.state = "MEDITATING";
           try {
-            a.entropy = Math.max(0, a.entropy - 0.4);
-            a.coherence = Math.min(1.0, a.coherence + 0.2);
+            const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
+            a.entropy = Math.max(minFloor, a.entropy - 0.4);
+            if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.2);
           } finally {
             a.state = "ONLINE";
           }
@@ -461,8 +554,9 @@ export class CognitionManager {
                 if (a.workingMemory && a.workingMemory.contextSDR) {
                   a.workingMemory.contextSDR.blendMut(res.condensedSDR, 0.25);
                 }
-                a.coherence = Math.min(1.0, a.coherence + 0.05);
-                a.entropy = Math.max(0.0, a.entropy - 0.04);
+                const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
+                if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.05);
+                a.entropy = Math.max(minFloor, a.entropy - 0.04);
                 UI.log("THK", res.summary);
               }
               SDR.release(res.condensedSDR);
@@ -1216,8 +1310,9 @@ export class CognitionManager {
         }
       }
 
-      a.entropy = Math.max(0, a.entropy - 0.01); // Synthesis reduces entropy
-      a.coherence = Math.min(1, a.coherence + 0.005);
+      const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
+      a.entropy = Math.max(minFloor, a.entropy - 0.01); // Synthesis reduces entropy when consistent
+      if (minFloor === 0) a.coherence = Math.min(1, a.coherence + 0.005);
       bus.emit("SYS_LOG", {
         type: "ACT",
         msg: `Synthesized relation [${relation}]: Emergent understanding between ${n1.lbl} and ${n2.lbl}.`,
@@ -1330,8 +1425,19 @@ export class CognitionManager {
     }
 
     if (candidateGaps.length === 0) {
-      if (a.graph.activeNodeSet && a.graph.activeNodeSet.size > 0) {
-        pool = Array.from(a.graph.activeNodeSet).map(id => a.graph.nodes.get(id)).filter(Boolean);
+      const activeSet = a.graph.activeNodeSet;
+      if (activeSet && activeSet.size > 0) {
+        const stride = Math.max(1, Math.floor(activeSet.size / 64));
+        const offset = (this._gapScanOffset = ((this._gapScanOffset || 0) + 1) % stride);
+        let idx = 0;
+        for (const id of activeSet) {
+          if ((idx++ % stride) !== offset) continue;
+          const n = a.graph.nodes.get(id);
+          if (n) {
+            pool.push(n);
+            if (pool.length >= 64) break;
+          }
+        }
       } else {
         const ids = a.graph.nodeIds;
         const count = Math.min(80, ids.length);
@@ -2129,12 +2235,13 @@ export class CognitionManager {
     const needsDeepConsolidation = (dirtyCount > 0 || memRatio > 0.75) && timeSinceLastDeep >= 60000;
 
     if (!needsDeepConsolidation) {
-      // Light Rest Cycle (Fast, quiet metabolic restoration)
+      // Light Rest Cycle (Fast, quiet metabolic restoration; preserves active contradiction floor)
       try {
+        const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
         a.energy = 1.0;
-        a.coherence = Math.min(1.0, a.coherence + 0.3);
+        if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.3);
         a.boredom = 0;
-        a.entropy = 0;
+        a.entropy = minFloor;
       } finally {
         a.state = "ONLINE";
         this._isSleeping = false;
@@ -2249,11 +2356,12 @@ export class CognitionManager {
     } catch (err) {
       ErrorHandler.handleError("CognitionManager.sleep", err);
     } finally {
-      // 9. Restore metabolic state
+      // 9. Restore metabolic state (preserving unresolved contradiction floor)
+      const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
       a.energy = 1.0;
-      a.coherence = Math.min(1, a.coherence + 0.3);
+      if (minFloor === 0) a.coherence = Math.min(1, a.coherence + 0.3);
       a.boredom = 0;
-      a.entropy = 0;
+      a.entropy = minFloor;
       a.state = "ONLINE";
       this._isSleeping = false;
 

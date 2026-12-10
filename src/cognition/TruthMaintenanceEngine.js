@@ -21,6 +21,9 @@ export class TruthMaintenanceEngine {
     this.name = "TruthMaintenanceEngine";
     this.nodes = new Map();
     this.nogoods = [];
+    this.nogoodRecords = new Map();
+    this._inCount = 0;
+    this._outCount = 0;
     this.stats = {
       assumptionsAdded: 0,
       assumptionsRetracted: 0,
@@ -34,25 +37,53 @@ export class TruthMaintenanceEngine {
     this._destroyed = false;
   }
 
+  _notifyEntropyChange(contradictionResolved = false) {
+    try {
+      if (this.agent?.cognition && typeof this.agent.cognition.updateConflictEntropy === "function") {
+        this.agent.cognition.updateConflictEntropy({ contradictionResolved });
+      }
+    } catch (_) {}
+  }
+
+  _canonicalConflictKey(conflictId, assumptionIds = []) {
+    if (conflictId) return String(conflictId);
+    return [...new Set((assumptionIds || []).map(String))].sort().join("|");
+  }
+
+  _countInAssumptions(assumptionIds = []) {
+    let activeMembers = 0;
+    for (const id of assumptionIds) {
+      const node = this.nodes.get(id);
+      if (node && node.status === "IN") activeMembers++;
+    }
+    return activeMembers;
+  }
+
   getOrCreateNode(id, isAssumption = false, entrenchment = 0.5, sdr = null, metadata = {}) {
     let node = this.nodes.get(id);
     if (!node) {
+      const status = isAssumption ? "IN" : "OUT";
       node = {
         id,
-        status: isAssumption ? "IN" : "OUT",
+        status,
         isAssumption,
         entrenchment,
         sdr,
-        metadata,
+        metadata: metadata && typeof metadata === "object" ? { ...metadata } : {},
         justifications: [],
         consequences: []
       };
       this.nodes.set(id, node);
+      if (status === "IN") this._inCount++;
+      else this._outCount++;
     } else {
       if (isAssumption) {
         node.isAssumption = true;
         node.entrenchment = entrenchment;
         if (sdr) node.sdr = sdr;
+      }
+      if (metadata && typeof metadata === "object" && Object.keys(metadata).length > 0) {
+        node.metadata = { ...(node.metadata || {}), ...metadata };
       }
     }
     return node;
@@ -68,15 +99,43 @@ export class TruthMaintenanceEngine {
   retractAssumption(id) {
     const node = this.nodes.get(id);
     if (!node) return;
+    const wasIn = node.status === "IN";
     node.isAssumption = false;
     this.stats.assumptionsRetracted++;
-    
-    // Count downstream nodes before and after to measure eliminated ghost beliefs
-    const inBefore = this.getInNodes().length;
+
+    const inBefore = this._inCount;
     this.propagate(id);
-    const inAfter = this.getInNodes().length;
-    const eliminated = Math.max(0, inBefore - inAfter - 1); // exclude the assumption itself
+    const inAfter = this._inCount;
+    const eliminated = wasIn
+      ? Math.max(0, inBefore - inAfter - 1)
+      : Math.max(0, inBefore - inAfter);
     this.stats.ghostBeliefsEliminated += eliminated;
+
+    let resolvedAnyExternal = false;
+    let resolvedAny = false;
+    const now = Date.now();
+    for (const record of this.nogoodRecords.values()) {
+      if (record.status !== "ACTIVE") continue;
+      if (!record.assumptionSet.has(id) && this._countInAssumptions(record.assumptions) >= Math.min(2, record.assumptions.length)) {
+        continue;
+      }
+      const inMembers = this._countInAssumptions(record.assumptions);
+      const minRequired = Math.min(2, record.assumptions.length);
+      if (inMembers < minRequired) {
+        record.status = "RESOLVED";
+        record.resolvedAt = now;
+        record.resolvedBy = "retraction";
+        this.stats.nogoodsResolved++;
+        resolvedAny = true;
+        if (record.source !== "structured") resolvedAnyExternal = true;
+      }
+    }
+
+    if (resolvedAnyExternal) {
+      this._notifyEntropyChange(true);
+    } else if (resolvedAny) {
+      this._notifyEntropyChange(true);
+    }
 
     bus.emit("SYS_LOG", {
       type: "LOGIC",
@@ -127,12 +186,19 @@ export class TruthMaintenanceEngine {
   propagate(startId) {
     const start = (typeof performance !== "undefined" && performance.now) ? performance.now() : Date.now();
     const queue = [startId];
-    const visited = new Set();
+    let head = 0;
+    const inQueue = new Set([startId]);
+    const visitCounts = new Map();
 
-    while (queue.length > 0) {
-      const currId = queue.shift();
-      if (!currId || visited.has(currId)) continue;
-      visited.add(currId);
+    while (head < queue.length) {
+      const currId = queue[head++];
+      inQueue.delete(currId);
+      if (!currId) continue;
+
+      const seen = visitCounts.get(currId) || 0;
+      if (seen >= 8) continue;
+      visitCounts.set(currId, seen + 1);
+
       this.stats.nodesPropagated++;
 
       const node = this.nodes.get(currId);
@@ -152,13 +218,20 @@ export class TruthMaintenanceEngine {
         }
       }
 
-      node.status = newStatus;
+      if (newStatus !== prevStatus) {
+        node.status = newStatus;
+        if (newStatus === "IN") {
+          this._inCount++;
+          this._outCount = Math.max(0, this._outCount - 1);
+        } else {
+          this._outCount++;
+          this._inCount = Math.max(0, this._inCount - 1);
+        }
 
-      // Status change triggers downstream propagation
-      if (node.status !== prevStatus) {
         for (const childId of node.consequences) {
-          if (!queue.includes(childId)) {
+          if (!inQueue.has(childId)) {
             queue.push(childId);
+            inQueue.add(childId);
           }
         }
       }
@@ -168,15 +241,146 @@ export class TruthMaintenanceEngine {
     this.stats.lastLatencyMicros = durationMicros;
   }
 
+  registerConflict(conflictId, assumptionIds = [], options = {}) {
+    const cleanAssumptions = [...new Set((assumptionIds || []).map(String).filter(Boolean))];
+    const key = this._canonicalConflictKey(conflictId, cleanAssumptions);
+    const source = options.source || "jtms";
+    const kind = options.kind || "contradiction";
+    const existing = this.nogoodRecords.get(key);
+
+    for (const id of cleanAssumptions) {
+      if (!this.nodes.has(id)) {
+        this.getOrCreateNode(id, true, 0.5, null, options.metadata || {});
+      }
+    }
+
+    const activeCount = this._countInAssumptions(cleanAssumptions);
+    const isActive = options.forceActive === true ||
+      cleanAssumptions.length === 0 ||
+      activeCount >= Math.min(2, cleanAssumptions.length);
+    const status = isActive ? "ACTIVE" : "RESOLVED";
+
+    if (existing) {
+      existing.assumptions = cleanAssumptions;
+      existing.assumptionSet = new Set(cleanAssumptions);
+      existing.kind = kind;
+      existing.source = source;
+      if (isActive && existing.status !== "ACTIVE") {
+        existing.status = "ACTIVE";
+        existing.resolvedAt = null;
+        existing.resolvedBy = null;
+      }
+      if (options.syncEntropy !== false && source !== "structured") {
+        this._notifyEntropyChange(false);
+      }
+      return existing;
+    }
+
+    const record = {
+      id: key,
+      conflictId: conflictId || key,
+      assumptions: cleanAssumptions,
+      assumptionSet: new Set(cleanAssumptions),
+      status,
+      kind,
+      source,
+      resolutionContext: null,
+      createdAt: Date.now(),
+      resolvedAt: isActive ? null : Date.now(),
+      resolvedBy: isActive ? null : "pre_resolved"
+    };
+    this.nogoodRecords.set(key, record);
+    if (cleanAssumptions.length > 0) {
+      this.nogoods.push(new Set(cleanAssumptions));
+    }
+
+    if (isActive && options.syncEntropy !== false && source !== "structured") {
+      this._notifyEntropyChange(false);
+    }
+    return record;
+  }
+
+  reconcileScopedConflict(conflictId, thesisId, antithesisId, ctxA = "", ctxB = "", meta = {}) {
+    const key = this._canonicalConflictKey(conflictId, [thesisId, antithesisId].filter(Boolean));
+    if (thesisId && this.nodes.has(thesisId)) {
+      const nA = this.nodes.get(thesisId);
+      nA.metadata = { ...(nA.metadata || {}), contextScope: ctxA };
+    }
+    if (antithesisId && this.nodes.has(antithesisId)) {
+      const nB = this.nodes.get(antithesisId);
+      nB.metadata = { ...(nB.metadata || {}), contextScope: ctxB };
+    }
+
+    const now = Date.now();
+    let updated = 0;
+    const record = this.nogoodRecords.get(key);
+    if (record) {
+      if (record.status === "ACTIVE") {
+        record.status = "RESOLVED";
+        record.resolvedAt = now;
+        record.resolvedBy = "dialectic_scope";
+        record.resolutionContext = { ctxA, ctxB, ...meta };
+        this.stats.nogoodsResolved++;
+        updated++;
+      }
+    } else {
+      for (const rec of this.nogoodRecords.values()) {
+        if (rec.status !== "ACTIVE") continue;
+        if ((thesisId && rec.assumptionSet.has(thesisId)) || (antithesisId && rec.assumptionSet.has(antithesisId))) {
+          rec.status = "RESOLVED";
+          rec.resolvedAt = now;
+          rec.resolvedBy = "dialectic_scope";
+          rec.resolutionContext = { ctxA, ctxB, ...meta };
+          this.stats.nogoodsResolved++;
+          updated++;
+        }
+      }
+      if (updated === 0 && (thesisId || antithesisId)) {
+        this.nogoodRecords.set(key, {
+          id: key,
+          conflictId: conflictId || key,
+          assumptions: [thesisId, antithesisId].filter(Boolean),
+          assumptionSet: new Set([thesisId, antithesisId].filter(Boolean)),
+          status: "RESOLVED",
+          kind: meta.kind || "dialectic_scope",
+          source: meta.source || "jtms",
+          resolutionContext: { ctxA, ctxB, ...meta },
+          createdAt: now,
+          resolvedAt: now,
+          resolvedBy: "dialectic_scope"
+        });
+        this.stats.nogoodsResolved++;
+      }
+    }
+
+    if (meta.syncEntropy !== false) {
+      this._notifyEntropyChange(true);
+    }
+    return { reconciled: true, updated, key };
+  }
+
   /**
    * Resolves a contradiction by registering a nogood assumption set and
    * retracting the culprit assumption with the lowest entrenchment.
    */
   resolveContradiction(contradictionId, candidateAssumptions = []) {
-    this.nogoods.push(new Set(candidateAssumptions));
-    this.stats.nogoodsResolved++;
+    const key = this._canonicalConflictKey(contradictionId, candidateAssumptions);
+    const existing = this.nogoodRecords.get(key);
+    if (!existing) {
+      this.registerConflict(contradictionId, candidateAssumptions, { syncEntropy: false });
+    }
 
-    if (candidateAssumptions.length === 0) return null;
+    if (candidateAssumptions.length === 0) {
+      const rec = this.nogoodRecords.get(key);
+      if (rec && rec.status === "ACTIVE") {
+        rec.status = "RESOLVED";
+        rec.resolvedAt = Date.now();
+        rec.resolvedBy = "explicit";
+        this.stats.nogoodsResolved++;
+      }
+      this._notifyEntropyChange(true);
+      return null;
+    }
 
     // Find assumption with lowest entrenchment
     let lowestNode = null;
@@ -195,10 +399,49 @@ export class TruthMaintenanceEngine {
 
     if (lowestNode) {
       this.retractAssumption(lowestNode.id);
+      const rec = this.nogoodRecords.get(key);
+      if (rec && rec.status === "ACTIVE") {
+        rec.status = "RESOLVED";
+        rec.resolvedAt = Date.now();
+        rec.resolvedBy = "retraction";
+        this.stats.nogoodsResolved++;
+        this._notifyEntropyChange(true);
+      }
       return lowestNode.id;
     }
 
+    const rec = this.nogoodRecords.get(key);
+    if (rec && rec.status === "ACTIVE") {
+      rec.status = "RESOLVED";
+      rec.resolvedAt = Date.now();
+      rec.resolvedBy = "no_active_culprit";
+      this.stats.nogoodsResolved++;
+      this._notifyEntropyChange(true);
+    }
     return null;
+  }
+
+  getActiveConflictMetrics() {
+    let activeNogoodCount = 0;
+    let activeExternalNogoodCount = 0;
+    let resolvedInRecords = 0;
+    for (const record of this.nogoodRecords.values()) {
+      if (record.status === "ACTIVE") {
+        activeNogoodCount++;
+        if (record.source !== "structured") {
+          activeExternalNogoodCount++;
+        }
+      } else {
+        resolvedInRecords++;
+      }
+    }
+    return {
+      activeNogoodCount,
+      activeExternalNogoodCount,
+      resolvedNogoodCount: Math.max(resolvedInRecords, this.stats.nogoodsResolved),
+      inNodesCount: this._inCount,
+      outNodesCount: this._outCount
+    };
   }
 
   vetoContradictionFlare(rawVariance, baselineVariance = 0.01) {
@@ -251,12 +494,15 @@ export class TruthMaintenanceEngine {
   }
 
   getTelemetry() {
+    const conflictMetrics = this.getActiveConflictMetrics();
     return {
       ...this.stats,
       activeStatus: "TRUTH_MAINTENANCE_ONLINE",
       totalNodes: this.nodes.size,
-      inNodesCount: this.getInNodes().length,
-      outNodesCount: this.getOutNodes().length,
+      inNodesCount: this._inCount,
+      outNodesCount: this._outCount,
+      activeNogoodCount: conflictMetrics.activeNogoodCount,
+      resolvedNogoodCount: conflictMetrics.resolvedNogoodCount,
       zeroStallsGuaranteed: true
     };
   }
@@ -269,6 +515,10 @@ export class TruthMaintenanceEngine {
       }
     }
     this.nodes.clear();
+    this.nogoods = [];
+    this.nogoodRecords.clear();
+    this._inCount = 0;
+    this._outCount = 0;
     this.agent = null;
   }
 }

@@ -49,6 +49,15 @@ export class KnowledgeManager {
     this.abstraction = new KnowledgeAbstraction(agent);
     this._recentIngestHashes = new Uint32Array(64);
     this._recentIngestHead = 0;
+    this._subjectConflicts = new Map();
+    this._conflictTotals = {
+      totalConflicts: 0,
+      polarityConflicts: 0,
+      objectConflicts: 0,
+      locatorConflicts: 0
+    };
+    this._scopedResolutions = new Map();
+    this._awardedConflictKeys = new Set();
   }
 
   clusterKnowledge() {
@@ -367,8 +376,15 @@ export class KnowledgeManager {
     ) return null;
 
     const graph = this.agent.graph;
+    // Ensure index snapshot is initialized before mutating this subject
+    this.getStructuredConflictSummary();
+
     const subjectNode = graph.add(subject, blf);
     if (!subjectNode) return null;
+
+    // Track previous conflict keys on this subject before adding the new claim
+    const prevEntry = this._subjectConflicts.get(subjectNode.id);
+    const prevKeys = new Set((prevEntry?.conflicts || []).map((c) => c.key));
 
     // Negative targets are polarity-specific bundle nodes. This prevents the
     // graph's one-edge-per-target rule from overwriting a positive claim about
@@ -385,6 +401,13 @@ export class KnowledgeManager {
       );
     };
 
+    if (!Array.isArray(subjectNode.structuredVerbs)) {
+      subjectNode.structuredVerbs = [];
+    }
+    if (!subjectNode.structuredVerbs.includes(verb)) {
+      subjectNode.structuredVerbs.push(verb);
+    }
+
     graph.addNeighbor(subjectNode, objectNode.id, objectNode.lbl, relation);
     let relationStored = hasEdge(subjectNode, objectNode.id, relation);
 
@@ -397,6 +420,20 @@ export class KnowledgeManager {
         const locatorRelation = `${verb}_in:${object}`;
         graph.addNeighbor(subjectNode, locatorNode.id, locatorNode.lbl, locatorRelation);
         relationStored = relationStored && hasEdge(subjectNode, locatorNode.id, locatorRelation);
+      }
+    }
+
+    if (relationStored) {
+      if (this.agent?.truthMaintenanceEngine) {
+        const claimId = `fact:${subject}:${verb}:${polarity}:${object}${locator ? `@${locator}` : ""}`;
+        try {
+          this.agent.truthMaintenanceEngine.addAssumption(claimId, blf, null, {
+            subject, verb, object, locator, polarity, source: "structured"
+          });
+        } catch (_) {}
+      }
+      if (!this._suppressMutationSync) {
+        this._syncSubjectAfterMutation(subjectNode, prevKeys);
       }
     }
 
@@ -473,8 +510,12 @@ export class KnowledgeManager {
 
     const graph = this.agent?.graph;
     if (!graph?.addNeighbor || typeof graph.removeNeighbor !== "function") return null;
+    this.getStructuredConflictSummary();
+
     const subjectId = Sys.hash(fact.subject);
     const subjectNode = graph.nodes.get(subjectId);
+    const prevEntry = this._subjectConflicts.get(subjectId);
+    const prevKeys = new Set((prevEntry?.conflicts || []).map((c) => c.key));
 
     if (subjectNode) {
       const negativeRelations = new Set(
@@ -495,9 +536,24 @@ export class KnowledgeManager {
       for (const targetId of idsToRemove) {
         graph.removeNeighbor(subjectNode, targetId);
       }
+      if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
+        delete subjectNode.scopedResolutions[fact.verb];
+      }
+      this._scopedResolutions.delete(`${fact.subject}::${fact.verb}`);
+      this._reconcileSubjectKeysInJTMS(prevKeys, subjectNode, fact.verb);
     }
 
-    return this.ingestStructuredAssertion(fact.source, blf);
+    let res = null;
+    this._suppressMutationSync = true;
+    try {
+      res = this.ingestStructuredAssertion(fact.source, blf);
+    } finally {
+      this._suppressMutationSync = false;
+    }
+    if (subjectNode) {
+      this._syncSubjectAfterMutation(subjectNode, prevKeys);
+    }
+    return res;
   }
 
   /**
@@ -510,10 +566,16 @@ export class KnowledgeManager {
 
     const graph = this.agent?.graph;
     if (!graph?.nodes || typeof graph.removeNeighbor !== "function") return null;
-    const subjectNode = graph.nodes.get(Sys.hash(fact.subject));
+    this.getStructuredConflictSummary();
+
+    const subjectId = Sys.hash(fact.subject);
+    const subjectNode = graph.nodes.get(subjectId);
     if (!subjectNode) {
       return { retracted: false, ...fact };
     }
+
+    const prevEntry = this._subjectConflicts.get(subjectId);
+    const prevKeys = new Set((prevEntry?.conflicts || []).map((c) => c.key));
 
     const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const matchingObjectIds = [];
@@ -572,6 +634,20 @@ export class KnowledgeManager {
     for (const targetId of matchingObjectIds) graph.removeNeighbor(subjectNode, targetId);
     for (const targetId of matchingLocatorIds) graph.removeNeighbor(subjectNode, targetId);
 
+    if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
+      delete subjectNode.scopedResolutions[fact.verb];
+    }
+    this._scopedResolutions.delete(`${fact.subject}::${fact.verb}`);
+
+    if (this.agent?.truthMaintenanceEngine) {
+      const retractedClaimId = `fact:${fact.subject}:${fact.verb}:${fact.polarity}:${fact.object}${fact.locator ? `@${fact.locator}` : ""}`;
+      try {
+        this.agent.truthMaintenanceEngine.retractAssumption(retractedClaimId);
+      } catch (_) {}
+    }
+
+    this._syncSubjectAfterMutation(subjectNode, prevKeys);
+
     return {
       retracted: true,
       subject: fact.subject,
@@ -580,6 +656,538 @@ export class KnowledgeManager {
       locator: fact.locator,
       polarity: fact.polarity,
       negationStyle: fact.negationStyle || ""
+    };
+  }
+
+  _normalizeStructLabel(value) {
+    return String(value || "")
+      .toLowerCase()
+      .replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:the|a|an)\s+/i, "")
+      .trim();
+  }
+
+  _isScaffoldOrInternalSubject(label) {
+    if (!label) return true;
+    return (
+      label.startsWith("fact_locator:") ||
+      label.startsWith("fact_negation:") ||
+      label.startsWith("sentence:") ||
+      label.startsWith("octet_forest:") ||
+      label.startsWith("bridge_") ||
+      label.startsWith("hive_syn_") ||
+      label.startsWith("[abstract") ||
+      label.startsWith("[axiom") ||
+      label.startsWith("file:")
+    );
+  }
+
+  _collectVerbClaimsForNode(subjectNode, graph) {
+    const subject = this._normalizeStructLabel(subjectNode?.lbl);
+    if (!subjectNode || this._isScaffoldOrInternalSubject(subject)) {
+      return { subject: "", verbs: new Map() };
+    }
+
+    const ids = subjectNode.oIds || [];
+    const names = subjectNode.oNames || [];
+    const rels = subjectNode.oRels || [];
+    const explicitVerbs = new Set(
+      Array.isArray(subjectNode.structuredVerbs)
+        ? subjectNode.structuredVerbs.map((v) => this._normalizeStructLabel(v)).filter(Boolean)
+        : []
+    );
+
+    const verbs = new Map();
+    const ensureVerb = (verb) => {
+      let bucket = verbs.get(verb);
+      if (!bucket) {
+        bucket = { posObjects: new Map(), negClaims: [] };
+        verbs.set(verb, bucket);
+      }
+      return bucket;
+    };
+
+    const plainCandidates = [];
+
+    // Pass 1: Collect structured negative-polarity and object-locator bundles
+    for (let i = 0; i < ids.length; i++) {
+      const rawRel = this._normalizeStructLabel(rels[i] || "assoc");
+      if (!rawRel) continue;
+      const target = graph.nodes.get(ids[i]);
+      const targetLabel = this._normalizeStructLabel(target?.lbl || names[i]);
+      if (!targetLabel) continue;
+
+      // Negative polarity bundle: not_<style>_<verb> -> fact_negation:<style>:<verb>:<object>|<locator>
+      if (rawRel.startsWith("not_") && targetLabel.startsWith("fact_negation:")) {
+        let matched = false;
+        for (const style of NEGATIVE_STYLES) {
+          const prefixRel = `not_${style}_`;
+          if (rawRel.startsWith(prefixRel)) {
+            const verb = rawRel.slice(prefixRel.length);
+            const bundlePrefix = `fact_negation:${style}:${verb}:`;
+            if (verb && targetLabel.startsWith(bundlePrefix)) {
+              const scope = targetLabel.slice(bundlePrefix.length);
+              const sep = scope.indexOf("|");
+              const obj = this._normalizeStructLabel(sep >= 0 ? scope.slice(0, sep) : scope);
+              const loc = this._normalizeStructLabel(sep >= 0 ? scope.slice(sep + 1) : "");
+              if (obj) {
+                ensureVerb(verb).negClaims.push({ style, object: obj, locator: loc });
+              }
+              matched = true;
+              break;
+            }
+          }
+        }
+        if (matched) continue;
+      }
+
+      // Locator bundle: <verb>_in:<object> -> fact_locator:<object>|<locator>
+      const inColonIdx = rawRel.indexOf("_in:");
+      if (inColonIdx > 0) {
+        const verb = rawRel.slice(0, inColonIdx);
+        const obj = this._normalizeStructLabel(rawRel.slice(inColonIdx + 4));
+        const locPrefix = `fact_locator:${obj}|`;
+        if (verb && obj && targetLabel.startsWith(locPrefix)) {
+          const loc = this._normalizeStructLabel(targetLabel.slice(locPrefix.length));
+          if (loc) {
+            const bucket = ensureVerb(verb);
+            if (!bucket.posObjects.has(obj)) bucket.posObjects.set(obj, new Set());
+            bucket.posObjects.get(obj).add(loc);
+          }
+          continue;
+        }
+      }
+
+      if (rawRel.includes(":") || !/^[a-z][a-z0-9_-]*$/.test(rawRel)) continue;
+      if (
+        targetLabel.startsWith("fact_locator:") ||
+        targetLabel.startsWith("fact_negation:") ||
+        targetLabel.startsWith("sentence:") ||
+        targetLabel.startsWith("octet_forest:") ||
+        targetLabel.startsWith("bridge_")
+      ) {
+        continue;
+      }
+
+      plainCandidates.push({ rawRel, targetLabel });
+    }
+
+    // Pass 2: Only collect plain positive edges for predicates explicitly stamped as
+    // structured assertions or already paired with structured negation/locator bundles.
+    for (let i = 0; i < plainCandidates.length; i++) {
+      const { rawRel, targetLabel } = plainCandidates[i];
+      if (!explicitVerbs.has(rawRel) && !verbs.has(rawRel)) continue;
+
+      const bucket = ensureVerb(rawRel);
+      if (!bucket.posObjects.has(targetLabel)) {
+        bucket.posObjects.set(targetLabel, new Set());
+      }
+    }
+
+    return { subject, verbs };
+  }
+
+  _buildVerbClaimSignature(posObjects, negClaims) {
+    const posParts = Array.from(posObjects.entries())
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([obj, locs]) => `${obj}@${Array.from(locs).sort().join(",")}`);
+    const negParts = (negClaims || [])
+      .map((n) => `${n.style}:${n.object}@${n.locator || ""}`)
+      .sort();
+    return `${posParts.join(";")}||${negParts.join(";")}`;
+  }
+
+  _getScopedResolution(subjectNode, subject, verb) {
+    const onNode = subjectNode?.scopedResolutions?.[verb];
+    if (onNode) return onNode;
+    return this._scopedResolutions.get(`${subject}::${verb}`) || null;
+  }
+
+  _analyzeSubjectNode(subjectNode, graph) {
+    const empty = {
+      subjectId: subjectNode?.id || "",
+      subject: "",
+      total: 0,
+      polarityConflicts: 0,
+      objectConflicts: 0,
+      locatorConflicts: 0,
+      conflicts: []
+    };
+    if (!subjectNode || !graph?.nodes?.has(subjectNode.id)) return empty;
+
+    const { subject, verbs } = this._collectVerbClaimsForNode(subjectNode, graph);
+    if (!subject || verbs.size === 0) return empty;
+
+    const conflicts = [];
+    let polarityConflicts = 0;
+    let objectConflicts = 0;
+    let locatorConflicts = 0;
+
+    for (const [verb, bucket] of verbs.entries()) {
+      const { posObjects, negClaims } = bucket;
+      const scoped = this._getScopedResolution(subjectNode, subject, verb);
+      const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims);
+
+      // Skip conflicts explicitly partitioned into orthogonal contexts via DialecticSynthesisFlywheel
+      if (scoped && scoped.claimSignature === claimSignature) {
+        continue;
+      }
+
+      // 1. Polarity conflicts (same subject + verb + object, compatible locator)
+      const collidedPolarObjects = new Set();
+      for (const neg of negClaims) {
+        if (!posObjects.has(neg.object)) continue;
+        if (collidedPolarObjects.has(neg.object)) continue;
+        const posLocs = posObjects.get(neg.object);
+        const locatorCompatible = !neg.locator || posLocs.size === 0 || posLocs.has(neg.locator);
+        if (locatorCompatible) {
+          collidedPolarObjects.add(neg.object);
+          polarityConflicts++;
+          const posLoc = posLocs.size > 0 ? Array.from(posLocs)[0] : "";
+          const posClaimId = `fact:${subject}:${verb}:positive:${neg.object}${posLoc ? `@${posLoc}` : ""}`;
+          const negClaimId = `fact:${subject}:${verb}:negative:${neg.object}${neg.locator ? `@${neg.locator}` : ""}`;
+          conflicts.push({
+            key: `${subject}::${verb}::polarity::${neg.object}`,
+            kind: "polarity",
+            subject,
+            verb,
+            object: neg.object,
+            assumptions: [posClaimId, negClaimId],
+            claimSignature
+          });
+        }
+      }
+
+      // 2. Competing functional objects: (S, V, O1) vs (S, V, O2)
+      if (posObjects.size > 1) {
+        objectConflicts++;
+        const objs = Array.from(posObjects.keys()).sort();
+        const loc0 = Array.from(posObjects.get(objs[0]) || [])[0] || "";
+        const loc1 = Array.from(posObjects.get(objs[1]) || [])[0] || "";
+        conflicts.push({
+          key: `${subject}::${verb}::object`,
+          kind: "object",
+          subject,
+          verb,
+          objects: objs,
+          assumptions: [
+            `fact:${subject}:${verb}:positive:${objs[0]}${loc0 ? `@${loc0}` : ""}`,
+            `fact:${subject}:${verb}:positive:${objs[1]}${loc1 ? `@${loc1}` : ""}`
+          ],
+          claimSignature
+        });
+      }
+
+      // 3. Competing locators/units on same (S, V, O)
+      for (const [obj, locs] of posObjects.entries()) {
+        if (locs.size > 1) {
+          locatorConflicts++;
+          const sortedLocs = Array.from(locs).sort();
+          conflicts.push({
+            key: `${subject}::${verb}::locator::${obj}`,
+            kind: "locator",
+            subject,
+            verb,
+            object: obj,
+            locators: sortedLocs,
+            assumptions: [
+              `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[0]}`,
+              `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[1]}`
+            ],
+            claimSignature
+          });
+        }
+      }
+    }
+
+    return {
+      subjectId: subjectNode.id,
+      subject,
+      total: polarityConflicts + objectConflicts + locatorConflicts,
+      polarityConflicts,
+      objectConflicts,
+      locatorConflicts,
+      conflicts
+    };
+  }
+
+  _updateSubjectConflictCache(subjectId, subjectNode, graph) {
+    const prev = this._subjectConflicts.get(subjectId);
+    if (prev) {
+      this._conflictTotals.totalConflicts = Math.max(0, this._conflictTotals.totalConflicts - prev.total);
+      this._conflictTotals.polarityConflicts = Math.max(0, this._conflictTotals.polarityConflicts - prev.polarityConflicts);
+      this._conflictTotals.objectConflicts = Math.max(0, this._conflictTotals.objectConflicts - prev.objectConflicts);
+      this._conflictTotals.locatorConflicts = Math.max(0, this._conflictTotals.locatorConflicts - prev.locatorConflicts);
+    }
+
+    if (!subjectNode || !graph?.nodes?.has(subjectId)) {
+      this._subjectConflicts.delete(subjectId);
+      return null;
+    }
+
+    const next = this._analyzeSubjectNode(subjectNode, graph);
+    if (next.total > 0) {
+      this._subjectConflicts.set(subjectId, next);
+      this._conflictTotals.totalConflicts += next.total;
+      this._conflictTotals.polarityConflicts += next.polarityConflicts;
+      this._conflictTotals.objectConflicts += next.objectConflicts;
+      this._conflictTotals.locatorConflicts += next.locatorConflicts;
+      return next;
+    }
+
+    this._subjectConflicts.delete(subjectId);
+    return null;
+  }
+
+  _reconcileSubjectKeysInJTMS(prevKeys, subjectNode, verb) {
+    const jtms = this.agent?.truthMaintenanceEngine;
+    if (!jtms || prevKeys.size === 0) return;
+    for (const key of prevKeys) {
+      const rec = jtms.nogoodRecords?.get(key);
+      if (rec && rec.status === "ACTIVE" && (!verb || key.includes(`::${verb}::`))) {
+        rec.status = "RESOLVED";
+        rec.resolvedAt = Date.now();
+        rec.resolvedBy = "correction";
+        jtms.stats.nogoodsResolved++;
+      }
+    }
+  }
+
+  _awardReconciliationWisdom(conflictKey, domain = "StructuredReconciliation") {
+    if (!conflictKey || this._awardedConflictKeys.has(conflictKey)) return false;
+    this._awardedConflictKeys.add(conflictKey);
+
+    const a = this.agent;
+    const mdlf = a?.mdlfEngine || a?.mdlf;
+    if (mdlf && typeof mdlf.stepWisdomLyapunov === "function") {
+      mdlf.stepWisdomLyapunov({
+        evidenceGain: 0.85,
+        contradictionResolved: true,
+        noiseLevel: 0
+      });
+    }
+
+    if (a?.thoughtSelector) {
+      const ts = a.thoughtSelector;
+      ts.wisdomScore = Number(((ts.wisdomScore || 0) + 1).toFixed(1));
+      const progress = ts.wisdomScore / 150.0;
+      ts.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
+      ts.wisdomTitle = typeof ts.getMaturityTitle === "function" ? ts.getMaturityTitle() : (ts.wisdomTitle || "Initiate");
+      a.wisdomScore = ts.wisdomScore;
+      a.epistemicMaturity = ts.epistemicMaturity;
+      a.wisdomTitle = ts.wisdomTitle;
+      if (a.dialecticFlywheel) {
+        a.dialecticFlywheel.wisdomScore = ts.wisdomScore;
+      }
+    }
+    return true;
+  }
+
+  _awardResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts = []) {
+    const activeKeySet = new Set((activeConflicts || []).map((c) => c.key));
+    let resolvedAny = false;
+    for (const key of prevKeys) {
+      if (!activeKeySet.has(key)) {
+        const rec = this.agent?.truthMaintenanceEngine?.nogoodRecords?.get(key);
+        if (rec && rec.status === "ACTIVE") {
+          rec.status = "RESOLVED";
+          rec.resolvedAt = Date.now();
+          rec.resolvedBy = "structured_transition";
+          this.agent.truthMaintenanceEngine.stats.nogoodsResolved++;
+        }
+        this._awardReconciliationWisdom(key);
+        resolvedAny = true;
+      }
+    }
+    return resolvedAny;
+  }
+
+  _syncSubjectAfterMutation(subjectNode, prevKeys = new Set()) {
+    const graph = this.agent?.graph;
+    if (!graph || !subjectNode) return;
+    graph.conflictDirtyNodeIds?.delete(subjectNode.id);
+    const updated = this._updateSubjectConflictCache(subjectNode.id, subjectNode, graph);
+    const activeConflicts = updated?.conflicts || [];
+
+    const jtms = this.agent?.truthMaintenanceEngine;
+    if (jtms && typeof jtms.registerConflict === "function") {
+      for (const c of activeConflicts) {
+        jtms.registerConflict(c.key, c.assumptions, {
+          kind: c.kind,
+          source: "structured",
+          forceActive: true,
+          syncEntropy: false
+        });
+      }
+    }
+
+    const resolvedAny = this._awardResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts);
+    this.agent?.cognition?.updateConflictEntropy?.({ contradictionResolved: resolvedAny });
+  }
+
+  getStructuredConflictSummary() {
+    const graph = this.agent?.graph;
+    if (!graph?.nodes) {
+      return {
+        totalConflicts: 0,
+        polarityConflicts: 0,
+        objectConflicts: 0,
+        locatorConflicts: 0,
+        conflicts: []
+      };
+    }
+
+    if (!graph._initialStructuredScanDone) {
+      this._subjectConflicts.clear();
+      this._conflictTotals = {
+        totalConflicts: 0,
+        polarityConflicts: 0,
+        objectConflicts: 0,
+        locatorConflicts: 0
+      };
+      for (const node of graph.nodes.values()) {
+        if (!node) continue;
+        this._updateSubjectConflictCache(node.id, node, graph);
+      }
+      graph._initialStructuredScanDone = true;
+      graph.conflictDirtyNodeIds?.clear();
+    } else if (graph.conflictDirtyNodeIds && graph.conflictDirtyNodeIds.size > 0) {
+      for (const dirtyId of graph.conflictDirtyNodeIds) {
+        const node = graph.nodes.get(dirtyId) || null;
+        this._updateSubjectConflictCache(dirtyId, node, graph);
+      }
+      graph.conflictDirtyNodeIds.clear();
+    }
+
+    const allConflicts = [];
+    if (this._conflictTotals.totalConflicts > 0) {
+      for (const entry of this._subjectConflicts.values()) {
+        for (const c of entry.conflicts) allConflicts.push(c);
+      }
+    }
+
+    return {
+      totalConflicts: this._conflictTotals.totalConflicts,
+      polarityConflicts: this._conflictTotals.polarityConflicts,
+      objectConflicts: this._conflictTotals.objectConflicts,
+      locatorConflicts: this._conflictTotals.locatorConflicts,
+      conflicts: allConflicts
+    };
+  }
+
+  reconcileStructuredConflict({
+    subject,
+    verb,
+    thesisObject = "",
+    thesisContext = "Primary Regime",
+    antithesisObject = "",
+    antithesisContext = "Secondary Regime",
+    domain = "StructuredReconciliation"
+  } = {}) {
+    const graph = this.agent?.graph;
+    if (!graph?.nodes) return { reconciled: false, reason: "no_graph" };
+
+    this.getStructuredConflictSummary();
+    const normSubj = this._normalizeStructLabel(subject);
+    let normVerb = this._normalizeStructLabel(verb);
+    const normObjA = this._normalizeStructLabel(thesisObject);
+    const normObjB = this._normalizeStructLabel(antithesisObject || thesisObject);
+    const subjectId = Sys.hash(normSubj);
+    const subjectNode = graph.nodes.get(subjectId);
+    if (!subjectNode) return { reconciled: false, reason: "subject_not_found" };
+
+    const { verbs } = this._collectVerbClaimsForNode(subjectNode, graph);
+    if (!verbs.has(normVerb)) {
+      const inflected = this._inflectThirdPerson(normVerb);
+      if (inflected && verbs.has(inflected)) normVerb = inflected;
+    }
+    const bucket = verbs.get(normVerb);
+    if (!bucket) return { reconciled: false, reason: "verb_not_found" };
+
+    const prevEntry = this._subjectConflicts.get(subjectId);
+    const prevKeys = new Set(
+      (prevEntry?.conflicts || [])
+        .filter((c) => c.verb === normVerb)
+        .map((c) => c.key)
+    );
+
+    const claimSignature = this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims);
+    const thesisStmt = `${normSubj} ${normVerb} ${normObjA || Array.from(bucket.posObjects.keys())[0] || "state"}`;
+    const antithesisStmt = bucket.negClaims.length > 0 && normObjA === normObjB
+      ? `${normSubj} ${this._formatDenialPhrase(normVerb, bucket.negClaims[0].style)} ${normObjB}`
+      : `${normSubj} ${normVerb} ${normObjB}`;
+
+    let synthesis = null;
+    const prevWisdom = this.agent?.thoughtSelector?.wisdomScore ?? 0;
+    if (this.agent?.dialecticFlywheel?.synthesizeContradiction) {
+      synthesis = this.agent.dialecticFlywheel.synthesizeContradiction(
+        { statement: thesisStmt, context: thesisContext, confidence: 0.85 },
+        { statement: antithesisStmt, context: antithesisContext, confidence: 0.85 },
+        domain,
+        { skipEntropySync: true }
+      );
+    }
+
+    const record = {
+      kind: bucket.negClaims.length > 0 && normObjA === normObjB ? "polarity" : "context_split",
+      thesisObject: normObjA,
+      thesisContext: String(thesisContext || "Primary Regime").trim(),
+      antithesisObject: normObjB,
+      antithesisContext: String(antithesisContext || "Secondary Regime").trim(),
+      domain,
+      claimSignature,
+      reconciledAt: Date.now()
+    };
+
+    if (!subjectNode.scopedResolutions || typeof subjectNode.scopedResolutions !== "object") {
+      subjectNode.scopedResolutions = {};
+    }
+    subjectNode.scopedResolutions[normVerb] = record;
+    this._scopedResolutions.set(`${normSubj}::${normVerb}`, record);
+    for (const k of prevKeys) {
+      this._awardedConflictKeys.add(k);
+    }
+
+    if (this.agent?.thoughtSelector && this.agent.thoughtSelector.wisdomScore <= prevWisdom) {
+      const ts = this.agent.thoughtSelector;
+      ts.wisdomScore = Number(((ts.wisdomScore || 0) + 1).toFixed(1));
+      const progress = ts.wisdomScore / 150.0;
+      ts.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
+      ts.wisdomTitle = typeof ts.getMaturityTitle === "function" ? ts.getMaturityTitle() : (ts.wisdomTitle || "Initiate");
+      this.agent.wisdomScore = ts.wisdomScore;
+      this.agent.epistemicMaturity = ts.epistemicMaturity;
+      this.agent.wisdomTitle = ts.wisdomTitle;
+    }
+    if (this.agent?.dialecticFlywheel && this.agent?.thoughtSelector) {
+      this.agent.dialecticFlywheel.wisdomScore = this.agent.thoughtSelector.wisdomScore;
+    }
+
+    if (this.agent?.truthMaintenanceEngine) {
+      const claimA = `fact:${normSubj}:${normVerb}:positive:${normObjA}`;
+      const claimB = bucket.negClaims.length > 0 && normObjA === normObjB
+        ? `fact:${normSubj}:${normVerb}:negative:${normObjB}`
+        : `fact:${normSubj}:${normVerb}:positive:${normObjB}`;
+      for (const k of prevKeys) {
+        this.agent.truthMaintenanceEngine.reconcileScopedConflict(
+          k, claimA, claimB, record.thesisContext, record.antithesisContext,
+          { kind: record.kind, source: "structured", syncEntropy: false }
+        );
+      }
+    }
+
+    graph.markDirty(subjectNode.id);
+    graph.markConflictDirty(subjectNode.id);
+    const summary = this.getStructuredConflictSummary();
+    this.agent?.cognition?.updateConflictEntropy?.({ contradictionResolved: true });
+
+    return {
+      reconciled: true,
+      subject: normSubj,
+      verb: normVerb,
+      claimSignature,
+      totalConflicts: summary.totalConflicts,
+      synthesis
     };
   }
 
@@ -1068,6 +1676,21 @@ export class KnowledgeManager {
       negativeMatches.length > 1 ||
       (objectMatches.length > 0 && negativeMatches.length > 0)
     ) {
+      const scoped = this._getScopedResolution(subjectNode, subject, verb);
+      if (scoped) {
+        const { verbs } = this._collectVerbClaimsForNode(subjectNode, graph);
+        const bucket = verbs.get(verb);
+        if (bucket && this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims) === scoped.claimSignature) {
+          return {
+            text: `Reconciled context-scoped assertions for ${subjectText} ${verb}: ${scoped.thesisObject} [${scoped.thesisContext}]; ${scoped.antithesisObject} [${scoped.antithesisContext}].`,
+            subject,
+            verb,
+            reconciled: true,
+            conflict: false,
+            source: "structured-memory-dialectic-scoped"
+          };
+        }
+      }
       const claims = [
         ...objectMatches.map(match => `positive: ${match.label}`),
         ...negativeMatches.map(match =>

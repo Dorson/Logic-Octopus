@@ -39,7 +39,7 @@ export class DialecticSynthesisFlywheel {
    * Reconciles two contradictory propositions by isolating their respective domain contexts,
    * preserving bimodal particle hypotheses, and contracting PAC-Bayes Lyapunov entropy.
    */
-  synthesizeContradiction(thesis, antithesis, domain = "General") {
+  synthesizeContradiction(thesis, antithesis, domain = "General", options = {}) {
     const t0 = performance.now();
 
     const stmt1 = (thesis?.statement || "").trim();
@@ -144,6 +144,12 @@ export class DialecticSynthesisFlywheel {
       this.wisdomScore = ts.wisdomScore;
     } else {
       this.wisdomScore = Number((this.wisdomScore + wisdomIncrement).toFixed(1));
+    }
+
+    if (!options.skipEntropySync && this.agent?.cognition && typeof this.agent.cognition.updateConflictEntropy === "function") {
+      try {
+        this.agent.cognition.updateConflictEntropy({ contradictionResolved: true, stepMdlf: false });
+      } catch (_) {}
     }
 
     const modeSummary = smcEval?.bimodal?.isBimodal

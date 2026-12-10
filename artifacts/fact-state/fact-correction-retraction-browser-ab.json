@@ -1,0 +1,795 @@
+{
+  "generatedAt": "2026-12-10T15:56:55.800Z",
+  "design": "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Each side submits four pairs of user turns through real AgentCore.handleUser(): a To-clarify correction, a Correction:-prefixed correction, an explicit Retract:-prefixed fact retraction, and two conflicting plain assertions. Only free-form response generation is stubbed for fact/update turns. Tests inspect typed graph edges and the actual memory answer path, flush the relevant nodes through production PersistenceManager, reload the full app from IndexedDB, and query via normal chat. Conflicting assertions must remain ambiguous rather than returning an arbitrary claim. This is a deterministic structured-memory state-transition benchmark, not a general NLU benchmark or truth-verification test.",
+  "baseline": {
+    "cases": [
+      {
+        "id": "clarification",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite sensor",
+          "verb": "measures",
+          "object": "pressure",
+          "locator": "kilopascals"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite sensor measures pressure in kilopascals.",
+        "updateSpeechAct": "CLARIFICATION",
+        "updateParse": {
+          "subject": "clarify zephyrite sensor",
+          "verb": "measures",
+          "object": "temperature",
+          "locator": "degrees Celsius"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "temperature"
+          },
+          {
+            "relation": "measures_in:temperature",
+            "target": "fact_locator:temperature|degrees celsius"
+          }
+        ],
+        "queryAfterUpdate": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "temperature"
+          },
+          {
+            "relation": "measures_in:temperature",
+            "target": "fact_locator:temperature|degrees celsius"
+          }
+        ],
+        "afterReloadReply": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "afterReloadContainsExpected": true
+      },
+      {
+        "id": "correction-prefix",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite meter",
+          "verb": "measures",
+          "object": "voltage",
+          "locator": "volts"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite meter measures voltage in volts.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Correction: zephyrite meter",
+          "verb": "measures",
+          "object": "current",
+          "locator": "amperes"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "current"
+          },
+          {
+            "relation": "measures_in:current",
+            "target": "fact_locator:current|amperes"
+          }
+        ],
+        "queryAfterUpdate": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "current"
+          },
+          {
+            "relation": "measures_in:current",
+            "target": "fact_locator:current|amperes"
+          }
+        ],
+        "afterReloadReply": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "afterReloadContainsExpected": true
+      },
+      {
+        "id": "retraction",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite relay transmits signals in megahertz.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Retract: zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "structuredIngestCallsForUpdate": 0,
+        "edgesAfterUpdate": [],
+        "queryAfterUpdate": null,
+        "afterReloadEdges": [
+          {
+            "relation": "assoc",
+            "target": "entropy increase"
+          },
+          {
+            "relation": "assoc",
+            "target": "temperature rise"
+          },
+          {
+            "relation": "assoc",
+            "target": "energy dissipation"
+          },
+          {
+            "relation": "assoc",
+            "target": "humans"
+          }
+        ],
+        "afterReloadReply": "GENERAL_FALLBACK",
+        "afterReloadContainsExpected": false
+      },
+      {
+        "id": "conflict",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "wind speed",
+          "locator": "knots"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite compass measures wind speed in knots.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "direction",
+          "locator": "degrees"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "wind speed"
+          },
+          {
+            "relation": "measures_in:wind speed",
+            "target": "fact_locator:wind speed|knots"
+          },
+          {
+            "relation": "measures",
+            "target": "direction"
+          },
+          {
+            "relation": "measures_in:direction",
+            "target": "fact_locator:direction|degrees"
+          }
+        ],
+        "queryAfterUpdate": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "wind speed"
+          },
+          {
+            "relation": "measures_in:wind speed",
+            "target": "fact_locator:wind speed|knots"
+          },
+          {
+            "relation": "measures",
+            "target": "direction"
+          },
+          {
+            "relation": "measures_in:direction",
+            "target": "fact_locator:direction|degrees"
+          }
+        ],
+        "afterReloadReply": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "afterReloadContainsExpected": false
+      }
+    ],
+    "updatesSentToStructuredIngest": 3,
+    "allRelevantNodesFlushed": true,
+    "reasoningCallsForUpdates": 5,
+    "reasoningCallsAfterReload": 1,
+    "pageErrors": [],
+    "byId": {
+      "clarification": {
+        "id": "clarification",
+        "subject": "zephyrite sensor",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite sensor",
+          "verb": "measures",
+          "object": "pressure",
+          "locator": "kilopascals"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "pressure"
+            },
+            {
+              "relation": "measures_in:pressure",
+              "target": "fact_locator:pressure|kilopascals"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite sensor measures pressure in kilopascals.",
+        "update": "To clarify, the zephyrite sensor measures temperature in degrees Celsius.",
+        "updateSpeechAct": "CLARIFICATION",
+        "updateParse": {
+          "subject": "clarify zephyrite sensor",
+          "verb": "measures",
+          "object": "temperature",
+          "locator": "degrees Celsius"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "temperature"
+            },
+            {
+              "relation": "measures_in:temperature",
+              "target": "fact_locator:temperature|degrees celsius"
+            }
+          ]
+        },
+        "queryAfterUpdate": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "reasoningCallsAfterUpdate": 1
+      },
+      "correction-prefix": {
+        "id": "correction-prefix",
+        "subject": "zephyrite meter",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite meter",
+          "verb": "measures",
+          "object": "voltage",
+          "locator": "volts"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "voltage"
+            },
+            {
+              "relation": "measures_in:voltage",
+              "target": "fact_locator:voltage|volts"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite meter measures voltage in volts.",
+        "update": "Correction: The zephyrite meter measures current in amperes.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Correction: zephyrite meter",
+          "verb": "measures",
+          "object": "current",
+          "locator": "amperes"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "current"
+            },
+            {
+              "relation": "measures_in:current",
+              "target": "fact_locator:current|amperes"
+            }
+          ]
+        },
+        "queryAfterUpdate": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "reasoningCallsAfterUpdate": 2
+      },
+      "retraction": {
+        "id": "retraction",
+        "subject": "zephyrite relay",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "transmits",
+              "target": "signals"
+            },
+            {
+              "relation": "transmits_in:signals",
+              "target": "fact_locator:signals|megahertz"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite relay transmits signals in megahertz.",
+        "update": "Retract: The zephyrite relay transmits signals in megahertz.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Retract: zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "structuredIngestCallsForUpdate": 0,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": []
+        },
+        "queryAfterUpdate": null,
+        "reasoningCallsAfterUpdate": 3
+      },
+      "conflict": {
+        "id": "conflict",
+        "subject": "zephyrite compass",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "wind speed",
+          "locator": "knots"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "wind speed"
+            },
+            {
+              "relation": "measures_in:wind speed",
+              "target": "fact_locator:wind speed|knots"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite compass measures wind speed in knots.",
+        "update": "The zephyrite compass measures direction in degrees.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "direction",
+          "locator": "degrees"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "wind speed"
+            },
+            {
+              "relation": "measures_in:wind speed",
+              "target": "fact_locator:wind speed|knots"
+            },
+            {
+              "relation": "measures",
+              "target": "direction"
+            },
+            {
+              "relation": "measures_in:direction",
+              "target": "fact_locator:direction|degrees"
+            }
+          ]
+        },
+        "queryAfterUpdate": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "reasoningCallsAfterUpdate": 5
+      }
+    }
+  },
+  "candidate": {
+    "cases": [
+      {
+        "id": "clarification",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite sensor",
+          "verb": "measures",
+          "object": "pressure",
+          "locator": "kilopascals"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite sensor measures pressure in kilopascals.",
+        "updateSpeechAct": "CLARIFICATION",
+        "updateParse": {
+          "subject": "clarify zephyrite sensor",
+          "verb": "measures",
+          "object": "temperature",
+          "locator": "degrees Celsius"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "temperature"
+          },
+          {
+            "relation": "measures_in:temperature",
+            "target": "fact_locator:temperature|degrees celsius"
+          }
+        ],
+        "queryAfterUpdate": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "temperature"
+          },
+          {
+            "relation": "measures_in:temperature",
+            "target": "fact_locator:temperature|degrees celsius"
+          }
+        ],
+        "afterReloadReply": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "afterReloadContainsExpected": true
+      },
+      {
+        "id": "correction-prefix",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite meter",
+          "verb": "measures",
+          "object": "voltage",
+          "locator": "volts"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite meter measures voltage in volts.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Correction: zephyrite meter",
+          "verb": "measures",
+          "object": "current",
+          "locator": "amperes"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "current"
+          },
+          {
+            "relation": "measures_in:current",
+            "target": "fact_locator:current|amperes"
+          }
+        ],
+        "queryAfterUpdate": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "current"
+          },
+          {
+            "relation": "measures_in:current",
+            "target": "fact_locator:current|amperes"
+          }
+        ],
+        "afterReloadReply": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "afterReloadContainsExpected": true
+      },
+      {
+        "id": "retraction",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite relay transmits signals in megahertz.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Retract: zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "structuredIngestCallsForUpdate": 0,
+        "edgesAfterUpdate": [],
+        "queryAfterUpdate": null,
+        "afterReloadEdges": [
+          {
+            "relation": "assoc",
+            "target": "entropy increase"
+          },
+          {
+            "relation": "assoc",
+            "target": "temperature rise"
+          },
+          {
+            "relation": "assoc",
+            "target": "energy dissipation"
+          },
+          {
+            "relation": "assoc",
+            "target": "ice melt"
+          }
+        ],
+        "afterReloadReply": "GENERAL_FALLBACK",
+        "afterReloadContainsExpected": false
+      },
+      {
+        "id": "conflict",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "wind speed",
+          "locator": "knots"
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite compass measures wind speed in knots.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "direction",
+          "locator": "degrees"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "edgesAfterUpdate": [
+          {
+            "relation": "measures",
+            "target": "wind speed"
+          },
+          {
+            "relation": "measures_in:wind speed",
+            "target": "fact_locator:wind speed|knots"
+          },
+          {
+            "relation": "measures",
+            "target": "direction"
+          },
+          {
+            "relation": "measures_in:direction",
+            "target": "fact_locator:direction|degrees"
+          }
+        ],
+        "queryAfterUpdate": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "afterReloadEdges": [
+          {
+            "relation": "measures",
+            "target": "wind speed"
+          },
+          {
+            "relation": "measures_in:wind speed",
+            "target": "fact_locator:wind speed|knots"
+          },
+          {
+            "relation": "measures",
+            "target": "direction"
+          },
+          {
+            "relation": "measures_in:direction",
+            "target": "fact_locator:direction|degrees"
+          }
+        ],
+        "afterReloadReply": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "afterReloadContainsExpected": false
+      }
+    ],
+    "updatesSentToStructuredIngest": 3,
+    "allRelevantNodesFlushed": true,
+    "reasoningCallsForUpdates": 5,
+    "reasoningCallsAfterReload": 1,
+    "pageErrors": [],
+    "byId": {
+      "clarification": {
+        "id": "clarification",
+        "subject": "zephyrite sensor",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite sensor",
+          "verb": "measures",
+          "object": "pressure",
+          "locator": "kilopascals"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "pressure"
+            },
+            {
+              "relation": "measures_in:pressure",
+              "target": "fact_locator:pressure|kilopascals"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite sensor measures pressure in kilopascals.",
+        "update": "To clarify, the zephyrite sensor measures temperature in degrees Celsius.",
+        "updateSpeechAct": "CLARIFICATION",
+        "updateParse": {
+          "subject": "clarify zephyrite sensor",
+          "verb": "measures",
+          "object": "temperature",
+          "locator": "degrees Celsius"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "temperature"
+            },
+            {
+              "relation": "measures_in:temperature",
+              "target": "fact_locator:temperature|degrees celsius"
+            }
+          ]
+        },
+        "queryAfterUpdate": "Stored assertion: Zephyrite sensor measures temperature in degrees celsius.",
+        "reasoningCallsAfterUpdate": 1
+      },
+      "correction-prefix": {
+        "id": "correction-prefix",
+        "subject": "zephyrite meter",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite meter",
+          "verb": "measures",
+          "object": "voltage",
+          "locator": "volts"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "voltage"
+            },
+            {
+              "relation": "measures_in:voltage",
+              "target": "fact_locator:voltage|volts"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite meter measures voltage in volts.",
+        "update": "Correction: The zephyrite meter measures current in amperes.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Correction: zephyrite meter",
+          "verb": "measures",
+          "object": "current",
+          "locator": "amperes"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "current"
+            },
+            {
+              "relation": "measures_in:current",
+              "target": "fact_locator:current|amperes"
+            }
+          ]
+        },
+        "queryAfterUpdate": "Stored assertion: Zephyrite meter measures current in amperes.",
+        "reasoningCallsAfterUpdate": 2
+      },
+      "retraction": {
+        "id": "retraction",
+        "subject": "zephyrite relay",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "transmits",
+              "target": "signals"
+            },
+            {
+              "relation": "transmits_in:signals",
+              "target": "fact_locator:signals|megahertz"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite relay transmits signals in megahertz.",
+        "update": "Retract: The zephyrite relay transmits signals in megahertz.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "Retract: zephyrite relay",
+          "verb": "transmits",
+          "object": "signals",
+          "locator": "megahertz"
+        },
+        "structuredIngestCallsForUpdate": 0,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": []
+        },
+        "queryAfterUpdate": null,
+        "reasoningCallsAfterUpdate": 3
+      },
+      "conflict": {
+        "id": "conflict",
+        "subject": "zephyrite compass",
+        "initialSpeechAct": "ASSERTION",
+        "initialParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "wind speed",
+          "locator": "knots"
+        },
+        "initialState": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "wind speed"
+            },
+            {
+              "relation": "measures_in:wind speed",
+              "target": "fact_locator:wind speed|knots"
+            }
+          ]
+        },
+        "queryAfterInitial": "Stored assertion: Zephyrite compass measures wind speed in knots.",
+        "update": "The zephyrite compass measures direction in degrees.",
+        "updateSpeechAct": "ASSERTION",
+        "updateParse": {
+          "subject": "zephyrite compass",
+          "verb": "measures",
+          "object": "direction",
+          "locator": "degrees"
+        },
+        "structuredIngestCallsForUpdate": 1,
+        "stateAfterUpdate": {
+          "subjectNodeFound": true,
+          "edges": [
+            {
+              "relation": "measures",
+              "target": "wind speed"
+            },
+            {
+              "relation": "measures_in:wind speed",
+              "target": "fact_locator:wind speed|knots"
+            },
+            {
+              "relation": "measures",
+              "target": "direction"
+            },
+            {
+              "relation": "measures_in:direction",
+              "target": "fact_locator:direction|degrees"
+            }
+          ]
+        },
+        "queryAfterUpdate": "I have conflicting positive and negative stored assertions for Zephyrite compass measures: positive: wind speed; positive: direction. Please clarify which claim is current.",
+        "reasoningCallsAfterUpdate": 5
+      }
+    }
+  },
+  "gates": {
+    "baselineFailsExplicitClarification": false,
+    "baselineFailsCorrectionPrefix": false,
+    "baselineFailsRetraction": false,
+    "baselinePreservesConflictingAssertionsAsAmbiguous": false,
+    "candidateAppliesClarificationAndPersists": true,
+    "candidateAppliesCorrectionPrefixAndPersists": true,
+    "candidateRetractsFactAndPersists": true,
+    "candidateReturnsBothConflictingValuesForClarification": true,
+    "allCandidateRelevantNodesFlushed": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligible": false
+}

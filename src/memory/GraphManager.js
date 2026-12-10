@@ -28,6 +28,8 @@ export class GraphManager {
     this.dirtySet = new Set();
     this.persistenceDirtySet = new Set();
     this.persistenceDeleteSet = new Set();
+    this.conflictDirtyNodeIds = new Set();
+    this._initialStructuredScanDone = false;
     this.dirtyLSH = false;
     this._isRebuildingLSH = false;
     this.activeNodeSet = new Set();
@@ -215,6 +217,11 @@ export class GraphManager {
     this.persistenceDirtySet.add(id);
   }
 
+  markConflictDirty(id) {
+    if (!id || !this._initialStructuredScanDone) return;
+    this.conflictDirtyNodeIds.add(id);
+  }
+
   setNode(id, node) {
     const isNew = !this.nodes.has(id);
     if (isNew) {
@@ -228,6 +235,7 @@ export class GraphManager {
       this.chunkManager.assignNode(node);
     }
     this.markDirty(id);
+    this.markConflictDirty(id);
     if (this.bitIntel && this.bitIntel.adjMatrix) {
       const idx = this.bitIntel.adjMatrix.getIndex(id);
       if (idx !== -1) {
@@ -387,6 +395,7 @@ export class GraphManager {
       if (isFormalUpgrade) {
         node.oRels[existingIdx] = relation;
         this.markDirty(node.id);
+        this.markConflictDirty(node.id);
         this.version++;
         return true;
       }
@@ -398,6 +407,7 @@ export class GraphManager {
     node.oNames.push(targetLbl);
     node.oRels.push(relation);
     this.markDirty(node.id);
+    this.markConflictDirty(node.id);
     this._bloomSet(node.id, targetId);
     this.version++;
     if (this.bitIntel && this.bitIntel.adjMatrix) {
@@ -484,6 +494,7 @@ export class GraphManager {
       if (node.oNames) node.oNames.pop();
       if (node.oRels) node.oRels.pop();
       this.markDirty(node.id);
+      this.markConflictDirty(node.id);
       this.updateTopKMask(node);
       this.version++;
       if (this.bitIntel && this.bitIntel.adjMatrix && this.bitIntel.adjMatrix.removeEdge) {
@@ -1060,6 +1071,7 @@ export class GraphManager {
                 if (idx !== -1) {
                   const lastIdx = uNode.oIds.length - 1; if (idx !== lastIdx) { uNode.oIds[idx] = uNode.oIds[lastIdx]; if (uNode.oNames) uNode.oNames[idx] = uNode.oNames[lastIdx]; if (uNode.oRels) uNode.oRels[idx] = uNode.oRels[lastIdx]; } uNode.oIds.pop(); if (uNode.oNames) uNode.oNames.pop(); if (uNode.oRels) uNode.oRels.pop();
                   this.markDirty(uNode.id);
+                  this.markConflictDirty(uNode.id);
                 }
               }
             }
@@ -1083,6 +1095,7 @@ export class GraphManager {
             if (uNode.oNames) uNode.oNames.pop();
             if (uNode.oRels) uNode.oRels.pop();
             this.markDirty(uNode.id);
+            this.markConflictDirty(uNode.id);
           }
         }
       }
@@ -1107,6 +1120,7 @@ export class GraphManager {
     this.dirtySet.delete(id);
     this.persistenceDirtySet.delete(id);
     this.persistenceDeleteSet.add(id);
+    this.markConflictDirty(id);
     if (this.chunkManager) {
       this.chunkManager.removeNode(id);
     }
