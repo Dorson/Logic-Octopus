@@ -15626,9 +15626,15 @@ export class SelfTest {
         throw new Error("Second chained thought formulation failed");
       }
 
-      // Verify that chain 2 recognized chain 1's verified concepts as grounded knowns
-      if (chain2.boundaries.knownCount === 0 && out1.verifiedConcepts.length > 0) {
-        throw new Error("Chained thought failed to inherit verified concepts as grounded knowns");
+      // Internal support remains provisional in the next cycle and cannot be promoted
+      // to externally validated knowledge merely by chaining thought outputs.
+      if (
+        !Array.isArray(out1.internallySupportedConcepts) ||
+        !Array.isArray(out1.validatedConcepts) ||
+        out1.validatedConcepts.length !== 0 ||
+        out1.verifiedConcepts.length !== 0
+      ) {
+        throw new Error("Chained thought exposed internal support as validated knowledge");
       }
 
       // 3. Verify Organic Wisdom Maturation Status
@@ -15637,9 +15643,9 @@ export class SelfTest {
         throw new Error("Invalid wisdom status report");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 635 Test] Verified Cognitive Tools Dispatch (Logic, World Model, Memory, Language, Wisdom), Chained Parameter Inputs & Epistemic Maturation: individual thoughts select tools on demand, outputs bind as inputs for next thoughts, and wisdom evolves from nascent baseline to ${wisdomStatus.wisdomTitle}.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 635 Test] Verified cognitive tool dispatch, chained parameter inputs, and explicit separation of provisional internal support from validated knowledge.\n`);
 
-      return `Phase 635 verified: Cognitive Tools Dispatch & Chained Thought Parameter Flow operational; verified tools (Logic, World Model, Memory, Language, Wisdom), output-to-input parameter binding, and organic epistemic maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 635 verified: Cognitive tool dispatch and chained thought flow operational; internal support remains provisional until independent evidence is validated (Experience: ${wisdomStatus.experienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 636: Multi-Source Inquiry Gating, Quiescent Consolidation & Swarm Natural Language Telemetry Verification", async (agent) => {
@@ -15768,8 +15774,8 @@ export class SelfTest {
         revRes.revisedSteps,
         { cloudCoherence: 0.85 }
       );
-      if (!conclusionObj.conclusionText.includes("Dialectic synthesis resolved thesis") || !conclusionObj.conclusionText.includes(topTriad.synthesis)) {
-        throw new Error(`Conclusion text failed to articulate dialectic synthesis: "${conclusionObj.conclusionText}"`);
+      if (!conclusionObj.conclusionText.includes("Candidate dialectic synthesis (not factually resolved)") || !conclusionObj.conclusionText.includes(topTriad.synthesis)) {
+        throw new Error(`Conclusion text failed to label and articulate the provisional dialectic synthesis: "${conclusionObj.conclusionText}"`);
       }
 
       // 4. Generated dialectic output is a context partition, not empirical resolution.
@@ -15874,6 +15880,12 @@ export class SelfTest {
       if (!art.id || !art.timestamp || !art.premise || !art.status) {
         throw new Error(`Malformed epistemic artifact structure: ${JSON.stringify(art)}`);
       }
+      if (art.status !== "UNVERIFIED_INTERNAL" || art.evidenceValidated !== false || art.evidenceGain !== 0) {
+        throw new Error("Thought-chain artifact overstated internal progress as independently validated evidence");
+      }
+      if (!Array.isArray(art.provisionalPropositions) || !Array.isArray(art.candidateSyntheses)) {
+        throw new Error("Thought-chain artifact did not preserve provisional hypotheses explicitly");
+      }
 
       // 2. Verify VFS Persistence of the Artifact
       const jsonContent = await VFS.read(`/artifacts/epistemic_brief_${art.id}.json`);
@@ -15901,7 +15913,11 @@ export class SelfTest {
         throw new Error("Artifacts index did not contain newly synthesized artifact");
       }
 
-      // 4. Verify Standalone Synthesis with Dialectic Triads & Theorems
+      // 4. Verify Standalone Synthesis preserves unverified material as provisional.
+      const priorSynthesisRaw = await VFS.read("/memory/knowledge_synthesis.json");
+      const priorSynthesis = priorSynthesisRaw ? JSON.parse(priorSynthesisRaw) : { theorems: [], dialecticSyntheses: [] };
+      const priorTheoremCount = Array.isArray(priorSynthesis.theorems) ? priorSynthesis.theorems.length : 0;
+      const priorSynthesisCount = Array.isArray(priorSynthesis.dialecticSyntheses) ? priorSynthesis.dialecticSyntheses.length : 0;
       const standaloneArt = await synth.synthesizeArtifact({
         premise: "conservation of information across black hole event horizons",
         conclusionText: "Hawking radiation unitarity is strictly preserved under AdS/CFT holographic boundary duality",
@@ -15918,22 +15934,36 @@ export class SelfTest {
         suggestedNextInquiries: ["empirical tests of page curve in quantum gravity"]
       });
 
-      if (!standaloneArt || standaloneArt.theorems.length !== 2 || standaloneArt.dialecticTriads.length !== 1) {
-        throw new Error("Standalone artifact synthesis failed theorem or triad extraction");
+      if (
+        !standaloneArt ||
+        standaloneArt.status !== "UNVERIFIED_INTERNAL" ||
+        standaloneArt.evidenceValidated !== false ||
+        standaloneArt.evidenceGain !== 0 ||
+        standaloneArt.theorems.length !== 0 ||
+        standaloneArt.provisionalPropositions.length !== 2 ||
+        standaloneArt.dialecticTriads.length !== 0 ||
+        standaloneArt.candidateSyntheses.length !== 1
+      ) {
+        throw new Error("Standalone artifact promoted internally labelled propositions or generated triads into verified knowledge");
       }
 
-      // 5. Verify Knowledge Synthesis Consolidation
+      // 5. Verify the durable verified-knowledge catalog was not changed by unverified material.
       const synthReport = await VFS.read("/memory/knowledge_synthesis.json");
-      if (!synthReport) {
-        throw new Error("Expected /memory/knowledge_synthesis.json in VFS");
+      if (!priorSynthesisRaw && synthReport) {
+        throw new Error("Unverified artifact unexpectedly created a durable verified-knowledge catalog");
       }
-      const parsedSynth = JSON.parse(synthReport);
-      if (!Array.isArray(parsedSynth.theorems) || !Array.isArray(parsedSynth.dialecticSyntheses)) {
-        throw new Error("Invalid knowledge_synthesis.json structure");
-      }
-      const hasSynthesis = parsedSynth.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement");
-      if (!hasSynthesis) {
-        throw new Error("Dialectic synthesis was not committed to knowledge_synthesis.json");
+      if (priorSynthesisRaw) {
+        const parsedSynth = JSON.parse(synthReport);
+        if (!Array.isArray(parsedSynth.theorems) || !Array.isArray(parsedSynth.dialecticSyntheses)) {
+          throw new Error("Invalid knowledge_synthesis.json structure");
+        }
+        if (parsedSynth.theorems.length !== priorTheoremCount || parsedSynth.dialecticSyntheses.length !== priorSynthesisCount) {
+          throw new Error("Unverified artifact changed the durable verified-knowledge catalog");
+        }
+        if (parsedSynth.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement") &&
+            !priorSynthesis.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement")) {
+          throw new Error("Unverified candidate synthesis was committed as a verified knowledge item");
+        }
       }
 
       // 6. Verify Telemetry Emission
@@ -15944,9 +15974,9 @@ export class SelfTest {
         throw new Error("SYS_EPISTEMIC_ARTIFACT event was not captured or ID mismatched");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 642 Test] Verified Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry: Schema-validated artifact creation, JSON/Markdown dual-file persistence, /artifacts/index.json tracking, knowledge synthesis consolidation, and real-time telemetry broadcast.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 642 Test] Verified artifact persistence and telemetry while keeping unverified internal propositions / generated syntheses out of the verified-knowledge catalog.\n`);
 
-      return `Phase 642 verified: Epistemic Artifact Synthesis & Structured VFS Goal Production fully operational; verified artifacts created (Total: ${synth.totalArtifacts}), VFS JSON/MD storage, index cataloging, dialectic knowledge consolidation, and real-time telemetry emission.`;
+      return `Phase 642 verified: Epistemic artifact persistence and telemetry operational; unverified material remains provisional and cannot enter durable verified theorem / dialectic catalogs (Artifacts: ${synth.totalArtifacts}).`;
     });
 
     this.registerTest("Phase 643: High-Performance Bitsliced Belief Propagation Vectorization & Real-Time Benchmark Verification", async (agent) => {
