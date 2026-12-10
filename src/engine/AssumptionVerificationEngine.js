@@ -161,15 +161,19 @@ export class AssumptionVerificationEngine {
 
     // Convert accumulated Log-Odds to Exact Posterior Confidence via Sigmoid: P = 1 / (1 + e^-logOdds)
     const confidence = 1.0 / (1.0 + Math.exp(-logOdds));
-    const verified = confidence >= 0.5 && spuriousness <= 0.5 && sprtDecision !== "ACCEPT_H0_REFUTED";
+    // A posterior at or above 0.5 is not sufficient for verification while the
+    // sequential test is still sampling. Only an explicit H1 boundary crossing
+    // may count as verified; an unresolved test must remain inconclusive.
+    const verified = confidence >= 0.5 && spuriousness <= 0.5 && sprtDecision === "ACCEPT_H1_VERIFIED";
+    const isInconclusiveDecision = sprtDecision === "CONTINUE_SAMPLING";
 
     if (verified) {
       this.verifiedCount++;
-    } else {
+    } else if (!isInconclusiveDecision) {
       this.refutedCount++;
     }
 
-    const status = verified ? "VERIFIED" : "REFUTED";
+    const status = verified ? "VERIFIED" : (isInconclusiveDecision ? "INCONCLUSIVE" : "REFUTED");
     const verificationSentence = `Assumption Verification [${label}]: ${status} via Bayesian Log-Odds Fusion (Confidence: ${(confidence * 100).toFixed(1)}%, Log-Odds: ${logOdds.toFixed(2)}, Decision: ${sprtDecision}).`;
 
     const caveatStr = failureReasons.length > 0 ? failureReasons.join("; ") : "";
@@ -177,7 +181,9 @@ export class AssumptionVerificationEngine {
       ? (caveatStr
           ? `Verified coherent via Bayesian evidence fusion (caveat: ${caveatStr})`
           : "Verified coherent via Bayesian evidence fusion")
-      : (caveatStr || "Refuted by Bayesian evidence threshold");
+      : (isInconclusiveDecision
+          ? "Insufficient evidence; sampling must continue."
+          : (caveatStr || "Refuted by Bayesian evidence threshold"));
 
     const record = {
       label,
@@ -225,8 +231,8 @@ export class AssumptionVerificationEngine {
 
     if (!options.silent) {
       bus.emit("SYS_LOG", {
-        type: verified ? "VERIFY_OK" : "VERIFY_REFUTED",
-        msg: `Assumption Verification [${label}]: ${verified ? "VERIFIED" : "REFUTED"} (Conf: ${(confidence * 100).toFixed(1)}%, LogOdds: ${logOdds.toFixed(2)}, SPRT: ${sprtDecision}, Spuriousness: ${(spuriousness * 100).toFixed(1)}%). ${record.reason}`
+        type: verified ? "VERIFY_OK" : (isInconclusiveDecision ? "VERIFY_PENDING" : "VERIFY_REFUTED"),
+        msg: `Assumption Verification [${label}]: ${status} (Conf: ${(confidence * 100).toFixed(1)}%, LogOdds: ${logOdds.toFixed(2)}, SPRT: ${sprtDecision}, Spuriousness: ${(spuriousness * 100).toFixed(1)}%). ${record.reason}`
       });
     }
 
