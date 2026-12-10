@@ -51,8 +51,8 @@ try {
   failures.push(`dist/manifest.json is invalid JSON: ${error.message}`);
 }
 
-check("Built HTML references the external Vite bootstrap chunk", /<script[^>]+type="module"[^>]+src="\.\/assets\/[^"]+\.js"/i.test(html));
-check("Built HTML contains a relative stylesheet asset", /<link[^>]+rel="stylesheet"[^>]+href="\.\/assets\/[^"]+\.css"/i.test(html));
+check("Built HTML references the external Vite bootstrap chunk", /<script\b(?=[^>]*\btype=["']module["'])(?=[^>]*\bsrc=["']\.\/assets\/[^"']+\.js["'])[^>]*>/i.test(html));
+check("Built HTML contains a relative stylesheet asset", /<link\b(?=[^>]*\brel=["']stylesheet["'])(?=[^>]*\bhref=["']\.\/assets\/[^"']+\.css["'])[^>]*>/i.test(html));
 
 const references = [...html.matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi)]
   .map((match) => match[1])
