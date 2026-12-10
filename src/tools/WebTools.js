@@ -113,7 +113,14 @@ export function registerWebTools(forge) {
         }
 
         // Native fetch (without proxy) + DOMParser with 8s timeout
-        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        const response = await fetch(url, {
+          signal: AbortSignal.timeout(8000),
+          // Do not follow a validated public URL into an unvalidated redirect target.
+          redirect: "error",
+          // A user-selected source must never inherit app cookies or page referrer data.
+          credentials: "omit",
+          referrerPolicy: "no-referrer"
+        });
         if (!response.ok) return `HTTP Error: ${response.status}`;
         const html = await response.text();
 
@@ -193,10 +200,10 @@ export function registerWebTools(forge) {
 
         return `[Extracted Semantic Content from ${finalUrl}]:\n${displayText}...${observationNote}`;
       } catch (e) {
-        return `Fetch Error: ${e.message} (Note: Direct native fetch may be blocked by CORS unless the target server allows it)`;
+        return `Fetch Error: ${e.message} (Redirects are intentionally blocked; provide the final public URL directly. Direct native fetch may also be blocked by CORS.)`;
       }
     },
-    "Fetches and extracts semantic text content from a public URL using native DOMParser.",
+    "Fetches semantic text from a public URL without following redirects or sending browser credentials/referrers. Provide the final URL directly.",
     [{ name: "url", type: "string", desc: "The HTTP/HTTPS URL to fetch" }],
     null,
     null,
