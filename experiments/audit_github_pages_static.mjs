@@ -38,6 +38,8 @@ const selfMod = read("src/tools/SelfModTools.js");
 const swarm = read("src/swarm.js");
 const jszip = read("vendor/jszip.min.js");
 const jszipLicense = read("vendor/JSZip-LICENSE.markdown");
+const structs = read("src/core/structs.js");
+const vfsIdb = read("src/vfs_idb.js");
 
 let manifest = null;
 let semanticManifest = null;
@@ -113,6 +115,11 @@ check("Self-editing API explains static Pages limitation", selfMod.includes("una
 // Never compile a secret into a public browser bundle.
 check("Vite does not inject GEMINI_API_KEY", !vite.includes("process.env.GEMINI_API_KEY"));
 check("Vite build base is relative", /base:\s*['"]\.\/['"]/.test(vite));
+check("WASM loader tries the source-branch and Vite public paths", structs.includes('new URL("public/simd.wasm", document.baseURI)') && structs.includes('new URL("simd.wasm", document.baseURI)'));
+check("WASM loader requires callable exports before enabling acceleration", structs.includes("hasCallableExport") && structs.includes("native JS/SWAR remains active"));
+check("VFS IndexedDB initialization has a bounded timeout", vfsIdb.includes("VFS IndexedDB open timed out") && vfsIdb.includes("}, 5000)"));
+check("VFS IndexedDB blocked-open path falls back instead of hanging", vfsIdb.includes("request.onblocked") && vfsIdb.includes("using the in-memory fallback"));
+check("VFS IndexedDB closes late connections after fallback", vfsIdb.includes("Close the late connection"));
 
 // Register the service worker before loading the ESM graph, so successful module
 // requests are intercepted and cached during the first online app load.
