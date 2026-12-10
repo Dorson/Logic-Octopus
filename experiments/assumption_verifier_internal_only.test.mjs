@@ -111,3 +111,38 @@ test("the internal assumption assessment has no graph-crystallization path", () 
   assert.match(method, /INTERNAL_CONSISTENCY_ONLY/);
   assert.match(method, /independentEvidenceValidated:\s*false/);
 });
+
+
+test("multi-hypothesis winner remains an internal match, not a verified fact", () => {
+  const hypotheses = [
+    { id: "h1", label: "Relay telemetry", sdr: SDR.simHash("The cobalt relay transmits telemetry in megahertz.") },
+    { id: "h2", label: "Compass direction", sdr: SDR.simHash("The basalt compass measures direction in degrees.") }
+  ];
+  const sample = SDR.simHash("The cobalt relay transmits telemetry in megahertz.");
+  const engine = new AssumptionVerificationEngine(makeAgent());
+  try {
+    const result = engine.multiHypothesisSequentialTest(hypotheses, [sample], { alpha: 0.05 });
+    assert.equal(result.epistemicLevel, "INTERNAL_CONSISTENCY_ONLY");
+    assert.equal(result.independentEvidenceValidated, false);
+    assert.equal(result.claimTruthStatus, "UNVERIFIED");
+    assert.ok(["DECIDED", "INCONCLUSIVE"].includes(result.status));
+  } finally {
+    engine.destroy();
+    SDR.release(hypotheses[0].sdr);
+    SDR.release(hypotheses[1].sdr);
+    SDR.release(sample);
+  }
+});
+
+test("cross-subsystem consistency does not claim independent evidence", () => {
+  const engine = new AssumptionVerificationEngine(makeAgent());
+  try {
+    const missing = engine.crossVerifyAssumptionWithSelfReasoning("");
+    assert.equal(missing.epistemicLevel, "INTERNAL_CONSISTENCY_ONLY");
+    assert.equal(missing.independentEvidenceValidated, false);
+    assert.equal(missing.claimTruthStatus, "UNVERIFIED");
+    assert.equal(missing.internalStatus, "INCONCLUSIVE");
+  } finally {
+    engine.destroy();
+  }
+});
