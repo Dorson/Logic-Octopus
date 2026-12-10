@@ -108,6 +108,15 @@ export class CognitionManager {
     if (!a) return 0.25;
     const { unresolvedCount } = this._collectConflictState();
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
+    const evidenceLedger = a.epistemicEvidenceLedger;
+    const evidenceValidation = options.evidenceValidation || null;
+    const ledgerGain = Boolean(
+      evidenceLedger &&
+      typeof evidenceLedger.isValidationRecord === "function" &&
+      evidenceLedger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true &&
+      Number.isFinite(evidenceValidation.evidenceGain)
+    ) ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain)) : 0;
 
     // A context partition changes representation, not the truth status of either claim.
     // Preserve remaining conflict pressure, but do not grant a global certainty contraction.
@@ -135,7 +144,6 @@ export class CognitionManager {
     }
 
     if (this._preConflictEntropy !== null || (options.contradictionResolved && this._lastUnresolvedConflicts > 0)) {
-      const ledgerGain = Number(a.epistemicEvidenceLedger?.recentValidatedGain || 0);
       if (!(ledgerGain > 0)) {
         // Conflict disappearance / correction is not independent confirmation.
         this._preConflictEntropy = null;
@@ -200,7 +208,7 @@ export class CognitionManager {
     this.agent = null;
   }
 
-  metaReasoning() {
+  metaReasoning(options = {}) {
     const a = this.agent;
 
     // Step 119: Update Bitwise Emotional Model using real-time dynamic metaprocess metrics
@@ -228,7 +236,18 @@ export class CognitionManager {
     // Ground scalar entropy & coherence in MDLF PAC-Bayes Lyapunov flow, SVGD, SMC normalized entropy, dialectic synthesis & graph conflict pressure
     const { unresolvedCount } = this._collectConflictState();
     const evidenceLedger = a.epistemicEvidenceLedger || null;
-    const wisdomDeltaGain = Number(evidenceLedger?.recentValidatedGain || 0) > 0;
+    const evidenceValidation = options.evidenceValidation || null;
+    const validatedGain = Boolean(
+      evidenceLedger &&
+      typeof evidenceLedger.isValidationRecord === "function" &&
+      evidenceLedger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true &&
+      Number.isFinite(evidenceValidation.evidenceGain) &&
+      evidenceValidation.evidenceGain > 0
+    ) ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain)) : 0;
+    // A one-time validation event is supplied to this cycle explicitly; persistent
+    // ledger history must never replay the same coherence/entropy bonus while idle.
+    const wisdomDeltaGain = validatedGain > 0;
     if (wisdomDeltaGain && unresolvedCount === 0) {
       a.coherence = Number(Math.min(0.98, Math.max(a.coherence ?? 0.5, (a.coherence ?? 0.5) + 0.015)).toFixed(4));
     }
@@ -276,8 +295,8 @@ export class CognitionManager {
     if (activeEntropies.length > 0) {
       variationalTerm = activeEntropies.reduce((s, v) => s + v, 0) / activeEntropies.length;
     }
-    // Persistent wisdom and entropy compaction require ledger-backed evidence.
-    const wisdomCompaction = Math.max(0, Math.min(0.22, Number(evidenceLedger?.getCompactionBonus?.() || 0)));
+    // Only the explicit validation record for this invocation can compact entropy.
+    const wisdomCompaction = wisdomDeltaGain ? Math.min(0.22, validatedGain * 0.22) : 0;
     const targetEntropy = Math.max(0.04, Math.min(0.95, 0.55 * variationalTerm + 0.45 * structuralDisorder - wisdomCompaction));
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
     if (unresolvedCount > 0) {
