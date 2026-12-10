@@ -1292,7 +1292,9 @@ export class FocusedThoughtChainEngine {
     const graph = this.agent?.graph || null;
     const hebbian = this.agent?.bitIntel?.hebbianRefinement || this.agent?.hebbianRefinement || null;
     const verificationStatus = options.verificationStatus || "FRONTIER";
-    const evidenceGainActual = typeof options.evidenceGainActual === "number" ? options.evidenceGainActual : 0.5;
+    const internalProgressScore = Number.isFinite(options.internalProgressScore)
+      ? Math.max(0, Math.min(1, options.internalProgressScore))
+      : 0;
 
     // 1. Update Short-Term Functional Memory (Working Attention Buffer)
     const memoryItem = {
@@ -1301,7 +1303,7 @@ export class FocusedThoughtChainEngine {
       conclusion: conclusionObj.conclusionText,
       nextSeed: conclusionObj.nextThoughtSeed,
       verificationStatus,
-      evidenceGainActual,
+      internalProgressScore,
       branches: branchDecisions.map(b => ({ decision: b.decision, method: b.method, score: b.winningBranch?.score })),
       timestamp: Date.now()
     };
@@ -1317,8 +1319,8 @@ export class FocusedThoughtChainEngine {
         const u = provenSteps[i - 1].node;
         const v = provenSteps[i].node;
         if (u && v && u.id !== v.id) {
-          graph.addNeighbor(u, v.id, v.lbl, "infers");
-          hebbian.setSynapticWeight(u.id, v.id, 0.82, "infers");
+          graph.addNeighbor(u, v.id, v.lbl, "candidate_infers");
+          hebbian.setSynapticWeight(u.id, v.id, 0.55, "candidate_infers");
         }
       }
     }
@@ -1328,7 +1330,7 @@ export class FocusedThoughtChainEngine {
       NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
         conclusionObj.conclusionText,
         graph,
-        { blf: 0.90, thoughtChain: true }
+        { blf: 0.55, thoughtChain: true, provisionalInternalSupport: true }
       );
     }
 
@@ -1351,7 +1353,7 @@ export class FocusedThoughtChainEngine {
         if (qaVerification && qaVerification.question) {
           ThoughtLogger.log(
             "COMPOSITION_QA",
-            `[QA Unbind Verified: ${(qaVerification.similarity * 100).toFixed(1)}%] "${qaVerification.question}" ➔ "${qaVerification.retrievedAnswer}" (Latency: ${(qaVerification.latencyMs * 1000).toFixed(0)} µs)`,
+            `[QA Unbind Similarity: ${(qaVerification.similarity * 100).toFixed(1)}%] "${qaVerification.question}" ➔ "${qaVerification.retrievedAnswer}" (Internal consistency check; latency: ${(qaVerification.latencyMs * 1000).toFixed(0)} µs)`,
             "cognition"
           );
         }
@@ -1400,10 +1402,10 @@ export class FocusedThoughtChainEngine {
               logicEngine.addPremise({
                 subject: cleanSubject,
                 predicate: cleanPredicate,
-                relation: step.relation || "entails",
+                relation: "provisional_entails",
                 type: "UA",
-                confidence: step.calibratedConfidence || 0.88
-              }, "thought_chain_conclusion");
+                confidence: Math.min(0.55, Number(step.calibratedConfidence) || 0.5)
+              }, "thought_chain_internal_hypothesis");
               logicUpdated = true;
             }
           } catch (e) {}
@@ -1423,45 +1425,18 @@ export class FocusedThoughtChainEngine {
       const v = provenSteps[i].node;
       if (u && v && u.sdr && v.sdr) {
         if (forwardModel && typeof forwardModel.learnTransition === "function") {
-          forwardModel.learnTransition(u.sdr, "cognitive_entailment", v.lbl, v.sdr, 0.75);
+          forwardModel.learnTransition(u.sdr, "candidate_cognitive_transition", v.lbl, v.sdr, 0.5);
           worldModelUpdated = true;
         }
         if (causalDiscovery && typeof causalDiscovery.recordCausalRelation === "function") {
-          causalDiscovery.recordCausalRelation(u.lbl, v.lbl, 0.85);
+          causalDiscovery.recordCausalRelation(u.lbl, v.lbl, 0.5);
           worldModelUpdated = true;
         }
       }
     }
 
-    // Dialectic Causal Integration: Record higher-order synthesis relations in World Model & Logic
-    if (Array.isArray(options.dialecticTriads) && options.dialecticTriads.length > 0) {
-      for (const triad of options.dialecticTriads) {
-        if (forwardModel && typeof forwardModel.learnTransition === "function") {
-          const thesisSDR = SDR.simHash(triad.thesis);
-          const synthesisSDR = SDR.simHash(triad.synthesis);
-          forwardModel.learnTransition(thesisSDR, "dialectic_synthesis", triad.synthesis, synthesisSDR, 0.92);
-          SDR.release(thesisSDR);
-          SDR.release(synthesisSDR);
-          worldModelUpdated = true;
-        }
-        if (causalDiscovery && typeof causalDiscovery.evaluateEmpiricalTransitions === "function") {
-          causalDiscovery.evaluateEmpiricalTransitions([{ from: triad.thesis, to: triad.synthesis, weight: 0.92 }]);
-          worldModelUpdated = true;
-        }
-        if (logicEngine && typeof logicEngine.addPremise === "function") {
-          try {
-            logicEngine.addPremise({
-              subject: triad.synthesis,
-              predicate: `Reconciles ${triad.thesis} and ${triad.antithesis}`,
-              relation: "synthesizes",
-              type: "UA",
-              confidence: 0.92
-            }, "dialectic_synthesis");
-            logicUpdated = true;
-          } catch (e) {}
-        }
-      }
-    }
+    // Generated dialectic triads are retained as context partitions. They do not
+    // enter the causal or logic cores until an independent evidence receipt exists.
 
     // C. Knowledge / Memory Core Update: Octet Forest clustering & long term storage
     let memoryUpdated = false;
@@ -1492,8 +1467,8 @@ export class FocusedThoughtChainEngine {
         source: b.winningBranch?.type === "GROUNDED" ? "Logic" : b.winningBranch?.type === "EXPLORATORY" ? "Discovery" : "Decision",
         confidence: b.winningBranch?.score || 0.75
       }));
-      interplayEngine.adaptCortexesFromOutcome(opinionsSample, verificationStatus, evidenceGainActual);
-      corticesUpdated = true;
+      // Internal model scores are not empirical outcomes; defer reputation updates
+      // until an authenticated evidence receipt is available.
 
       // Fire-and-forget background telemetry to CortexInterplayEngine (Non-blocking: Never stalls thought execution)
       if (typeof interplayEngine.proposeThought === "function" && conclusionObj.conclusionSDR) {
@@ -1518,7 +1493,7 @@ export class FocusedThoughtChainEngine {
         { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: conclusionObj.conclusionSDR },
         {
           verificationStatus,
-          evidenceGainActual,
+          internalProgressScore,
           dialecticTriads: options.dialecticTriads || [],
           coreUpdatesApplied: {
             logicCore: logicUpdated,
@@ -1547,7 +1522,7 @@ export class FocusedThoughtChainEngine {
         totalMindChanges: this.totalMindChanges,
         shortTermMemoryCount: this.shortTermMemory.length,
         verificationStatus,
-        evidenceGainActual,
+        internalProgressScore,
         timestamp: Date.now()
       };
       await VFS.write("/memory/thought_stream.json", JSON.stringify(streamState, null, 2));
@@ -1567,7 +1542,7 @@ export class FocusedThoughtChainEngine {
         premise: premiseText,
         conclusion: conclusionObj.conclusionText,
         verificationStatus,
-        evidenceGainActual,
+        internalProgressScore,
         timestamp: Date.now()
       });
       if (longTermArr.length > 100) longTermArr.shift();
@@ -1722,7 +1697,7 @@ export class FocusedThoughtChainEngine {
           premise: cleanPremise,
           conclusionText: conclusionObj.conclusionText,
           verificationStatus,
-          evidenceGainActual,
+          internalProgressScore,
           steps: revisionResult.revisedSteps,
           dialecticTriads: revisionResult.dialecticTriads || [],
           toolsSelected,
@@ -1740,7 +1715,7 @@ export class FocusedThoughtChainEngine {
       chainId: this.totalChainsFormulated,
       premise: cleanPremise,
       status: verificationStatus,
-      evidenceGain: evidenceGainActual,
+      evidenceGain: internalProgressScore,
       tools: toolsSelected,
       stepCount: revisionResult.revisedSteps.length,
       conclusion: conclusionObj.conclusionText,
@@ -1750,7 +1725,7 @@ export class FocusedThoughtChainEngine {
 
     bus.emit("SYS_LOG", {
       type: "THK_CHAIN",
-      msg: `[Thought Chain #${this.totalChainsFormulated} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Evidence Gain: ${evidenceGainActual.toFixed(2)}]
+      msg: `[Thought Chain #${this.totalChainsFormulated} Complete in ${elapsedMs.toFixed(1)}ms | Status: ${verificationStatus} | Evidence Gain: ${internalProgressScore.toFixed(2)}]
   Tools Selected: [${toolsSelected.join(", ")}]
   Demand-Driven Core Updates: [${updatedCoresList.join(", ") || "None"}]
   Steps: ${revisionResult.revisedSteps.length} | Branches Evaluated: ${branchDecisions.length * 3} | Mind-Changes: ${revisionResult.mindChangedCount}
@@ -1776,7 +1751,7 @@ export class FocusedThoughtChainEngine {
       toolsSelected,
       coreUpdatesApplied,
       verificationStatus,
-      evidenceGainActual,
+      internalProgressScore,
       steps: revisionResult.revisedSteps,
       branchDecisions,
       shortTermMemory: [...this.shortTermMemory],
