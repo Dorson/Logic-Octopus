@@ -740,6 +740,16 @@ export class PeerSwarm {
     if (msg.targetId && msg.targetId !== this.myId) return;
     if (this.blacklist.has(msg.id)) return;
 
+    // Deduplicate before rate accounting: duplicate/replayed packets are not
+    // new peer activity and must not consume reputation or rate-limit budget.
+    const key = msg.msgId || `${msg.id}_${msg.t}`;
+    if (this.seenFilter.load > 0.8) {
+      this.seenFilter = new BloomFilter(4096);
+    }
+    if (this.seenFilter.has(key)) return;
+    this.seenFilter.add(key);
+    this.seenCount++;
+
     // Rate Limiting & Sybil Resistance
     let stats = this.peerStats.get(msg.id);
     if (!stats) {
@@ -768,12 +778,6 @@ export class PeerSwarm {
       return;
     }
 
-    const key = msg.msgId || `${msg.id}_${msg.t}`;
-    if (this.seenFilter.load > 0.8) {
-      this.seenFilter = new BloomFilter(4096);
-    }
-    if (this.seenFilter.has(key)) return;
-    
     // Decrement TTL
     if (msg.ttl !== undefined) {
       msg.ttl--;
@@ -783,8 +787,6 @@ export class PeerSwarm {
       }
     }
 
-    this.seenFilter.add(key);
-    this.seenCount++;
     this.msgCount++;
 
     if (msg.pubKey && msg.sig) {
