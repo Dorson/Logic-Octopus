@@ -359,17 +359,23 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Multi-Hypothesis Sequential Probability Ratio Test (MSPRT - Tartakovsky-Dragalin / Armitage Algorithm):
-   * Sequentially evaluates K >= 2 competing candidate hypotheses over an incoming evidence stream.
-   * Stops at the minimal step n where one hypothesis dominates all rivals beyond the error bound alpha.
+   * Multi-Hypothesis Sequential Probability Ratio Test (MSPRT):
+   * Sequentially compares K >= 2 hypothesis SDRs against a supplied stream of SDR observations.
+   * A winning hypothesis is an internal representational match, not independent factual confirmation.
    * @param {Array<{ id: string, label: string, sdr: SDR, prior?: number }>} hypotheses K competing hypotheses
    * @param {SDR[]} evidenceStream Array of contextual observation SDRs
    * @param {Object} [options] { alpha, maxSteps }
    * @returns {{ status: "DECIDED"|"INCONCLUSIVE", winningHypothesis: Object|null, posteriors: Map<string, number>, logLikelihoodMatrix: number[][], stepsTaken: number, confidence: number }}
    */
   multiHypothesisSequentialTest(hypotheses = [], evidenceStream = [], options = {}) {
+    const epistemicMetadata = {
+      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED"
+    };
     if (!hypotheses || hypotheses.length < 2 || !evidenceStream || evidenceStream.length === 0) {
       return {
+        ...epistemicMetadata,
         status: "INCONCLUSIVE",
         winningHypothesis: null,
         posteriors: new Map(),
@@ -443,7 +449,9 @@ export class AssumptionVerificationEngine {
           }
 
           return {
+            ...epistemicMetadata,
             status: "DECIDED",
+            decisionLevel: "INTERNAL_HYPOTHESIS_MATCH",
             winningHypothesis: hypotheses[i],
             posteriors,
             logLikelihoodMatrix: [Array.from(cumLogLikelihood)],
@@ -476,7 +484,9 @@ export class AssumptionVerificationEngine {
     }
 
     return {
+      ...epistemicMetadata,
       status: "INCONCLUSIVE",
+      decisionLevel: "INTERNAL_HYPOTHESIS_MATCH",
       winningHypothesis: hypotheses[bestIdx],
       posteriors,
       logLikelihoodMatrix: [Array.from(cumLogLikelihood)],
