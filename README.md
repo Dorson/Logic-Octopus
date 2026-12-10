@@ -55,3 +55,31 @@ npm run build
 # Start production server
 npm run start
 ```
+
+## GitHub Pages deployment
+
+The source-branch deployment is served below the repository path (for example, `/<repository>/`), not from the domain root. Keep app, service-worker, PWA, and semantic-data URLs relative to the application base.
+
+- The source-branch app loads native ES modules from `src/`. Semantic dictionaries are served from `public/semantic_data/`; a Vite build copies those files to `semantic_data/`.
+- The service worker registers before the app module graph loads. After the first successful online load, it caches same-scope modules and data for subsequent offline visits.
+- JSZip is vendored in `vendor/`. PeerJS is the only external runtime CDN dependency and Hive Swarm networking degrades gracefully when it is unavailable.
+- GitHub Pages is static hosting. The Node API used by `patch_code` and `rollback_code` is unavailable there; those operations require `npm run dev`.
+- Never inject provider API secrets into browser bundles. A public static site cannot keep a browser-side API key secret.
+
+### Local deployment checks
+
+Run the static path/import audit without GitHub Actions:
+
+```bash
+npm run audit:pages
+```
+
+Run a browser smoke test against the live Pages deployment (requires Playwright Chromium):
+
+```bash
+npx playwright install chromium
+npm run smoke:pages
+```
+
+Override the target with `PAGES_URL=https://example.github.io/repository/` when testing another Pages deployment.
+
