@@ -73,6 +73,10 @@ export class EpistemicEvidenceLedger {
   constructor(agent, options = {}) {
     this.agent = agent || null;
     this.maxObservations = Math.max(10, Math.min(2000, Number(options.maxObservations) || MAX_OBSERVATIONS));
+    const requestedStoragePath = String(options.storagePath || STORAGE_PATH);
+    this.storagePath = requestedStoragePath.startsWith("/memory/")
+      ? requestedStoragePath
+      : STORAGE_PATH;
     this.observations = [];
     this._loaded = false;
     this._loadPromise = null;
@@ -87,7 +91,7 @@ export class EpistemicEvidenceLedger {
 
     this._loadPromise = (async () => {
       try {
-        const raw = await VFS.read(STORAGE_PATH);
+        const raw = await VFS.read(this.storagePath);
         if (typeof raw === "string" && raw.length > 0) {
           const parsed = JSON.parse(raw);
           const items = Array.isArray(parsed) ? parsed : parsed?.observations;
@@ -144,8 +148,8 @@ export class EpistemicEvidenceLedger {
     };
     const serialized = JSON.stringify(snapshot);
 
-    this._persistPromise = this._persistPromise.then(async () => {
-      const ok = await VFS.write(STORAGE_PATH, serialized, {
+    this._persistPromise = this._persistPromise.catch(() => {}).then(async () => {
+      const ok = await VFS.write(this.storagePath, serialized, {
         origin: "self",
         isScratchpad: true,
         generatedBySelf: true
@@ -220,6 +224,7 @@ export class EpistemicEvidenceLedger {
       textLength: sourceText.length,
       contentHash,
       hashAlgorithm: contentHash ? "SHA-256" : "UNAVAILABLE",
+      hashScope: "EXTRACTED_SEMANTIC_TEXT",
       excerpt: cleanText(input.excerpt || sourceText, MAX_EXCERPT_CHARS)
     });
 
@@ -282,7 +287,7 @@ export class EpistemicEvidenceLedger {
       observationCount: this.observations.length,
       validatedEvidenceCount: 0,
       receiptIssuanceEnabled: false,
-      storagePath: STORAGE_PATH,
+      storagePath: this.storagePath,
       maxObservations: this.maxObservations
     };
   }
