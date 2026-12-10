@@ -176,7 +176,7 @@ walkModule("src/main.js");
 check("Entry-point ESM import graph has no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
 check("No unresolved bare package imports in static ESM", unexpectedStaticPackages.size === 0, `Static bare imports cannot run from raw Pages: ${[...unexpectedStaticPackages].join(", ")}`);
 check("No Node/Vite environment lookups in browser module graph", runtimeEnvFiles.length === 0, `Runtime environment references in browser modules: ${runtimeEnvFiles.join(", ")}`);
-check("Only optional PeerJS/JSZip bare dynamic imports remain", [...dynamicPackages].every((name) => ["peerjs", "jszip", "fs", "path"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
+check("Bare dynamic imports are limited to PeerJS, JSZip, and Node-only fs/path", [...dynamicPackages].every((name) => ["peerjs", "jszip", "fs", "path"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
 check("ESM dependency graph was traversed", visited.size > 50, `Only ${visited.size} source modules were reached; expected a non-trivial app graph.`);
 
 console.log("\nLogic Octopus — GitHub Pages static deployment audit");
