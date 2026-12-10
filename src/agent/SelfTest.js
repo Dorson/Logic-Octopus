@@ -15987,6 +15987,13 @@ export class SelfTest {
           throw new Error("Identical extracted source text produced inconsistent SHA-256 fingerprints");
         }
 
+        if (
+          ledger.isAdmissibleSourceUrl("http://127.0.0.1/admin") ||
+          !ledger.isAdmissibleSourceUrl("https://example.test/public-article")
+        ) {
+          throw new Error("Public source URL admissibility check failed");
+        }
+
         const localTarget = await ledger.recordWebObservation({
           requestedUrl: "http://127.0.0.1/admin",
           finalUrl: "http://127.0.0.1/admin",
