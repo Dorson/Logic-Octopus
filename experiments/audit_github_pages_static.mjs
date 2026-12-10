@@ -148,23 +148,23 @@ const importPatterns = [
   {
     // Match actual static ESM declarations, not the word "import" inside a
     // template literal or comment. Named import braces may span lines.
-    expression: /^[\\t ]*import[\\t ]+(?:[\\w$]+[\\t ]*,[\\t ]*)?(?:\\*[\\t ]+as[\\t ]+[\\w$]+|\\{[^}]*\\})[\\t \\r\\n]+from[\\t \\r\\n]*["']([^"']+)["'][\\t ]*;?/gm,
+    expression: /^[\t ]*import[\t ]+(?:[\w$]+[\t ]*,[\t ]*)?(?:\*[\t ]+as[\t ]+[\w$]+|\{[^}]*\})[\t \r\n]+from[\t \r\n]*["']([^"']+)["'][\t ]*;?/gm,
     isStatic: true
   },
   {
-    expression: /^[\\t ]*import[\\t ]+[\\w$]+[\\t ]+from[\\t ]*["']([^"']+)["'][\\t ]*;?/gm,
+    expression: /^[\t ]*import[\t ]+[\w$]+[\t ]+from[\t ]*["']([^"']+)["'][\t ]*;?/gm,
     isStatic: true
   },
   {
-    expression: /^[\\t ]*import[\\t ]*["']([^"']+)["'][\\t ]*;?/gm,
+    expression: /^[\t ]*import[\t ]*["']([^"']+)["'][\t ]*;?/gm,
     isStatic: true
   },
   {
-    expression: /^[\\t ]*export[\\t ]+(?:\\{[^}]*\\}|\\*[\\t ]*(?:as[\\t ]+[\\w$]+)?)[\\t \\r\\n]+from[\\t \\r\\n]*["']([^"']+)["'][\\t ]*;?/gm,
+    expression: /^[\t ]*export[\t ]+(?:\{[^}]*\}|\*[\t ]*(?:as[\t ]+[\w$]+)?)[\t \r\n]+from[\t \r\n]*["']([^"']+)["'][\t ]*;?/gm,
     isStatic: true
   },
   {
-    expression: /\\bimport\\(\\s*["']([^"']+)["']\\s*\\)/g,
+    expression: /\bimport\(\s*["']([^"']+)["']\s*\)/g,
     isStatic: false
   }
 ];
