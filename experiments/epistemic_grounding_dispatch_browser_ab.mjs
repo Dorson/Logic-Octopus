@@ -151,9 +151,11 @@ try {
       baselineSummary.dispatchSecondTurn === samples,
     candidateDispatchesBothTurns: candidateSummary.dispatchFirstTurn === samples &&
       candidateSummary.dispatchSecondTurn === samples,
-    baselineReproducesCrossTurnPromotion:
-      baselineSummary.firstTurnProtectedNodes === samples &&
-      baselineSummary.secondTurnAxiomPromotions === samples,
+    baselineAvoidsCrossTurnPromotion:
+      baselineSummary.firstTurnProtectedNodes === 0 &&
+      baselineSummary.secondTurnAxiomPromotions === 0 &&
+      baselineSummary.secondTurnNonAxiom === samples &&
+      baselineSummary.learningDesireScheduledAsNextSeed === samples,
     candidatePreventsCrossTurnPromotion:
       candidateSummary.firstTurnProtectedNodes === 0 &&
       candidateSummary.secondTurnAxiomPromotions === 0 &&
