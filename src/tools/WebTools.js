@@ -197,6 +197,49 @@ export function registerWebTools(forge) {
   );
 
   forge._nat(
+    "web_source_observations",
+    async (args) => {
+      const ledger = forge.agent?.epistemicEvidenceLedger;
+      if (!ledger || typeof ledger.getObservations !== "function") {
+        return "Epistemic source observation ledger unavailable.";
+      }
+
+      const requestedLimit = Number.parseInt(String(args || "10").trim(), 10);
+      const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, requestedLimit)) : 10;
+      const observations = await ledger.getObservations({ limit });
+      const snapshot = ledger.getSnapshot?.() || {};
+
+      if (observations.length === 0) {
+        return "No source observations have been recorded yet. Use web_fetch on a public URL to capture a provenance record.";
+      }
+
+      const lines = observations.map((item, index) => {
+        const hash = item.contentHash || "SHA-256 unavailable";
+        const title = item.title || "(untitled source)";
+        const publisher = item.publisher ? ` | Publisher: ${item.publisher}` : "";
+        const published = item.publishedAt ? ` | Page date: ${item.publishedAt}` : "";
+        return `${index + 1}. [${item.status}] ${title} — ${item.sourceHost}${publisher}${published}
+   Retrieved: ${item.retrievedAt}
+   URL: ${item.finalUrl}
+   Fingerprint (${item.hashScope || "unknown scope"}): ${hash}
+   Excerpt: ${item.excerpt}`;
+      });
+
+      return [
+        `Source observations: ${snapshot.observationCount || observations.length} stored; showing ${observations.length}.`,
+        "All records are UNVERIFIED_SOURCE_OBSERVATION. They prove only that content was captured from a URL, not that any claim is true.",
+        "Different hosts or matching content fingerprints do not establish claim-level independence or corroboration.",
+        ...lines
+      ].join("\n");
+    },
+    "Lists provenance records captured by web_fetch. Observations remain unverified and cannot award wisdom or contract epistemic entropy.",
+    [{ name: "limit", type: "number", desc: "Maximum number of recent observations to show (1-50; default 10)" }],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
     "UI_inspect",
     (args) => {
       const elements = document.querySelectorAll(
