@@ -29,7 +29,9 @@ function check(label, condition, detail = "") {
 }
 
 const index = read("index.html");
-const sw = read("sw.js");
+const sw = read("public/sw.js");
+const swEntry = read("sw.js");
+const bootstrap = read("src/bootstrap.js");
 const manifestText = read("manifest.json");
 const vite = read("vite.config.ts");
 const semanticLoader = read("src/agent/SemanticDataLoader.js");
@@ -65,6 +67,10 @@ for (const icon of manifest?.icons ?? []) {
 
 // Verify all files that service-worker installation precaches.
 const assetsBlock = sw.match(/const ASSETS\s*=\s*\[([\s\S]*?)\];/);
+check("Source-branch service worker delegates to canonical public worker", swEntry.includes('importScripts("./public/sw.js")'));
+check("Vite public directory contains canonical service worker", fs.existsSync(path.join(root, "public/sw.js")));
+check("HTML uses an external Vite module entry", index.includes('src="./src/bootstrap.js"'));
+check("Vite bootstrap registers the service worker before loading main", bootstrap.indexOf('navigator.serviceWorker.register(new URL("./sw.js", document.baseURI).href)') < bootstrap.indexOf('await import("./main.js")'));
 check("Service worker declares an asset list", Boolean(assetsBlock));
 const precacheAssets = assetsBlock
   ? [...assetsBlock[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1])
@@ -123,9 +129,9 @@ check("VFS IndexedDB closes late connections after fallback", vfsIdb.includes("C
 
 // Register the service worker before loading the ESM graph, so successful module
 // requests are intercepted and cached during the first online app load.
-check("Service worker registration precedes app module import", index.indexOf('navigator.serviceWorker.register("./sw.js")') >= 0 && index.indexOf('navigator.serviceWorker.register("./sw.js")') < index.indexOf('await import("./src/main.js")'));
-check("Bootstrap waits for service-worker control", index.includes("navigator.serviceWorker.controller"));
-check("Bootstrap uses top-level await before the app load handler", !index.includes("(async () =>") && index.includes("await import(\"./src/main.js\")") && read("src/main.js").includes("window.onload = async"));
+check("Bootstrap waits for service-worker control", bootstrap.includes("navigator.serviceWorker.controller"));
+
+check("Bootstrap uses top-level await before the app load handler", bootstrap.includes('await import("./main.js")') && read("src/main.js").includes("window.onload = async"));
 check("Main module does not register a second service worker", !read("src/main.js").includes('navigator.serviceWorker.register("./sw.js")'));
 
 // Recursively verify every relative static/dynamic ESM import reachable from main.js.
