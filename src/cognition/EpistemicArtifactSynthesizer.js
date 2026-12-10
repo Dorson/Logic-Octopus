@@ -268,8 +268,8 @@ export class EpistemicArtifactSynthesizer {
     }
 
     if (artifact.cortexConsensus && Array.isArray(artifact.cortexConsensus.opinions) && artifact.cortexConsensus.opinions.length > 0) {
-      lines.push(`## Multi-Cortex Interplay Peer Review`);
-      lines.push(`*Average Peer Confidence*: ${artifact.cortexConsensus.confidence}  `);
+      lines.push(`## Internal Cortex Agreement (Not Independent Evidence)`);
+      lines.push(`*Internal Agreement Score* (not factual confidence): ${artifact.cortexConsensus.confidence}  `);
       for (const op of artifact.cortexConsensus.opinions) {
         lines.push(`- **[${op.source}]**: ${op.message} *(conf: ${op.confidence})*`);
       }
@@ -303,30 +303,46 @@ export class EpistemicArtifactSynthesizer {
 
     if (lastConsensus && Array.isArray(lastConsensus.opinions)) {
       return {
-        confidence: Number((lastConsensus.confidence || 0.85).toFixed(2)),
-        epistemicEntropy: Number((lastConsensus.epistemicEntropy || 0).toFixed(3)),
-        synthesizedText: lastConsensus.synthesizedText || "Consensus aligned.",
+        // Preserve the model's internal agreement score, but never label it factual
+        // confidence or independent evidence.
+        confidence: Number.isFinite(lastConsensus.confidence)
+          ? Number(lastConsensus.confidence.toFixed(2))
+          : 0.5,
+        confidenceType: "internal_agreement_score",
+        evidenceValidated: false,
+        epistemicEntropy: Number.isFinite(lastConsensus.epistemicEntropy)
+          ? Number(lastConsensus.epistemicEntropy.toFixed(3))
+          : null,
+        entropyType: "internal_representation_metric",
+        synthesizedText: `Internal cortex agreement only (not independent evidence): ${lastConsensus.synthesizedText || "No synthesis text available."}`,
         opinions: lastConsensus.opinions.map(op => ({
           source: op.source || "Cortex",
-          confidence: Number((op.confidence || 0.8).toFixed(2)),
-          message: op.message || ""
+          confidence: Number.isFinite(op.confidence) ? Number(op.confidence.toFixed(2)) : 0.5,
+          confidenceType: "internal_opinion_score",
+          evidenceValidated: false,
+          message: `Internal opinion only (not independent evidence): ${op.message || "No message supplied."}`
         }))
       };
     }
 
-    // Fallback: Construct from registered cortices
+    // Fallback: registered cortices are components of one system, not independent reviewers.
     const cortexList = interplay?.registeredCortexes
       ? Array.from(interplay.registeredCortexes.keys())
       : ["Logic", "Memory", "Compassion", "Decision", "Discovery", "WorldModel", "Language"];
 
     return {
-      confidence: 0.88,
-      epistemicEntropy: 0.0,
-      synthesizedText: "Internal cortex consensus affirmed.",
+      confidence: 0.5,
+      confidenceType: "internal_agreement_score",
+      evidenceValidated: false,
+      epistemicEntropy: null,
+      entropyType: "internal_representation_metric",
+      synthesizedText: "No independent source evidence is attached; these are internal components, not external reviewers.",
       opinions: cortexList.map(name => ({
         source: name,
-        confidence: 0.88,
-        message: `${name} cortex verified internal coherence.`
+        confidence: 0.5,
+        confidenceType: "internal_opinion_score",
+        evidenceValidated: false,
+        message: `${name} is an internal component; no independent source evidence is attached.`
       }))
     };
   }
