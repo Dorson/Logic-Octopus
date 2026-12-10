@@ -123,9 +123,17 @@ check("Main module does not register a second service worker", !read("src/main.j
 const visited = new Set();
 const missingImports = [];
 const importPatterns = [
-  /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s*)?["']([^"']+)["']/gm,
-  /\bimport\(\s*["']([^"']+)["']\s*\)/g
+  {
+    expression: /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s*)?["']([^"']+)["']/gm,
+    isStatic: true
+  },
+  {
+    expression: /\bimport\(\s*["']([^"']+)["']\s*\)/g,
+    isStatic: false
+  }
 ];
+const unexpectedStaticPackages = new Set();
+const dynamicPackages = new Set();
 
 function resolveModule(fromFile, specifier) {
   const candidate = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier));
@@ -146,17 +154,24 @@ function walkModule(relativePath) {
   }
   const source = fs.readFileSync(absolutePath, "utf8");
   for (const pattern of importPatterns) {
-    pattern.lastIndex = 0;
-    for (const match of source.matchAll(pattern)) {
+    pattern.expression.lastIndex = 0;
+    for (const match of source.matchAll(pattern.expression)) {
       const specifier = match[1];
-      if (!specifier.startsWith(".")) continue;
-      walkModule(resolveModule(normalized, specifier));
+      if (specifier.startsWith(".")) {
+        walkModule(resolveModule(normalized, specifier));
+      } else if (pattern.isStatic) {
+        unexpectedStaticPackages.add(specifier);
+      } else {
+        dynamicPackages.add(specifier);
+      }
     }
   }
 }
 
 walkModule("src/main.js");
 check("Entry-point ESM import graph has no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
+check("No unresolved bare package imports in static ESM", unexpectedStaticPackages.size === 0, `Static bare imports cannot run from raw Pages: ${[...unexpectedStaticPackages].join(", ")}`);
+check("Only optional PeerJS/JSZip bare dynamic imports remain", [...dynamicPackages].every((name) => ["peerjs", "jszip"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
 check("ESM dependency graph was traversed", visited.size > 50, `Only ${visited.size} source modules were reached; expected a non-trivial app graph.`);
 
 console.log("\nLogic Octopus — GitHub Pages static deployment audit");
