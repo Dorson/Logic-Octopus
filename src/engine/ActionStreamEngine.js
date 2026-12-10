@@ -97,7 +97,7 @@ export class ActionStreamEngine {
     const writesWorkspaceArtifact =
       /\b(?:persist|store|save|write|create|record)\b/i.test(lower) &&
       /\b(?:note|document|text file|artifact|findings)\b/i.test(lower) &&
-      /\b(?:virtual filesystem|vfs|workspace|file store|file system|text file|document)\b/i.test(lower) &&
+      /\b(?:virtual filesystem|vfs|workspace|file store|file system|text file|file|document)\b/i.test(lower) &&
       !/\b(?:episodic memory|memory log|long[- ]term memory|journal)\b/i.test(lower);
     if (writesWorkspaceArtifact && ToolForge.registry.has("fs_write")) {
       return {
