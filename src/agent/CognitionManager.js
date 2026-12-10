@@ -71,6 +71,7 @@ export class CognitionManager {
     this._gapScanOffset = 0;
     this._preConflictEntropy = null;
     this._lastUnresolvedConflicts = 0;
+    this._appliedValidationRecords = new WeakSet();
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
       Profiler.registerEscapeHandler((reason) => this.escapeStall(reason));
     }
@@ -101,6 +102,60 @@ export class CognitionManager {
     const pressure = 1.0 - Math.exp(-0.55 * unresolvedCount);
     const ceiling = 0.94;
     return Number((base + (ceiling - base) * pressure).toFixed(4));
+  }
+
+  /**
+   * Applies one authenticated evidence event to scalar coherence / epistemic entropy.
+   * Repeated or caller-forged records are ignored; unresolved conflicts block contraction.
+   */
+  applyValidatedEvidenceDelta(evidenceValidation) {
+    const ledger = this.agent?.epistemicEvidenceLedger;
+    if (
+      !evidenceValidation ||
+      typeof evidenceValidation !== "object" ||
+      !ledger ||
+      typeof ledger.isValidationRecord !== "function" ||
+      !ledger.isValidationRecord(evidenceValidation) ||
+      evidenceValidation.validated !== true ||
+      !Number.isFinite(evidenceValidation.evidenceGain) ||
+      evidenceValidation.evidenceGain <= 0 ||
+      this._appliedValidationRecords.has(evidenceValidation)
+    ) {
+      return { applied: false, reason: "missing, untrusted, duplicate, or zero-gain evidence record" };
+    }
+
+    this._appliedValidationRecords.add(evidenceValidation);
+    const a = this.agent;
+    const gain = Math.max(0, Math.min(1, evidenceValidation.evidenceGain));
+    const { unresolvedCount } = this._collectConflictState();
+    const entropyBefore = Number.isFinite(a.entropy) ? a.entropy : 0.5;
+    const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
+
+    if (unresolvedCount === 0) {
+      // Small, bounded response: evidence can improve calibration, not create certainty.
+      const contraction = Math.min(0.06, 0.06 * gain);
+      a.entropy = Number(Math.max(0.02, entropyBefore * (1.0 - contraction)).toFixed(4));
+      a.coherence = Number(Math.min(0.98, coherenceBefore + 0.015 * gain).toFixed(4));
+    } else {
+      // Evidence does not erase unrelated unresolved conflicts.
+      const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy ?? entropyBefore);
+      a.entropy = Math.min(0.95, Math.max(0.02, floor));
+    }
+
+    const result = {
+      applied: true,
+      evidenceGain: gain,
+      unresolvedCount,
+      entropyBefore,
+      entropyAfter: a.entropy,
+      coherenceBefore,
+      coherenceAfter: a.coherence
+    };
+    bus.emit("SYS_LOG", {
+      type: "EVIDENCE",
+      msg: `[Validated Evidence Event] Gain ${gain.toFixed(3)}; unresolved conflicts ${unresolvedCount}; entropy ${entropyBefore.toFixed(4)} -> ${a.entropy.toFixed(4)}.`
+    });
+    return result;
   }
 
   updateConflictEntropy(options = {}) {
