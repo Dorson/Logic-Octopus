@@ -49,21 +49,19 @@ async function browserProbe(browser, label, origin, scenario, sample) {
   await page.goto(origin + "/" + harnessRelative, { waitUntil: "domcontentloaded" });
 
   const result = await page.evaluate(async ({ scenario, sample }) => {
-    const { PeerSwarm } = await import(new URL("/src/swarm.js", location.origin).href);
+    const [{ PeerSwarm }, { BloomFilter }] = await Promise.all([
+      import(new URL("/src/swarm.js", location.origin).href),
+      import(new URL("/src/core/structs.js", location.origin).href)
+    ]);
 
     function makeSwarm() {
-      const seen = new Set();
       const swarm = Object.create(PeerSwarm.prototype);
       Object.assign(swarm, {
         myId: "local-test-node",
         blacklist: new Set(),
         peerStats: new Map(),
         reputation: new Map(),
-        seenFilter: {
-          load: 0,
-          has: key => seen.has(key),
-          add: key => seen.add(key)
-        },
+        seenFilter: new BloomFilter(4096),
         seenCount: 0,
         msgCount: 0,
         peers: new Map(),
