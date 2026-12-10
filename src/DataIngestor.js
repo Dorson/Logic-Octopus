@@ -1,3 +1,4 @@
+import "../vendor/jszip.min.js";
 import { BitwiseSemanticCloud } from "./intel/BitwiseSemanticCloud.js";
 // Dynamic access avoids circular ESM module initialization loops
 const getOctopus = () => (typeof window !== "undefined" ? window.Octopus : null);
