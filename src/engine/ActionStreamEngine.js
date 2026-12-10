@@ -254,44 +254,65 @@ export class ActionStreamEngine {
       };
     }
 
-    // 3. Semantic Vector Space Grounding via ToolForge LSH Index
-    const querySDR = contextSDR || SDR.simHash(goalDesc);
-    const candidateTools = ToolForge.findRelevantTools(querySDR, 5);
+    // 3. Semantic Vector Space Grounding via ToolForge LSH Index.
+    // The LSH index supplies a shortlist; it does not rank the final operation.
+    // Re-score shortlisted tools against the actual goal and use context only as
+    // a secondary signal. This prevents a fixed fs_ prefix preference from
+    // overriding a better semantic match (for example web_search vs fs_read).
+    const hasContextSDR = Boolean(contextSDR && contextSDR.b);
+    const goalSDR = SDR.simHash(goalDesc);
+    const querySDR = hasContextSDR ? contextSDR : goalSDR;
     let chosenTool = "env_explore";
     let chosenArgs = "";
-    let bestScore = 0.2;
+    let bestScore = 0.18;
+    let bestSemanticSimilarity = 0;
 
-    if (candidateTools && candidateTools.length > 0) {
-      for (const tName of candidateTools) {
-        const toolObj = ToolForge.registry.get(tName);
-        if (!toolObj) continue;
-        
-        let opScore = 0.5;
-        if (tName.startsWith("fs_")) opScore += 0.4;
-        else if (tName.startsWith("math_")) opScore += 0.35;
-        else if (tName.startsWith("web_")) opScore += 0.35;
-        else if (tName.startsWith("env_")) opScore += 0.3;
-        else if (tName.startsWith("self_")) opScore += 0.3;
-        
-        if (opScore > bestScore) {
-          bestScore = opScore;
-          chosenTool = tName;
+    try {
+      const candidateTools = ToolForge.findRelevantTools(querySDR, 5);
+      if (candidateTools && candidateTools.length > 0) {
+        for (const tName of candidateTools) {
+          const toolObj = ToolForge.registry.get(tName);
+          if (!toolObj) continue;
+
+          const toolSDR = SDR.simHash(toolObj.desc || tName);
+          let semanticSimilarity = 0;
+          try {
+            const goalSimilarity = Bitwise.cosine(goalSDR.b, toolSDR.b);
+            const contextSimilarity = hasContextSDR
+              ? Bitwise.cosine(contextSDR.b, toolSDR.b)
+              : goalSimilarity;
+            semanticSimilarity = hasContextSDR
+              ? (goalSimilarity * 0.8) + (contextSimilarity * 0.2)
+              : goalSimilarity;
+          } finally {
+            SDR.release(toolSDR);
+          }
+
+          // Efficacy is a small tie-breaker, never a substitute for relevance.
+          const efficacy = Number.isFinite(toolObj.efficacy)
+            ? Math.max(0, Math.min(1, toolObj.efficacy))
+            : 0.5;
+          const opScore = semanticSimilarity + ((efficacy - 0.5) * 0.04);
+
+          if (semanticSimilarity >= 0.18 && opScore > bestScore) {
+            bestScore = opScore;
+            bestSemanticSimilarity = semanticSimilarity;
+            chosenTool = tName;
+          }
         }
       }
+    } finally {
+      SDR.release(goalSDR);
     }
 
     // Sanitize parameters for chosen tool
     chosenArgs = this._generateDefaultArgsForTool(chosenTool, lower);
 
-    if (!contextSDR) {
-      SDR.release(querySDR);
-    }
-
     return {
       tool: chosenTool,
       args: chosenArgs,
-      confidence: Math.min(0.85, bestScore),
-      rationale: `Grounded via semantic LSH tool match to [${chosenTool}]`
+      confidence: Math.min(0.95, Math.max(0.1, bestScore)),
+      rationale: `Grounded via semantic reranking to [${chosenTool}] (match ${bestSemanticSimilarity.toFixed(2)})`
     };
   }
 
