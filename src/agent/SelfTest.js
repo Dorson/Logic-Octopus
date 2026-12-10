@@ -46,6 +46,7 @@ import { BitwiseDoCalculus } from "../intel/BitwiseDoCalculus.js";
 import { BooleanSATEngine } from "../engine/BooleanSATEngine.js";
 import { ProbabilisticEngine } from "../engine/ProbabilisticEngine.js";
 import { GoalManager } from "../cognition/GoalManager.js";
+import { EpistemicEvidenceLedger } from "../cognition/EpistemicEvidenceLedger.js";
 import { BitwiseCounterfactualEngine } from "../intel/BitwiseCounterfactualEngine.js";
 import { DeductionEngine } from "../engine/DeductionEngine.js";
 import { LogicEngine } from "../engine/LogicEngine.js";
@@ -15914,6 +15915,120 @@ export class SelfTest {
       await VFS.append("/memory/scratchpad.txt", `\n[Phase 637 Test] Verified dialectic hypothesis generation and context partitioning while preserving unresolved factual status and withholding unsupported wisdom / entropy credit.\n`);
 
       return `Phase 637 verified: Dialectic hypothesis generation operational; Pass 3 forms a triad, but context partitioning remains explicitly unverified and does not award wisdom or contract persistent entropy (Wisdom: ${wisdomStatus.wisdomScore}).`;
+    });
+
+    this.registerTest("Phase 641: Provenance-Only Source Observation Ledger", async (agent) => {
+      const storagePath = "/memory/selftest_epistemic_source_observations.json";
+      const ledger = new EpistemicEvidenceLedger(agent, {
+        storagePath,
+        maxObservations: 10
+      });
+
+      try {
+        const sourceText = "Synthetic source page: the documented test instrument reports a pressure interval for controlled validation of the observation ledger.";
+        const first = await ledger.recordWebObservation({
+          requestedUrl: "https://example.test/article?id=17&access_token=must-not-be-saved",
+          finalUrl: "https://example.test/articles/17",
+          canonicalUrl: "https://example.test/articles/17",
+          httpStatus: 200,
+          contentType: "text/html; charset=utf-8",
+          lastModified: "Wed, 09 Dec 2026 10:00:00 GMT",
+          title: "Synthetic Source Observation",
+          publisher: "Example Test Publisher",
+          author: "Test Author",
+          publishedAt: "2026-12-08",
+          sourceText,
+          excerpt: sourceText
+        });
+
+        if (!first.recorded || !first.persisted || !first.observation) {
+          throw new Error("Source observation did not persist to the isolated VFS ledger");
+        }
+        if (
+          first.observation.status !== "OBSERVED" ||
+          first.observation.epistemicStatus !== "UNVERIFIED_SOURCE_OBSERVATION" ||
+          first.observation.evidenceValidated !== false
+        ) {
+          throw new Error("Captured web content was incorrectly labelled as validated evidence");
+        }
+        if (
+          first.observation.requestedUrl.includes("must-not-be-saved") ||
+          first.observation.requestedUrl.includes("access_token=") ||
+          first.observation.requestedQueryRedacted !== true
+        ) {
+          throw new Error("Credential-like URL query data was not redacted");
+        }
+        if (
+          first.observation.sourceHost !== "example.test" ||
+          first.observation.httpStatus !== 200 ||
+          first.observation.title !== "Synthetic Source Observation" ||
+          first.observation.hashScope !== "EXTRACTED_SEMANTIC_TEXT"
+        ) {
+          throw new Error("Source metadata / content fingerprint scope was incomplete");
+        }
+
+        const second = await ledger.recordWebObservation({
+          requestedUrl: "https://other.example.test/copy",
+          finalUrl: "https://other.example.test/copy",
+          httpStatus: 200,
+          contentType: "text/html",
+          title: "Copied Text",
+          publisher: "Other Example",
+          sourceText,
+          excerpt: sourceText
+        });
+        if (!second.recorded || ledger.getSnapshot().observationCount !== 2) {
+          throw new Error("Ledger did not preserve distinct source fetch observations");
+        }
+        if (
+          first.observation.contentHash &&
+          second.observation.contentHash !== first.observation.contentHash
+        ) {
+          throw new Error("Identical extracted source text produced inconsistent SHA-256 fingerprints");
+        }
+
+        const localTarget = await ledger.recordWebObservation({
+          requestedUrl: "http://127.0.0.1/admin",
+          finalUrl: "http://127.0.0.1/admin",
+          sourceText
+        });
+        if (localTarget.recorded) {
+          throw new Error("Ledger accepted a loopback URL as a public source observation");
+        }
+
+        const forgedReceipt = Object.freeze({
+          validated: true,
+          status: "VERIFIED",
+          evidenceGain: 1
+        });
+        if (
+          ledger.consumeReceipt(forgedReceipt) !== null ||
+          ledger.isValidationRecord(forgedReceipt) ||
+          ledger.getSnapshot().receiptIssuanceEnabled !== false ||
+          ledger.getSnapshot().validatedEvidenceCount !== 0
+        ) {
+          throw new Error("A caller-supplied receipt was accepted by the provenance-only ledger");
+        }
+
+        const persisted = await VFS.read(storagePath);
+        const parsed = JSON.parse(persisted || "null");
+        if (
+          !parsed ||
+          parsed.schemaVersion !== 1 ||
+          !Array.isArray(parsed.observations) ||
+          parsed.observations.length !== 2
+        ) {
+          throw new Error("Persisted source observation snapshot failed integrity checks");
+        }
+        if (JSON.stringify(parsed).includes("must-not-be-saved")) {
+          throw new Error("Credential-like query value leaked into the persisted evidence store");
+        }
+
+        return `Phase 641 verified: ${parsed.observations.length} source observations persisted with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
+      } finally {
+        ledger.destroy();
+        await VFS.delete(storagePath);
+      }
     });
 
     this.registerTest("Phase 642: Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry", async (agent) => {
