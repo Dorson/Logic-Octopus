@@ -1675,7 +1675,7 @@ export class FocusedThoughtChainEngine {
     const elapsedMs = performance.now() - startTime;
 
     // Package output parameters for the next thought in the infinite chain
-    const provenConcepts = revisionResult.revisedSteps.filter(s => s.tag === "[PROVEN]").map(s => s.concept);
+    const internallySupportedConcepts = revisionResult.revisedSteps.filter(s => s.tag === "[PROVEN]").map(s => s.concept);
     const frontierConcepts = revisionResult.revisedSteps.filter(s => s.stage === "FRONTIER").map(s => s.concept);
 
     this.lastOutputParams = {
