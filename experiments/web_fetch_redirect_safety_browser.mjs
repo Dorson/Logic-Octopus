@@ -17,11 +17,25 @@ try {
   await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 60000 });
 
   const registered = await page.evaluate(async () => {
+    // Instrument the global fetch before importing the module under test.
+    // The test records the actual options passed by WebTools, not a copied constant.
+    const nativeFetch = globalThis.fetch.bind(globalThis);
+    window.__webFetchCallLog = [];
+    globalThis.fetch = (input, init) => {
+      window.__webFetchCallLog.push({
+        input: String(input),
+        redirect: init?.redirect ?? null,
+        credentials: init?.credentials ?? null,
+        referrerPolicy: init?.referrerPolicy ?? null
+      });
+      return nativeFetch(input, init);
+    };
+
     const { registerWebTools } = await import("/src/tools/WebTools.js");
     const handlers = new Map();
     const ledger = {
-      // The test harness approves the initial fixture URL so it can exercise
-      // the redirect policy independently of the ledger's localhost filter.
+      // This test double models an upstream source already admitted by policy.
+      // Route interception then deterministically models a hostile redirect.
       isAdmissibleSourceUrl: value => /^https?:\/\//i.test(String(value)),
       recordWebObservation: async () => ({ recorded: false })
     };
@@ -31,31 +45,22 @@ try {
     };
     registerWebTools(forge);
     window.__invokeWebFetch = url => handlers.get("web_fetch")(url);
-    const nativeFetch = window.fetch.bind(window);
-    window.fetch = (input, init) => {
-      window.__lastWebFetchInit = {
-        redirect: init?.redirect ?? null,
-        credentials: init?.credentials ?? null,
-        referrerPolicy: init?.referrerPolicy ?? null
-      };
-      return nativeFetch(input, init);
-    };
     return handlers.has("web_fetch");
   });
   assert.equal(registered, true, "web_fetch tool should register");
 
-  const redirectStart = "https://redirect-source.example/start";
+  // Both endpoints are same-origin on purpose. If redirect:error were removed,
+  // Chromium would follow the 302 and hit the target; CORS cannot mask the result.
+  const redirectStart = new URL("/__web_fetch_redirect_start", baseUrl).href;
   const redirectTarget = new URL("/__web_fetch_redirect_target", baseUrl).href;
   let redirectStartHits = 0;
   let redirectTargetHits = 0;
+
   await page.route(redirectStart, async route => {
     redirectStartHits++;
     await route.fulfill({
       status: 302,
-      headers: {
-        location: redirectTarget,
-        "access-control-allow-origin": "*"
-      },
+      headers: { location: redirectTarget },
       body: "redirect fixture"
     });
   });
@@ -64,22 +69,18 @@ try {
     await route.fulfill({
       status: 200,
       contentType: "text/html",
-      body: "<!doctype html><title>Redirect target</title><h1>Redirect target reached</h1><p>This target must not be fetched after a public source redirects into the app origin.</p>"
+      body: "<!doctype html><title>Redirect target</title><h1>Redirect target reached</h1><p>This same-origin route must not be fetched after a redirect response.</p>"
     });
   });
 
+  await page.evaluate(() => { window.__webFetchCallLog = []; });
   const redirectOutput = await page.evaluate(url => window.__invokeWebFetch(url), redirectStart);
-  const redirectOptions = await page.evaluate(() => window.__lastWebFetchInit);
+  const redirectCalls = await page.evaluate(() => window.__webFetchCallLog.slice());
+  const redirectOptions = redirectCalls[0] || null;
 
-  // The target route is the same origin as the app and stands in for a private
-  // service reachable by the browser. A validated public URL must not redirect to it.
   const redirectBlocked = redirectStartHits === 1 && redirectTargetHits === 0;
   const redirectModeEnforced = redirectOptions?.redirect === "error";
-  assert.equal(redirectBlocked, true, "fetch must not contact a redirect target");
-  assert.equal(redirectModeEnforced, true, "web_fetch must set redirect:error");
 
-  // A direct same-origin request is deliberately used to verify that ambient
-  // session cookies and referrer data are not inherited by the source fetch.
   const cookieUrl = new URL("/__web_fetch_cookie_check", baseUrl).href;
   let cookieHeader = "";
   let referrerHeader = "";
@@ -99,35 +100,33 @@ try {
     });
   });
 
+  await page.evaluate(() => { window.__webFetchCallLog = []; });
   const directOutput = await page.evaluate(url => window.__invokeWebFetch(url), cookieUrl);
-  const directOptions = await page.evaluate(() => window.__lastWebFetchInit);
+  const directCalls = await page.evaluate(() => window.__webFetchCallLog.slice());
+  const directOptions = directCalls[0] || null;
+
   const credentialsOmitted = directOptions?.credentials === "omit" && !cookieHeader.includes("octopus_test_session");
   const referrerOmitted = directOptions?.referrerPolicy === "no-referrer" && !referrerHeader;
   const directFetchStillWorks = directOutput.includes("Direct fetch works");
 
-  assert.equal(credentialsOmitted, true, "same-origin session cookie must not be sent");
-  assert.equal(referrerOmitted, true, "source server must not receive the page referrer");
-  assert.equal(directFetchStillWorks, true, "direct non-redirect fetch must still succeed");
-  assert.equal(pageErrors.length, 0, "browser page must not report uncaught errors");
-
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Chromium integration test; real WebTools registration and browser fetch; Playwright intercepts a public URL redirecting to the app origin",
+    design: "Chromium integration test with real WebTools registration and actual global fetch interception installed before module import; same-origin redirect fixture avoids CORS false positives",
     redirect: {
       initialRequestCount: redirectStartHits,
       privateTargetRequestCount: redirectTargetHits,
-      redirectOptions: redirectOptions,
-      output: redirectOutput.slice(0, 500)
+      fetchCalls: redirectCalls,
+      output: String(redirectOutput).slice(0, 500)
     },
     directFetch: {
-      fetchOptions: directOptions,
+      fetchCalls: directCalls,
       cookieHeaderPresent: Boolean(cookieHeader),
       referrerHeaderPresent: Boolean(referrerHeader),
-      output: directOutput.slice(0, 500)
+      output: String(directOutput).slice(0, 500)
     },
     pageErrors,
     gates: {
-      initialPublicSourceRequestedOnce: redirectStartHits === 1,
+      initialSourceRequestedOnce: redirectStartHits === 1,
       redirectedPrivateTargetNotRequested: redirectBlocked,
       redirectModeSetToError: redirectModeEnforced,
       sameOriginCredentialsOmitted: credentialsOmitted,
@@ -139,9 +138,10 @@ try {
   report.promotionEligible = Object.values(report.gates).every(Boolean);
   await mkdir("artifacts/web-fetch-security", { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ gates: report.gates, promotionEligible: report.promotionEligible, reportPath }, null, 2));
-  if (!report.promotionEligible) process.exitCode = 1;
+  console.log(JSON.stringify({ gates: report.gates, redirectCalls, directCalls, redirectStartHits, redirectTargetHits, promotionEligible: report.promotionEligible, reportPath }, null, 2));
+
   await context.close();
+  assert.equal(report.promotionEligible, true, "web-fetch isolation browser regression must satisfy every gate");
 } finally {
   await browser.close();
 }
