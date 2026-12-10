@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { EpistemicEvidenceLedger } from "../src/cognition/EpistemicEvidenceLedger.js";
 
 const sourceUrl = new URL("../src/engine/FocusedThoughtChainEngine.js", import.meta.url);
 const source = await readFile(sourceUrl, "utf8");
@@ -24,4 +25,33 @@ test("only an independently found definition can enter the graph-ingestion branc
   assert.ok(resolvedBranch >= 0, "resolution branch must exist");
   assert.ok(graphInsert > resolvedBranch, "graph insertion must remain inside resolved branch");
   assert.doesNotMatch(forageMethod.slice(0, resolvedBranch), /foundDefinition\s*=\s*.*contextText/i);
+});
+
+
+test("source URL preflight rejects literal non-public IPv6 destinations", () => {
+  const ledger = new EpistemicEvidenceLedger(null);
+  try {
+    const rejected = [
+      "http://[::]/",
+      "http://[::1]/",
+      "http://[::ffff:7f00:1]/",
+      "http://[::ffff:a00:1]/",
+      "http://[fc00::1]/",
+      "http://[fd12:3456::1]/",
+      "http://[fe80::1]/",
+      "http://[fe90::1]/",
+      "http://[ff02::1]/",
+      "http://[2001:db8::1]/",
+      "http://[2001:0::1]/",
+      "http://[2002:7f00:1::1]/"
+    ];
+    for (const url of rejected) {
+      assert.equal(ledger.isAdmissibleSourceUrl(url), false, `Expected private/reserved URL to be rejected: ${url}`);
+    }
+
+    assert.equal(ledger.isAdmissibleSourceUrl("https://[2001:4860:4860::8888]/"), true);
+    assert.equal(ledger.isAdmissibleSourceUrl("https://8.8.8.8/"), true);
+  } finally {
+    ledger.destroy();
+  }
 });
