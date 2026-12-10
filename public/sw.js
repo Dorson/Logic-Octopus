@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-octopus-v16.27';
+const CACHE_NAME = 'logic-octopus-v16.28';
 const ASSETS = [
   "./index.html",
   "./manifest.json",
@@ -76,13 +76,25 @@ self.addEventListener('fetch', (e) => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     const cached = await cache.match(request, { ignoreSearch: true });
-    if (cached) return cached;
+    const networkFirst = [
+      "document",
+      "script",
+      "style",
+      "worker",
+      "sharedworker",
+      "manifest"
+    ].includes(request.destination);
+
+    // Revalidate executable assets and HTML on every online visit so a new Pages
+    // commit is not hidden behind an old cache. Static data remains cache-first.
+    if (cached && !networkFirst) return cached;
 
     try {
       const response = await fetch(request);
       if (response.ok && response.type === 'basic') {
-        // A storage/quota error must not turn a successful network response into a failure.
+        // Replace older query-string variants so offline matching returns the newest file.
         try {
+          await cache.delete(request, { ignoreSearch: true });
           await cache.put(request, response.clone());
         } catch (cacheError) {
           // Keep the online response usable even when the browser cannot cache it.
@@ -90,6 +102,8 @@ self.addEventListener('fetch', (e) => {
       }
       return response;
     } catch (error) {
+      if (cached) return cached;
+
       // Only document navigations may fall back to the app shell. Returning HTML
       // for a failed JS/data request would mask the real network error.
       if (request.mode === 'navigate') {
