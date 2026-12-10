@@ -148,15 +148,13 @@ export class LongHorizonFlywheelEngine {
     // Internal thought-chain tags and caller-supplied theorem counts are not evidence receipts.
     const theorems = Math.max(0, Number(this.agent?.theoremsCount) || 0);
     const evidenceLedger = this.agent?.epistemicEvidenceLedger;
-    let evidenceValidation = null;
-    if (evidenceLedger && typeof evidenceLedger.consumeReceipt === "function" && metrics.evidenceReceipt) {
-      try {
-        evidenceValidation = evidenceLedger.consumeReceipt(metrics.evidenceReceipt, "long-horizon-flywheel");
-      } catch (_) {
-        evidenceValidation = null;
-      }
-    }
-    const newEvidenceArrived = evidenceValidation?.validated === true;
+    const evidenceValidation = metrics.evidenceValidation || null;
+    const newEvidenceArrived = Boolean(
+      evidenceLedger &&
+      typeof evidenceLedger.isValidationRecord === "function" &&
+      evidenceLedger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true
+    );
 
     let smcCompacted = 0;
     let mdlfStep = null;
