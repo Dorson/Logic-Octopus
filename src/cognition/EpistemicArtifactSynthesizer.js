@@ -39,16 +39,13 @@ export class EpistemicArtifactSynthesizer {
     const conclusion = thoughtData.conclusionText || thoughtData.conclusion || "";
     const internalStatus = thoughtData.verificationStatus || options.verificationStatus || "FRONTIER";
     const ledger = this.agent?.epistemicEvidenceLedger;
-    let evidenceValidation = null;
-    const evidenceReceipt = thoughtData.evidenceReceipt || options.evidenceReceipt || null;
-    if (ledger && typeof ledger.consumeReceipt === "function" && evidenceReceipt) {
-      try {
-        evidenceValidation = ledger.consumeReceipt(evidenceReceipt, premise);
-      } catch (_) {
-        evidenceValidation = null;
-      }
-    }
-    const evidenceValidated = evidenceValidation?.validated === true;
+    const evidenceValidation = thoughtData.evidenceValidation || options.evidenceValidation || null;
+    const evidenceValidated = Boolean(
+      ledger &&
+      typeof ledger.isValidationRecord === "function" &&
+      ledger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true
+    );
     const status = evidenceValidated && typeof evidenceValidation.status === "string"
       ? evidenceValidation.status
       : "UNVERIFIED_INTERNAL";
