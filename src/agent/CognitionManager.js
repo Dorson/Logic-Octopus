@@ -111,7 +111,7 @@ export class CognitionManager {
 
     // A context partition changes representation, not the truth status of either claim.
     // Preserve remaining conflict pressure, but do not grant a global certainty contraction.
-    if (options.contextScopedPartition) {
+    if (options.contextScopedPartition || options.conflictStateChanged) {
       if (unresolvedCount > 0) {
         if (this._preConflictEntropy === null) this._preConflictEntropy = prevEntropy;
         this._lastUnresolvedConflicts = unresolvedCount;
@@ -135,11 +135,18 @@ export class CognitionManager {
     }
 
     if (this._preConflictEntropy !== null || (options.contradictionResolved && this._lastUnresolvedConflicts > 0)) {
+      const ledgerGain = Number(a.epistemicEvidenceLedger?.recentValidatedGain || 0);
+      if (!(ledgerGain > 0)) {
+        // Conflict disappearance / correction is not independent confirmation.
+        this._preConflictEntropy = null;
+        this._lastUnresolvedConflicts = 0;
+        return prevEntropy;
+      }
       const basePre = this._preConflictEntropy !== null ? this._preConflictEntropy : prevEntropy;
       const mdlf = a.mdlfEngine || a.mdlf;
       if (mdlf && typeof mdlf.stepWisdomLyapunov === "function" && options.stepMdlf !== false) {
         mdlf.stepWisdomLyapunov({
-          evidenceGain: 0.85,
+          evidenceGain: Math.max(0, Math.min(1, ledgerGain)),
           contradictionResolved: true,
           noiseLevel: 0
         });
@@ -281,11 +288,17 @@ export class CognitionManager {
       const conflictFloor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
       a.entropy = Math.min(0.95, Math.max(0.02, conflictFloor));
     } else if (this._preConflictEntropy !== null) {
-      const basePre = this._preConflictEntropy;
-      const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
       const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-      a.entropy = Math.min(contracted, nextEntropy);
-      a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      if (wisdomDeltaGain) {
+        const basePre = this._preConflictEntropy;
+        const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+        a.entropy = Math.min(contracted, nextEntropy);
+        a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      } else {
+        // The conflict is no longer represented, but without validated evidence
+        // epistemic uncertainty is not permitted to contract.
+        a.entropy = Math.max(prevEntropy, nextEntropy);
+      }
       this._preConflictEntropy = null;
       this._lastUnresolvedConflicts = 0;
     } else {
