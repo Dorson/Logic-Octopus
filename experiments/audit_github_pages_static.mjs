@@ -60,6 +60,7 @@ try {
 check("PWA start URL is relative", manifest?.start_url === "./");
 check("PWA scope is relative", manifest?.scope === "./");
 check("PWA icon paths are relative", manifest?.icons?.length > 0 && manifest.icons.every((icon) => icon.src.startsWith("./")));
+check("Source and Vite public PWA manifests are identical", read("public/manifest.json") === manifestText);
 for (const icon of manifest?.icons ?? []) {
   const relative = icon.src.replace(/^\.\//, "");
   check(`PWA icon exists: ${relative}`, fs.existsSync(path.join(root, relative)));
