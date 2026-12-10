@@ -36,7 +36,7 @@ if ("serviceWorker" in navigator && isDevelopmentHost) {
   }
 } else if ("serviceWorker" in navigator) {
   try {
-    await navigator.serviceWorker.register(new URL("./sw.js", document.baseURI).href);
+    await navigator.serviceWorker.register(new URL("./sw.js", document.baseURI).href, { updateViaCache: "none" });
     await Promise.race([
       navigator.serviceWorker.ready,
       new Promise((resolve) => setTimeout(resolve, 3000))
