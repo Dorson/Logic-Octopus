@@ -15827,6 +15827,46 @@ export class SelfTest {
         throw new Error("Context partition contracted global agent entropy");
       }
 
+      // 5. A structured context partition must not hide a factual conflict globally.
+      const partitionSubject = agent.graph.add("phase637 partition sensor", 0.6);
+      const partitionPositive = agent.graph.add("pressure", 0.6);
+      const partitionNegative = agent.graph.add("fact_negation:do:measure:pressure|", 0.6);
+      partitionSubject.structuredVerbs = ["measure"];
+      agent.graph.addNeighbor(partitionSubject, partitionPositive.id, partitionPositive.lbl, "measure");
+      agent.graph.addNeighbor(partitionSubject, partitionNegative.id, partitionNegative.lbl, "not_do_measure");
+      agent.graph.markDirty?.(partitionSubject.id);
+      agent.graph.markConflictDirty?.(partitionSubject.id);
+
+      const beforePartition = agent.knowledge.getStructuredConflictSummary();
+      const originalConflict = beforePartition.conflicts.find(c =>
+        c.subject === "phase637 partition sensor" &&
+        c.verb === "measure" &&
+        c.kind === "polarity"
+      );
+      if (!originalConflict) {
+        throw new Error("Structured polarity conflict setup failed");
+      }
+
+      const structuredPartition = agent.knowledge.reconcileStructuredConflict({
+        subject: "phase637 partition sensor",
+        verb: "measure",
+        thesisObject: "pressure",
+        thesisContext: "calibrated chamber",
+        antithesisObject: "pressure",
+        antithesisContext: "field test",
+        domain: "Phase637StructuredPartition"
+      });
+      const afterPartition = agent.knowledge.getStructuredConflictSummary();
+      const retainedConflict = afterPartition.conflicts.find(c => c.key === originalConflict.key);
+      if (
+        structuredPartition.resolutionStatus !== "CONTEXT_PARTITIONED" ||
+        structuredPartition.epistemicallyResolved !== false ||
+        !retainedConflict ||
+        retainedConflict.contextPartitioned !== true
+      ) {
+        throw new Error("Context partition hid an unresolved structured conflict from global uncertainty reporting");
+      }
+
       // 6. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
       const candidates = agent.thoughtSelector.gatherCandidateInquiries({
         unresolvedFrontiers: ["quantum_decoherence"]
