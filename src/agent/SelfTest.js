@@ -16040,12 +16040,32 @@ export class SelfTest {
           throw new Error("Source observations did not survive a fresh ledger reload as unverified records");
         }
         const fingerprintCheck = await reloadedLedger.verifyObservationFingerprint(first.observation.id);
-        reloadedLedger.destroy();
         if (
           first.observation.contentHash &&
           (!fingerprintCheck.valid || !fingerprintCheck.verifiable || fingerprintCheck.scope !== "PERSISTED_EXCERPT")
         ) {
           throw new Error("Persisted source excerpt failed its SHA-256 fingerprint check after reload");
+        }
+
+        const observationTool = ToolForge.registry.get("web_source_observations");
+        if (!observationTool || typeof observationTool.fn !== "function") {
+          throw new Error("Read-only web_source_observations tool was not registered");
+        }
+        const originalLedger = agent.epistemicEvidenceLedger;
+        let observationAudit = "";
+        try {
+          agent.epistemicEvidenceLedger = reloadedLedger;
+          observationAudit = await observationTool.fn("10");
+        } finally {
+          agent.epistemicEvidenceLedger = originalLedger;
+          reloadedLedger.destroy();
+        }
+        if (
+          typeof observationAudit !== "string" ||
+          !observationAudit.includes("All records are UNVERIFIED_SOURCE_OBSERVATION") ||
+          !observationAudit.includes("do not establish claim-level independence or corroboration")
+        ) {
+          throw new Error("Read-only observation audit tool overstated source evidence");
         }
 
         return `Phase 641 verified: ${parsed.observations.length} source observations persisted and reloaded with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
