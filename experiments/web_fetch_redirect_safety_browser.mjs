@@ -1,60 +1,94 @@
 import { chromium } from "playwright";
+import { createServer } from "vite";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 
-const baseUrl = (process.env.CANDIDATE_URL || "http://127.0.0.1:4174").replace(/\/$/, "");
 const reportPath = process.env.WEB_FETCH_SECURITY_REPORT || "artifacts/web-fetch-security/browser-regression.json";
+const pageErrors = [];
+const counters = {
+  controlStart: 0,
+  controlTarget: 0,
+  webFetchStart: 0,
+  webFetchTarget: 0
+};
+let cookieHeader = "";
+let referrerHeader = "";
+
+const fixturePlugin = {
+  name: "logic-octopus-web-fetch-security-fixtures",
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      const pathname = new URL(request.url || "/", "http://localhost").pathname;
+      response.setHeader("Cache-Control", "no-store");
+
+      if (request.method !== "GET") {
+        next();
+        return;
+      }
+
+      if (pathname === "/__web_fetch_control_start") {
+        counters.controlStart++;
+        response.statusCode = 302;
+        response.setHeader("Location", "/__web_fetch_control_target");
+        response.end();
+        return;
+      }
+      if (pathname === "/__web_fetch_control_target") {
+        counters.controlTarget++;
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "text/plain; charset=utf-8");
+        response.end("default redirect followed");
+        return;
+      }
+      if (pathname === "/__web_fetch_redirect_start") {
+        counters.webFetchStart++;
+        response.statusCode = 302;
+        response.setHeader("Location", "/__web_fetch_private_target");
+        response.end();
+        return;
+      }
+      if (pathname === "/__web_fetch_private_target") {
+        counters.webFetchTarget++;
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.end("<!doctype html><title>Private redirect target</title><h1>Private redirect target reached</h1><p>This same-origin endpoint must not be fetched after an admitted source redirects to it.</p>");
+        return;
+      }
+      if (pathname === "/__web_fetch_cookie_check") {
+        cookieHeader = request.headers.cookie || "";
+        referrerHeader = request.headers.referer || "";
+        response.statusCode = 200;
+        response.setHeader("Content-Type", "text/html; charset=utf-8");
+        response.end("<!doctype html><title>Direct fixture</title><h1>Direct fetch works</h1><p>This safe fixture confirms the non-redirect path remains functional and returns a useful source excerpt.</p>");
+        return;
+      }
+
+      next();
+    });
+  }
+};
+
+const vite = await createServer({
+  server: {
+    host: "127.0.0.1",
+    port: 0,
+    strictPort: false,
+    hmr: false
+  },
+  plugins: [fixturePlugin]
+});
+await vite.listen();
+const address = vite.httpServer.address();
+if (!address || typeof address === "string") {
+  await vite.close();
+  throw new Error("Could not determine the isolated Vite test server address.");
+}
+const baseUrl = "http://127.0.0.1:" + address.port;
+
 const browser = await chromium.launch({
   headless: true,
   args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
 });
-const pageErrors = [];
-const upstreamCounts = { controlStart: 0, webFetchStart: 0 };
-
-const upstreamServer = createServer((request, response) => {
-  const requestUrl = new URL(request.url || "/", "http://" + (request.headers.host || "127.0.0.1"));
-  const origin = baseUrl;
-  if (request.method === "OPTIONS") {
-    response.writeHead(204, {
-      "Access-Control-Allow-Origin": origin,
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "content-type",
-      "Cache-Control": "no-store"
-    });
-    response.end();
-    return;
-  }
-  if (requestUrl.pathname === "/control") {
-    upstreamCounts.controlStart++;
-    response.writeHead(302, {
-      Location: new URL("/__web_fetch_control_target", baseUrl).href,
-      "Access-Control-Allow-Origin": origin,
-      "Cache-Control": "no-store"
-    });
-    response.end();
-    return;
-  }
-  if (requestUrl.pathname === "/web-fetch") {
-    upstreamCounts.webFetchStart++;
-    response.writeHead(302, {
-      Location: new URL("/__web_fetch_private_target", baseUrl).href,
-      "Access-Control-Allow-Origin": origin,
-      "Cache-Control": "no-store"
-    });
-    response.end();
-    return;
-  }
-  response.writeHead(404, { "Access-Control-Allow-Origin": origin, "Cache-Control": "no-store" });
-  response.end("not found");
-});
-
-await new Promise((resolve, reject) => {
-  upstreamServer.once("error", reject);
-  upstreamServer.listen(0, "127.0.0.1", resolve);
-});
-const upstreamAddress = upstreamServer.address();
-const upstreamOrigin = "http://127.0.0.1:" + upstreamAddress.port;
 
 try {
   const context = await browser.newContext({
@@ -69,8 +103,8 @@ try {
     const { registerWebTools } = await import("/src/tools/WebTools.js");
     const handlers = new Map();
     const ledger = {
-      // The fixture URL is admitted by this test double. HTTP redirects and all
-      // resulting requests are handled by Chromium against real HTTP responses.
+      // The local fixture is admitted by this test double. The HTTP responses,
+      // redirects, cookies and referrer headers are exercised by real Chromium.
       isAdmissibleSourceUrl: value => /^https?:\/\//i.test(String(value)),
       recordWebObservation: async () => ({ recorded: false })
     };
@@ -84,71 +118,38 @@ try {
   });
   assert.equal(registered, true, "web_fetch tool should register");
 
-  let controlTargetHits = 0;
-  let redirectTargetHits = 0;
-  await page.route(new URL("/__web_fetch_control_target", baseUrl).href, async route => {
-    controlTargetHits++;
-    await route.fulfill({
-      status: 200,
-      contentType: "text/plain",
-      headers: { "Access-Control-Allow-Origin": baseUrl },
-      body: "default redirect followed"
-    });
-  });
-  await page.route(new URL("/__web_fetch_private_target", baseUrl).href, async route => {
-    redirectTargetHits++;
-    await route.fulfill({
-      status: 200,
-      contentType: "text/html",
-      headers: { "Access-Control-Allow-Origin": baseUrl },
-      body: "<!doctype html><title>Private redirect target</title><h1>Private redirect target reached</h1><p>This same-origin endpoint must not be fetched after an admitted source redirects to it.</p>"
-    });
-  });
-
-  // Positive control: an actual HTTP 302 from a separate local HTTP server,
-  // with CORS explicitly enabled, must be followed by Chromium's normal fetch.
   const controlOutput = await page.evaluate(async url => {
-    try {
-      const response = await fetch(url, { redirect: "follow" });
-      return { status: response.status, responseUrl: response.url, body: await response.text() };
-    } catch (error) {
-      return { error: error?.message || String(error) };
-    }
-  }, upstreamOrigin + "/control");
+    const response = await fetch(url);
+    return {
+      status: response.status,
+      responseUrl: response.url,
+      body: await response.text()
+    };
+  }, baseUrl + "/__web_fetch_control_start");
 
-  // The actual web_fetch path must reject the same real HTTP 302 before the
-  // redirect target on the app origin receives a request.
-  const redirectOutput = await page.evaluate(url => window.__invokeWebFetch(url), upstreamOrigin + "/web-fetch");
+  const redirectOutput = await page.evaluate(
+    url => window.__invokeWebFetch(url),
+    baseUrl + "/__web_fetch_redirect_start"
+  );
 
-  // Same-origin cookie and referrer checks use the real browser request headers.
-  const cookieUrl = new URL("/__web_fetch_cookie_check", baseUrl).href;
-  let cookieHeader = "";
-  let referrerHeader = "";
   await context.addCookies([{
     name: "octopus_test_session",
     value: "must-not-leak",
     url: baseUrl + "/"
   }]);
-  await page.route(cookieUrl, async route => {
-    const headers = await route.request().allHeaders();
-    cookieHeader = headers.cookie || "";
-    referrerHeader = headers.referer || "";
-    await route.fulfill({
-      status: 200,
-      contentType: "text/html",
-      headers: { "Access-Control-Allow-Origin": baseUrl },
-      body: "<!doctype html><title>Direct fixture</title><h1>Direct fetch works</h1><p>This safe fixture confirms the non-redirect path remains functional and returns a useful source excerpt.</p>"
-    });
-  });
-  const directOutput = await page.evaluate(url => window.__invokeWebFetch(url), cookieUrl);
+  const directOutput = await page.evaluate(
+    url => window.__invokeWebFetch(url),
+    baseUrl + "/__web_fetch_cookie_check"
+  );
 
   const gates = {
-    defaultFetchPositiveControlFollowsRedirect: upstreamCounts.controlStart === 1 &&
-      controlTargetHits === 1 &&
-      controlOutput?.status === 200 &&
-      controlOutput?.body?.includes("default redirect followed"),
-    webFetchRequestsInitialSourceOnce: upstreamCounts.webFetchStart === 1,
-    webFetchDoesNotContactRedirectTarget: redirectTargetHits === 0,
+    defaultFetchPositiveControlFollowsRedirect: counters.controlStart === 1 &&
+      counters.controlTarget === 1 &&
+      controlOutput.status === 200 &&
+      controlOutput.responseUrl === baseUrl + "/__web_fetch_control_target" &&
+      controlOutput.body.includes("default redirect followed"),
+    webFetchRequestsInitialSourceOnce: counters.webFetchStart === 1,
+    webFetchDoesNotContactRedirectTarget: counters.webFetchTarget === 0,
     sameOriginSessionCookieOmitted: !cookieHeader.includes("octopus_test_session"),
     referrerHeaderOmitted: !referrerHeader,
     directFetchRemainsFunctional: directOutput.includes("Direct fetch works"),
@@ -158,33 +159,25 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Chromium integration test using a real Node HTTP server to return CORS-approved 302 responses; a default-fetch control must reach the app-origin target while web_fetch must reject before target contact.",
-    upstreamOrigin,
-    upstreamCounts,
-    control: {
-      targetRequestCount: controlTargetHits,
-      output: controlOutput
-    },
-    redirect: {
-      targetRequestCount: redirectTargetHits,
-      output: String(redirectOutput).slice(0, 500)
-    },
-    directFetch: {
-      sessionCookieHeaderPresent: Boolean(cookieHeader),
-      referrerHeaderPresent: Boolean(referrerHeader),
-      output: String(directOutput).slice(0, 500)
-    },
+    design: "Chromium integration test against an isolated Vite instance with real same-origin HTTP middleware endpoints. A default browser fetch must follow a 302; the production web_fetch handler must reject the same redirect before target contact.",
+    baseUrl,
+    counters,
+    controlOutput,
+    redirectOutput: String(redirectOutput).slice(0, 500),
+    directOutput: String(directOutput).slice(0, 500),
+    cookieHeaderPresent: Boolean(cookieHeader),
+    referrerHeaderPresent: Boolean(referrerHeader),
     pageErrors,
     gates,
     promotionEligible: Object.values(gates).every(Boolean)
   };
   await mkdir("artifacts/web-fetch-security", { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ gates, upstreamCounts, controlTargetHits, redirectTargetHits, controlOutput, redirectOutput: String(redirectOutput).slice(0, 300), directOutput: String(directOutput).slice(0, 300), promotionEligible: report.promotionEligible, reportPath }, null, 2));
+  console.log(JSON.stringify({ gates, counters, controlOutput, redirectOutput: String(redirectOutput).slice(0, 300), directOutput: String(directOutput).slice(0, 300), cookieHeaderPresent: Boolean(cookieHeader), referrerHeaderPresent: Boolean(referrerHeader), promotionEligible: report.promotionEligible, reportPath }, null, 2));
 
   await context.close();
   assert.equal(report.promotionEligible, true, "web-fetch isolation browser regression must satisfy every gate");
 } finally {
-  await new Promise(resolve => upstreamServer.close(resolve));
   await browser.close();
+  await vite.close();
 }
