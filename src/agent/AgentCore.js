@@ -763,6 +763,9 @@ export class AgentCore {
     if (this.assumptionVerifier && typeof this.assumptionVerifier.destroy === "function") {
       try { this.assumptionVerifier.destroy(); } catch (e) {}
     }
+    if (this.epistemicEvidenceLedger && typeof this.epistemicEvidenceLedger.destroy === "function") {
+      try { this.epistemicEvidenceLedger.destroy(); } catch (e) {}
+    }
     if (this.dialogue && typeof this.dialogue.destroy === "function") {
       try { this.dialogue.destroy(); } catch (e) {}
     }
