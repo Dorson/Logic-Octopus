@@ -18,6 +18,31 @@ const UI = {
 const FLAG_PROTECTED = 32;
 const FLAG_TECHNICAL_ARTIFACT = 64;
 
+const NEGATIVE_STYLES = ["do", "never", "copula", "modal", "modal_copula"];
+
+const BASE_VERBS_ENDING_IN_ED = new Set([
+  "need", "feed", "exceed", "proceed", "succeed", "bleed", "breed", "speed",
+  "heed", "seed", "weed", "embed", "shed", "shred", "wed", "bed"
+]);
+
+const IRREGULAR_PAST_SIMPLE_VERBS = new Set([
+  "was", "were", "had", "did", "went", "saw", "made", "found", "knew",
+  "thought", "took", "came", "gave", "told", "became", "left", "felt",
+  "brought", "began", "kept", "held", "wrote", "stood", "heard", "meant",
+  "met", "ran", "paid", "sat", "spoke", "lay", "led", "grew", "lost", "fell",
+  "sent", "built", "understood", "drew", "broke", "spent", "rose", "drove",
+  "bought", "wore", "chose", "fed", "bled", "bred", "sped", "fled", "swam",
+  "rang", "sang", "sank", "stole", "tore", "wove", "woke", "forgave",
+  "forgot", "shook", "shrank", "froze", "bore", "swore", "threw", "flew",
+  "caught", "taught", "fought", "sought"
+]);
+
+const HISTORICAL_TEMPORAL_CUE_RE =
+  /\b(?:did\s+not|didn't|did|was\s+not|wasn't|were\s+not|weren't|was|were|had\s+not|hadn't|had|yesterday|previously|formerly|earlier|in\s+the\s+past|ago|last\s+(?:night|week|month|year|cycle|run|session|time))\b|(?<!\b(?:is|are|am)\s)\bused\s+to\b/i;
+
+const NEGATIVE_CUE_RE =
+  /\b(?:not|never|no|neither|without|cannot)\b|\bcan't\b|\b(?:don't|doesn't|didn't|isn't|aren't|wasn't|weren't|won't|wouldn't|couldn't|shouldn't|mustn't|hasn't|haven't|hadn't)\b/i;
+
 export class KnowledgeManager {
   constructor(agent) {
     this.agent = agent;
@@ -160,10 +185,72 @@ export class KnowledgeManager {
   _inflectThirdPerson(value) {
     const verb = String(value || "").toLowerCase();
     if (!verb) return "";
-    if (verb.endsWith("ies") || verb.endsWith("s")) return verb;
+    if (
+      verb.endsWith("ies") ||
+      verb.endsWith("es") ||
+      (verb.endsWith("s") && !verb.endsWith("ss") && !verb.endsWith("us") && !verb.endsWith("is"))
+    ) {
+      return verb;
+    }
     if (/[^aeiou]y$/.test(verb)) return `${verb.slice(0, -1)}ies`;
     if (/(?:s|x|z|ch|sh|o)$/.test(verb)) return `${verb}es`;
     return `${verb}s`;
+  }
+
+  _toBaseVerb(targetVerb) {
+    const v = String(targetVerb || "").toLowerCase().trim();
+    if (!v) return "";
+    if (v.endsWith("ies") && v.length > 4) return `${v.slice(0, -3)}y`;
+    if (/(?:sses|[sc]hes|xes|zes|oes)$/.test(v)) return v.slice(0, -2);
+    if (v.endsWith("s") && !v.endsWith("ss") && !v.endsWith("us") && !v.endsWith("is") && v.length > 2) {
+      return v.slice(0, -1);
+    }
+    return v;
+  }
+
+  _formatDenialPhrase(targetVerb, style) {
+    const baseVerb = this._toBaseVerb(targetVerb);
+    if (style === "do") return `does not ${baseVerb}`;
+    if (style === "never") return `never ${targetVerb}`;
+    if (style === "modal") return `cannot ${baseVerb}`;
+    if (style === "modal_copula") return `cannot be ${targetVerb} to`;
+    return `is not ${targetVerb} to`;
+  }
+
+  formatStructuredFactStatement(fact) {
+    if (!fact || !fact.subject || !fact.verb || !fact.object) return "";
+    const locText = fact.locator ? ` in ${fact.locator}` : "";
+    if (fact.polarity === "negative") {
+      const denialPhrase = this._formatDenialPhrase(fact.verb, fact.negationStyle || "do");
+      return `${fact.subject} ${denialPhrase} ${fact.object}${locText}`;
+    }
+    return `${fact.subject} ${fact.verb} ${fact.object}${locText}`;
+  }
+
+  _isPastTenseVerb(word) {
+    const clean = String(word || "").toLowerCase().trim();
+    if (!clean) return false;
+    if (IRREGULAR_PAST_SIMPLE_VERBS.has(clean)) return true;
+    return clean.endsWith("ed") && !BASE_VERBS_ENDING_IN_ED.has(clean);
+  }
+
+  _stripUpdatePrefix(txt) {
+    return String(txt || "")
+      .trim()
+      .replace(
+        /^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i,
+        ""
+      )
+      .trim();
+  }
+
+  _hasHistoricalOrPastTenseCue(txt, options = {}) {
+    const source = this._stripUpdatePrefix(txt);
+    if (!source) return false;
+    if (HISTORICAL_TEMPORAL_CUE_RE.test(source)) return true;
+    if (options.rawVerb && this._isPastTenseVerb(options.rawVerb)) return true;
+    if (!options.negated && options.parsedVerb && this._isPastTenseVerb(options.parsedVerb)) return true;
+    return false;
   }
 
   _parseNegatedStructuredAssertion(txt) {
@@ -172,38 +259,48 @@ export class KnowledgeManager {
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const source = txt.trim().replace(/[.!?]+\s*$/, "");
-    const inflectThirdPerson = value => {
-      const verb = String(value || "").toLowerCase();
-      if (!verb) return "";
-      if (verb.endsWith("ies") || verb.endsWith("s")) return verb;
-      if (/[^aeiou]y$/.test(verb)) return `${verb.slice(0, -1)}ies`;
-      if (/(?:s|x|z|ch|sh|o)$/.test(verb)) return `${verb}es`;
-      return `${verb}s`;
-    };
+    if (HISTORICAL_TEMPORAL_CUE_RE.test(source)) return null;
 
     let assertionText = "";
     let style = "";
 
     const doSupport = source.match(
-      /^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i
+      /^(.+?)\s+(?:do\s+not|does\s+not|don't|doesn't)\s+([a-z][a-z-]*)\s+(.+)$/i
     );
     if (doSupport) {
-      assertionText = `${doSupport[1]} ${inflectThirdPerson(doSupport[2])} ${doSupport[3]}`;
+      if (this._isPastTenseVerb(doSupport[2])) return null;
+      assertionText = `${doSupport[1]} ${this._inflectThirdPerson(doSupport[2])} ${doSupport[3]}`;
       style = "do";
     } else {
       const neverMatch = source.match(
         /^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i
       );
       if (neverMatch) {
-        assertionText = `${neverMatch[1]} ${inflectThirdPerson(neverMatch[2])} ${neverMatch[3]}`;
+        if (this._isPastTenseVerb(neverMatch[2])) return null;
+        assertionText = `${neverMatch[1]} ${this._inflectThirdPerson(neverMatch[2])} ${neverMatch[3]}`;
         style = "never";
       } else {
-        const copula = source.match(
-          /^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i
+        const modalMatch = source.match(
+          /^(.+?)\s+(?:cannot|can\s+not|can't)\s+([a-z][a-z-]*)\s+(.+)$/i
         );
-        if (copula) {
-          assertionText = `${copula[1]} ${copula[2]}`;
-          style = "copula";
+        if (modalMatch) {
+          const modalVerb = modalMatch[2].toLowerCase();
+          if (modalVerb === "be") {
+            assertionText = `${modalMatch[1]} ${modalMatch[3]}`;
+            style = "modal_copula";
+          } else {
+            if (this._isPastTenseVerb(modalVerb)) return null;
+            assertionText = `${modalMatch[1]} ${this._inflectThirdPerson(modalVerb)} ${modalMatch[3]}`;
+            style = "modal";
+          }
+        } else {
+          const copula = source.match(
+            /^(.+?)\s+(?:is\s+not|are\s+not|isn't|aren't)\s+(.+)$/i
+          );
+          if (copula) {
+            assertionText = `${copula[1]} ${copula[2]}`;
+            style = "copula";
+          }
         }
       }
     }
@@ -222,12 +319,13 @@ export class KnowledgeManager {
 
   ingestStructuredAssertion(txt, blf = 0.8) {
     if (!txt || typeof txt !== "string" || !this.agent?.graph?.addNeighbor) return null;
+    if (this._hasHistoricalOrPastTenseCue(txt)) return null;
 
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(txt);
-    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(txt) &&
+    const hasNegationCue = NEGATIVE_CUE_RE.test(txt) &&
       !/\bnot\s+only\b/i.test(txt);
     // Never let an unsupported negative construction become a positive edge.
     if (hasNegationCue && !negated) return null;
@@ -239,6 +337,7 @@ export class KnowledgeManager {
         String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase()
       );
     if (!hasExplicitVerb) return null;
+    if (!negated && this._isPastTenseVerb(parsed.verb)) return null;
 
     const normalize = value => String(value || "")
       .toLowerCase()
@@ -316,15 +415,14 @@ export class KnowledgeManager {
 
   _parseStructuredAssertionText(txt) {
     if (!txt || typeof txt !== "string") return null;
-    const source = txt.trim().replace(
-      /^(?:(?:to\s+clarify|correction|actually|more\s+precisely|update|retract|withdraw)\s*[:,]?\s*)/i,
-      ""
-    );
+    const source = this._stripUpdatePrefix(txt);
+    if (this._hasHistoricalOrPastTenseCue(source)) return null;
+
     const classifier = this.agent.grammarClassifier || this.agent.qaEngine?.classifier;
     if (!classifier || typeof classifier.classifySentence !== "function") return null;
 
     const negated = this._parseNegatedStructuredAssertion(source);
-    const hasNegationCue = /\b(?:not|never|no|neither|without)\b/i.test(source) &&
+    const hasNegationCue = NEGATIVE_CUE_RE.test(source) &&
       !/\bnot\s+only\b/i.test(source);
     if (hasNegationCue && !negated) return null;
 
@@ -335,6 +433,7 @@ export class KnowledgeManager {
         String(token.word || "").toLowerCase() === String(parsed.verb || "").toLowerCase()
       );
     if (!hasExplicitVerb) return null;
+    if (!negated && this._isPastTenseVerb(parsed.verb)) return null;
 
     const normalize = value => String(value || "")
       .toLowerCase()
@@ -379,7 +478,7 @@ export class KnowledgeManager {
 
     if (subjectNode) {
       const negativeRelations = new Set(
-        ["do", "never", "copula"].map(style => `not_${style}_${fact.verb}`)
+        NEGATIVE_STYLES.map(style => `not_${style}_${fact.verb}`)
       );
       const idsToRemove = [];
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
@@ -420,7 +519,7 @@ export class KnowledgeManager {
     const matchingObjectIds = [];
     const matchingLocatorIds = [];
     const negativeRelations = new Map(
-      ["do", "never", "copula"].map(style => [
+      NEGATIVE_STYLES.map(style => [
         `not_${style}_${fact.verb}`,
         `fact_negation:${style}:${fact.verb}:${fact.object}|`
       ])
@@ -465,7 +564,8 @@ export class KnowledgeManager {
         verb: fact.verb,
         object: fact.object,
         locator: fact.locator,
-        polarity: fact.polarity
+        polarity: fact.polarity,
+        negationStyle: fact.negationStyle || ""
       };
     }
 
@@ -478,7 +578,8 @@ export class KnowledgeManager {
       verb: fact.verb,
       object: fact.object,
       locator: fact.locator,
-      polarity: fact.polarity
+      polarity: fact.polarity,
+      negationStyle: fact.negationStyle || ""
     };
   }
 
@@ -486,6 +587,7 @@ export class KnowledgeManager {
     const qa = this.agent?.qaEngine;
     const graph = this.agent?.graph;
     if (!question || !qa || typeof qa.decomposeQuestion !== "function" || !graph?.nodes) return null;
+    if (HISTORICAL_TEMPORAL_CUE_RE.test(String(question))) return null;
 
     const normalize = value => String(value || "")
       .toLowerCase()
@@ -512,8 +614,7 @@ export class KnowledgeManager {
     };
 
     const parseNodeNegativeRelations = (node, targetVerb) => {
-      const negativeStyles = ["do", "never", "copula"];
-      return negativeStyles.flatMap(style => {
+      return NEGATIVE_STYLES.flatMap(style => {
         const prefix = `fact_negation:${style}:${targetVerb}:`;
         return findNodeRelations(node, `not_${style}_${targetVerb}`).map(match => {
           const scope = match.label.startsWith(prefix)
@@ -530,22 +631,13 @@ export class KnowledgeManager {
       }).filter(match => match.object);
     };
 
-    const formatDenialPhrase = (targetVerb, style) => {
-      const baseVerb = targetVerb.endsWith("ies")
-        ? `${targetVerb.slice(0, -3)}y`
-        : (targetVerb.endsWith("s") && !targetVerb.endsWith("ss") ? targetVerb.slice(0, -1) : targetVerb);
-      return style === "do"
-        ? `does not ${baseVerb}`
-        : style === "never"
-          ? `never ${targetVerb}`
-          : `is not ${targetVerb} to`;
-    };
+    const formatDenialPhrase = (targetVerb, style) => this._formatDenialPhrase(targetVerb, style);
 
     let query = qa.decomposeQuestion(question);
     // Parse copular "What is <known subject> <predicate> to?" questions
     // using the longest subject phrase actually present in graph memory.
     const copularTail = String(question).trim().match(
-      /^(?:what|which)\s+(?:is|are|was|were)\s+(.+?)\??$/i
+      /^(?:what|which)\s+(?:is|are)\s+(.+?)\??$/i
     );
     if (!query && !copularTail) return null;
     if (copularTail) {
@@ -574,16 +666,16 @@ export class KnowledgeManager {
       }
     }
 
-    // Scoped Yes/No Verification ("Does zephyrite gauge measure pressure?", "Is zephyrite valve connected to the pump?")
+    // Scoped Yes/No Verification ("Does zephyrite gauge measure pressure?", "Can zephyrite sensor measure pressure?", "Is zephyrite valve connected to the pump?")
     // Only intercepts queries whose subject node AND predicate relation already exist in structured graph memory.
     const verifyMatch = !copularTail
-      ? String(question).trim().match(/^(does|do|did|is|are|was|were)\s+(.+?)\s*\??$/i)
+      ? String(question).trim().match(/^(does|do|can|is|are)\s+(.+?)\s*\??$/i)
       : null;
     if (verifyMatch) {
       const aux = verifyMatch[1].toLowerCase();
       const bodyParts = verifyMatch[2].trim().split(/\s+/);
       const classifier = this.agent.grammarClassifier || qa.classifier;
-      const isCopularVerify = aux === "is" || aux === "are" || aux === "was" || aux === "were";
+      const isCopularVerify = aux === "is" || aux === "are";
       const minSuffix = isCopularVerify ? 1 : 2;
       const genericSubjs = new Set([
         "it", "its", "they", "them", "their", "this", "that", "these", "those",
@@ -596,16 +688,18 @@ export class KnowledgeManager {
         const candidateNode = graph.nodes.get(Sys.hash(candidateSubject));
         if (!candidateNode || normalize(candidateNode.lbl) !== candidateSubject) continue;
 
-        const rawVerb = isCopularVerify ? "is" : normalize(bodyParts[split]);
+        const splitToken = normalize(bodyParts[split]);
+        const isModalCopular = aux === "can" && splitToken === "be";
+        const rawVerb = (isCopularVerify || isModalCopular) ? "is" : splitToken;
         const restPhrase = isCopularVerify
           ? bodyParts.slice(split).join(" ")
           : bodyParts.slice(split + 1).join(" ");
         if (!rawVerb || !restPhrase) continue;
 
-        const inflectedVerb = isCopularVerify
+        const inflectedVerb = (isCopularVerify || isModalCopular)
           ? "is"
           : (rawVerb.endsWith("s") ? rawVerb : this._inflectThirdPerson(rawVerb));
-        const parsedVerify = classifier && typeof classifier.classifySentence === "function"
+        let parsedVerify = classifier && typeof classifier.classifySentence === "function"
           ? classifier.classifySentence(`${candidateSubject} ${inflectedVerb} ${restPhrase}`)
           : null;
         let verifyVerb = normalize(parsedVerify?.verb || inflectedVerb);
@@ -613,11 +707,23 @@ export class KnowledgeManager {
 
         const hasPredicateFor = predicate =>
           findNodeRelations(candidateNode, predicate).length > 0 ||
-          ["do", "never", "copula"].some(style => findNodeRelations(candidateNode, `not_${style}_${predicate}`).length > 0);
+          NEGATIVE_STYLES.some(style => findNodeRelations(candidateNode, `not_${style}_${predicate}`).length > 0);
         if (!hasPredicateFor(verifyVerb)) {
           const altVerb = this._inflectThirdPerson(verifyVerb);
-          if (altVerb && hasPredicateFor(altVerb)) verifyVerb = altVerb;
-          else continue;
+          if (altVerb && hasPredicateFor(altVerb)) {
+            verifyVerb = altVerb;
+          } else if ((isCopularVerify || isModalCopular) && classifier && typeof classifier.classifySentence === "function") {
+            const participialParse = classifier.classifySentence(`${candidateSubject} ${restPhrase}`);
+            const participialVerb = normalize(participialParse?.verb);
+            if (participialVerb && hasPredicateFor(participialVerb)) {
+              parsedVerify = participialParse;
+              verifyVerb = participialVerb;
+            } else {
+              continue;
+            }
+          } else {
+            continue;
+          }
         }
 
         const queriedObject = normalize(parsedVerify?.object || restPhrase);
@@ -715,6 +821,14 @@ export class KnowledgeManager {
     }
 
     if (!query || !["OBJECT", "LOCATOR", "SUBJECT"].includes(query.targetRole)) return null;
+    if (
+      !copularTail &&
+      query.anchors?.verb &&
+      !/^(?:(?:what|which|who|where|how|when)\s+)?(?:is|are|can|do|does)\b/i.test(String(question).trim()) &&
+      this._isPastTenseVerb(query.anchors.verb)
+    ) {
+      return null;
+    }
 
     if (query.targetRole === "SUBJECT") {
       const rawVerb = normalize(query.anchors?.verb);
@@ -912,7 +1026,7 @@ export class KnowledgeManager {
 
     const hasPredicateMemory = predicate => {
       if (findRelations(predicate).length) return true;
-      return ["do", "never", "copula"].some(style =>
+      return NEGATIVE_STYLES.some(style =>
         findRelations(`not_${style}_${predicate}`).length > 0
       );
     };
@@ -929,8 +1043,7 @@ export class KnowledgeManager {
       objectMatches = objectMatches.filter(match => match.label === requestedObject);
     }
 
-    const negativeStyles = ["do", "never", "copula"];
-    let negativeMatches = negativeStyles.flatMap(style => {
+    let negativeMatches = NEGATIVE_STYLES.flatMap(style => {
       const prefix = `fact_negation:${style}:${verb}:`;
       return findRelations(`not_${style}_${verb}`).map(match => {
         const scope = match.label.startsWith(prefix)
@@ -973,14 +1086,7 @@ export class KnowledgeManager {
 
     if (objectMatches.length === 0 && negativeMatches.length === 1) {
       const denial = negativeMatches[0];
-      const baseVerb = verb.endsWith("ies")
-        ? `${verb.slice(0, -3)}y`
-        : (verb.endsWith("s") && !verb.endsWith("ss") ? verb.slice(0, -1) : verb);
-      const denialPhrase = denial.style === "do"
-        ? `does not ${baseVerb}`
-        : denial.style === "never"
-          ? `never ${verb}`
-          : `is not ${verb} to`;
+      const denialPhrase = this._formatDenialPhrase(verb, denial.style);
       const locatorText = denial.locator ? ` in ${denial.locator}` : "";
       const locatorNote = denial.locator
         ? ` This denial is scoped to ${denial.locator}; it does not establish whether the same measurement or connection exists in other units or locations.`

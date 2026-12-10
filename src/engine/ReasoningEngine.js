@@ -1234,8 +1234,9 @@ export class ReasoningEngine {
     }
 
     if (explainSim > 0.45 && Sys.tokenize(t).length <= 6) {
-      const concept = t.replace(/^(what is|tell me about|explain|describe|define|who is|what are|meaning of)\s+/i, "").trim();
-      if (concept.length > 1) {
+      const concept = t.replace(/^(what is|tell me about|explain|describe|define|who is|what are|meaning of)\s+/i, "").replace(/[?!.]+$/g, "").trim();
+      const isRawInterrogative = /^(?:what|who|why|how|where|when|which|is|are|was|were|do|does|did|can|could|will|would|should)\b/i.test(concept);
+      if (concept.length > 1 && !isRawInterrogative && NaturalLanguageSynthesizer._isValidNominalConcept(concept)) {
         const explanation = this._semanticExplanation(concept);
         if (explanation) return explanation;
       }
@@ -1306,8 +1307,14 @@ export class ReasoningEngine {
       return `Observed regime split over ${domainConcepts}: competing uncalibrated sources cannot be merged into one point estimate. ${modeClause}${diaClause}`;
     }
 
-    // 5. Semantic Cloud-Distilled Grammatical Realization for General Conceptual Inquiries
+    // 5. Semantic Cloud-Distilled Grammatical Realization or Epistemic Grounding Fallback
     if (salient.length > 0 && !t.includes("=") && !t.includes("{") && !t.includes("}") && !t.includes("/")) {
+      const isPolarQuestion = /^(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i.test(t);
+      const isFactualWhQuestion = /^(?:what|who|whom|whose|where|when)\s+(?:do|does|did|is|are|was|were|can|could|will|would|has|have|had)\b/i.test(t);
+      if (isPolarQuestion || isFactualWhQuestion) {
+        const verifiedRels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(salient, this.agent?.graph, 3);
+        return NaturalLanguageSynthesizer.synthesizeEpistemicFallback(text, salient, verifiedRels, contextMetrics);
+      }
       if (salient.length > 1) {
         const paragraph = NaturalLanguageSynthesizer.synthesizePathParagraph(salient.slice(0, 3), this.agent?.graph, contextMetrics);
         if (paragraph && paragraph.length > 20) return paragraph;
@@ -1593,7 +1600,12 @@ export class ReasoningEngine {
 
     if (salientWords.length === 0) return null;
 
-    // Use Natural Language Synthesizer on the salient words (capped cleanly)
+    // Use epistemic grounding fallback for unverified interrogatives; otherwise grammatical realization
+    if (isInterrogativeRel || t.endsWith("?")) {
+      const verifiedRels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(salientWords, this.agent?.graph, 3);
+      return NaturalLanguageSynthesizer.synthesizeEpistemicFallback(txt, salientWords, verifiedRels);
+    }
+
     if (salientWords.length === 1) {
       const concept = salientWords[0];
       const explanation = this._semanticExplanation(concept);

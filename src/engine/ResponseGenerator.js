@@ -21,12 +21,22 @@ export class ResponseGenerator {
     this.logicEngine = reasoningEngine.logicEngine;
   }
 
-  async _generateResponse(bestCand, sortedCands) {
+  async _generateResponse(bestCand, sortedCands, options = {}) {
+    const queryWords = Array.isArray(options.queryWords) ? options.queryWords : [];
+    const queryText = typeof options.queryText === "string" ? options.queryText : "";
+    const contentQueryWords = queryWords.filter((w) => w.length > 2 && (!Sys.stopWords || !Sys.stopWords.has(w)));
     const best =
       this.agent.graph.nodes.get(bestCand.id) ||
       this.agent.hierarchical.nodes.get(bestCand.id) ||
       this.agent.workingMemory.nodes.get(bestCand.id);
-    if (!best) return { text: "Reflecting on current cognitive state.", src: "NATIVE" };
+    if (!best) {
+      return {
+        text: queryText
+          ? NaturalLanguageSynthesizer.synthesizeEpistemicFallback(queryText, contentQueryWords, [])
+          : "I do not have enough grounded context to answer that yet.",
+        src: "NATIVE",
+      };
+    }
 
     best.act = 1;
     best.rep = Math.min(1, (best.rep || 0.5) + 0.01);
@@ -39,12 +49,24 @@ export class ResponseGenerator {
       cleanFocal = best.wordEquivalent || vocabularyManager.resolve(cleanFocal) || Sys.sanitizeConceptLabel(best.lbl);
     }
 
+    if (queryText && contentQueryWords.length > 0 && !(best.flags & 64 || best.flags & 128)) {
+      const focalLow = String(cleanFocal || "").toLowerCase();
+      const hasTokenOverlap = contentQueryWords.some((w) => focalLow.includes(w) || w.includes(focalLow));
+      if ((bestCand.sim ?? 0) < 0.65 && !hasTokenOverlap) {
+        const verifiedRels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(contentQueryWords, this.agent.graph, 3);
+        return {
+          text: NaturalLanguageSynthesizer.synthesizeEpistemicFallback(queryText, contentQueryWords, verifiedRels),
+          src: "NATIVE",
+        };
+      }
+    }
+
     if (best.flags & 64 || best.flags & 128) {
       const raw = best.fullText || cleanFocal;
       if (raw && raw.split(" ").length > 3) {
         thought = raw;
       } else {
-        thought = (this.agent && this.agent.graph && NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(raw, this.agent.graph)) ||
+        thought = (this.agent && this.agent.graph && NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(raw, this.agent.graph, { strictGrounding: true })) ||
                   NaturalLanguageSynthesizer.realizeTokenStream([cleanFocal], cleanFocal);
       }
     } else {
@@ -85,12 +107,15 @@ export class ResponseGenerator {
                const hebbian = this.agent?.bitIntel?.hebbianRefinement || this.agent?.hebbianRefinement;
                
                for (let i = 0; i < cands.length; i++) {
+                   const candSim = cands[i].sim ?? (cands[i].sdr ? sdr.hybridSimilarity(cands[i].sdr) : 0);
+                   if (candSim < 0.58) continue;
                    const rawCand = cands[i].wordEquivalent || cands[i].lbl;
                    const candWord = (semanticSpace.isPlaceholderHash(rawCand) || !Sys.isNaturalLanguageToken(rawCand))
                      ? (cands[i].wordEquivalent || semanticSpace.resolvePlaceholder(rawCand))
                      : rawCand;
                    if (!candWord || seen.has(candWord) || candWord.length <= 1) continue;
                    if (!Sys.isNaturalLanguageToken(candWord) || !NaturalLanguageSynthesizer._isValidNominalConcept(candWord)) continue;
+                   if (NaturalLanguageSynthesizer._OFF_DOMAIN_LEXICAL_BLOCKLIST?.has(candWord.toLowerCase())) continue;
                    
                    const alignment = BitwiseSemanticCloud.evaluateContextualAlignment(
                        cands[i].id,
@@ -130,18 +155,36 @@ export class ResponseGenerator {
         }
 
         if (!sentence || sentence.split(" ").length < 3) {
-          sentence = NaturalLanguageSynthesizer.synthesizeExplanation(cleanFocal, best);
+          if (queryText || (bestCand.sim ?? 0) < 0.65) {
+            const rels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(
+              contentQueryWords.length > 0 ? contentQueryWords : [cleanFocal],
+              this.agent.graph,
+              3
+            );
+            sentence = NaturalLanguageSynthesizer.synthesizeEpistemicFallback(
+              queryText || cleanFocal,
+              contentQueryWords.length > 0 ? contentQueryWords : [cleanFocal],
+              rels
+            );
+          } else {
+            sentence = NaturalLanguageSynthesizer.synthesizeExplanation(cleanFocal, best);
+          }
         }
 
         if (!sentence || sentence.length < 5) {
-          const secondBest = (sortedCands && sortedCands.length > 1)
-            ? (this.agent.graph.nodes.get(sortedCands[1].id) || this.agent.workingMemory.nodes.get(sortedCands[1].id))
+          const secondCand = (sortedCands && sortedCands.length > 1) ? sortedCands[1] : null;
+          const secondBest = (secondCand && (secondCand.sim ?? 0) >= 0.65)
+            ? (this.agent.graph.nodes.get(secondCand.id) || this.agent.workingMemory.nodes.get(secondCand.id))
             : null;
           const secondLbl = secondBest ? (Sys.isNaturalLanguageToken(secondBest.lbl) ? secondBest.lbl : Sys.sanitizeConceptLabel(secondBest.lbl)) : null;
           if (secondBest && secondLbl && secondLbl !== cleanFocal && NaturalLanguageSynthesizer._isValidNominalConcept(secondLbl)) {
             sentence = NaturalLanguageSynthesizer.synthesizeRelationalReasoning(cleanFocal, secondLbl, best, secondBest);
           } else {
-            sentence = NaturalLanguageSynthesizer.synthesizeDeepReasoning(cleanFocal, best);
+            sentence = NaturalLanguageSynthesizer.synthesizeEpistemicFallback(
+              queryText || cleanFocal,
+              contentQueryWords.length > 0 ? contentQueryWords : [cleanFocal],
+              []
+            );
           }
         }
       }
@@ -463,20 +506,26 @@ export class ResponseGenerator {
       };
     }
 
-    // Step 186: Local Morphological Triangulation
+    // Step 186: Local Morphological Triangulation (strict similarity & token overlap gate)
+    const contentTokens = words.filter((w) => w.length > 2 && (!Sys.stopWords || !Sys.stopWords.has(w)));
     const querySdr = SDR.simHash(txt);
     const neighbors = BitIntel.findNeighbors(
       querySdr,
       this.agent.graph.nodes,
       3,
     );
-    const match = neighbors.length > 0 && neighbors[0].sim > 0.5;
-    if (match) {
+    const strongNeighbors = neighbors.filter((n) => {
+      if ((n.sim ?? 0) < 0.72) return false;
+      const lbl = String(n.lbl || "").toLowerCase();
+      if (!lbl || !NaturalLanguageSynthesizer._isValidNominalConcept(lbl)) return false;
+      return contentTokens.some((w) => lbl.includes(w) || w.includes(lbl));
+    });
+    if (strongNeighbors.length > 0) {
       BitIntel.attention.clearGate();
-      const parts = neighbors.map((n) => n.lbl);
-      let response = NaturalLanguageSynthesizer.synthesizePathParagraph(parts, this.agent.graph, { focal: txt });
+      const parts = strongNeighbors.map((n) => n.lbl);
+      let response = NaturalLanguageSynthesizer.synthesizePathParagraph(parts, this.agent.graph, { focal: contentTokens[0] || parts[0], strictGrounding: true });
       if (!response || response.length < 10) {
-        response = NaturalLanguageSynthesizer.realizeTokenStream(parts, txt);
+        response = NaturalLanguageSynthesizer.realizeTokenStream(parts, contentTokens[0] || parts[0]);
       }
       SDR.release(querySdr);
       return { text: response, src: "SYNTH" };
@@ -492,26 +541,23 @@ export class ResponseGenerator {
     }
     const swarmSDR = await this.agent.swarm.getHiveConsensus(txt);
     if (swarmSDR) {
-      const salientWord =
-        words.filter((w) => !Sys.stopWords.has(w))[0] || words[0];
+      const salientWord = contentTokens[0] || words[0];
       const node = this.agent.graph.add(salientWord, 0.8);
       const oldSdr = node.sdr;
       node.sdr = swarmSDR;
       BitIntel.updateNode(node.id, oldSdr, swarmSDR);
-      const insightSentence = NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(salientWord, this.agent.graph) ||
+      const insightSentence = NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(salientWord, this.agent.graph, { strictGrounding: true }) ||
         `I have synthesized collective consensus regarding ${salientWord}.`;
       return {
         text: insightSentence,
         src: "HIVE",
       };
     } else {
-      const salientWord =
-        words.filter((w) => !Sys.stopWords.has(w))[0] || words[0];
+      const salientWord = contentTokens[0] || words[0];
       this.agent.autonomousWebForage(salientWord);
-      const thoughtSentence = (this.agent && this.agent.graph && NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(salientWord, this.agent.graph)) ||
-        `I am actively evaluating the semantic relationships surrounding ${salientWord}.`;
+      const verifiedRels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(contentTokens, this.agent.graph, 3);
       return {
-        text: thoughtSentence,
+        text: NaturalLanguageSynthesizer.synthesizeEpistemicFallback(txt, contentTokens, verifiedRels),
         src: "NATIVE",
       };
     }

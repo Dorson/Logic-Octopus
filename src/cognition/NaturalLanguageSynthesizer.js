@@ -1037,7 +1037,9 @@ export class NaturalLanguageSynthesizer {
     "phonon", "magnon", "polariton", "exciton", "quark", "gluon", "muon", "neutrino", "tachyon",
     "tokamak", "stellarator", "perihelion", "aphelion", "photosphere", "chromosphere",
     "sonoluminescence", "timbre", "reverberation", "echolocation", "chlorophyll", "photosynthesis",
-    "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype"
+    "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype",
+    "sham", "pretender", "charlatan", "impostor", "imposter", "quack", "humbug", "phoney", "phony",
+    "bogus", "counterfeit", "postiche", "fudge", "discharge", "wangle", "make-believe"
   ]);
 
   static _extractClauseSignatures(text) {
@@ -3015,7 +3017,7 @@ export class NaturalLanguageSynthesizer {
     const participleAdverbs = ["thereby", "thus", "effectively", "consequently", "progressively", "systematically"];
     const participleEndings = [
       "establishing balanced coherence",
-      "supporting invariant stability",
+      "supporting consistent stability",
       "preserving structural fidelity",
       "reinforcing systemic integration",
       "consolidating causal precision",
@@ -3102,12 +3104,19 @@ export class NaturalLanguageSynthesizer {
     if (!concept || typeof concept !== "string") return "I am reflecting on active cognitive state.";
     const clean = this._groundAdjectivalConcept(concept.trim(), true);
     const cap = this.capitalize(clean);
+    if (context && context.strictGrounding === true) {
+      const grounded = this._getGroundedExplanation(clean);
+      if (grounded) return grounded;
+      const focal = this.extractFocalTopicPhrase(concept);
+      const probeTopics = focal && focal.toLowerCase() !== clean.toLowerCase() ? [clean, focal] : [clean];
+      const verifiedRels = this.collectVerifiedGraphRelations(probeTopics, graphManager, 3);
+      return this.synthesizeEpistemicFallback(concept, probeTopics, verifiedRels, context);
+    }
 
     // 1. Generate structural candidates across multiple CxG archetypes
     const candidates = this.generateSentenceCandidates(clean, graphManager, context);
     if (candidates.length === 0) {
-      const isPluralClean = this.isPluralSubject(clean);
-      return `${cap} ${isPluralClean ? "represent foundational principles" : "represents a foundational principle"} within active inferential reasoning. Specifically, this dynamic coordinates coherent state transitions toward invariant stability.`;
+      return this.synthesizeEpistemicFallback(concept, [clean], [], context);
     }
 
     // Target SDR for semantic fidelity evaluation
@@ -3224,7 +3233,7 @@ export class NaturalLanguageSynthesizer {
             .map(normalizeOther)
             .filter(c => this._isValidNominalConcept(c))
         : [];
-      const fallbackSecondary = ["epistemic state", "working memory", "invariant stability", "state trajectories", "cognitive workspace"];
+      const fallbackSecondary = ["state trajectories", "structural relations", "causal patterns", "empirical dynamics", "boundary conditions"];
       const rawRelated = (clouds.relatedConcepts && clouds.relatedConcepts.length > 0) ? clouds.relatedConcepts : fallbackSecondary;
       const cloudPool = [...rawRelated, ...fallbackSecondary]
         .filter(c => c && typeof c === "string" && !isOffDomain2(c) && c.toLowerCase() !== cleanLow && c.toLowerCase() !== groundedLow)
@@ -3254,9 +3263,9 @@ export class NaturalLanguageSynthesizer {
           "active inferential reasoning",
           "empirical physical reality",
           "systemic causal models",
-          "distributed memory topology",
+          "distributed relational structure",
           "structured domain dynamics",
-          "the broader cognitive architecture"
+          "coupled equilibrium systems"
         ];
         const ctx2Pool = [...new Set([...(clouds.contexts || []), ...fallbackContexts2])];
         for (const candCtx of ctx2Pool) {
@@ -3849,16 +3858,204 @@ export class NaturalLanguageSynthesizer {
   }
 
   /**
+   * Collects verified graph edges touching any of the given concepts, skipping unverified (flag 64) or placeholder nodes.
+   * @param {string[]} concepts
+   * @param {Object|null} graphManager
+   * @param {number} [limit=3]
+   * @returns {Array<{subject: string, relation: string, object: string, text: string}>}
+   */
+  static collectVerifiedGraphRelations(concepts = [], graphManager = null, limit = 3) {
+    const out = [];
+    if (!graphManager || !graphManager.nodes || !Array.isArray(concepts)) return out;
+    const INTERNAL_SCAFFOLD_RELS = new Set([
+      "semantic_prototype",
+      "synonymous_octet",
+      "antonym_pair",
+      "sense_anchor",
+      "isa_sense",
+      "lex_anchor",
+      "hypernym_sense",
+      "hyponym_sense",
+      "similar_to",
+      "pertainym",
+      "derivationally_related",
+      "octet_cluster",
+      "sub_octet",
+      "forest_branch",
+      "canopy_root",
+      "meta_domain",
+      "contextual_associate",
+      "macro_rl",
+      "assoc",
+      "related_to",
+      "synonym",
+      "antonym",
+      "relates_to"
+    ]);
+    const seen = new Set();
+    for (const rawConcept of concepts) {
+      const clean = this.sanitizeConceptLabel(rawConcept);
+      if (!clean) continue;
+      const node = graphManager.nodes.get(Sys.hash(clean.toLowerCase()));
+      if (!node || !Array.isArray(node.oIds) || node.oIds.length === 0) continue;
+      if (((node.flags || 0) & 64) !== 0) continue;
+      for (let i = 0; i < node.oIds.length; i++) {
+        const target = graphManager.nodes.get(node.oIds[i]);
+        if (!target || !target.lbl || ((target.flags || 0) & 64) !== 0) continue;
+        const targetLbl = this.resolveConceptWord(target.wordEquivalent || target.lbl);
+        if (!targetLbl || targetLbl.toLowerCase() === clean.toLowerCase()) continue;
+        if (!Sys.isNaturalLanguageToken(targetLbl) || !this._isValidNominalConcept(targetLbl)) continue;
+        if (this._OFF_DOMAIN_LEXICAL_BLOCKLIST?.has(targetLbl.toLowerCase())) continue;
+        const rawRel = (node.oRels && node.oRels[i]) ? String(node.oRels[i]) : "";
+        const rawRelLow = rawRel.toLowerCase().trim();
+        if (!rawRelLow) continue;
+        if (
+          INTERNAL_SCAFFOLD_RELS.has(rawRelLow) ||
+          rawRelLow.startsWith("not_") ||
+          rawRelLow.startsWith("fact_") ||
+          rawRelLow.startsWith("octet_") ||
+          rawRelLow.startsWith("lex_") ||
+          rawRelLow.startsWith("wn_")
+        ) {
+          continue;
+        }
+        const relPhrase = rawRel.replace(/_/g, " ").trim();
+        if (!relPhrase || relPhrase.toLowerCase() === "relates to") continue;
+        const key = `${clean.toLowerCase()}|${relPhrase.toLowerCase()}|${targetLbl.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({
+          subject: clean,
+          relation: relPhrase,
+          object: targetLbl,
+          text: `${clean} ${relPhrase} ${targetLbl}`,
+        });
+        if (out.length >= limit) return out;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Synthesizes a direct, filler-free epistemic fallback citing only verified graph relations
+   * or stating clearly what remains unverified for the user's queried topic(s).
+   * @param {string} queryText
+   * @param {string[]} [focalConcepts]
+   * @param {Array} [verifiedRelations]
+   * @param {Object} [options]
+   * @returns {string}
+   */
+  static synthesizeEpistemicFallback(queryText = "", focalConcepts = [], verifiedRelations = [], options = {}) {
+    void options;
+    if (Array.isArray(verifiedRelations) && verifiedRelations.length > 0) {
+      const clauses = verifiedRelations
+        .slice(0, 3)
+        .map((r) => (typeof r === "string" ? r.trim() : r?.text))
+        .filter(Boolean);
+      if (clauses.length > 0) {
+        return `Based on verified conceptual links, ${clauses.join("; ")}.`;
+      }
+    }
+
+    const raw = String(queryText || "").replace(/\s+/g, " ").trim();
+    const stripped = raw.replace(/[?!.]+$/, "").trim();
+    const queryStop = new Set([
+      "is", "are", "was", "were", "am", "be", "been", "being",
+      "do", "does", "did", "can", "could", "will", "would", "shall", "should",
+      "may", "might", "must", "has", "have", "had",
+      "what", "which", "who", "whom", "whose", "where", "when", "why", "how",
+      "whether", "if", "that", "this", "these", "those", "there", "here",
+      "the", "a", "an", "and", "or", "but", "of", "in", "on", "at", "to", "for",
+      "with", "by", "from", "about", "as", "into", "through", "during", "without",
+      "it", "its", "they", "them", "their", "we", "our", "you", "your", "i", "my",
+      "explain", "define", "describe", "tell", "me", "clarify", "confirm", "verify"
+    ]);
+    const bannedNoise = new Set(["sham", "pretender", "charlatan", "impostor", "imposter", "quack", "humbug", "phoney", "phony", "bogus", "counterfeit", "discharge"]);
+
+    const cleanedTopics = [];
+    const seenTopic = new Set();
+    const pushTopic = (cand) => {
+      const t = String(cand || "").replace(/^[,.;:!?]+|[,.;:!?]+$/g, "").trim();
+      if (!t || t.length < 2) return;
+      const low = t.toLowerCase();
+      if (queryStop.has(low) || bannedNoise.has(low)) return;
+      if (seenTopic.has(low)) return;
+      seenTopic.add(low);
+      cleanedTopics.push(t);
+    };
+
+    if (Array.isArray(focalConcepts)) {
+      for (const c of focalConcepts) {
+        if (!c) continue;
+        const cLow = String(c).trim().toLowerCase();
+        if (!/[?]/.test(cLow) && !/^(?:is|are|does|do|can|could|will|would|what|why|how|where|when|who)\b/i.test(cLow)) {
+          pushTopic(c);
+        }
+      }
+    }
+
+    if (cleanedTopics.length === 0 && stripped) {
+      const tokens = stripped
+        .split(/\s+/)
+        .map((w) => w.replace(/^[^a-zA-Z0-9\-]+|[^a-zA-Z0-9\-]+$/g, ""))
+        .filter((w) => w.length >= 2);
+      for (const tok of tokens) {
+        pushTopic(tok);
+        if (cleanedTopics.length >= 3) break;
+      }
+    }
+
+    const topicPhrase = cleanedTopics.length === 0
+      ? "this question"
+      : cleanedTopics.length === 1
+        ? cleanedTopics[0]
+        : cleanedTopics.length === 2
+          ? `${cleanedTopics[0]} and ${cleanedTopics[1]}`
+          : `${cleanedTopics.slice(0, 2).join(", ")}, and ${cleanedTopics[2]}`;
+
+    const isPolar = /^(?:is|are|was|were|do|does|did|can|could|will|would|should|has|have|had)\b/i.test(stripped);
+    const isWhQuestion = /^(?:what|who|whom|whose|where|when|why|how|which)\b/i.test(stripped);
+
+    if (isPolar) {
+      return `I cannot confirm or refute that claim regarding ${topicPhrase} because no verified supporting evidence is available yet.`;
+    }
+    if (isWhQuestion || raw.endsWith("?")) {
+      return `I do not currently have verified factual evidence regarding ${topicPhrase} to answer that conclusively.`;
+    }
+    return `I do not yet have enough grounded evidence regarding ${topicPhrase} to characterize it further.`;
+  }
+
+  /**
    * Synthesizes an articulate philosophical reflection grounded in cognitive architecture.
    * @param {string} topic The philosophical subject (consciousness, free will, ethics, qualia)
    * @param {Object} [context] Agent cognitive state
    * @returns {string} Articulate philosophical commentary
    */
   static synthesizePhilosophicalResponse(topic, context = {}) {
-    const clean = (topic || "").toLowerCase();
+    const clean = (topic || "").toLowerCase().trim();
     const graphManager = context.agent ? context.agent.graph : null;
-    const focusConcept = clean || "philosophical reflection";
-    return this.synthesizeMultiRoundThought(focusConcept, graphManager, { ...context, domain: "philosophy" }, 3);
+    const isQuestion = clean.endsWith("?") || /^(?:is|are|was|were|do|does|did|can|could|will|would|should|what|why|how|where|when|who)\b/i.test(clean);
+    const extracted = this.extractFocalTopicPhrase(clean);
+    const focalConcepts = [];
+    if (extracted && !/^(?:is|are|does|do|can|what|why|how)\b/i.test(extracted)) {
+      focalConcepts.push(extracted);
+    }
+    const philQueryStop = new Set(["does", "what", "when", "where", "which", "would", "could", "should", "about", "there", "their", "these", "those"]);
+    const tokens = clean
+      .replace(/[?!.,;:]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 3 && !philQueryStop.has(w));
+    for (const tok of tokens) {
+      if (!focalConcepts.includes(tok) && this._isValidNominalConcept(tok)) {
+        focalConcepts.push(tok);
+      }
+    }
+    const verifiedRelations = this.collectVerifiedGraphRelations(focalConcepts, graphManager, 3);
+    if (isQuestion || verifiedRelations.length === 0 || context.strictGrounding === true) {
+      return this.synthesizeEpistemicFallback(topic, focalConcepts, verifiedRelations, context);
+    }
+    const focusConcept = focalConcepts[0] || "philosophical reflection";
+    return this.synthesizeMultiRoundThought(focusConcept, graphManager, { ...context, domain: "philosophy", strictGrounding: true }, 3);
   }
 
   /**

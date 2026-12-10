@@ -671,6 +671,9 @@ export class AutonomousThoughtSelector {
       this.agent.epistemicMaturity = this.epistemicMaturity;
       this.agent.wisdomScore = this.wisdomScore;
       this.agent.wisdomTitle = this.wisdomTitle;
+      if (this.agent.dialecticFlywheel && typeof this.agent.dialecticFlywheel === "object") {
+        this.agent.dialecticFlywheel.wisdomScore = this.wisdomScore;
+      }
     }
 
     // 4. Record to inquiry history

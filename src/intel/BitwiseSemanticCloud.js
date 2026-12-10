@@ -974,7 +974,9 @@ export class BitwiseSemanticCloud {
       "phonon", "magnon", "polariton", "exciton", "quark", "gluon", "muon", "neutrino", "tachyon",
       "tokamak", "stellarator", "perihelion", "aphelion", "photosphere", "chromosphere",
       "sonoluminescence", "timbre", "reverberation", "echolocation", "chlorophyll", "photosynthesis",
-      "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype"
+      "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype",
+      "sham", "pretender", "charlatan", "impostor", "imposter", "quack", "humbug", "phoney", "phony",
+      "bogus", "counterfeit", "postiche", "fudge", "discharge", "wangle", "make-believe"
     ]);
     const vagueStandaloneWords = new Set([
       "core", "input", "output", "item", "items", "thing", "things", "stuff", "aspect", "aspects",
@@ -1182,8 +1184,8 @@ export class BitwiseSemanticCloud {
       }
     }
 
-    // 2b. Domain Architectural Fallback if insufficient related concepts
-    if (result.relatedConcepts.length < 2) {
+    // 2b. Domain Architectural Fallback if insufficient related concepts (bypassed under strictGrounding)
+    if (options.strictGrounding !== true && result.relatedConcepts.length < 2) {
       const architecturalFallbacks = ["working memory", "epistemic state", "cognitive workspace", "knowledge graph", "invariant stability"];
       for (const fb of architecturalFallbacks) {
         if (!result.relatedConcepts.includes(fb) && fb.toLowerCase() !== subjectStr.toLowerCase()) {

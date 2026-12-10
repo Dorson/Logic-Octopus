@@ -68,6 +68,8 @@ import { ConsistencyTrajectoryEngine } from "../cognition/ConsistencyTrajectoryE
 import { PhasedConsistencyEngine } from "../cognition/PhasedConsistencyEngine.js";
 import { LagrangianFlowMapEngine } from "../cognition/LagrangianFlowMapEngine.js";
 import { AdjointMatchingFlowEngine } from "../cognition/AdjointMatchingFlowEngine.js";
+import { StochasticOptimalControlFlowEngine } from "../cognition/StochasticOptimalControlFlowEngine.js";
+import { MirrorDescentLyapunovFlowEngine } from "../cognition/MirrorDescentLyapunovFlowEngine.js";
 import {
   HyperLogLog,
   BloomFilter,
@@ -264,6 +266,12 @@ export class MemoryOrchestrator {
     this.adjointMatching = new AdjointMatchingFlowEngine(this);
     this.am = this.adjointMatching;
     this.adjointMatchingFlow = this.adjointMatching;
+    this.socmFlow = new StochasticOptimalControlFlowEngine(this);
+    this.socm = this.socmFlow;
+    this.stochasticOptimalControl = this.socmFlow;
+    this.mdlfFlow = new MirrorDescentLyapunovFlowEngine(this);
+    this.mdlf = this.mdlfFlow;
+    this.mirrorDescentLyapunov = this.mdlfFlow;
     this.adjMatrix = new BitwiseAdjacencyMatrix(
       MEMORY_CONFIG.ADJ_MATRIX_MAX_NODES,
     );
@@ -670,6 +678,12 @@ export class MemoryOrchestrator {
     }
     if (this.adjointMatching && typeof this.adjointMatching.destroy === "function") {
       try { this.adjointMatching.destroy(); } catch (e) {}
+    }
+    if (this.socmFlow && typeof this.socmFlow.destroy === "function") {
+      try { this.socmFlow.destroy(); } catch (e) {}
+    }
+    if (this.mdlfFlow && typeof this.mdlfFlow.destroy === "function") {
+      try { this.mdlfFlow.destroy(); } catch (e) {}
     }
     if (this.workingMemory) this.workingMemory.clear();
     if (this.neighborCache) this.neighborCache.clear();
@@ -2748,6 +2762,12 @@ export class MemoryOrchestrator {
     }
     if (this.adjointMatching && typeof this.adjointMatching.destroy === "function") {
       this.adjointMatching.destroy();
+    }
+    if (this.socmFlow && typeof this.socmFlow.destroy === "function") {
+      this.socmFlow.destroy();
+    }
+    if (this.mdlfFlow && typeof this.mdlfFlow.destroy === "function") {
+      this.mdlfFlow.destroy();
     }
     if (this.hotCache) {
       this.hotCache.clear();

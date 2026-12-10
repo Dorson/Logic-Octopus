@@ -763,6 +763,80 @@ async function runLiveBrowserAudit(): Promise<void> {
       } catch (e) {}
     }
 
+    // Evaluate mounted Phase 756 Stochastic Optimal Control Flow Matching (SOCM) Engine
+    const socmExact = o.socm && typeof o.socm.verifyGaussianSOCMExact === "function"
+      ? o.socm.verifyGaussianSOCMExact()
+      : null;
+    const socmAB = o.socm && typeof o.socm.evaluateControlVarianceGap === "function"
+      ? o.socm.evaluateControlVarianceGap()
+      : null;
+    const socmFlareVeto = o.socm && typeof o.socm.quarantineFlare === "function"
+      ? o.socm.quarantineFlare({ trials: 500 })
+      : null;
+    let socmDestroyPostSlabSum = null;
+    if (o.socm && typeof o.socm.constructor === "function" && typeof o.socm.getSlabAbsSum === "function") {
+      try {
+        const tmpSOCM = new o.socm.constructor(null);
+        tmpSOCM.verifyGaussianSOCMExact();
+        tmpSOCM.evaluateControlVarianceGap();
+        tmpSOCM.destroy();
+        socmDestroyPostSlabSum = tmpSOCM.getSlabAbsSum();
+      } catch (e) {}
+    }
+
+    // Evaluate mounted Phase 757 Mirror-Descent Lyapunov Flow (MDLF) & Monotonic Wisdom Engine
+    const mdlfExact = o.mdlf && typeof o.mdlf.verifyGaussianMDLFExact === "function"
+      ? o.mdlf.verifyGaussianMDLFExact()
+      : null;
+    const mdlfAB = o.mdlf && typeof o.mdlf.runMDLFGMMAB === "function"
+      ? o.mdlf.runMDLFGMMAB()
+      : null;
+    const mdlfFlareVeto = o.mdlf && typeof o.mdlf.quarantineFlare === "function"
+      ? o.mdlf.quarantineFlare({ trials: 500 })
+      : null;
+    const mdlfSpeed = o.mdlf && typeof o.mdlf.benchmarkStepSpeed === "function"
+      ? o.mdlf.benchmarkStepSpeed({ iterations: 50000 })
+      : null;
+    let mdlfDestroyPostSlabSum = null;
+    if (o.mdlf && typeof o.mdlf.constructor === "function" && typeof o.mdlf.getSlabAbsSum === "function") {
+      try {
+        const tmpMDLF = new o.mdlf.constructor(null);
+        tmpMDLF.verifyGaussianMDLFExact();
+        tmpMDLF.runMDLFGMMAB();
+        tmpMDLF.destroy();
+        mdlfDestroyPostSlabSum = tmpMDLF.getSlabAbsSum();
+      } catch (e) {}
+    }
+
+    // Phase 757 Live Anti-Negation False Positive & Synchronized Wisdom Probes
+    const antiNegSamples = [
+      "Thermal expansion does not increase material density.",
+      "Entropy cannot spontaneously decrease in isolated closed systems.",
+      "Consequences never precede physical causes.",
+      "Suffering does not promote human flourishing.",
+    ];
+    let antiNegFalsePositives = 0;
+    const antiEngine = o.antiHallucinationEngine || o.antiHallucination;
+    if (antiEngine && typeof antiEngine.evaluateProposition === "function") {
+      for (const s of antiNegSamples) {
+        if (antiEngine.evaluateProposition(s)?.state === "BOTH") antiNegFalsePositives++;
+      }
+    }
+    const shiftPre = o.dialecticFlywheel?.synthesizeContradiction(
+      { statement: "Audit coherent bound check", context: "clean audit ctx", confidence: 0.65 },
+      { statement: "Audit noisy bound check", context: "noisy audit ctx", confidence: 0.62 },
+      "AuditSync"
+    );
+    const shiftPost = o.dialecticFlywheel?.synthesizeContradiction(
+      { statement: "Audit coherent bound check", context: "clean audit ctx", confidence: 0.94 },
+      { statement: "Audit noisy bound check", context: "noisy audit ctx", confidence: 0.34 },
+      "AuditSync"
+    );
+    const wisdomSynchronized =
+      Boolean(o.thoughtSelector && o.dialecticFlywheel) &&
+      Math.abs((o.dialecticFlywheel.wisdomScore || 0) - (o.thoughtSelector.wisdomScore || 0)) < 1e-6;
+    const shiftedEvidenceResynthesized = Boolean(shiftPre && shiftPost && shiftPost.duplicateBlocked === false);
+
     // Live in-browser DialogueManager cross-clause anaphora & pleonastic guard probes
     const dlgAnaphoraProbes = (() => {
       if (!o.dialogue || typeof o.dialogue.resolveAnaphora !== "function") {
@@ -979,6 +1053,18 @@ async function runLiveBrowserAudit(): Promise<void> {
       amAB,
       amFlareVeto,
       amDestroyPostSlabSum,
+      socmExact,
+      socmAB,
+      socmFlareVeto,
+      socmDestroyPostSlabSum,
+      mdlfExact,
+      mdlfAB,
+      mdlfFlareVeto,
+      mdlfSpeed,
+      mdlfDestroyPostSlabSum,
+      antiNegFalsePositives,
+      wisdomSynchronized,
+      shiftedEvidenceResynthesized,
       dlgAnaphoraProbes,
       harmonizeCompassionConf,
     };
@@ -1770,7 +1856,27 @@ async function runLiveBrowserAudit(): Promise<void> {
   const labCard121VetoStatus = await page.textContent("#amBadge");
   await page.click("#btnAmSpeed");
   const labCard121SpeedStatus = await page.textContent("#amBadge");
-  console.log(`[Audit] All lab cards 85-121 verified (${(performance.now() - tBoot0).toFixed(0)} ms elapsed)`);
+  await page.click("#btnSocmExact");
+  const labCard122ExactStatus = await page.textContent("#socmBadge");
+  await page.click("#btnSocmAB");
+  const labCard122ABStatus = await page.textContent("#socmBadge");
+  await page.click("#btnSocmCtrlGap");
+  const labCard122CtrlStatus = await page.textContent("#socmBadge");
+  await page.click("#btnSocmVeto");
+  const labCard122VetoStatus = await page.textContent("#socmBadge");
+  await page.click("#btnSocmSpeed");
+  const labCard122SpeedStatus = await page.textContent("#socmBadge");
+  await page.click("#btnMdlfExact");
+  const labCard123ExactStatus = await page.textContent("#mdlfBadge");
+  await page.click("#btnMdlfAB");
+  const labCard123ABStatus = await page.textContent("#mdlfBadge");
+  await page.click("#btnMdlfWisdom");
+  const labCard123WisdomStatus = await page.textContent("#mdlfBadge");
+  await page.click("#btnMdlfVeto");
+  const labCard123VetoStatus = await page.textContent("#mdlfBadge");
+  await page.click("#btnMdlfSpeed");
+  const labCard123SpeedStatus = await page.textContent("#mdlfBadge");
+  console.log(`[Audit] All lab cards 85-123 verified (${(performance.now() - tBoot0).toFixed(0)} ms elapsed)`);
 
   await browser.close();
 
@@ -3242,6 +3348,62 @@ async function runLiveBrowserAudit(): Promise<void> {
     labCard121ActionGapStatus: (labCard121ActionGapStatus || "").trim(),
     labCard121VetoStatus: (labCard121VetoStatus || "").trim(),
     labCard121SpeedStatus: (labCard121SpeedStatus || "").trim(),
+    socmAudit: {
+      socmMounted: Boolean(feedAudit.socmExact && feedAudit.socmAB),
+      maxBoundaryIdErr: feedAudit.socmExact?.maxBoundaryIdErr ?? null,
+      maxTermValErr: feedAudit.socmExact?.maxTermValErr ?? null,
+      maxHjbResErr: feedAudit.socmExact?.maxHjbResErr ?? null,
+      cvVarianceGain: feedAudit.socmExact?.cvVarianceGain ?? null,
+      socmCapture1: feedAudit.socmAB?.socmCapture1 ?? null,
+      socmCapture2: feedAudit.socmAB?.socmCapture2 ?? null,
+      ctrlGain: feedAudit.socmAB?.ctrlGain ?? null,
+      semiGain: feedAudit.socmAB?.semiGain ?? null,
+      weightL1SOCM1: feedAudit.socmAB?.weightL1SOCM1 ?? null,
+      deltaEntropySOCM2Bits: feedAudit.socmAB?.deltaEntropySOCM2Bits ?? null,
+      flareQuarantined: Boolean(feedAudit.socmFlareVeto?.quarantined),
+      syncStallMs: feedAudit.socmAB?.syncStallMs ?? null,
+      postDestroySlabSum: feedAudit.socmDestroyPostSlabSum,
+    },
+    labCard122ExactStatus: (labCard122ExactStatus || "").trim(),
+    labCard122ABStatus: (labCard122ABStatus || "").trim(),
+    labCard122CtrlStatus: (labCard122CtrlStatus || "").trim(),
+    labCard122VetoStatus: (labCard122VetoStatus || "").trim(),
+    labCard122SpeedStatus: (labCard122SpeedStatus || "").trim(),
+    mdlfAudit: {
+      mdlfMounted: Boolean(feedAudit.mdlfExact && feedAudit.mdlfAB),
+      maxBregmanErr: feedAudit.mdlfExact?.maxBregmanErr ?? null,
+      maxBoundaryIdErr: feedAudit.mdlfExact?.maxBoundaryIdErr ?? null,
+      maxSemigroupErr: feedAudit.mdlfExact?.maxSemigroupErr ?? null,
+      maxLyapunovFdErr: feedAudit.mdlfExact?.maxLyapunovFdErr ?? null,
+      klMonotonicRatePct: feedAudit.mdlfExact?.klMonotonicRatePct ?? null,
+      maxPacMonoViolation: feedAudit.mdlfExact?.maxPacMonoViolation ?? null,
+      pacCvGain: feedAudit.mdlfExact?.pacCvGain ?? null,
+      mdlfCapture1: feedAudit.mdlfAB?.mdlfCapture1 ?? null,
+      mdlfCapture2: feedAudit.mdlfAB?.mdlfCapture2 ?? null,
+      semiGain: feedAudit.mdlfAB?.semiGain ?? null,
+      lyapGain: feedAudit.mdlfAB?.lyapGain ?? null,
+      mdlfLyapViolations: feedAudit.mdlfAB?.mdlfLyapViolations ?? null,
+      wisdomRegressionsMdlf: feedAudit.mdlfAB?.wisdomRegressionsMdlf ?? null,
+      mdlfWisdomGainRatio: feedAudit.mdlfAB?.mdlfWisdomGainRatio ?? null,
+      mdlfDeltaEntropyCycle: feedAudit.mdlfAB?.mdlfDeltaEntropyCycle ?? null,
+      flareQuarantined: Boolean(feedAudit.mdlfFlareVeto?.quarantined),
+      meanUs: feedAudit.mdlfSpeed?.meanUs ?? null,
+      syncStallMs: feedAudit.mdlfAB?.syncStallMs ?? null,
+      postDestroySlabSum: feedAudit.mdlfDestroyPostSlabSum,
+    },
+    wisdomContradictionAudit: {
+      antiNegFalsePositives: feedAudit.antiNegFalsePositives,
+      wisdomSynchronized: feedAudit.wisdomSynchronized,
+      shiftedEvidenceResynthesized: feedAudit.shiftedEvidenceResynthesized,
+      scaffoldEdgeLeakCount: [...feedAudit.lines, ...dialogueReplies].filter((t) =>
+        /\b(?:semantic prototype|synonymous octet|forest branch)\b/i.test(t)
+      ).length,
+    },
+    labCard123ExactStatus: (labCard123ExactStatus || "").trim(),
+    labCard123ABStatus: (labCard123ABStatus || "").trim(),
+    labCard123WisdomStatus: (labCard123WisdomStatus || "").trim(),
+    labCard123VetoStatus: (labCard123VetoStatus || "").trim(),
+    labCard123SpeedStatus: (labCard123SpeedStatus || "").trim(),
   };
 
   console.log("=== LIVE BROWSER COGNITIVE FEED AUDIT ===");
@@ -5426,6 +5588,47 @@ async function runLiveBrowserAudit(): Promise<void> {
   }
   if (!report.labCard121SpeedStatus.includes("AM SPEED:")) {
     failures.push(`Card 121 AM Speed click failed: "${report.labCard121SpeedStatus}"`);
+  }
+  if (!report.socmAudit.socmMounted) failures.push("window.Octopus.socm is not mounted!");
+  if ((report.socmAudit.socmCapture2 || 0) < 85.0) {
+    failures.push(`SOCM 2-NFE capture below 85%: ${report.socmAudit.socmCapture2}%`);
+  }
+  if (!report.socmAudit.flareQuarantined || report.socmAudit.syncStallMs !== 0 || report.socmAudit.postDestroySlabSum !== 0) {
+    failures.push(`SOCM veto/stall/zero-fill check failed: ${JSON.stringify(report.socmAudit)}`);
+  }
+  if (!report.labCard122ExactStatus.includes("SOCM EXACT:") || !report.labCard122ABStatus.includes("SOCM A/B:") || !report.labCard122CtrlStatus.includes("CTRL CV:") || !report.labCard122VetoStatus.includes("500/500 FLARES") || !report.labCard122SpeedStatus.includes("SOCM SPEED:")) {
+    failures.push(`Card 122 SOCM interactive buttons failed: ${report.labCard122ExactStatus} | ${report.labCard122ABStatus} | ${report.labCard122CtrlStatus}`);
+  }
+  if (!report.mdlfAudit.mdlfMounted) failures.push("window.Octopus.mdlf is not mounted!");
+  if (report.mdlfAudit.maxBregmanErr === null || Number(report.mdlfAudit.maxBregmanErr) >= 1e-13) {
+    failures.push(`MDLF Bregman 3-pt identity residual exceeded 1e-13: ${report.mdlfAudit.maxBregmanErr}`);
+  }
+  if (report.mdlfAudit.maxLyapunovFdErr === null || Number(report.mdlfAudit.maxLyapunovFdErr) >= 1e-8) {
+    failures.push(`MDLF De Bruijn Lyapunov FD residual exceeded 1e-8: ${report.mdlfAudit.maxLyapunovFdErr}`);
+  }
+  if ((report.mdlfAudit.mdlfCapture1 || 0) < 90.0 || (report.mdlfAudit.mdlfCapture2 || 0) < 95.0) {
+    failures.push(`MDLF 1/2-NFE capture below threshold: ${report.mdlfAudit.mdlfCapture1}% -> ${report.mdlfAudit.mdlfCapture2}%`);
+  }
+  if (report.mdlfAudit.mdlfLyapViolations !== 0 || report.mdlfAudit.wisdomRegressionsMdlf !== 0) {
+    failures.push(`MDLF contradiction-burst had violations: viol=${report.mdlfAudit.mdlfLyapViolations}, reg=${report.mdlfAudit.wisdomRegressionsMdlf}`);
+  }
+  if (!report.mdlfAudit.flareQuarantined || report.mdlfAudit.syncStallMs !== 0 || report.mdlfAudit.postDestroySlabSum !== 0) {
+    failures.push(`MDLF veto/stall/zero-fill check failed: ${JSON.stringify(report.mdlfAudit)}`);
+  }
+  if (report.mdlfAudit.meanUs === null || report.mdlfAudit.meanUs >= 35.0) {
+    failures.push(`MDLF 50k speed exceeded 35 us/op: ${report.mdlfAudit.meanUs}`);
+  }
+  if (report.wisdomContradictionAudit.antiNegFalsePositives > 0) {
+    failures.push(`Negated axioms falsely quarantined: ${report.wisdomContradictionAudit.antiNegFalsePositives}`);
+  }
+  if (!report.wisdomContradictionAudit.wisdomSynchronized || !report.wisdomContradictionAudit.shiftedEvidenceResynthesized) {
+    failures.push(`Wisdom synchronization or confidence-shift re-synthesis failed: ${JSON.stringify(report.wisdomContradictionAudit)}`);
+  }
+  if (report.wisdomContradictionAudit.scaffoldEdgeLeakCount > 0) {
+    failures.push(`Leaked WordNet scaffold edge prose (semantic prototype/synonymous octet) ${report.wisdomContradictionAudit.scaffoldEdgeLeakCount}x`);
+  }
+  if (!report.labCard123ExactStatus.includes("MDLF EXACT:") || !report.labCard123ABStatus.includes("MDLF A/B:") || !report.labCard123WisdomStatus.includes("WISDOM 20C:") || !report.labCard123VetoStatus.includes("500/500 FLARES") || !report.labCard123SpeedStatus.includes("MDLF SPEED:")) {
+    failures.push(`Card 123 MDLF interactive buttons failed: ${report.labCard123ExactStatus} | ${report.labCard123ABStatus} | ${report.labCard123WisdomStatus}`);
   }
   if (failures.length > 0) {
     console.error("\n=== AUDIT INVARIANT FAILURES ===\n" + failures.join("\n"));

@@ -173,6 +173,8 @@ import { ConsistencyTrajectoryEngine } from "../cognition/ConsistencyTrajectoryE
 import { PhasedConsistencyEngine } from "../cognition/PhasedConsistencyEngine.js";
 import { LagrangianFlowMapEngine } from "../cognition/LagrangianFlowMapEngine.js";
 import { AdjointMatchingFlowEngine } from "../cognition/AdjointMatchingFlowEngine.js";
+import { StochasticOptimalControlFlowEngine } from "../cognition/StochasticOptimalControlFlowEngine.js";
+import { MirrorDescentLyapunovFlowEngine } from "../cognition/MirrorDescentLyapunovFlowEngine.js";
 import { DecoupledUIQueue, decoupledUIQueue } from "../cognition/DecoupledUIQueue.js";
 
 import { KnowledgeManager } from "./KnowledgeManager.js";
@@ -602,6 +604,14 @@ export class AgentCore {
     this.adjointMatching = this.adjointMatchingEngine;
     this.adjointMatchingFlow = this.adjointMatchingEngine;
     this.am = this.adjointMatchingEngine;
+    this.socmEngine = new StochasticOptimalControlFlowEngine(this);
+    this.socm = this.socmEngine;
+    this.socmFlow = this.socmEngine;
+    this.stochasticOptimalControl = this.socmEngine;
+    this.mdlfEngine = new MirrorDescentLyapunovFlowEngine(this);
+    this.mdlf = this.mdlfEngine;
+    this.mdlfFlow = this.mdlfEngine;
+    this.mirrorDescentLyapunov = this.mdlfEngine;
     this.decoupledUIQueue = new DecoupledUIQueue({ frameBudgetMs: 8.0 });
     this.uiQueue = this.decoupledUIQueue;
     
@@ -1032,6 +1042,15 @@ export class AgentCore {
     }
     if (this.inductiveMomentFlowEngine && typeof this.inductiveMomentFlowEngine.destroy === "function") {
       try { this.inductiveMomentFlowEngine.destroy(); } catch (e) {}
+    }
+    if (this.adjointMatchingEngine && typeof this.adjointMatchingEngine.destroy === "function") {
+      try { this.adjointMatchingEngine.destroy(); } catch (e) {}
+    }
+    if (this.socmEngine && typeof this.socmEngine.destroy === "function") {
+      try { this.socmEngine.destroy(); } catch (e) {}
+    }
+    if (this.mdlfEngine && typeof this.mdlfEngine.destroy === "function") {
+      try { this.mdlfEngine.destroy(); } catch (e) {}
     }
     if (this.decoupledUIQueue && typeof this.decoupledUIQueue.destroy === "function") {
       try { this.decoupledUIQueue.destroy(); } catch (e) {}
@@ -2319,9 +2338,11 @@ export class AgentCore {
           if (retraction.subject) {
             this.dialogue?.setActiveSubject?.(retraction.subject);
           }
+          const stmt = this.knowledge.formatStructuredFactStatement?.(retraction) ||
+            `${retraction.subject} ${retraction.verb} ${retraction.object}${retraction.locator ? ` in ${retraction.locator}` : ""}`;
           const message = retraction.retracted
-            ? `Retracted stored assertion: ${retraction.subject} ${retraction.verb} ${retraction.object}${retraction.locator ? ` in ${retraction.locator}` : ""}.`
-            : `No matching stored assertion was found for ${retraction.subject} ${retraction.verb} ${retraction.object}.`;
+            ? `Retracted stored assertion: ${stmt}.`
+            : `No matching stored assertion was found for ${stmt}.`;
           await this.reply(message);
           return message;
         }
@@ -2331,7 +2352,8 @@ export class AgentCore {
           if (corrected.subject) {
             this.dialogue?.setActiveSubject?.(corrected.subject);
           }
-          const statement = `${corrected.subject} ${corrected.verb} ${corrected.object}${corrected.locator ? ` in ${corrected.locator}` : ""}`;
+          const statement = this.knowledge.formatStructuredFactStatement?.(corrected) ||
+            `${corrected.subject} ${corrected.verb} ${corrected.object}${corrected.locator ? ` in ${corrected.locator}` : ""}`;
           this.ingest(statement, 0.8);
           const message = `Updated stored assertion: ${statement}.`;
           await this.reply(message);

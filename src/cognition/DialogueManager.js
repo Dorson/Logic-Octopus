@@ -834,9 +834,15 @@ export class DialogueManager {
           let parseText = stripped;
           const negDo = stripped.match(/^(.+?)\s+(?:do\s+not|does\s+not|did\s+not|don't|doesn't|didn't)\s+([a-z][a-z-]*)\s+(.+)$/i);
           const negNever = stripped.match(/^(.+?)\s+never\s+([a-z][a-z-]*)\s+(.+)$/i);
+          const negModal = stripped.match(/^(.+?)\s+(?:cannot|can\s+not|can't)\s+([a-z][a-z-]*)\s+(.+)$/i);
           const negCopula = stripped.match(/^(.+?)\s+(?:is\s+not|are\s+not|was\s+not|were\s+not|isn't|aren't|wasn't|weren't)\s+(.+)$/i);
           if (negDo) parseText = `${negDo[1]} ${negDo[2]}s ${negDo[3]}`;
           else if (negNever) parseText = `${negNever[1]} ${negNever[2]}s ${negNever[3]}`;
+          else if (negModal) {
+            parseText = negModal[2].toLowerCase() === "be"
+              ? `${negModal[1]} ${negModal[3]}`
+              : `${negModal[1]} ${negModal[2]}s ${negModal[3]}`;
+          }
           else if (negCopula) parseText = `${negCopula[1]} ${negCopula[2]}`;
 
           const parsed = classifier.classifySentence(parseText);
@@ -1019,7 +1025,7 @@ export class DialogueManager {
     // 7b. Declarative & clause-initial subject pronouns:
     //     "It records temperature.", "Correction: it measures voltage.", "Retract: it emits light."
     const subjectBoundary = "(^|[.;:!?]\\s*|(?:to\\s+clarify|correction|actually|more\\s+precisely|update|retract|withdraw|however|moreover|furthermore)\\s*[:,]?\\s*|\\b(?:and|but|so|yet|while|whereas|then)\\s+)";
-    const subjectVerbFollow = "(?=\\s+(?:(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|only|always|often|usually|sometimes|rarely|seldom|not|cannot)\\b|(?!(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|in|on|at|to|for|of|with|by|from|as|into|onto|within|between|through|across|during|and|or|but|if|when|where|why|how|what|who|which|process|apparatus|analysis|basis|crisis|thesis|hypothesis|axis|status|focus|radius|glass|class|mass|gas|bias|atlas|canvas|chaos|cosmos)\\b)[a-z]{3,}))";
+    const subjectVerbFollow = "(?=\\s+(?:(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|only|always|often|usually|sometimes|rarely|seldom|not|cannot|can't)\\b|(?!(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|in|on|at|to|for|of|with|by|from|as|into|onto|within|between|through|across|during|and|or|but|if|when|where|why|how|what|who|which|process|apparatus|analysis|basis|crisis|thesis|hypothesis|axis|status|focus|radius|glass|class|mass|gas|bias|atlas|canvas|chaos|cosmos)\\b)[a-z]{3,}))";
     const personalSubjRe = new RegExp(`${subjectBoundary}(it|they)${subjectVerbFollow}`, "gi");
     if (personalSubjRe.test(resolved)) {
       resolved = resolved.replace(personalSubjRe, `$1${activeEntity}`);
@@ -1028,7 +1034,7 @@ export class DialogueManager {
         msg: `Anaphora Resolved: subject pronoun -> "${activeEntity}"`,
       });
     }
-    const auxOnlyFollow = "(?=\\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|not|cannot)\\b)";
+    const auxOnlyFollow = "(?=\\s+(?:is|are|was|were|has|have|had|does|do|did|can|could|will|would|shall|should|may|might|must|never|also|still|not|cannot|can't)\\b)";
     const deicticSubjRe = new RegExp(`${subjectBoundary}(this|that)${auxOnlyFollow}`, "gi");
     if (deicticSubjRe.test(resolved)) {
       resolved = resolved.replace(deicticSubjRe, `$1${activeEntity}`);

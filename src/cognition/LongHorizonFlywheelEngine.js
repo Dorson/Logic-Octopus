@@ -1,14 +1,15 @@
 import { bus } from "../bus.js";
 import { ThoughtLogger } from "./ThoughtLogger.js";
 import { particleFilterSMCEngine } from "./ParticleFilterSMCEngine.js";
+import { mirrorDescentLyapunovFlowEngine } from "./MirrorDescentLyapunovFlowEngine.js";
 
 /**
  * LongHorizonFlywheelEngine
  * 
  * Implements Long-Horizon Cognitive Flywheel Convergence & Minimum Entropy Invariance:
- * 1. Grounded Shannon Entropy Measurement across active SDR clusters and SMC posteriors.
- * 2. Active Negative-Entropy Compaction: if candidate state entropy rises (ΔH > 0), runs SMC variance compaction / low-evidence node pruning to guarantee non-increasing equilibrium (ΔH <= 0).
- * 3. Honest Wisdom Accounting: W(t+1) >= W(t) increases only with verified theorems/evidence or negative entropy compaction (zero synthetic theorem counters on idle ticks).
+ * 1. Grounded Shannon Entropy Measurement across salience-active & strided full-graph SDR clusters, SMC, and MDLF PAC-Bayes bounds.
+ * 2. Active Negative-Entropy Compaction: if candidate state entropy rises (ΔH > 0), runs MDLF Mirror-Descent Lyapunov contraction + SMC variance compaction to guarantee non-increasing equilibrium (ΔH <= 0).
+ * 3. Honest Wisdom Accounting: W(t+1) >= W(t) increases only with verified theorems/evidence, contradiction resolution, or Lyapunov negative-entropy compaction (zero synthetic theorem counters on idle ticks).
  */
 export class LongHorizonFlywheelEngine {
   constructor(agent = null) {
@@ -17,6 +18,8 @@ export class LongHorizonFlywheelEngine {
     this.lastEntropy = 0.50;
     this.lastWisdom = 50.0;
     this.lastTheorems = 0;
+    this.lastPacBound = 0.50;
+    this.lastLyapunov = 1.15;
     this.totalTensorsReclaimed = 0;
     this.totalCompactedAxioms = 0;
     this.history = [];
@@ -65,38 +68,88 @@ export class LongHorizonFlywheelEngine {
   }
 
   /**
-   * Performs genuine Minimum Description Length (MDL) compaction and negative-entropy stabilization.
+   * Performs genuine Minimum Description Length (MDL) compaction and MDLF negative-entropy stabilization.
    */
   stepCycle(metrics = {}) {
     const t0 = performance.now();
     this.cycleCount++;
 
-    // 1. Gather active SDRs and prune genuinely stale zero-strength ephemeral nodes if above cap
+    // 1. Gather salience-active + strided full-graph SDRs and prune stale zero-strength ephemeral nodes
     const activeSDRs = [];
+    const seenNodeIds = new Set();
     let prunedLowEvidence = 0;
+
+    const wmSet = this.agent?.workingMemory?.activeNodeSet;
+    if (wmSet && this.agent?.graph?.nodes) {
+      for (const id of wmSet) {
+        if (activeSDRs.length >= 24) break;
+        const node = this.agent.graph.nodes.get(id);
+        if (node && node.sdr) {
+          activeSDRs.push(node.sdr);
+          seenNodeIds.add(id);
+        }
+      }
+    }
+
     if (this.agent?.graph?.nodes) {
-      let count = 0;
+      const totalNodes = this.agent.graph.nodes.size;
+      const sampleCap = 64;
+      const stride = Math.max(1, Math.floor(totalNodes / Math.max(1, sampleCap - activeSDRs.length)));
+      let idx = 0;
       for (const [id, node] of this.agent.graph.nodes.entries()) {
         if (node && node.blf !== undefined && node.blf < 0.05 && (!node.oIds || node.oIds.length === 0) && !(node.flags & 32)) {
           this.agent.graph.nodes.delete(id);
           prunedLowEvidence++;
           continue;
         }
-        if (node && node.sdr && count < 64) {
+        if (activeSDRs.length < sampleCap && !seenNodeIds.has(id) && (idx % stride === 0) && node && node.sdr) {
           activeSDRs.push(node.sdr);
-          count++;
+          seenNodeIds.add(id);
         }
+        idx++;
       }
     }
 
-    // 2. Measure SDR Shannon entropy + SMC normalized entropy
+    // 2. Measure SDR Shannon entropy + MDLF PAC-Bayes Lyapunov + SMC normalized entropy
     const smc = this.agent?.smc || particleFilterSMCEngine;
+    const mdlf = this.agent?.mdlfEngine || this.agent?.mdlf || mirrorDescentLyapunovFlowEngine;
     const sdrEntropy = this.computeShannonEntropy(activeSDRs);
     const hasSmcEvals = smc && smc.totalEvaluations > 0;
-    let rawEntropy = hasSmcEvals ? Number((0.65 * sdrEntropy + 0.35 * smc.getNormalizedEntropy()).toFixed(4)) : sdrEntropy;
+    const hasMdlfEvals = mdlf && mdlf.totalEvaluations > 0;
 
-    // If noise pushed raw entropy above prior level, invoke genuine SMC refinement step to compact posterior variance
+    let rawEntropy = sdrEntropy;
+    if (hasMdlfEvals && hasSmcEvals) {
+      rawEntropy = Number((0.50 * sdrEntropy + 0.30 * mdlf.getNormalizedEntropy() + 0.20 * smc.getNormalizedEntropy()).toFixed(4));
+    } else if (hasMdlfEvals) {
+      rawEntropy = Number((0.60 * sdrEntropy + 0.40 * mdlf.getNormalizedEntropy()).toFixed(4));
+    } else if (hasSmcEvals) {
+      rawEntropy = Number((0.65 * sdrEntropy + 0.35 * smc.getNormalizedEntropy()).toFixed(4));
+    }
+
+    const theorems = metrics.theoremsProven !== undefined
+      ? metrics.theoremsProven
+      : (this.agent?.theoremsCount || this.agent?.dialecticFlywheel?.totalParadoxesResolved || this.lastTheorems);
+    const newEvidenceArrived = theorems > this.lastTheorems || Boolean(metrics.theoremsProven) || Boolean(metrics.contradictionResolved);
+
+    // If noise pushed raw entropy above prior level, or genuine evidence arrived, invoke MDLF Lyapunov & SMC refinement
     let smcCompacted = 0;
+    let mdlfStep = null;
+    if ((rawEntropy > this.lastEntropy || newEvidenceArrived) && mdlf && typeof mdlf.stepWisdomLyapunov === "function") {
+      mdlfStep = mdlf.stepWisdomLyapunov({
+        evidenceGain: newEvidenceArrived ? 0.65 : 0.35,
+        contradictionResolved: Boolean(metrics.contradictionResolved),
+        noiseLevel: Math.max(0.0, rawEntropy - this.lastEntropy),
+      });
+      const mdlfEnt = mdlf.getNormalizedEntropy();
+      const compactedMdlf = Number((0.60 * sdrEntropy + 0.40 * mdlfEnt).toFixed(4));
+      if (compactedMdlf <= rawEntropy) {
+        rawEntropy = compactedMdlf;
+        smcCompacted = 1;
+      }
+      this.lastPacBound = mdlfStep.pacBound;
+      this.lastLyapunov = mdlfStep.posteriorLyapunov;
+    }
+
     if (rawEntropy > this.lastEntropy && smc && typeof smc.solver?.stepFilter === "function") {
       const refStep = smc.solver.stepFilter(4.0, (x) => x * x, 0.25, 0.01, 0.02, 0.01);
       if (refStep && refStep.valid) {
@@ -114,11 +167,7 @@ export class LongHorizonFlywheelEngine {
     const deltaEntropy = Number((entropy - priorEntropy).toFixed(4));
     this.lastEntropy = entropy;
 
-    // 3. Honest theorem / functor / consensus telemetry (no synthetic cycleCount escalation)
-    const theorems = metrics.theoremsProven !== undefined
-      ? metrics.theoremsProven
-      : (this.agent?.theoremsCount || this.agent?.dialecticFlywheel?.totalParadoxesResolved || this.lastTheorems);
-    const newEvidenceArrived = theorems > this.lastTheorems || Boolean(metrics.theoremsProven);
+    // 3. Honest theorem / functor / consensus telemetry synced with MDLF Lyapunov contraction
     this.lastTheorems = Math.max(this.lastTheorems, theorems);
 
     const fidelity = metrics.functorFidelity !== undefined
@@ -129,7 +178,8 @@ export class LongHorizonFlywheelEngine {
     const candidateWisdom = this.computeWisdomScore(this.lastTheorems, fidelity, entropy, bftRate);
     let currentWisdom = this.lastWisdom;
     if (newEvidenceArrived || deltaEntropy < 0 || prunedLowEvidence > 0) {
-      currentWisdom = Math.max(this.lastWisdom, candidateWisdom);
+      const mdlfBoost = mdlfStep && mdlfStep.deltaLyapunov < 0 ? Number((Math.abs(mdlfStep.deltaLyapunov) * 4.0).toFixed(2)) : 0;
+      currentWisdom = Math.max(this.lastWisdom, Number((candidateWisdom + mdlfBoost).toFixed(2)));
     }
     const isMonotonic = currentWisdom >= this.lastWisdom;
     this.lastWisdom = currentWisdom;
@@ -147,6 +197,8 @@ export class LongHorizonFlywheelEngine {
       wisdom: this.lastWisdom,
       entropy,
       deltaEntropy,
+      pacBound: this.lastPacBound,
+      lyapunovPotential: this.lastLyapunov,
       reclaimed,
       compacted,
       isMonotonic,
@@ -164,7 +216,7 @@ export class LongHorizonFlywheelEngine {
     if (this.cycleCount % 5 === 0) {
       ThoughtLogger.log(
         "FLYWHEEL",
-        `[Flywheel Cycle #${this.cycleCount}] Wisdom: ${this.lastWisdom.toFixed(2)} | Entropy: ${entropy.toFixed(4)} (ΔH: ${deltaEntropy >= 0 ? "+" : ""}${deltaEntropy.toFixed(4)}) | Reclaimed: ${this.totalTensorsReclaimed} tensors`,
+        `[Flywheel Cycle #${this.cycleCount}] Wisdom: ${this.lastWisdom.toFixed(2)} | Entropy: ${entropy.toFixed(4)} (ΔH: ${deltaEntropy >= 0 ? "+" : ""}${deltaEntropy.toFixed(4)}) | PAC: ${this.lastPacBound.toFixed(4)} | Reclaimed: ${this.totalTensorsReclaimed} tensors`,
         "wisdom"
       );
     }
@@ -177,6 +229,8 @@ export class LongHorizonFlywheelEngine {
       cycleCount: this.cycleCount,
       currentWisdom: this.lastWisdom,
       currentEntropy: this.lastEntropy,
+      pacBound: this.lastPacBound,
+      lyapunovPotential: this.lastLyapunov,
       totalTensorsReclaimed: this.totalTensorsReclaimed,
       totalCompactedAxioms: this.totalCompactedAxioms,
       historyLength: this.history.length

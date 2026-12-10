@@ -2,6 +2,7 @@ import { ToolForge } from "../ToolForge.js";
 import { SDR } from "../structs.js";
 import { BitIntel } from "../BitIntel.js";
 import { Sys, Bitwise } from "../utils.js";
+import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 
 export class ReasoningContext {
   constructor(reasoningEngine) {
@@ -81,6 +82,7 @@ export class ReasoningContext {
             await this.reasoningEngine.responseGenerator._generateResponse(
               sorted[0],
               sorted,
+              { queryText: sentence, queryWords: words },
             );
           finalResponses.push(response.text);
 
@@ -103,7 +105,7 @@ export class ReasoningContext {
         BitIntel.attention.clearGate();
 
         if (finalResponses.length === 0) {
-          return resolve({ text: "I have registered your input, but I currently lack sufficient associative context to provide an elaborate response.", src: "NATIVE" });
+          return resolve({ text: NaturalLanguageSynthesizer.synthesizeEpistemicFallback(txt), src: "NATIVE" });
         }
 
         resolve({ text: finalResponses.join(" "), src: "NATIVE" });
