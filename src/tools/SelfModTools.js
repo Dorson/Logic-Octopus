@@ -1,5 +1,26 @@
 import { bus } from "../bus.js";
 
+async function postSelfModApi(endpoint, payload) {
+  const response = await fetch(new URL(`./api/${endpoint}`, document.baseURI), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.includes("application/json")) {
+    throw new Error(
+      "The self-editing API is unavailable on static GitHub Pages. Run the project with its Node server (npm run dev) to patch or roll back source files."
+    );
+  }
+
+  const result = await response.json();
+  if (!response.ok || result.error) {
+    throw new Error(result.error || `Self-editing API returned HTTP ${response.status}.`);
+  }
+  return result;
+}
+
 export function registerSelfModTools(forge) {
   forge._nat(
     "patch_code",
@@ -12,13 +33,7 @@ export function registerSelfModTools(forge) {
       const replace = parts[2];
 
       try {
-        const response = await fetch("/api/patch_code", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filePath, search, replace }),
-        });
-
-        const result = await response.json();
+        const result = await postSelfModApi("patch_code", { filePath, search, replace });
         if (result.success) {
           bus.emit("SYS_LOG", {
             type: "META",
@@ -28,12 +43,7 @@ export function registerSelfModTools(forge) {
             __transactional: true,
             result: result.message,
             rollback: async () => {
-              const rbRes = await fetch("/api/rollback_code", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ filePath }),
-              });
-              const rbResult = await rbRes.json();
+              const rbResult = await postSelfModApi("rollback_code", { filePath });
               bus.emit("SYS_LOG", {
                 type: "META",
                 msg: `Self-Modification: Rollback for ${filePath}: ${rbResult.message || rbResult.error}`,
@@ -47,7 +57,7 @@ export function registerSelfModTools(forge) {
         return `Fault: ${e.message}`;
       }
     },
-    "Allows the agent to propose and apply edits to its own source code files. Use with caution. Syntax: path | search | replace",
+    "Allows the agent to propose and apply edits to its own source code files through the Node server API. Unavailable on static GitHub Pages deployments. Syntax: path | search | replace",
     [
       {
         name: "filePath",
