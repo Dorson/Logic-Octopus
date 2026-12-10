@@ -4,7 +4,6 @@ import { bus } from "../bus.js";
 import { EpistemicEngine } from "../cognition/BitwiseEpistemicEngine.js";
 import { BitIntel } from "../BitIntel.js";
 import { ProbabilisticEngine } from "./ProbabilisticEngine.js";
-import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 
 /**
  * AssumptionVerificationEngine
