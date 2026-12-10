@@ -109,6 +109,21 @@ export class CognitionManager {
     const { unresolvedCount } = this._collectConflictState();
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
 
+    // A context partition changes representation, not the truth status of either claim.
+    // Preserve remaining conflict pressure, but do not grant a global certainty contraction.
+    if (options.contextScopedPartition) {
+      if (unresolvedCount > 0) {
+        if (this._preConflictEntropy === null) this._preConflictEntropy = prevEntropy;
+        this._lastUnresolvedConflicts = unresolvedCount;
+        const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+        a.entropy = Math.min(0.95, Math.max(0.02, floor));
+        return a.entropy;
+      }
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
+      return prevEntropy;
+    }
+
     if (unresolvedCount > 0) {
       if (this._preConflictEntropy === null) {
         this._preConflictEntropy = prevEntropy;
@@ -205,7 +220,8 @@ export class CognitionManager {
 
     // Ground scalar entropy & coherence in MDLF PAC-Bayes Lyapunov flow, SVGD, SMC normalized entropy, dialectic synthesis & graph conflict pressure
     const { unresolvedCount } = this._collectConflictState();
-    const wisdomDeltaGain = (a.thoughtSelector?.wisdomScore || 0) > 0 || (a.dialecticFlywheel?.totalParadoxesResolved || 0) > 0 || (a.mdlf?.wisdomLyapunovTotal || 0) > 0;
+    const evidenceLedger = a.epistemicEvidenceLedger || null;
+    const wisdomDeltaGain = Number(evidenceLedger?.recentValidatedGain || 0) > 0;
     if (wisdomDeltaGain && unresolvedCount === 0) {
       a.coherence = Number(Math.min(0.98, Math.max(a.coherence ?? 0.5, (a.coherence ?? 0.5) + 0.015)).toFixed(4));
     }
@@ -253,8 +269,8 @@ export class CognitionManager {
     if (activeEntropies.length > 0) {
       variationalTerm = activeEntropies.reduce((s, v) => s + v, 0) / activeEntropies.length;
     }
-    const pacBonus = a.mdlf && a.mdlf.totalEvaluations > 0 ? Math.max(0, (1.0 - Math.min(1.0, a.mdlf.currentPacBound || 0.5)) * 0.08) : 0;
-    const wisdomCompaction = Math.min(0.22, ((a.thoughtSelector?.wisdomScore || 0) * 0.004) + ((a.dialecticFlywheel?.totalParadoxesResolved || 0) * 0.03) + pacBonus);
+    // Persistent wisdom and entropy compaction require ledger-backed evidence.
+    const wisdomCompaction = Math.max(0, Math.min(0.22, Number(evidenceLedger?.getCompactionBonus?.() || 0)));
     const targetEntropy = Math.max(0.04, Math.min(0.95, 0.55 * variationalTerm + 0.45 * structuralDisorder - wisdomCompaction));
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
     if (unresolvedCount > 0) {
