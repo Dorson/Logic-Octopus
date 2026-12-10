@@ -19,27 +19,33 @@ function safeHttpUrl(rawValue) {
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     if (url.username || url.password) return null;
 
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+    const isIpv6 = host.includes(":");
     if (
       host === "localhost" ||
       host.endsWith(".localhost") ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
-      host === "::1" ||
-      host.startsWith("fc") ||
-      host.startsWith("fd") ||
-      host.startsWith("fe80:")
+      (isIpv6 && (
+        host === "::1" ||
+        host.startsWith("fc") ||
+        host.startsWith("fd") ||
+        host.startsWith("fe80:") ||
+        host.startsWith("ff")
+      ))
     ) return null;
 
     const octets = host.split(".").map(Number);
     const isIpv4 = octets.length === 4 && octets.every(n => Number.isInteger(n) && n >= 0 && n <= 255);
     if (isIpv4) {
-      const [a, b] = octets;
+      const [a, b, c] = octets;
       if (
         a === 0 || a === 10 || a === 127 || a >= 224 ||
+        (a === 100 && b >= 64 && b <= 127) ||
         (a === 169 && b === 254) ||
         (a === 172 && b >= 16 && b <= 31) ||
-        (a === 192 && b === 168)
+        (a === 192 && (b === 168 || (b === 0 && c === 0))) ||
+        (a === 198 && (b === 18 || b === 19))
       ) return null;
     }
 
@@ -101,7 +107,7 @@ export class EpistemicEvidenceLedger {
                 item &&
                 typeof item.id === "string" &&
                 typeof item.finalUrl === "string" &&
-                typeof item.contentHash === "string" &&
+                (item.contentHash === null || typeof item.contentHash === "string") &&
                 item.status === "OBSERVED" &&
                 item.evidenceValidated === false
               )
@@ -155,6 +161,10 @@ export class EpistemicEvidenceLedger {
         generatedBySelf: true
       });
       if (!ok) throw new Error("VFS refused the evidence observation write");
+      if (typeof VFS.save === "function") await VFS.save();
+      if (VFS._dirtySet?.has(this.storagePath)) {
+        throw new Error("VFS has not flushed the evidence observation snapshot");
+      }
       return true;
     });
 
