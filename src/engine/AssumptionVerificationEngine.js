@@ -577,8 +577,9 @@ export class AssumptionVerificationEngine {
   }
 
   /**
-   * Multi-Angle Self-Reasoning Cross-Verification:
-   * Rigorously tests an assumption across 5 independent cognitive reasoning subsystems:
+   * Multi-Angle Internal Consistency Assessment:
+   * Tests an assumption across five internal reasoning subsystems. These subsystems
+   * share the same agent state and are not independent external evidence sources.
    * 1. Knowledge Graph semantic relational consistency (no antonym / disjoint clash)
    * 2. Pearl Do-Calculus Causal Exogeneity
    * 3. Theory of Mind / Epistemic Logic Kripke satisfiability
@@ -590,7 +591,18 @@ export class AssumptionVerificationEngine {
    */
   crossVerifyAssumptionWithSelfReasoning(assumptionText, assumptionSDR = null, options = {}) {
     if (!assumptionText) {
-      return { verified: false, epistemicTrustScore: 0, subsystemScores: {}, redFlags: ["Empty assumption text"], explanation: "No text provided." };
+      return {
+        verified: false,
+        internallySupported: false,
+        internalStatus: "INCONCLUSIVE",
+        epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+        independentEvidenceValidated: false,
+        claimTruthStatus: "UNVERIFIED",
+        epistemicTrustScore: 0,
+        subsystemScores: {},
+        redFlags: ["Empty assumption text"],
+        explanation: "No text provided; no claim was assessed."
+      };
     }
 
     const sdr = assumptionSDR || SDR.simHash(assumptionText);
@@ -813,16 +825,21 @@ export class AssumptionVerificationEngine {
     }
 
     const epistemicTrustScore = parseFloat((weightedScore * discountFactor).toFixed(4));
-    const verified = epistemicTrustScore >= 0.55 && redFlags.length === 0;
+    const internallySupported = epistemicTrustScore >= 0.55 && redFlags.length === 0;
 
     return {
-      verified,
+      verified: internallySupported, // deprecated compatibility alias: internal support only
+      internallySupported,
+      internalStatus: internallySupported ? "INTERNAL_SUPPORT" : "INTERNAL_REFUTATION",
+      epistemicLevel: "INTERNAL_CONSISTENCY_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
       epistemicTrustScore,
       subsystemScores,
       redFlags,
-      explanation: verified
-        ? `Assumption [${assumptionText}] successfully passed cross-verification across all cognitive subsystems (Epistemic Trust: ${(epistemicTrustScore * 100).toFixed(1)}%).`
-        : `Assumption [${assumptionText}] failed self-reasoning cross-verification (Trust: ${(epistemicTrustScore * 100).toFixed(1)}%). Flags: ${redFlags.join("; ")}`
+      explanation: internallySupported
+        ? `Assumption [${assumptionText}] passed internal consistency checks across five subsystems (internal score: ${(epistemicTrustScore * 100).toFixed(1)}%). Independent factual verification was not performed.`
+        : `Assumption [${assumptionText}] conflicted with one or more internal consistency checks (internal score: ${(epistemicTrustScore * 100).toFixed(1)}%). This does not independently disprove the external claim. Flags: ${redFlags.join("; ")}`
     };
   }
 
