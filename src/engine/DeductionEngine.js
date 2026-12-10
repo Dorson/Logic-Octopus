@@ -1044,16 +1044,17 @@ export class DeductionEngine {
       if (!pExisted && pNode) pNode.flags |= 64;
     }
 
-    // Empirical Assumption Verification: verify derived premises before commitment
+    // Internal consistency gate for derived premises. This checks compatibility
+    // with the current model; it does not independently verify the external claim.
     if (depth > 0 && this.agent.assumptionVerifier && sNode.sdr && pNode.sdr) {
-      const verifyRes = this.agent.assumptionVerifier.verifyAssumption(
+      const assessment = this.agent.assumptionVerifier.verifyAssumption(
         `Premise_${s}_${relation}_${p}`,
         sNode.sdr,
         { contextSDR: pNode.sdr, silent: true }
       );
-      if (!verifyRes.verified && verifyRes.spuriousness > 0.6) {
+      if (!assessment.internallySupported && assessment.spuriousness > 0.6) {
         this.updateRuleEvidence(rule, false, 0.8);
-        return; // Reject spurious/divergent premise
+        return; // Reject internally inconsistent / high-spuriousness premise
       }
     }
 
