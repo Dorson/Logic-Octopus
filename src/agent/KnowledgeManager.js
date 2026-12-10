@@ -1119,7 +1119,6 @@ export class KnowledgeManager {
       : `${normSubj} ${normVerb} ${normObjB}`;
 
     let synthesis = null;
-    const prevWisdom = this.agent?.thoughtSelector?.wisdomScore ?? 0;
     if (this.agent?.dialecticFlywheel?.synthesizeContradiction) {
       synthesis = this.agent.dialecticFlywheel.synthesizeContradiction(
         { statement: thesisStmt, context: thesisContext, confidence: 0.85 },
@@ -1149,19 +1148,6 @@ export class KnowledgeManager {
       this._awardedConflictKeys.add(k);
     }
 
-    if (this.agent?.thoughtSelector && this.agent.thoughtSelector.wisdomScore <= prevWisdom) {
-      const ts = this.agent.thoughtSelector;
-      ts.wisdomScore = Number(((ts.wisdomScore || 0) + 1).toFixed(1));
-      const progress = ts.wisdomScore / 150.0;
-      ts.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
-      ts.wisdomTitle = typeof ts.getMaturityTitle === "function" ? ts.getMaturityTitle() : (ts.wisdomTitle || "Initiate");
-      this.agent.wisdomScore = ts.wisdomScore;
-      this.agent.epistemicMaturity = ts.epistemicMaturity;
-      this.agent.wisdomTitle = ts.wisdomTitle;
-    }
-    if (this.agent?.dialecticFlywheel && this.agent?.thoughtSelector) {
-      this.agent.dialecticFlywheel.wisdomScore = this.agent.thoughtSelector.wisdomScore;
-    }
 
     if (this.agent?.truthMaintenanceEngine) {
       const claimA = `fact:${normSubj}:${normVerb}:positive:${normObjA}`;
@@ -1179,7 +1165,8 @@ export class KnowledgeManager {
     graph.markDirty(subjectNode.id);
     graph.markConflictDirty(subjectNode.id);
     const summary = this.getStructuredConflictSummary();
-    this.agent?.cognition?.updateConflictEntropy?.({ contradictionResolved: true });
+    // Context-scoping separates claims; it does not establish which claim is true.
+    this.agent?.cognition?.updateConflictEntropy?.({ contextScopedPartition: true });
 
     return {
       reconciled: true,
