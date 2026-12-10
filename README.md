@@ -4,6 +4,12 @@ An autonomous software AI system with an infinite cognitive flow architecture, v
 
 IT IS A COMPUTER SCIENCE EXPERIMENT ! NO HYPE, real code !
 
+
+Try Latest Version :
+
+https://dorson.github.io/Logic-Octopus/
+
+
 ---
 
 ## Core Mandates & Architecture
