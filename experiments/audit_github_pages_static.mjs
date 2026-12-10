@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+/**
+ * Static GitHub Pages deployment contract audit.
+ *
+ * Run with: npm run audit:pages
+ * Uses only Node.js built-ins; does not require GitHub Actions or a browser.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const failures = [];
+const checks = [];
+
+function read(relativePath) {
+  const fullPath = path.join(root, relativePath);
+  if (!fs.existsSync(fullPath)) {
+    failures.push(`Missing required file: ${relativePath}`);
+    return "";
+  }
+  return fs.readFileSync(fullPath, "utf8");
+}
+
+function check(label, condition, detail = "") {
+  checks.push({ label, passed: Boolean(condition) });
+  if (!condition) failures.push(detail || label);
+}
+
+const index = read("index.html");
+const sw = read("sw.js");
+const manifestText = read("manifest.json");
+const vite = read("vite.config.ts");
+const semanticLoader = read("src/agent/SemanticDataLoader.js");
+const dataIngestor = read("src/DataIngestor.js");
+const selfMod = read("src/tools/SelfModTools.js");
+const swarm = read("src/swarm.js");
+const jszip = read("vendor/jszip.min.js");
+const jszipLicense = read("vendor/JSZip-LICENSE.markdown");
+
+let manifest = null;
+let semanticManifest = null;
+try {
+  manifest = JSON.parse(manifestText);
+} catch (error) {
+  failures.push(`manifest.json is invalid JSON: ${error.message}`);
+}
+try {
+  semanticManifest = JSON.parse(read("public/semantic_data/manifest.json"));
+} catch (error) {
+  failures.push(`public/semantic_data/manifest.json is invalid JSON: ${error.message}`);
+}
+
+// The current live Pages site is a source-branch deployment under /<repo>/.
+check("PWA start URL is relative", manifest?.start_url === "./");
+check("PWA scope is relative", manifest?.scope === "./");
+check("PWA icon paths are relative", manifest?.icons?.length > 0 && manifest.icons.every((icon) => icon.src.startsWith("./")));
+for (const icon of manifest?.icons ?? []) {
+  const relative = icon.src.replace(/^\.\//, "");
+  check(`PWA icon exists: ${relative}`, fs.existsSync(path.join(root, relative)));
+}
+
+// Verify all files that service-worker installation precaches.
+const assetsBlock = sw.match(/const ASSETS\s*=\s*\[([\s\S]*?)\];/);
+check("Service worker declares an asset list", Boolean(assetsBlock));
+const precacheAssets = assetsBlock
+  ? [...assetsBlock[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1])
+  : [];
+for (const asset of precacheAssets) {
+  check(
+    `Service-worker asset exists: ${asset}`,
+    asset.startsWith("./") && fs.existsSync(path.join(root, asset.slice(2))),
+    `Invalid/missing service-worker asset path: ${asset}`
+  );
+}
+check(
+  "Service-worker paths do not escape the repository subpath",
+  !/^\s*["']\/(?!\/)/m.test(sw),
+  "Service worker contains origin-root absolute asset paths."
+);
+check("Service worker only intercepts its own scope", sw.includes("requestUrl.href.startsWith(scopeUrl.href)"));
+check("Service worker only falls back for navigations", sw.includes("request.mode === 'navigate'"));
+check("Service worker preserves other applications' caches", sw.includes("key.startsWith('logic-octopus-')"));
+check("Cache write failure does not break online responses", sw.includes("Keep the online response usable"));
+
+// Semantic files are stored under public/ in a source-branch deployment, but Vite
+// copies public/ contents to the site root for a compiled deployment.
+check("Semantic loader supports source-branch Pages", semanticLoader.includes("public/semantic_data/manifest.json"));
+check("Semantic loader supports Vite publicDir output", semanticLoader.includes('new URL("semantic_data/manifest.json", document.baseURI)'));
+check("Semantic loader does not try origin-root dictionary URLs", !semanticLoader.includes('"/semantic_data/'));
+for (const item of semanticManifest?.files ?? []) {
+  check(
+    `Semantic dictionary exists: ${item.name}`,
+    fs.existsSync(path.join(root, "public", "semantic_data", item.name))
+  );
+}
+
+// JSZip is local and licensed. PeerJS is intentionally the one allowed CDN runtime.
+check("JSZip is vendored locally", jszip.includes("JSZip v3.10.1"));
+check("Vendored JSZip license is included", jszipLicense.includes("The MIT License"));
+check("Data ingestion imports local JSZip", dataIngestor.includes('../vendor/jszip.min.js'));
+check("Index no longer loads JSZip from a CDN", !/cdnjs\.cloudflare\.com.*jszip/i.test(index));
+check("PeerJS CDN is pinned to the lockfile version", index.includes("peerjs@1.5.5"));
+check("PeerJS loads asynchronously", /script\.async\s*=\s*true/.test(index));
+check("PeerJS loader degrades without blocking local cognition", swarm.includes("local cognitive engine continues without Hive Swarm networking"));
+
+// Source-editing routes are backend-only; Pages is static and must explain this limitation.
+check("Self-editing API uses app-relative URL", selfMod.includes('new URL(`./api/${endpoint}`, document.baseURI)'));
+check("Self-editing API explains static Pages limitation", selfMod.includes("unavailable on static GitHub Pages"));
+
+// Never compile a secret into a public browser bundle.
+check("Vite does not inject GEMINI_API_KEY", !vite.includes("process.env.GEMINI_API_KEY"));
+check("Vite build base is relative", /base:\s*['"]\.\/['"]/.test(vite));
+
+// Register the service worker before loading the ESM graph, so successful module
+// requests are intercepted and cached during the first online app load.
+check("Service worker registration precedes app module import", index.indexOf('navigator.serviceWorker.register("./sw.js")') >= 0 && index.indexOf('navigator.serviceWorker.register("./sw.js")') < index.indexOf('await import("./src/main.js")'));
+check("Bootstrap waits for service-worker control", index.includes("navigator.serviceWorker.controller"));
+check("Main module does not register a second service worker", !read("src/main.js").includes('navigator.serviceWorker.register("./sw.js")'));
+
+// Recursively verify every relative static/dynamic ESM import reachable from main.js.
+const visited = new Set();
+const missingImports = [];
+const importPatterns = [
+  /^\s*(?:import|export)\s+(?:[\s\S]*?\s+from\s*)?["']([^"']+)["']/gm,
+  /\bimport\(\s*["']([^"']+)["']\s*\)/g
+];
+
+function resolveModule(fromFile, specifier) {
+  const candidate = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier));
+  const options = path.posix.extname(candidate)
+    ? [candidate]
+    : [candidate + ".js", path.posix.join(candidate, "index.js")];
+  return options.find((option) => fs.existsSync(path.join(root, option))) ?? options[0];
+}
+
+function walkModule(relativePath) {
+  const normalized = path.posix.normalize(relativePath);
+  if (visited.has(normalized)) return;
+  visited.add(normalized);
+  const absolutePath = path.join(root, normalized);
+  if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
+    missingImports.push(normalized);
+    return;
+  }
+  const source = fs.readFileSync(absolutePath, "utf8");
+  for (const pattern of importPatterns) {
+    pattern.lastIndex = 0;
+    for (const match of source.matchAll(pattern)) {
+      const specifier = match[1];
+      if (!specifier.startsWith(".")) continue;
+      walkModule(resolveModule(normalized, specifier));
+    }
+  }
+}
+
+walkModule("src/main.js");
+check("Entry-point ESM import graph has no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
+check("ESM dependency graph was traversed", visited.size > 50, `Only ${visited.size} source modules were reached; expected a non-trivial app graph.`);
+
+console.log("\nLogic Octopus — GitHub Pages static deployment audit");
+for (const item of checks) {
+  console.log(`${item.passed ? "PASS" : "FAIL"}  ${item.label}`);
+}
+console.log(`\nChecks: ${checks.filter((item) => item.passed).length}/${checks.length} passed; source modules traversed: ${visited.size}.`);
+
+if (failures.length) {
+  console.error("\nDeployment audit failures:");
+  for (const failure of failures) console.error(`- ${failure}`);
+  process.exitCode = 1;
+} else {
+  console.log("All static GitHub Pages contract checks passed.");
+}
