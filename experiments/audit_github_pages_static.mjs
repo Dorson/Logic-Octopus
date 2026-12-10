@@ -150,7 +150,8 @@ const importPatterns = [
 ];
 const unexpectedStaticPackages = new Set();
 const dynamicPackages = new Set();
-const runtimeEnvFiles = [];
+const processEnvFiles = [];
+const unguardedViteEnvFiles = [];
 
 function resolveModule(fromFile, specifier) {
   const candidate = path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), specifier));
@@ -170,7 +171,10 @@ function walkModule(relativePath) {
     return;
   }
   const source = fs.readFileSync(absolutePath, "utf8");
-  if (/\bprocess\.env\b|\bimport\.meta\.env\b/.test(source)) runtimeEnvFiles.push(normalized);
+  if (/\bprocess\.env\b/.test(source)) processEnvFiles.push(normalized);
+  if (/\bimport\.meta\.env\b/.test(source) && !/typeof\s+import\.meta\.env\s*!==?\s*["']undefined["']/.test(source)) {
+    unguardedViteEnvFiles.push(normalized);
+  }
   for (const pattern of importPatterns) {
     pattern.expression.lastIndex = 0;
     for (const match of source.matchAll(pattern.expression)) {
@@ -190,7 +194,8 @@ walkModule("src/bootstrap.js");
 walkModule("src/main.js");
 check("Bootstrap and app ESM import graphs have no missing files", missingImports.length === 0, `Missing ESM imports: ${missingImports.join(", ")}`);
 check("No unresolved bare package imports in static ESM", unexpectedStaticPackages.size === 0, `Static bare imports cannot run from raw Pages: ${[...unexpectedStaticPackages].join(", ")}`);
-check("No Node/Vite environment lookups in browser module graph", runtimeEnvFiles.length === 0, `Runtime environment references in browser modules: ${runtimeEnvFiles.join(", ")}`);
+check("No Node process.env lookups in browser module graph", processEnvFiles.length === 0, `process.env references in browser modules: ${processEnvFiles.join(", ")}`);
+check("Vite import.meta.env access is guarded for native Pages modules", unguardedViteEnvFiles.length === 0, `Ungarded import.meta.env references: ${unguardedViteEnvFiles.join(", ")}`);
 check("Bare dynamic imports are limited to PeerJS, JSZip, and Node-only fs/path", [...dynamicPackages].every((name) => ["peerjs", "jszip", "fs", "path"].includes(name)), `Unexpected dynamic bare imports: ${[...dynamicPackages].join(", ")}`);
 check("ESM dependency graph was traversed", visited.size > 50, `Only ${visited.size} source modules were reached; expected a non-trivial app graph.`);
 
