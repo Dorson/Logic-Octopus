@@ -71,7 +71,7 @@ check("Source-branch service worker delegates to canonical public worker", swEnt
 check("Vite public directory contains canonical service worker", fs.existsSync(path.join(root, "public/sw.js")));
 check("HTML uses an external Vite module entry", index.includes('src="./src/bootstrap.js"'));
 check("Vite bootstrap registers the service worker before loading main", bootstrap.indexOf('navigator.serviceWorker.register(new URL("./sw.js", document.baseURI).href)') < bootstrap.indexOf('await import("./main.js")'));
-check("Service worker discovers source and Vite HTML assets dynamically", sw.includes("const htmlAssets") && sw.includes("hashed /assets chunks"));
+check("Service worker discovers source and Vite HTML assets dynamically", sw.includes("html.matchAll") && sw.includes("new URL(assetPath, indexUrl)"));
 check("Service worker declares an asset list", Boolean(assetsBlock));
 const precacheAssets = assetsBlock
   ? [...assetsBlock[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1])
@@ -122,6 +122,7 @@ check("Self-editing API explains static Pages limitation", selfMod.includes("una
 // Never compile a secret into a public browser bundle.
 check("Vite does not inject GEMINI_API_KEY", !vite.includes("process.env.GEMINI_API_KEY"));
 check("Vite build base is relative", /base:\s*['"]\.\/['"]/.test(vite));
+check("Vite config derives project root from import.meta.url", vite.includes("fileURLToPath(import.meta.url)") && !vite.includes("__dirname"));
 check("WASM loader tries the source-branch and Vite public paths", structs.includes('new URL("public/simd.wasm", document.baseURI)') && structs.includes('new URL("simd.wasm", document.baseURI)'));
 check("WASM loader requires callable exports before enabling acceleration", structs.includes("hasCallableExport") && structs.includes("native JS/SWAR remains active"));
 check("VFS IndexedDB initialization has a bounded timeout", vfsIdb.includes("VFS IndexedDB open timed out") && vfsIdb.includes("}, 5000)"));
