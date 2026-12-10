@@ -192,6 +192,7 @@ export class AssumptionVerificationEngine {
       spuriousness,
       logOdds,
       sprtDecision,
+      status,
       reason: reasonText,
       verificationSentence,
       timestamp: Date.now()
