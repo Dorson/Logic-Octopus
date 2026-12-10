@@ -136,10 +136,14 @@ export class CognitionManager {
       const contraction = Math.min(0.06, 0.06 * gain);
       a.entropy = Number(Math.max(0.02, entropyBefore * (1.0 - contraction)).toFixed(4));
       a.coherence = Number(Math.min(0.98, coherenceBefore + 0.015 * gain).toFixed(4));
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
     } else {
-      // Evidence does not erase unrelated unresolved conflicts.
-      const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy ?? entropyBefore);
-      a.entropy = Math.min(0.95, Math.max(0.02, floor));
+      // Evidence does not erase unrelated unresolved conflicts or lower their floor.
+      if (this._preConflictEntropy === null) this._preConflictEntropy = entropyBefore;
+      this._lastUnresolvedConflicts = unresolvedCount;
+      const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+      a.entropy = Math.min(0.95, Math.max(entropyBefore, 0.02, floor));
     }
 
     const result = {
