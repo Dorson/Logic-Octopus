@@ -148,7 +148,9 @@ export class LongHorizonFlywheelEngine {
     const theorems = metrics.theoremsProven !== undefined
       ? metrics.theoremsProven
       : (this.agent?.theoremsCount || this.agent?.dialecticFlywheel?.totalParadoxesResolved || this.lastTheorems);
-    const newEvidenceArrived = theorems > this.lastTheorems || Boolean(metrics.theoremsProven) || Boolean(metrics.contradictionResolved);
+    // A repeated positive count is not new evidence. Only a higher theorem count
+    // or an explicit validated-evidence event may trigger evidence-driven contraction.
+    const newEvidenceArrived = theorems > this.lastTheorems || metrics.newValidatedEvidence === true;
 
     let smcCompacted = 0;
     let mdlfStep = null;
