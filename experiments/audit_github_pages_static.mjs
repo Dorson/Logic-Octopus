@@ -81,6 +81,7 @@ check(
 );
 check("Service worker only intercepts its own scope", sw.includes("requestUrl.href.startsWith(scopeUrl.href)"));
 check("Service worker only falls back for navigations", sw.includes("request.mode === 'navigate'"));
+check("Service worker matches cache-busted asset URLs offline", sw.includes("cache.match(request, { ignoreSearch: true })"));
 check("Service worker preserves other applications' caches", sw.includes("key.startsWith('logic-octopus-')"));
 check("Cache write failure does not break online responses", sw.includes("Keep the online response usable"));
 
