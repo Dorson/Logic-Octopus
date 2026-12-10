@@ -16029,11 +16029,11 @@ export class SelfTest {
           maxObservations: 10
         });
         const reloadedObservations = await reloadedLedger.getObservations({ limit: 10 });
-        reloadedLedger.destroy();
         if (reloadedObservations.length !== 2 || reloadedObservations.some(item => item.evidenceValidated !== false)) {
           throw new Error("Source observations did not survive a fresh ledger reload as unverified records");
         }
         const fingerprintCheck = await reloadedLedger.verifyObservationFingerprint(first.observation.id);
+        reloadedLedger.destroy();
         if (
           first.observation.contentHash &&
           (!fingerprintCheck.valid || !fingerprintCheck.verifiable || fingerprintCheck.scope !== "PERSISTED_EXCERPT")
