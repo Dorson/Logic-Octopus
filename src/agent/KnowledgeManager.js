@@ -829,10 +829,9 @@ export class KnowledgeManager {
       const scoped = this._getScopedResolution(subjectNode, subject, verb);
       const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims);
 
-      // Skip conflicts explicitly partitioned into orthogonal contexts via DialecticSynthesisFlywheel
-      if (scoped && scoped.claimSignature === claimSignature) {
-        continue;
-      }
+      // Context partitioning is metadata, not proof that a factual conflict vanished.
+      // Keep it globally unresolved and annotate it until claim-level evidence resolves it.
+      const contextPartitioned = Boolean(scoped && scoped.claimSignature === claimSignature);
 
       // 1. Polarity conflicts (same subject + verb + object, compatible locator)
       const collidedPolarObjects = new Set();
@@ -854,7 +853,8 @@ export class KnowledgeManager {
             verb,
             object: neg.object,
             assumptions: [posClaimId, negClaimId],
-            claimSignature
+            claimSignature,
+            contextPartitioned
           });
         }
       }
@@ -875,7 +875,8 @@ export class KnowledgeManager {
             `fact:${subject}:${verb}:positive:${objs[0]}${loc0 ? `@${loc0}` : ""}`,
             `fact:${subject}:${verb}:positive:${objs[1]}${loc1 ? `@${loc1}` : ""}`
           ],
-          claimSignature
+          claimSignature,
+          contextPartitioned
         });
       }
 
@@ -895,7 +896,8 @@ export class KnowledgeManager {
               `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[0]}`,
               `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[1]}`
             ],
-            claimSignature
+            claimSignature,
+            contextPartitioned
           });
         }
       }
