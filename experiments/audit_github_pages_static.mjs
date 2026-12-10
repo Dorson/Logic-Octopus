@@ -170,7 +170,7 @@ function walkModule(relativePath) {
     return;
   }
   const source = fs.readFileSync(absolutePath, "utf8");
-  if (/\\bprocess\\.env\\b|\\bimport\\.meta\\.env\\b/.test(source)) runtimeEnvFiles.push(normalized);
+  if (/\bprocess\.env\b|\bimport\.meta\.env\b/.test(source)) runtimeEnvFiles.push(normalized);
   for (const pattern of importPatterns) {
     pattern.expression.lastIndex = 0;
     for (const match of source.matchAll(pattern.expression)) {
