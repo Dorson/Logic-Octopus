@@ -59,6 +59,19 @@ async function probeBuild(browser, build, url) {
   const stateChanges = await page.evaluate(async scenarios => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
+    const { ErrorHandler } = await import("/src/utils/ErrorHandler.js");
+    const capturedErrors = [];
+    const originalHandleError = ErrorHandler.handleError;
+    ErrorHandler.handleError = function (...args) {
+      const error = args[1] instanceof Error ? args[1] : (args[0] instanceof Error ? args[0] : null);
+      capturedErrors.push({
+        module: typeof args[0] === "string" ? args[0] : "unknown",
+        message: error?.message || String(args[1] || args[0] || ""),
+        stack: error?.stack || null,
+        context: args[2] || {}
+      });
+      return originalHandleError.apply(this, args);
+    };
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
 
@@ -124,6 +137,7 @@ async function probeBuild(browser, build, url) {
       }
     } finally {
       agent.reasoning.process = originalProcess;
+      ErrorHandler.handleError = originalHandleError;
     }
 
     // Persist only the two test subject nodes and their currently linked targets.
@@ -154,6 +168,7 @@ async function probeBuild(browser, build, url) {
     return {
       scenarios: results,
       reasoningCallsDuringTransitions,
+      capturedErrors,
       allRelevantNodesFlushed: requiredIds.size > 0 && unsavedRequiredIds.length === 0
     };
   }, scenarios);
@@ -204,6 +219,7 @@ function summarize(run) {
     })),
     allRelevantNodesFlushed: run.stateChanges.allRelevantNodesFlushed,
     reasoningCallsDuringTransitions: run.stateChanges.reasoningCallsDuringTransitions,
+    handledErrors: run.stateChanges.capturedErrors || [],
     answersAfterReload: run.retrieval.reads,
     reasoningCallsAfterReload: run.retrieval.reasoningCalls,
     pageErrors: run.pageErrors
@@ -224,13 +240,12 @@ try {
     edges.some(edge => edge.relation === relation && edge.target === target);
 
   const gates = {
-    baselineSurfacesExistingPositiveNegativeConflict:
+    baselineDoesNotUnderstandNegativePolarity:
       scenarios.every(scenario =>
-        contains(baselineById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative") &&
-        contains(baselineById[scenario.id]?.beforeTransitionReply, "positive") &&
-        contains(baselineById[scenario.id]?.beforeTransitionReply, "negative")
+        contains(baselineById[scenario.id]?.beforeTransitionReply, "stored assertion") &&
+        !contains(baselineById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative")
       ),
-    candidatePreservesPositiveNegativeConflict:
+    candidateSurfacesPositiveNegativeConflict:
       scenarios.every(scenario =>
         contains(candidateById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative") &&
         contains(candidateById[scenario.id]?.beforeTransitionReply, "positive") &&
@@ -239,11 +254,15 @@ try {
     candidateRetractionRemovesOnlyNegativeAndPreservesPositive:
       !hasEdge(candidateById["retract-denial"]?.afterEdges || [], "not_do_measures", "fact_negation:do:measures:pressure|kilopascals") &&
       hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures", "pressure") &&
-      hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures_in:pressure", "fact_locator:pressure|kilopascals"),
+      hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures_in:pressure", "fact_locator:pressure|kilopascals") &&
+      contains(candidateById["retract-denial"]?.transitionReply, "retracted stored assertion"),
     candidateCorrectionRemovesNegativeAndStoresPositive:
       !hasEdge(candidateById["correct-denial"]?.afterEdges || [], "not_do_measures", "fact_negation:do:measures:voltage|volts") &&
       hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures", "voltage") &&
-      hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures_in:voltage", "fact_locator:voltage|volts"),
+      hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures_in:voltage", "fact_locator:voltage|volts") &&
+      contains(candidateById["correct-denial"]?.transitionReply, "updated stored assertion"),
+    candidateTransitionsHaveNoHandledErrors:
+      candidate.handledErrors.length === 0,
     bothTransitionsPersistAcrossReload:
       scenarios.every(scenario =>
         contains(candidateReads[scenario.id]?.directAnswer, "stored assertion") &&
@@ -258,7 +277,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing main with the candidate. Main already supports positive/negative conflict detection, so this test treats that behavior as an existing baseline invariant rather than claiming it as a new candidate gain. For two subjects, it submits a positive assertion then a scoped negative assertion, verifies both builds surface the contradiction, retracts the negative claim for the first subject and explicitly corrects the second, checks that the negative edge is removed while the positive object and unit edges remain, persists graph state through production PersistenceManager, reloads IndexedDB, and queries through normal chat.",
+    design: "Paired Chromium full-app A/B comparing main before polarity-aware fact storage with the candidate. Main treats unsupported negative clauses as malformed positive/parser content and fails to surface a positive-negative contradiction; the candidate must surface that contradiction. The test then retracts the negative claim for the first subject and corrects it for the second, checks that only the negative claim disappears, verifies successful user-facing transition responses, captures handled application exceptions, flushes the affected graph nodes through production PersistenceManager, reloads IndexedDB, and queries through normal chat.",
     baseline,
     candidate,
     gates,
