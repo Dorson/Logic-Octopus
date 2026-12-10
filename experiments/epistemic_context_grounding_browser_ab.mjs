@@ -6,7 +6,7 @@ const samples = Math.max(7, Number(process.env.EPISTEMIC_AB_SAMPLES || 7));
 const reportPath = process.env.EPISTEMIC_AB_REPORT || "artifacts/epistemic-grounding/browser-ab.json";
 
 const scenarios = [
-  { id: "prompt_only", mode: "none", expectedBaselineResolved: true, expectedCandidateResolved: false },
+  { id: "prompt_only", mode: "none", expectedBaselineResolved: false, expectedCandidateResolved: false },
   { id: "vfs_grounded", mode: "vfs", expectedBaselineResolved: true, expectedCandidateResolved: true },
   { id: "graph_grounded", mode: "graph", expectedBaselineResolved: true, expectedCandidateResolved: true },
 ];
@@ -193,7 +193,7 @@ function summarize(buildResult, build) {
     graphGroundingPreserved: graph.filter(x => x.resolved && x.source === "graph_neighbors" && x.graphNodeCreated && (x.graphNodeFlags & 32) !== 0).length,
     medianPromptOnlyLatencyMs: median(promptOnly.map(x => x.latencyMs)),
     pageErrors: buildResult.pageErrors,
-    expectedPromptOnlyResolved: build === "baseline" ? 7 : 0,
+    expectedPromptOnlyResolved: 0,
   };
 }
 
@@ -223,11 +223,11 @@ try {
     candidate: candidateSummary,
     multiTurn: { baseline: baselineMultiTurnSummary, candidate: candidateMultiTurnSummary },
     gates: {
-      baselineReproducesPromptMentionDefect: baselineSummary.promptOnlyResolved === samples && baselineSummary.promptOnlyProtectedNodes === samples,
+      baselineRejectsPromptOnlyGrounding: baselineSummary.promptOnlyResolved === 0 && baselineSummary.promptOnlyProtectedNodes === 0 && baselineSummary.promptOnlyLearningDesires === samples,
       candidateRejectsPromptOnlyGrounding: candidateSummary.promptOnlyResolved === 0 && candidateSummary.promptOnlyProtectedNodes === 0 && candidateSummary.promptOnlyLearningDesires === samples,
-      baselineReproducesFalseGapMetadata: baselineSummary.promptOnlyGapMetaResolved === samples,
+      baselineReportsUnresolvedGapAccurately: baselineSummary.promptOnlyGapMetaResolved === 0,
       candidateReportsUnresolvedGapAccurately: candidateSummary.promptOnlyGapMetaResolved === 0,
-      baselineMultiTurnReproducesKnowledgeContamination: baselineMultiTurnSummary.firstTurnProtectedNodes === samples && baselineMultiTurnSummary.secondTurnAxiomPromotions === samples,
+      baselineMultiTurnAvoidsKnowledgeContamination: baselineMultiTurnSummary.firstTurnProtectedNodes === 0 && baselineMultiTurnSummary.secondTurnAxiomPromotions === 0 && baselineMultiTurnSummary.secondTurnNonAxiom === samples && baselineMultiTurnSummary.learningDesireRetained === samples,
       candidateMultiTurnPreventsKnowledgeContamination: candidateMultiTurnSummary.firstTurnProtectedNodes === 0 && candidateMultiTurnSummary.secondTurnAxiomPromotions === 0 && candidateMultiTurnSummary.secondTurnNonAxiom === samples && candidateMultiTurnSummary.learningDesireRetained === samples,
       noMultiTurnBrowserErrors: baselineMultiTurn.pageErrors.length === 0 && candidateMultiTurn.pageErrors.length === 0,
       independentVfsGroundingPreserved: candidateSummary.vfsGroundingPreserved === samples,

@@ -47,3 +47,50 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 A candidate should only be merged when the functional gates pass, no material workload regresses, and repeated paired runs confirm the result. If the evidence is mixed, keep the change on its experiment branch and refine or discard it.
+
+
+## Action tool-grounding A/B benchmark
+
+`action_tool_grounding_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the real `ActionStreamEngine.groundGoalToAction()` method in Chromium. It registers the real filesystem, math, web, diagnostics and swarm tool definitions to use production names and descriptions.
+
+The benchmark deliberately holds the semantic retriever shortlist constant between baseline and candidate. This isolates final tool reranking: it tests whether the grounding stage chooses the right operation from the same retrieved candidates. It does **not** measure LSH candidate recall or execute live external tools.
+
+Each sample covers:
+
+- Nine semantic-fallback tasks across web search/fetch, math, environment, diagnostics, VFS search, memory recall/record and swarm consensus.
+- Ten natural-language intent paraphrases: five VFS note/document writes and five UI/DOM inspections.
+- Three direct-invocation controls for file read, calculation and web search.
+
+Seven paired samples alternate baseline/candidate order. The JSON report includes exact tool-selection accuracy, incorrect `fs_read` selections, per-intent accuracy, direct-route accuracy, p50/p95 grounding latency, browser errors and functional promotion gates.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+# Use the immutable main commit from before the experiment.
+BASELINE_SHA=387d38bd695217a2f18b3e1ec6771ccd023f1484
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \
+BASELINE_SHA="$BASELINE_SHA" \
+TOOL_GROUNDING_SAMPLES=7 \
+node experiments/action_tool_grounding_browser_ab.mjs
+```
+
+The report is written to `artifacts/tool-grounding/action-tool-grounding-ab.json`. The helper creates/removes its temporary harness pages and terminates both Vite servers. Remove the baseline worktree when finished:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
