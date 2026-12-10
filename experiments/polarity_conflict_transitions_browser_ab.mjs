@@ -224,12 +224,13 @@ try {
     edges.some(edge => edge.relation === relation && edge.target === target);
 
   const gates = {
-    baselineIgnoresNegativeClaimBeforeTransition:
+    baselineSurfacesExistingPositiveNegativeConflict:
       scenarios.every(scenario =>
-        contains(baselineById[scenario.id]?.beforeTransitionReply, "stored assertion") &&
-        !contains(baselineById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative")
+        contains(baselineById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative") &&
+        contains(baselineById[scenario.id]?.beforeTransitionReply, "positive") &&
+        contains(baselineById[scenario.id]?.beforeTransitionReply, "negative")
       ),
-    candidateSurfacesPositiveNegativeConflict:
+    candidatePreservesPositiveNegativeConflict:
       scenarios.every(scenario =>
         contains(candidateById[scenario.id]?.beforeTransitionReply, "conflicting positive and negative") &&
         contains(candidateById[scenario.id]?.beforeTransitionReply, "positive") &&
@@ -257,7 +258,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before polarity-aware memory with the candidate. For each of two subjects, the test submits a positive assertion then a scoped negative assertion about the same object. It checks whether the baseline ignores the denial and whether the candidate surfaces the positive/negative contradiction. It then retracts the negative claim for the first subject and explicitly corrects the second, verifies the negative edge is removed while the positive object and unit edges remain, persists graph state through production PersistenceManager, reloads IndexedDB, and queries through normal chat.",
+    design: "Paired Chromium full-app A/B comparing main with the candidate. Main already supports positive/negative conflict detection, so this test treats that behavior as an existing baseline invariant rather than claiming it as a new candidate gain. For two subjects, it submits a positive assertion then a scoped negative assertion, verifies both builds surface the contradiction, retracts the negative claim for the first subject and explicitly corrects the second, checks that the negative edge is removed while the positive object and unit edges remain, persists graph state through production PersistenceManager, reloads IndexedDB, and queries through normal chat.",
     baseline,
     candidate,
     gates,
