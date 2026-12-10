@@ -90,7 +90,12 @@ self.addEventListener('fetch', (e) => {
     try {
       const response = await fetch(request);
       if (response.ok && response.type === 'basic') {
-        await cache.put(request, response.clone());
+        // A storage/quota error must not turn a successful network response into a failure.
+        try {
+          await cache.put(request, response.clone());
+        } catch (cacheError) {
+          // Keep the online response usable even when the browser cannot cache it.
+        }
       }
       return response;
     } catch (error) {
