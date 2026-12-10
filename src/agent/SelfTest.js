@@ -16024,10 +16024,21 @@ export class SelfTest {
           throw new Error("Credential-like query value leaked into the persisted evidence store");
         }
 
-        return `Phase 641 verified: ${parsed.observations.length} source observations persisted with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
+        const reloadedLedger = new EpistemicEvidenceLedger(agent, {
+          storagePath,
+          maxObservations: 10
+        });
+        const reloadedObservations = await reloadedLedger.getObservations({ limit: 10 });
+        reloadedLedger.destroy();
+        if (reloadedObservations.length !== 2 || reloadedObservations.some(item => item.evidenceValidated !== false)) {
+          throw new Error("Source observations did not survive a fresh ledger reload as unverified records");
+        }
+
+        return `Phase 641 verified: ${parsed.observations.length} source observations persisted and reloaded with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
       } finally {
         ledger.destroy();
         await VFS.delete(storagePath);
+        await VFS.save();
       }
     });
 
