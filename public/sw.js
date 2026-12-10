@@ -1,4 +1,4 @@
-const CACHE_NAME = 'logic-octopus-v16.30';
+const CACHE_NAME = 'logic-octopus-v16.31';
 const ASSETS = [
   "./index.html",
   "./manifest.json",
