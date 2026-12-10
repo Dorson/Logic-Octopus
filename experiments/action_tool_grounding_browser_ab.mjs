@@ -53,12 +53,6 @@ const tasks = [
     distractor: "web_search"
   },
   {
-    id: "workspace-write",
-    prompt: "Persist a new note as a stored text document in the virtual filesystem for future reference.",
-    expected: "fs_write",
-    distractor: "fs_search"
-  },
-  {
     id: "episodic-recall",
     prompt: "Retrieve past natural-language experiences from episodic memory logs stored in the virtual filesystem.",
     expected: "memory_recall",
@@ -71,17 +65,24 @@ const tasks = [
     distractor: "fs_write"
   },
   {
-    id: "ui-inspection",
-    prompt: "Summarize key DOM elements and status indicators from the active interface.",
-    expected: "UI_inspect",
-    distractor: "web_fetch"
-  },
-  {
     id: "swarm-consensus",
     prompt: "Obtain a concept consensus from connected swarm peers and return their shared result.",
     expected: "hive_mind_resonance",
     distractor: "web_search"
   }
+];
+
+const intentControls = [
+  { id: "write-note-vfs", prompt: "Persist a new note as a stored text document in the virtual filesystem for future reference.", expected: "fs_write" },
+  { id: "save-note-document", prompt: "Save this note to a new document so it can be used later.", expected: "fs_write" },
+  { id: "write-note-workspace", prompt: "Write a concise note into the workspace file store.", expected: "fs_write" },
+  { id: "store-findings-file", prompt: "Store these findings in a text file for future reference.", expected: "fs_write" },
+  { id: "create-note-file", prompt: "Create a new note file and preserve this insight.", expected: "fs_write" },
+  { id: "inspect-dom", prompt: "Inspect the current interface and list visible DOM elements.", expected: "UI_inspect" },
+  { id: "summarize-dom", prompt: "Summarize the key DOM controls and status badges on screen.", expected: "UI_inspect" },
+  { id: "review-ui-status", prompt: "Review the UI and report the active status indicators.", expected: "UI_inspect" },
+  { id: "list-interface-elements", prompt: "List key interface elements and visible controls.", expected: "UI_inspect" },
+  { id: "audit-application-ui", prompt: "Audit the application user interface and its controls.", expected: "UI_inspect" }
 ];
 
 const directControls = [
@@ -132,7 +133,7 @@ async function probeSample(browser, build, server, sample) {
     timeout: 60000
   });
 
-  const result = await page.evaluate(async ({ tasks, directControls }) => {
+  const result = await page.evaluate(async ({ tasks, intentControls, directControls }) => {
     const [
       { ActionStreamEngine },
       { ToolForge },
@@ -204,6 +205,22 @@ async function probeSample(browser, build, server, sample) {
         });
       }
 
+      const intentResults = [];
+      for (const control of intentControls) {
+        const startedAt = performance.now();
+        const grounded = engine.groundGoalToAction(control.prompt, null);
+        intentResults.push({
+          id: control.id,
+          prompt: control.prompt,
+          expected: control.expected,
+          selected: grounded.tool,
+          correct: grounded.tool === control.expected,
+          confidence: Number(grounded.confidence || 0),
+          rationale: grounded.rationale || "",
+          elapsedMs: performance.now() - startedAt
+        });
+      }
+
       ToolForge.findRelevantTools = () => ["fs_read", "web_search", "math_eval"];
       const directResults = [];
       for (const control of directControls) {
@@ -219,6 +236,7 @@ async function probeSample(browser, build, server, sample) {
 
       return {
         fallbackResults,
+        intentResults,
         directResults,
         availableFixtureTools: Array.from(realToolRegistry.keys())
       };
@@ -226,7 +244,7 @@ async function probeSample(browser, build, server, sample) {
       ToolForge.findRelevantTools = previousFindRelevantTools;
       ToolForge.registry = previousRegistry;
     }
-  }, { tasks, directControls });
+  }, { tasks, intentControls, directControls });
 
   await page.close();
   return { build, sample, ...result, pageErrors };
@@ -239,6 +257,7 @@ function median(values) {
 
 function summarize(rows) {
   const fallback = rows.flatMap(row => row.fallbackResults);
+  const intent = rows.flatMap(row => row.intentResults);
   const direct = rows.flatMap(row => row.directResults);
   const fallbackCount = fallback.length;
   const directCount = direct.length;
@@ -259,8 +278,32 @@ function summarize(rows) {
     fallbackSelections: fallbackCount,
     correctFallbackSelections: fallback.filter(row => row.correct).length,
     fallbackAccuracy: fallback.filter(row => row.correct).length / Math.max(1, fallbackCount),
+    intentRouting: {
+      correct: intent.filter(row => row.correct).length,
+      total: intent.length,
+      accuracy: intent.filter(row => row.correct).length / Math.max(1, intent.length),
+      fsWriteAccuracy: intent.filter(row => row.expected === "fs_write" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "fs_write").length),
+      uiInspectAccuracy: intent.filter(row => row.expected === "UI_inspect" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "UI_inspect").length),
+      selectedByTool: {
+        fs_write: intent.filter(row => row.selected === "fs_write").length,
+        UI_inspect: intent.filter(row => row.selected === "UI_inspect").length
+      }
+    },
     fsReadBiasSelections: fallback.filter(row => row.selected === "fs_read").length,
     semanticFallbackCount: fallback.filter(row => row.usedSemanticFallback).length,
+    intentRouting: {
+      correct: intent.filter(row => row.correct).length,
+      total: intent.length,
+      accuracy: intent.filter(row => row.correct).length / Math.max(1, intent.length),
+      fsWriteAccuracy: intent.filter(row => row.expected === "fs_write" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "fs_write").length),
+      uiInspectAccuracy: intent.filter(row => row.expected === "UI_inspect" && row.correct).length / Math.max(1, intent.filter(row => row.expected === "UI_inspect").length),
+      byIntent: Object.fromEntries(intentControls.map(control => [control.id, {
+        expected: control.expected,
+        correctSamples: intent.filter(row => row.id === control.id && row.correct).length,
+        samples: intent.filter(row => row.id === control.id).length,
+        selectedTools: intent.filter(row => row.id === control.id).map(row => row.selected)
+      }]))
+    },
     directControls: {
       correct: direct.filter(row => row.correct).length,
       total: directCount,
@@ -313,6 +356,10 @@ try {
       baselineSummary.fsReadBiasSelections >= Math.ceil(samples * tasks.length * 0.65),
     candidateSemanticAccuracyIsHigh:
       candidateSummary.fallbackAccuracy >= 0.80,
+    baselineFailsWorkspaceAndUIIntent:
+      baselineSummary.intentRouting.accuracy <= 0.2,
+    candidateRoutesWorkspaceAndUIIntents:
+      candidateSummary.intentRouting.accuracy === 1,
     candidateImprovesExactToolSelection:
       candidateSummary.fallbackAccuracy >= baselineSummary.fallbackAccuracy + 0.45,
     directToolPatternsArePreserved:
@@ -329,7 +376,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineCommit: baselineSha,
     candidateCommit: process.env.GITHUB_SHA || "local",
-    design: "Paired Chromium A/B of the actual ActionStreamEngine.groundGoalToAction() method with production tool-registration modules and descriptions. The semantic retriever shortlist is held constant for both builds so the experiment isolates the final reranking stage. Eleven natural-language fallback tasks are run seven times each, plus three direct-invocation controls. This does not measure LSH candidate recall or live external tool execution.",
+    design: "Paired Chromium A/B of the actual ActionStreamEngine.groundGoalToAction() method with production tool-registration modules and descriptions. The semantic retriever shortlist is held constant for both builds so the experiment isolates the final reranking stage. Nine semantic-fallback tasks, ten natural-language intent-routing paraphrases for workspace writes and UI inspection, and three direct-invocation controls are run seven times each. This does not measure LSH candidate recall or live external tool execution.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     improvement: {

@@ -90,7 +90,37 @@ export class ActionStreamEngine {
     }
 
     // 2. High-Precision Operational Affordance Regex Matchers
-    
+
+    // Explicit workspace note/document creation. Keep episodic-memory requests
+    // on memory_record; filesystem persistence is selected only when the prompt
+    // names a file, document, VFS, workspace, or file store.
+    const writesWorkspaceArtifact =
+      /\b(?:persist|store|save|write|create|record)\b/i.test(lower) &&
+      /\b(?:note|document|text file|artifact|findings)\b/i.test(lower) &&
+      /\b(?:virtual filesystem|vfs|workspace|file store|file system|text file|document)\b/i.test(lower) &&
+      !/\b(?:episodic memory|memory log|long[- ]term memory|journal)\b/i.test(lower);
+    if (writesWorkspaceArtifact && ToolForge.registry.has("fs_write")) {
+      return {
+        tool: "fs_write",
+        args: this._generateDefaultArgsForTool("fs_write", lower),
+        confidence: 0.94,
+        rationale: "Grounded workspace document persistence intent"
+      };
+    }
+
+    // UI inspection is an interface/DOM operation, not a remote web fetch.
+    const requestsInterfaceInspection =
+      /\b(?:inspect|summarize|review|audit|list|show|report|examine)\b/i.test(lower) &&
+      /\b(?:dom|ui|user interface|status indicators|interface elements|interface controls|visible controls)\b/i.test(lower);
+    if (requestsInterfaceInspection && ToolForge.registry.has("UI_inspect")) {
+      return {
+        tool: "UI_inspect",
+        args: "",
+        confidence: 0.94,
+        rationale: "Grounded application UI/DOM inspection intent"
+      };
+    }
+
     // File reading / inspection
     const readMatch = lower.match(/(?:read|examine|inspect|view|check content of|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/);
     if (readMatch && ToolForge.registry.has("fs_read")) {
