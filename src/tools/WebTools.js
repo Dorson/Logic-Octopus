@@ -103,6 +103,14 @@ export function registerWebTools(forge) {
         const url = args.trim();
         if (!url.startsWith("http"))
           return "Error: Must provide a valid HTTP/HTTPS URL.";
+        const ledger = forge.agent?.epistemicEvidenceLedger;
+        if (
+          ledger &&
+          typeof ledger.isAdmissibleSourceUrl === "function" &&
+          !ledger.isAdmissibleSourceUrl(url)
+        ) {
+          return "Error: Source fetch is restricted to public HTTP/HTTPS URLs without embedded credentials or obvious local/private destinations.";
+        }
 
         // Native fetch (without proxy) + DOMParser with 8s timeout
         const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
@@ -158,7 +166,6 @@ export function registerWebTools(forge) {
 
         let observationNote = "\n[Source Observation] Not recorded; this fetch is not evidence.";
         try {
-          const ledger = forge.agent?.epistemicEvidenceLedger;
           if (ledger && typeof ledger.recordWebObservation === "function" && sourceText.length >= 20) {
             const capture = await ledger.recordWebObservation({
               requestedUrl: url,
