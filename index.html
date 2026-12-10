@@ -1013,7 +1013,7 @@ window.PeerJSReady = new Promise((resolve) => {
 </main>
 </div><!-- #shell -->
 <script type="module">
-(async () => {
+
   const host = window.location.hostname;
   const isDevelopmentHost =
     host === "localhost" ||
@@ -1076,7 +1076,6 @@ window.PeerJSReady = new Promise((resolve) => {
     const status = document.getElementById("ui-sys-text");
     if (status) status.textContent = `Startup failed: ${error.message || error}`;
   }
-})();
 </script>
 </body>
 </html>
