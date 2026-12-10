@@ -333,11 +333,17 @@ export class SelfTest {
       const res = agent.assumptionVerifier.verifyAssumption("TestPremise", testSDR, { silent: true });
       SDR.release(testSDR);
 
-      if (typeof res.confidence !== "number" || isNaN(res.confidence)) {
-        throw new Error("Assumption verification failed: confidence is invalid.");
+      if (
+        typeof res.confidence !== "number" ||
+        isNaN(res.confidence) ||
+        res.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        res.independentEvidenceValidated !== false ||
+        res.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("Assumption internal-consistency assessment returned invalid confidence or epistemic metadata.");
       }
 
-      return `Bayesian Assumption Verification verified: Conf=${(res.confidence * 100).toFixed(1)}%, SPRT=${res.sprtDecision}.`;
+      return `Internal assumption assessment operational: internal confidence=${(res.confidence * 100).toFixed(1)}%, decision=${res.internalStatus}; external claim remains unverified.`;
     });
 
     this.registerTest("Hyperdimensional Abductive Causal Inference Test", async (agent) => {
@@ -594,11 +600,24 @@ export class SelfTest {
       SDR.release(trueHypSDR);
       SDR.release(falseHypSDR);
 
-      if (falseRes.verified || falseRes.confidence > 0.1) {
-        throw new Error("Assumption verification failed to refute null/false hypothesis.");
+      if (
+        falseRes.verified ||
+        falseRes.confidence !== 0 ||
+        falseRes.internalStatus !== "INCONCLUSIVE" ||
+        falseRes.claimTruthStatus !== "UNVERIFIED" ||
+        falseRes.independentEvidenceValidated !== false
+      ) {
+        throw new Error("A missing assumption representation must remain inconclusive and unverified, not be labelled false.");
+      }
+      if (
+        trueRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        trueRes.independentEvidenceValidated !== false ||
+        trueRes.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("Internal model support was incorrectly labelled as independent factual verification.");
       }
 
-      return `Assumption Verification Engine verified: True Hyp Confidence=${(trueRes.confidence * 100).toFixed(1)}% (${trueRes.sprtDecision}), False Hyp Refuted=${!falseRes.verified}.`;
+      return `Assumption assessment boundary verified: internal confidence=${(trueRes.confidence * 100).toFixed(1)}%; null input remains inconclusive; no independent evidence receipt is issued.`;
     });
 
     this.registerTest("Hierarchical Task Network Causal Conflict Resolution Test", async (agent) => {
@@ -11483,11 +11502,18 @@ export class SelfTest {
       const verRes = assumptionEngine.verifyAssumption("Topological Coherence", testSDR);
       SDR.release(testSDR);
 
-      if (!verRes || !verRes.verificationSentence || !verRes.verificationSentence.includes("Assumption Verification [Topological Coherence]:")) {
-        throw new Error("AssumptionVerificationEngine failed to synthesize articulate verification sentence.");
+      if (
+        !verRes ||
+        !verRes.verificationSentence ||
+        !verRes.verificationSentence.includes("Internal Consistency Assessment [Topological Coherence]:") ||
+        verRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        verRes.independentEvidenceValidated !== false ||
+        verRes.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("AssumptionVerificationEngine failed to preserve the internal-only epistemic boundary in its assessment report.");
       }
 
-      return `Phase 541 verified: Abductive explanation (IBE) sentence synthesis in AbductiveEngine and Bayesian Assumption verification sentence synthesis in AssumptionVerificationEngine fully operational.`;
+      return `Phase 541 verified: Abductive explanation synthesis and explicitly internal-only assumption consistency assessment are operational; the assessment does not assert external truth.`;
     });
 
     this.registerTest("Phase 542: CHR Functor-Indexed Multi-Head Matching & Zero-Freeze Homeostatic Reflex Conditioning", async (agent) => {
