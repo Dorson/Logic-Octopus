@@ -52,6 +52,10 @@ jobs:
       - name: Install negative-fact baseline dependencies
         working-directory: negative-baseline
         run: npm install --no-audit --no-fund
+      - name: Install Playwright test runner
+        working-directory: candidate
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
       - name: Install Chromium
         working-directory: candidate
         run: npx playwright install --with-deps chromium
@@ -83,14 +87,12 @@ jobs:
       - name: Wait for both servers
         run: |
           for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && curl -fsS http://127.0.0.1:4181/ >/dev/null && exit 0
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && curl -fsS http://127.0.0.1:4181/ >/dev/null; then
+              echo "All Vite servers are reachable."
+              exit 0
+            fi
             sleep 2
           done
-          cat /tmp/reasoning-baseline.log
-          cat /tmp/reasoning-candidate.log
-          cat /tmp/fact-baseline.log
-          cat /tmp/state-baseline.log
-          cat /tmp/negative-baseline.log
           exit 1
       - name: Run paired reasoning cache browser A/B
         working-directory: candidate
