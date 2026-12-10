@@ -291,7 +291,9 @@ export class CognitionManager {
     } else {
       this._lastUnresolvedConflicts = 0;
       const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : nextEntropy;
+      // Without validated evidence, structural metrics may raise uncertainty but
+      // must not claim a reduction in epistemic uncertainty.
+      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : Math.max(prevEntropy, nextEntropy);
     }
 
     // FLYWHEEL INTEGRATION: Critical Entropy Overload -> Autonomic Sleep/Consolidation
