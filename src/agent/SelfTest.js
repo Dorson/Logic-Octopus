@@ -1659,13 +1659,19 @@ export class SelfTest {
 
       // 4. Test Multi-Angle Self-Reasoning Cross-Verification on a sound vs fallacious assumption
       const soundCross = verifier.crossVerifyAssumptionWithSelfReasoning("Mathematical logic establishes formal proofs through deductive inference");
-      if (!soundCross.verified || soundCross.epistemicTrustScore < 0.6) {
-        throw new Error(`Self-reasoning cross-verification rejected a sound proposition: Trust=${soundCross.epistemicTrustScore.toFixed(2)}`);
+      if (
+        !soundCross.internallySupported ||
+        soundCross.epistemicTrustScore < 0.6 ||
+        soundCross.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        soundCross.independentEvidenceValidated !== false ||
+        soundCross.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error(`Internal consistency assessment failed its epistemic boundary or support check: Trust=${soundCross.epistemicTrustScore.toFixed(2)}`);
       }
 
       const fallaciousCross = verifier.crossVerifyAssumptionWithSelfReasoning("We already spent $10M on this project so we cannot quit now");
-      if (fallaciousCross.verified || fallaciousCross.redFlags.length === 0) {
-        throw new Error("Self-reasoning cross-verification failed to catch sunk cost fallacy red flag.");
+      if (fallaciousCross.internallySupported || fallaciousCross.redFlags.length === 0) {
+        throw new Error("Internal consistency assessment failed to catch sunk cost fallacy red flag.");
       }
 
       // Cleanup SDRs
@@ -5575,8 +5581,14 @@ export class SelfTest {
       // 1. Test AssumptionVerificationEngine with Formal Syllogistic Fallacy
       const fallaciousArg = "All dogs are mammals and all cats are mammals therefore all cats are dogs";
       const fallacyVerifyRes = ave.crossVerifyAssumptionWithSelfReasoning(fallaciousArg);
-      if (fallacyVerifyRes.verified || fallacyVerifyRes.epistemicTrustScore > 0.4 || fallacyVerifyRes.redFlags.length === 0) {
-        throw new Error(`AssumptionVerificationEngine failed to flag Undistributed Middle fallacy: trust=${fallacyVerifyRes.epistemicTrustScore}`);
+      if (
+        fallacyVerifyRes.internallySupported ||
+        fallacyVerifyRes.epistemicTrustScore > 0.4 ||
+        fallacyVerifyRes.redFlags.length === 0 ||
+        fallacyVerifyRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        fallacyVerifyRes.independentEvidenceValidated !== false
+      ) {
+        throw new Error(`AssumptionVerificationEngine failed to flag the internal syllogistic inconsistency: trust=${fallacyVerifyRes.epistemicTrustScore}`);
       }
 
       // 2. Test DeductionEngine Singular-Universal Barbara Syllogism (Socrates is mortal)
