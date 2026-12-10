@@ -986,7 +986,11 @@ export class SDR {
           console.warn(
             `WASM module at ${url} has no callable exports; native JS/SWAR remains active.`
           );
-          continue;
+          // This repository currently carries an empty WASM shell, not a SIMD
+          // implementation. Do not fetch a second, known-missing deployment path.
+          SDR._wasmModule = null;
+          SDR.WASM_ENABLED = false;
+          return false;
         }
 
         SDR._wasmModule = exports;
