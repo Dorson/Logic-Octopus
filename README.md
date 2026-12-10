@@ -81,6 +81,7 @@ npm run audit:pages
 Run a browser smoke test against the live Pages deployment (requires Playwright Chromium):
 
 ```bash
+npm install --no-save --package-lock=false playwright@1.65.1
 npx playwright install chromium
 npm run smoke:pages
 ```
