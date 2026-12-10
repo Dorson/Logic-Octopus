@@ -94,7 +94,7 @@ check("Service worker matches cache-busted asset URLs offline", sw.includes("cac
 check("Service worker revalidates executable assets online", sw.includes("const networkFirst") && sw.includes('"script"') && sw.includes("if (cached && !networkFirst) return cached"));
 check("Service worker returns cached executable assets offline", sw.includes("if (cached) return cached;"));
 check("Service worker removes old cache-busted query variants", sw.includes("cache.delete(request, { ignoreSearch: true })"));
-check("Bootstrap bypasses HTTP cache for service-worker update checks", bootstrap.result.content.includes('updateViaCache: "none"'));
+check("Bootstrap bypasses HTTP cache for service-worker update checks", bootstrap.includes('updateViaCache: "none"'));
 check("Service worker preserves other applications' caches", sw.includes("key.startsWith('logic-octopus-')"));
 check("Cache write failure does not break online responses", sw.includes("Keep the online response usable"));
 
