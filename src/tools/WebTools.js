@@ -118,7 +118,7 @@ export function registerWebTools(forge) {
         );
         noisyElements.forEach((el) => el.remove());
 
-        // Extract semantic content: headings, paragraphs, and lists
+        // Extract semantic content: headings, paragraphs, and lists.
         const semanticTags = Array.from(
           doc.querySelectorAll("h1, h2, h3, p, li"),
         );
@@ -128,11 +128,63 @@ export function registerWebTools(forge) {
           .join("\n");
         if (!text) {
           // Fallback if no clean semantic tags
-          text = doc.body.innerText.replace(/\s+/g, " ");
+          text = doc.body?.innerText?.replace(/\s+/g, " ") || "";
         }
 
-        text = text.trim().substring(0, 3000);
-        return `[Extracted Semantic Content from ${url}]:\n${text}...`;
+        const sourceText = text.trim().slice(0, 250000);
+        const displayText = sourceText.slice(0, 3000);
+        const readMeta = (...selectors) => {
+          for (const selector of selectors) {
+            const value = doc.querySelector(selector)?.getAttribute("content");
+            if (value && value.trim()) return value.trim();
+          }
+          return "";
+        };
+        const canonicalUrl = doc.querySelector('link[rel="canonical"]')?.href || "";
+        const pageTitle = doc.title || readMeta('meta[property="og:title"]', 'meta[name="title"]');
+        const publisher = readMeta(
+          'meta[property="og:site_name"]',
+          'meta[name="application-name"]',
+          'meta[name="publisher"]'
+        );
+        const author = readMeta('meta[name="author"]', 'meta[property="article:author"]');
+        const publishedAt = readMeta(
+          'meta[property="article:published_time"]',
+          'meta[name="datePublished"]',
+          'meta[itemprop="datePublished"]',
+          'meta[name="pubdate"]'
+        );
+        const finalUrl = response.url || url;
+
+        let observationNote = "\\n[Source Observation] Not recorded; this fetch is not evidence.";
+        try {
+          const ledger = forge.agent?.epistemicEvidenceLedger;
+          if (ledger && typeof ledger.recordWebObservation === "function" && sourceText.length >= 20) {
+            const capture = await ledger.recordWebObservation({
+              requestedUrl: url,
+              finalUrl,
+              canonicalUrl,
+              httpStatus: response.status,
+              contentType: response.headers?.get("content-type") || "",
+              lastModified: response.headers?.get("last-modified") || "",
+              title: pageTitle,
+              publisher,
+              author,
+              publishedAt,
+              sourceText,
+              excerpt: sourceText.slice(0, 2400)
+            });
+            if (capture?.recorded) {
+              const obs = capture.observation;
+              observationNote =
+                `\\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
+            }
+          }
+        } catch (captureError) {
+          observationNote = `\\n[Source Observation] Capture failed: ${captureError?.message || "unknown error"}.`;
+        }
+
+        return `[Extracted Semantic Content from ${finalUrl}]:\\n${displayText}...${observationNote}`;
       } catch (e) {
         return `Fetch Error: ${e.message} (Note: Direct native fetch may be blocked by CORS unless the target server allows it)`;
       }
