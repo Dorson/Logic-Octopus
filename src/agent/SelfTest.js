@@ -15962,7 +15962,7 @@ export class SelfTest {
           first.observation.sourceHost !== "example.test" ||
           first.observation.httpStatus !== 200 ||
           first.observation.title !== "Synthetic Source Observation" ||
-          first.observation.hashScope !== "EXTRACTED_SEMANTIC_TEXT"
+          first.observation.hashScope !== "PERSISTED_EXCERPT"
         ) {
           throw new Error("Source metadata / content fingerprint scope was incomplete");
         }
@@ -16032,6 +16032,13 @@ export class SelfTest {
         reloadedLedger.destroy();
         if (reloadedObservations.length !== 2 || reloadedObservations.some(item => item.evidenceValidated !== false)) {
           throw new Error("Source observations did not survive a fresh ledger reload as unverified records");
+        }
+        const fingerprintCheck = await reloadedLedger.verifyObservationFingerprint(first.observation.id);
+        if (
+          first.observation.contentHash &&
+          (!fingerprintCheck.valid || !fingerprintCheck.verifiable || fingerprintCheck.scope !== "PERSISTED_EXCERPT")
+        ) {
+          throw new Error("Persisted source excerpt failed its SHA-256 fingerprint check after reload");
         }
 
         return `Phase 641 verified: ${parsed.observations.length} source observations persisted and reloaded with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
