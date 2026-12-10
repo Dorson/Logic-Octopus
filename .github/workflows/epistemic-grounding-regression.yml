@@ -186,6 +186,7 @@ jobs:
             candidate/artifacts/dialogue-memory-synergy/
             candidate/artifacts/fact-memory/
             candidate/artifacts/fact-state/
+            candidate/artifacts/web-fetch-security/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
             /tmp/fact-baseline.log
