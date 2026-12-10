@@ -184,6 +184,10 @@ export class EpistemicEvidenceLedger {
    * Records metadata and a bounded excerpt from a successful web fetch.
    * The returned record is an OBSERVATION, never a truth verdict or learning receipt.
    */
+  isAdmissibleSourceUrl(rawUrl) {
+    return Boolean(safeHttpUrl(rawUrl));
+  }
+
   async recordWebObservation(input = {}) {
     if (this._destroyed) return { recorded: false, reason: "ledger destroyed" };
 
