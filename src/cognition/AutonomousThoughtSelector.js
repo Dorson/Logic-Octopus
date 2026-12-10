@@ -603,19 +603,16 @@ export class AutonomousThoughtSelector {
     const inqType = inquiry.type || "FRONTIER_EXPLORATION";
     const reportedStatus = outcome.verificationStatus || outcome.status || "FRONTIER";
     const ledger = this.agent?.epistemicEvidenceLedger;
-    let validation = null;
+    const validation = outcome.evidenceValidation || null;
 
-    // A caller-supplied status or score is not evidence. The ledger must consume
-    // a one-time receipt bound to this inquiry and return its own validation result.
-    if (ledger && typeof ledger.consumeReceipt === "function" && outcome.evidenceReceipt) {
-      try {
-        validation = ledger.consumeReceipt(outcome.evidenceReceipt, inquiry.seed || "");
-      } catch (_) {
-        validation = null;
-      }
-    }
-
-    const evidenceValidated = validation?.validated === true;
+    // The orchestrator consumes a receipt once. Downstream consumers may inspect
+    // the same opaque record only when the ledger authenticates its identity.
+    const evidenceValidated = Boolean(
+      ledger &&
+      typeof ledger.isValidationRecord === "function" &&
+      ledger.isValidationRecord(validation) &&
+      validation?.validated === true
+    );
     const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
     const status = evidenceValidated && allowedStatuses.has(validation.status)
       ? validation.status
