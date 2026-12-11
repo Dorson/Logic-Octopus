@@ -187,6 +187,52 @@ async function probeBuild(browser, build, server, sample) {
       const positiveControl = authenticatedYield("PROVEN");
       const negativeControl = authenticatedYield("DISPROVEN");
 
+      // A receipt can be authentic yet carry an unsupported outcome status.
+      // It must remain experience-only and cannot inflate validated counts.
+      function authenticatedUnsupportedStatus() {
+        const control = createSelector();
+        const receipt = Object.freeze({
+          validated: true,
+          status: "INTERNAL_SUPPORT",
+          evidenceGain: 0.99
+        });
+        control.acceptedReceipts.add(receipt);
+        const seed = "Unsupported internal-only assessment control";
+        const sdr = SDR.simHash(seed);
+        try {
+          control.selector.recordInquiryOutcome({
+            seed,
+            concept: "unsupported internal-only assessment",
+            type: "UNSUPPORTED_STATUS_CONTROL",
+            sdr
+          }, {
+            verificationStatus: "PROVEN",
+            evidenceValidation: receipt,
+            coreUpdatesApplied: { logicCore: true }
+          });
+        } finally {
+          SDR.release(sdr);
+        }
+        const stat = control.selector.yieldByType.get("UNSUPPORTED_STATUS_CONTROL");
+        const wisdomStatus = control.selector.getWisdomStatus();
+        const result = {
+          validatedEvidenceCount: control.selector.validatedEvidenceCount,
+          wisdomScore: control.selector.wisdomScore,
+          stat: stat ? {
+            totalAttempts: stat.total,
+            unverified: stat.unverified,
+            verified: stat.verified,
+            revised: stat.revised,
+            disproven: stat.disproven
+          } : null,
+          wisdomStatus
+        };
+        control.selector.destroy();
+        return result;
+      }
+
+      const unsupportedStatusControl = authenticatedUnsupportedStatus();
+
       // Report selector latency without making a noisy microbenchmark a correctness gate.
       const timings = [];
       for (let i = 0; i < 40; i++) {
@@ -224,8 +270,12 @@ async function probeBuild(browser, build, server, sample) {
         validatedEvidenceCount: selector.validatedEvidenceCount,
         wisdomScore: selector.wisdomScore,
         experienceScore: selector.experienceScore,
+        globalVerifiedRate: selector.getWisdomStatus().globalVerifiedRate,
+        totalInquiryAttempts: selector.getWisdomStatus().totalInquiryAttempts,
+        totalValidationSamples: selector.getWisdomStatus().totalValidationSamples,
         positiveControl,
         negativeControl,
+        unsupportedStatusControl,
         evaluationMedianMs: median(timings),
         finiteScores: after.every(row => Number.isFinite(row.score)),
         boundedMemory:
@@ -317,7 +367,15 @@ try {
         row.attemptedTypeStats?.unverifiedAttempts === attempts &&
         row.attemptedTypeStats?.verified === 0 &&
         row.validatedEvidenceCount === 0 &&
-        row.wisdomScore === 0
+        row.wisdomScore === 0 &&
+        row.globalVerifiedRate === 0.5 &&
+        row.totalInquiryAttempts === attempts &&
+        row.totalValidationSamples === 0 &&
+        row.unsupportedStatusControl.validatedEvidenceCount === 0 &&
+        row.unsupportedStatusControl.wisdomScore === 0 &&
+        row.unsupportedStatusControl.stat?.unverified === 1 &&
+        row.unsupportedStatusControl.stat?.verified === 0 &&
+        row.unsupportedStatusControl.wisdomStatus.totalValidationSamples === 0
       ),
     authenticatedPositiveAndNegativeControls:
       candidate.positiveControlWins >= Math.ceil(samples * 0.85) &&
@@ -332,7 +390,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineSha,
     candidateHead: process.env.GITHUB_SHA || "local-working-tree",
-    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN and DISPROVEN controls; alternating build order.",
+    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN, DISPROVEN, and unsupported-status controls; sequential alternating build order to limit resource contention.",
     baseline,
     candidate,
     gates,
