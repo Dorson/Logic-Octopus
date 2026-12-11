@@ -823,6 +823,8 @@ export class AutonomousThoughtSelector {
       wisdomScore: this.wisdomScore,
       experienceScore: this.experienceScore,
       validatedEvidenceCount: this.validatedEvidenceCount,
+      totalInquiryAttempts,
+      totalValidationSamples,
       wisdomTitle: this.wisdomTitle,
       hasUsefulWork: this.hasUsefulWork,
       consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
