@@ -194,7 +194,7 @@ async function probeBuild(browser, build, server, sample) {
         globalLow: globalLow[0],
         unknownControl: unknownControl[0],
         rows: byConcept,
-        batchMedianMs: median(batches),
+        batchMedianMs: [...batches].sort((a, b) => a - b)[Math.floor(batches.length / 2)],
         batchMs: batches
       };
     }, { build, sample });
