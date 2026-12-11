@@ -109,5 +109,7 @@
     "Run the committed Vite/Chromium helper on the exact candidate source branch.",
     "Run npm run lint and npm run build on the candidate branch.",
     "Review the score calibration on broader real-world application inquiry traces before replacing the current metric."
-  ]
+  ],
+  "note": "Historical local adapter-level result only. It applied candidate scoring to an isolated in-browser variant. The current source-level candidate is a separate contextual priority bonus, verified by the exact-source Vite/Chromium report generated in CI.",
+  "followUpExactSourceBaseline": "24506337a27029080789893f0ffe18a125185059"
 }

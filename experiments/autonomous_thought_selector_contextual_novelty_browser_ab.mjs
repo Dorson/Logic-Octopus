@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const candidateRoot = process.cwd();
 const baselineRoot = path.resolve(process.env.BASELINE_ROOT || "../Logic-Octopus-baseline");
-const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3";
+const baselineSha = process.env.BASELINE_SHA || "24506337a27029080789893f0ffe18a125185059";
 const reportPath = process.env.CONTEXTUAL_NOVELTY_REPORT ||
   "artifacts/selector/contextual-novelty-browser-ab.json";
 const samples = Math.max(7, Number(process.env.CONTEXTUAL_NOVELTY_SAMPLES || 7));
@@ -22,12 +22,17 @@ async function prepareRoot(root, expected) {
     }
   } else {
     if (
-      !source.includes("const contextPop = ctx?.b") ||
+      !source.includes("const contextCandidate = activeContextSDR || this.agent?.ctxSDR || null") ||
+      !source.includes("const hasUsableContext = contextPop > 0") ||
       !source.includes("Bitwise.cosine(ctx.b, candSDR.b)") ||
-      !source.includes("4 * contextSimilarity * (1 - contextSimilarity)") ||
-      !source.includes("contextualNovelty * 0.6")
+      !source.includes("4 * contextualSimilarity * (1 - contextualSimilarity)") ||
+      !source.includes("this.weights.contextualNovelty * contextualNovelty") ||
+      !source.includes("contextualPriorityBonus +") ||
+      !source.includes("const expectedEvidenceGain = Number((entropyDelta * 0.6 + epistemicUncertainty * 0.4).toFixed(3));") ||
+      source.includes("contextualNovelty * 0.6") ||
+      source.includes("ucbRadius")
     ) {
-      throw new Error("Candidate source does not contain the contextual-novelty scoring rule.");
+      throw new Error("Candidate must add an independent bounded contextual bonus while preserving epistemic evidence calculations.");
     }
   }
   const file = path.join(root, harnessRelative);
@@ -181,7 +186,9 @@ async function probeBuild(browser, build, server, sample) {
               id: candidate.id,
               score: row.compositeScore,
               expectedEvidenceGain: row.expectedEvidenceGain,
+              epistemicUncertainty: row.epistemicUncertainty,
               contextualNovelty: row.contextualNovelty ?? null,
+              contextualPriorityBonus: row.contextualPriorityBonus ?? null,
               goalAlignment: row.goalAlignment
             };
           });
@@ -238,6 +245,16 @@ async function probeBuild(browser, build, server, sample) {
             contextOnlyTop: top(contextOnly),
             goalAlignedTop: top(goalAligned),
             batchMedianMs: batch.medianBatchMs,
+            contextualBonusBounded: contextOnly.every(item =>
+              Number.isFinite(item.contextualNovelty) &&
+              Number.isFinite(item.contextualPriorityBonus) &&
+              item.contextualNovelty >= 0 && item.contextualNovelty <= 1 &&
+              item.contextualPriorityBonus >= 0 && item.contextualPriorityBonus <= 0.25 + 1e-12 &&
+              Math.abs(item.contextualPriorityBonus - 0.25 * item.contextualNovelty) < 1e-12
+            ),
+            noContextBonusNeutral: [...noContext, ...emptyContextScores].every(item =>
+              item.contextualNovelty === 0 && item.contextualPriorityBonus === 0
+            ),
             batchMs: batch.batchMs
           };
         } finally {
@@ -255,6 +272,21 @@ async function probeBuild(browser, build, server, sample) {
   }
 }
 
+function sameMetricByCandidate(baselineRows, candidateRows, metric) {
+  return candidateRows.every(candidateRow => {
+    const baselineRow = baselineRows.find(row => row.sample === candidateRow.sample);
+    if (!baselineRow) return false;
+    const baselineMap = Object.fromEntries(
+      baselineRow.contextOnly.map(item => [item.id, item[metric]])
+    );
+    return candidateRow.contextOnly.every(item =>
+      Number.isFinite(item[metric]) &&
+      Number.isFinite(baselineMap[item.id]) &&
+      Math.abs(item[metric] - baselineMap[item.id]) < 1e-12
+    );
+  });
+}
+
 function summarize(rows) {
   return {
     samples: rows.length,
@@ -267,6 +299,8 @@ function summarize(rows) {
     balancedContextualTopSamples: rows.filter(row => row.contextOnlyTop === "balanced_contextual_extension").length,
     explicitGoalOverrideSamples: rows.filter(row => row.goalAlignedTop === "unrelated").length,
     emptyContextMatchesNoContextSamples: rows.filter(row => row.emptyContextMatchesNoContext).length,
+    contextualBonusBoundedSamples: rows.filter(row => row.contextualBonusBounded).length,
+    noContextBonusNeutralSamples: rows.filter(row => row.noContextBonusNeutral).length,
     finiteScores: rows.every(row =>
       [...row.contextOnly, ...row.goalAligned, ...row.noContext, ...row.emptyContextScores]
         .every(item => Number.isFinite(item.score))
@@ -312,6 +346,9 @@ try {
 
   const baseline = summarize(baselineRows);
   const candidate = summarize(candidateRows);
+  const epistemicFieldsUnchanged =
+    sameMetricByCandidate(baselineRows, candidateRows, "expectedEvidenceGain") &&
+    sameMetricByCandidate(baselineRows, candidateRows, "epistemicUncertainty");
   const gates = {
     baselineReproducesUnrelatedNoveltyBias:
       baseline.unrelatedTopSamples === samples,
@@ -321,6 +358,12 @@ try {
       candidate.explicitGoalOverrideSamples === samples,
     noContextFallbackPreserved:
       candidate.emptyContextMatchesNoContextSamples === samples,
+    evidenceAndUncertaintyFieldsUnchanged:
+      epistemicFieldsUnchanged,
+    contextualBonusIsBoundedAndSeparate:
+      candidate.contextualBonusBoundedSamples === samples,
+    noContextAddsNoContextualBonus:
+      candidate.noContextBonusNeutralSamples === samples,
     finiteScores:
       baseline.finiteScores && candidate.finiteScores,
     noBrowserPageErrors:
@@ -330,8 +373,8 @@ try {
   const report = {
     generatedAt: new Date().toISOString(),
     baselineSha,
-    candidateHead: process.env.GITHUB_SHA || "local-working-tree",
-    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector. Each sample scores equal-size controlled SDR candidates with exact, high, balanced, weak and zero context overlap; tests an explicit goal-alignment override and absent/empty-context fallback. Seven sequential alternating-order samples.",
+    candidateHead: process.env.CANDIDATE_SHA || process.env.GITHUB_SHA || "local-working-tree",
+    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector. Equal-size controlled SDRs cover exact, high, balanced, weak and zero context overlap, explicit goal override and absent/empty context. Candidate tests a separate bounded contextualPriorityBonus and proves expectedEvidenceGain/epistemicUncertainty unchanged for every valid-context candidate. Seven alternating-order samples.",
     baseline,
     candidate,
     gates,

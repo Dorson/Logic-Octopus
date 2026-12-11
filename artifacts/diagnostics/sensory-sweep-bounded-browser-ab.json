@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "status": "pending-exact-source-ci",
+  "baselineSha": "5d0752ca2271a31639e8622f1eec6321703e82fd",
+  "candidateHead": "generated-by-GitHub-Actions",
+  "note": "This placeholder is replaced by the exact-source Vite/Chromium report during the focused CI workflow."
+}

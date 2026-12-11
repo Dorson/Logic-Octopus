@@ -5,6 +5,10 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
 
+const VALIDATED_OUTCOME_STATUSES = new Set([
+  "PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"
+]);
+
 /**
  * AutonomousThoughtSelector
  * 
@@ -48,6 +52,11 @@ export class AutonomousThoughtSelector {
     this.hasUsefulWork = true;
     this.lastSelectedInquiry = null;
 
+    // Persistent bounded graph cursor: do not restart every candidate scan at
+    // the first 40 Map/Set entries, or later uncertain nodes can starve forever.
+    this._graphScanSource = null;
+    this._graphScanIterator = null;
+
     // Experience records completed internal inquiry cycles; wisdom is reserved for
     // outcomes authenticated by a one-time independent-evidence receipt.
     this.experienceScore = 0;
@@ -63,7 +72,9 @@ export class AutonomousThoughtSelector {
       goalAlignment: 0.75,      // Synergy with active operational goals
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
-      complexityCost: 0.30      // Minor penalty for over-convoluted inquiries
+      complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
+      curiosityDrive: 0.25,      // Bounded motivational signal, never evidence
+      contextualNovelty: 0.25    // Small ranking prior; never evidence gain
     };
   }
 
@@ -93,11 +104,16 @@ export class AutonomousThoughtSelector {
   evaluateCandidateInquiries(candidates, activeContextSDR = null) {
     if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
-    const ctx = activeContextSDR || this.agent?.ctxSDR || null;
-    const contextPop = ctx?.b
-      ? (typeof ctx.popcount === "function" ? ctx.popcount() : Bitwise.popcount256(ctx.b, 0))
+    const contextCandidate = activeContextSDR || this.agent?.ctxSDR || null;
+    const contextPop = contextCandidate?.b
+      ? (typeof contextCandidate.popcount === "function"
+          ? contextCandidate.popcount()
+          : Bitwise.popcount256(contextCandidate.b, 0))
       : 0;
     const hasUsableContext = contextPop > 0;
+    // An all-zero SDR is absence of usable context, not a low-entropy observation.
+    const ctx = hasUsableContext ? contextCandidate : null;
+    const ctxEntropy = ctx ? this.calculateEntropy(ctx) : 0.5;
     const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal() || null;
     const activeGoalSDR = activeGoal?.sdr || null;
 
@@ -111,6 +127,20 @@ export class AutonomousThoughtSelector {
 
       const candSDR = cand.sdr || SDR.simHash(seedText);
       const isCandTempSDR = !cand.sdr;
+
+      // Contextual novelty is a bounded prioritization prior, separate from
+      // expected evidence gain and authenticated validation.
+      let contextualNovelty = 0;
+      if (hasUsableContext) {
+        const contextualSimilarity = Bitwise.cosine(ctx.b, candSDR.b);
+        if (Number.isFinite(contextualSimilarity)) {
+          contextualNovelty = Math.max(
+            0,
+            Math.min(1, 4 * contextualSimilarity * (1 - contextualSimilarity))
+          );
+        }
+      }
+      const contextualPriorityBonus = this.weights.contextualNovelty * contextualNovelty;
 
       // 1. Target Concept Uncertainty & Epistemic Gap Analysis
       const targetWord = cand.concept || cand.targetWord || seedText.split(" ")[0];
@@ -132,41 +162,62 @@ export class AutonomousThoughtSelector {
         belief = 0.20;
       }
 
-      // Epistemic Uncertainty = high when belief is uncertain (away from 1.0) and entity is curious
+      // Epistemic uncertainty comes only from familiarity and belief.
+      // Curiosity is a separate motivational signal, not evidence of uncertainty.
       const epistemicUncertainty = Math.max(0.1, (1.0 - belief) * 0.7 + (1.0 - familiarity) * 0.3);
+      const curiosityDrive = Number.isFinite(curiosity)
+        ? Math.max(0, Math.min(1, curiosity))
+        : 0.5;
 
-      // 2. Contextual novelty proxy. A density change in the bitwise OR is not
-      // conditional entropy or mutual information: unrelated SDRs can appear to
-      // have the largest "gain". Reward both context relevance and residual novelty.
-      // This bounded inverted-U is a prioritization heuristic, not evidence validation.
-      let contextualNovelty = 0.4;
-      if (hasUsableContext) {
-        const contextSimilarity = Bitwise.cosine(ctx.b, candSDR.b);
-        contextualNovelty = Math.max(
-          0,
-          Math.min(1, 4 * contextSimilarity * (1 - contextSimilarity))
-        );
+      // 2. Expected Evidence Gain (Shannon Entropy Reduction Delta)
+      let entropyDelta = 0.4;
+      if (ctx) {
+        const jointPop = Bitwise.popcountOr(ctx.b, candSDR.b);
+        const p1 = jointPop / 256;
+        const p0 = 1 - p1;
+        const jointEntropy = (p1 > 0 && p1 < 1) ? -(p1 * Math.log2(p1) + p0 * Math.log2(p0)) : 0;
+        entropyDelta = Math.max(0.1, Math.min(1.0, Math.abs(jointEntropy - ctxEntropy) * 2.2));
       }
 
-      const expectedEvidenceGain = Number((contextualNovelty * 0.6 + epistemicUncertainty * 0.4).toFixed(3));
+      const expectedEvidenceGain = Number((entropyDelta * 0.6 + epistemicUncertainty * 0.4).toFixed(3));
 
       // 3. Detection of "Merely Interesting Associations" (Superficial Connections)
       // A concept has high surface similarity / co-occurrence, but ZERO uncertainty and zero gap.
       // E.g. Rehashing two well-known axioms that share cosine similarity without unresolved tension.
+      const isFamiliarAndCertain =
+        familiarity > 0.85 &&
+        belief > 0.85 &&
+        epistemicUncertainty < 0.25;
       let isMerelyInterestingAssociation = false;
       let associationQualityNote = "Worthwhile new inquiry";
 
-      if (familiarity > 0.85 && belief > 0.85 && epistemicUncertainty < 0.25) {
-        // Well-known concepts with no open questions or falsifiable hypotheses
+      if (isFamiliarAndCertain && curiosityDrive < 0.75) {
+        // Diagnostic classification only; the utility penalty is attenuated smoothly below.
         isMerelyInterestingAssociation = true;
-        associationQualityNote = "Superficial association: high familiarity with negligible evidence gain";
+        associationQualityNote = "Superficial association: high familiarity, high belief and low curiosity drive";
       }
+
+      // Let curiosity relax the superficial-association penalty continuously.
+      // Keep the 0.75 label threshold, but avoid a large utility jump at that boundary.
+      const superficialPenaltyScale = isFamiliarAndCertain
+        ? 1 - curiosityDrive
+        : 0;
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
-      const yieldStat = this.yieldByType.get(inqType) || { total: 2, verified: 1, revised: 0, disproven: 0 };
-      const verificationRate = (yieldStat.verified + 1) / (yieldStat.total + 2); // Laplace smoothing
-      const revisionRate = (yieldStat.revised || 0) / (yieldStat.total + 2);
+      // Inquiry attempts are operational telemetry, not negative validation evidence.
+      // Only authenticated PROVEN / VERIFIED / REVISED / TENSION_RESOLVED /
+      // DISPROVEN outcomes contribute to the empirical yield denominator.
+      const yieldStat = this.yieldByType.get(inqType) || {
+        total: 0, verified: 0, revised: 0, disproven: 0, unverified: 0
+      };
+      const verifiedCount = Math.max(0, Number(yieldStat.verified) || 0);
+      const revisedCount = Math.max(0, Number(yieldStat.revised) || 0);
+      const disprovenCount = Math.max(0, Number(yieldStat.disproven) || 0);
+      const validationSampleCount = verifiedCount + revisedCount + disprovenCount;
+      const validationDenominator = validationSampleCount + 2;
+      const verificationRate = (verifiedCount + 1) / validationDenominator;
+      const revisionRate = revisedCount / validationDenominator;
       const compositeYieldScore = Number((verificationRate * 0.8 + revisionRate * 0.4).toFixed(3));
 
       // 5. Circularity / Rumination Damping (Loop Detection via visited signatures)
@@ -215,12 +266,15 @@ export class AutonomousThoughtSelector {
       const wordCount = seedText.split(/\s+/).length;
       const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
 
-      // 8. Epistemic UCB-Bayes Scoring (Upper Confidence Bound + Shannon Mutual Information Gain)
-      // Formally balances empirical verification yield with UCB exploration radius and epistemic information gain:
-      // Q*(a) = mu(a) + c * sqrt(ln(N) / n_a) + 0.5 * I(Evidence_a; LatentHypotheses)
-      const totalInquiries = Math.max(1, this.inquiryHistory.length || 10);
-      const typeStats = this.yieldByType.get(inqType) || { total: 1, meanEvidenceGain: 0.5 };
-      const ucbRadius = 0.8 * Math.sqrt(Math.log(totalInquiries) / Math.max(1, typeStats.total));
+      // 8. Evidence-aware exploration bonus.
+      // Unverified attempts must not shrink exploration confidence: only authenticated
+      // outcomes count as observations for either the global or per-type UCB terms.
+      // The +10 prior preserves the existing initial exploration scale for a new agent.
+      const totalValidatedInquiries = Math.max(0, Number(this.validatedEvidenceCount) || 0);
+      const explorationPopulation = Math.max(10, totalValidatedInquiries + 10);
+      const explorationBonus = 0.8 * Math.sqrt(
+        Math.log(explorationPopulation) / Math.max(1, validationSampleCount)
+      );
       const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
 
       // Active Inference Expected Free Energy (EFE) with Minimum Description Length (MDL)
@@ -231,14 +285,16 @@ export class AutonomousThoughtSelector {
 
       const rawQ =
         (this.weights.verificationYield * compositeYieldScore) +
-        ucbRadius +
+        explorationBonus +
         (epistemicInfoGain * 0.5) +
+        contextualPriorityBonus +
         (this.weights.goalAlignment * goalAlignment) +
+        (this.weights.curiosityDrive * curiosityDrive) +
         gapBonus +
         mdlReward -
         mdlPenalty -
         (this.weights.circularityPenalty * circularityPenalty) -
-        (isMerelyInterestingAssociation ? this.weights.superficialPenalty : 0.0) -
+        (this.weights.superficialPenalty * superficialPenaltyScale) -
         (this.weights.complexityCost * complexityCost);
 
       const compositeScore = Number(Math.max(-1.0, Math.min(3.5, rawQ)).toFixed(3));
@@ -248,8 +304,13 @@ export class AutonomousThoughtSelector {
         seed: seedText,
         type: inqType,
         expectedEvidenceGain,
-        contextualNovelty,
         epistemicUncertainty,
+        contextualNovelty,
+        contextualPriorityBonus,
+        curiosityDrive,
+        superficialPenaltyScale,
+        validationSampleCount,
+        explorationBonus,
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
         circularityPenalty,
@@ -364,13 +425,29 @@ export class AutonomousThoughtSelector {
 
     // 6. High-Uncertainty / High-Curiosity nodes from Graph
     if (this.agent?.graph?.nodes && this.agent.graph.nodes.size > 0) {
-      let scanned = 0;
-      const sourcePool = this.agent.graph.activeNodeSet?.size > 0
-        ? this.agent.graph.activeNodeSet
-        : this.agent.graph.nodes.keys();
+      const activeNodeSet = this.agent.graph.activeNodeSet;
+      const useActiveSet = Boolean(activeNodeSet && activeNodeSet.size > 0);
+      const source = useActiveSet ? activeNodeSet : this.agent.graph.nodes;
 
-      for (const id of sourcePool) {
-        if (++scanned > 40) break;
+      // Reuse a native Map/Set iterator across cognitive ticks. This keeps the
+      // scan bounded at 40 entries per call without repeatedly starving the tail.
+      if (this._graphScanSource !== source || !this._graphScanIterator) {
+        this._graphScanSource = source;
+        this._graphScanIterator = useActiveSet ? source.values() : source.keys();
+      }
+
+      let scanned = 0;
+      const scanBudget = Math.min(40, source.size);
+      while (scanned < scanBudget) {
+        let next = this._graphScanIterator.next();
+        if (next.done) {
+          this._graphScanIterator = useActiveSet ? source.values() : source.keys();
+          next = this._graphScanIterator.next();
+          if (next.done) break;
+        }
+
+        const id = next.value;
+        scanned++;
         const n = this.agent.graph.nodes.get(id);
         if (!n || !n.lbl || n.lbl.startsWith("tool:") || n.lbl.startsWith("file:")) continue;
         const blf = typeof n.blf === "number" ? n.blf : 0.5;
@@ -612,18 +689,16 @@ export class AutonomousThoughtSelector {
     const ledger = this.agent?.epistemicEvidenceLedger;
     const validation = outcome.evidenceValidation || null;
 
-    // The orchestrator consumes a receipt once. Downstream consumers may inspect
-    // the same opaque record only when the ledger authenticates its identity.
-    const evidenceValidated = Boolean(
+    // Authentication alone is insufficient: accept only the closed set of
+    // outcome classes that this selector knows how to score.
+    const receiptAuthenticated = Boolean(
       ledger &&
       typeof ledger.isValidationRecord === "function" &&
       ledger.isValidationRecord(validation) &&
       validation?.validated === true
     );
-    const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
-    const status = evidenceValidated && allowedStatuses.has(validation.status)
-      ? validation.status
-      : "UNVERIFIED";
+    const evidenceValidated = receiptAuthenticated && VALIDATED_OUTCOME_STATUSES.has(validation.status);
+    const status = evidenceValidated ? validation.status : "UNVERIFIED";
     const actualEvidenceGain = evidenceValidated && Number.isFinite(validation.evidenceGain)
       ? Math.max(0, Math.min(1, validation.evidenceGain))
       : 0;
@@ -772,13 +847,19 @@ export class AutonomousThoughtSelector {
    * @returns {object}
    */
   getWisdomStatus() {
-    let totalInquiries = 0;
+    let totalInquiryAttempts = 0;
+    let totalValidationSamples = 0;
     let totalVerified = 0;
     for (const stat of this.yieldByType.values()) {
-      totalInquiries += stat.total;
+      totalInquiryAttempts += stat.total;
       totalVerified += stat.verified;
+      totalValidationSamples += stat.verified + stat.revised + stat.disproven;
     }
-    const globalVerifiedRate = totalInquiries > 0 ? (totalVerified / totalInquiries) : 0.5;
+    // Report validation yield over authenticated outcome samples only. Unverified
+    // attempts remain visible as operational work, not as evidence of failure.
+    const globalVerifiedRate = totalValidationSamples > 0
+      ? (totalVerified / totalValidationSamples)
+      : 0.5;
 
     return {
       epistemicMaturity: this.epistemicMaturity,
@@ -786,6 +867,8 @@ export class AutonomousThoughtSelector {
       wisdomScore: this.wisdomScore,
       experienceScore: this.experienceScore,
       validatedEvidenceCount: this.validatedEvidenceCount,
+      totalInquiryAttempts,
+      totalValidationSamples,
       wisdomTitle: this.wisdomTitle,
       hasUsefulWork: this.hasUsefulWork,
       consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
@@ -804,6 +887,8 @@ export class AutonomousThoughtSelector {
     this.visitedSignatures = [];
     this.inquiryHistory = [];
     this.yieldByType.clear();
+    this._graphScanSource = null;
+    this._graphScanIterator = null;
     this.agent = null;
   }
 }

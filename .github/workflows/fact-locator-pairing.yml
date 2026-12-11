@@ -7,7 +7,7 @@ permissions:
 jobs:
   locator-pairing:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -23,6 +23,41 @@ jobs:
         with:
           ref: ac81a701c2460b5e490384d81661f53c7a416cda
           path: missing-baseline
+      # Exact main commit from which the temporary-SDR ownership candidate branches.
+      - uses: actions/checkout@v6
+        with:
+          ref: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+          path: selector-baseline
+      # Exact main commit immediately before the graph-scan fairness experiment is tested.
+      - uses: actions/checkout@v6
+        with:
+          ref: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+          path: graph-baseline
+      # Exact main commit immediately before validation-yield selector changes.
+      - uses: actions/checkout@v6
+        with:
+          ref: a74140dcd0aa447bf69e7ecdb110693381b85e5b
+          path: validation-yield-baseline
+      # Exact main commit before the premise-signature producer correction.
+      - uses: actions/checkout@v6
+        with:
+          ref: 25dd6a578da6d51241be96123b033d65034b271a
+          path: rumination-baseline
+      # Exact current main before the independent curiosity-drive experiment.
+      - uses: actions/checkout@v6
+        with:
+          ref: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
+          path: curiosity-baseline
+      # Exact main commit before the contextual-priority experiment.
+      - uses: actions/checkout@v6
+        with:
+          ref: 24506337a27029080789893f0ffe18a125185059
+          path: contextual-baseline
+      # Exact main commit before the sensory-sweep boundedness fix.
+      - uses: actions/checkout@v6
+        with:
+          ref: 5d0752ca2271a31639e8622f1eec6321703e82fd
+          path: sensory-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -32,6 +67,20 @@ jobs:
       - name: Install candidate dependencies
         working-directory: candidate
         run: npm install --no-audit --no-fund
+      - name: Share locked dependencies with pinned SDR baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
+      - name: Share locked dependencies with pinned graph baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/graph-baseline/node_modules"
+      - name: Share locked dependencies with validation-yield baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
+      - name: Share locked dependencies with rumination baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/rumination-baseline/node_modules"
+      - name: Share locked dependencies with curiosity baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/curiosity-baseline/node_modules"
+      - name: Share locked dependencies with contextual baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/contextual-baseline/node_modules"
+      - name: Share locked dependencies with sensory-sweep baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/sensory-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -67,6 +116,62 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Run sensory-sweep boundedness source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../sensory-baseline
+          BASELINE_SHA: 5d0752ca2271a31639e8622f1eec6321703e82fd
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          SENSORY_SWEEP_SAMPLES: 7
+          SENSORY_SWEEP_FILES: 8000
+        run: node experiments/sensory_sweep_bounded_browser_ab.mjs
+      - name: Run temporary SDR ownership source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../selector-baseline
+          BASELINE_SHA: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+          TEMP_INQUIRY_SDR_SAMPLES: 7
+          TEMP_INQUIRY_SDR_ITERATIONS: 2100
+        run: node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
+      - name: Run graph scan fairness source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../graph-baseline
+          BASELINE_SHA: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+          GRAPH_SCAN_AB_SAMPLES: 7
+        run: node experiments/selector_graph_scan_fairness_browser_ab.mjs
+      - name: Run selector validation-yield source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../validation-yield-baseline
+          BASELINE_SHA: a74140dcd0aa447bf69e7ecdb110693381b85e5b
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          SELECTOR_AB_SAMPLES: 7
+        run: node experiments/autonomous_thought_selector_yield_browser_ab.mjs
+      - name: Run rumination signature source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../rumination-baseline
+          BASELINE_SHA: 25dd6a578da6d51241be96123b033d65034b271a
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          RUMINATION_AB_SAMPLES: 7
+        run: node experiments/rumination_signature_contract_browser_ab.mjs
+      - name: Run selector curiosity-drive source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../curiosity-baseline
+          BASELINE_SHA: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CURIOSITY_DRIVE_SAMPLES: 7
+        run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
+      - name: Run selector contextual-priority source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../contextual-baseline
+          BASELINE_SHA: 24506337a27029080789893f0ffe18a125185059
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXTUAL_NOVELTY_SAMPLES: 7
+        run: node experiments/autonomous_thought_selector_contextual_novelty_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -98,6 +203,13 @@ jobs:
           name: fact-locator-pairing-browser-ab
           path: |
             candidate/artifacts/fact-state/
+            candidate/artifacts/memory/temporary-inquiry-sdr-browser-ab.json
+            candidate/artifacts/selector/graph-scan-fairness-browser-ab.json
+            candidate/artifacts/selector/validation-yield-browser-ab.json
+            candidate/artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json
+            candidate/artifacts/selector/rumination-signature-browser-ab.json
+            candidate/artifacts/selector/curiosity-drive-browser-ab.json
+            candidate/artifacts/selector/contextual-novelty-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
