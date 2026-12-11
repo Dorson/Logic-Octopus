@@ -218,6 +218,7 @@ async function probeBuild(browser, build, server, sample) {
         const result = {
           validatedEvidenceCount: control.selector.validatedEvidenceCount,
           wisdomScore: control.selector.wisdomScore,
+          experienceScore: control.selector.experienceScore,
           stat: stat ? {
             totalAttempts: stat.total,
             unverified: stat.unverified,
@@ -364,13 +365,16 @@ try {
       Math.abs(candidate.medianScoreGap) <= 0.005 &&
       candidate.raw.every(row =>
         row.after.validationSamples === 0 &&
+        row.attemptedTypeStats?.totalAttempts === attempts &&
         row.attemptedTypeStats?.unverifiedAttempts === attempts &&
         row.attemptedTypeStats?.verified === 0 &&
+        row.experienceScore === attempts &&
         row.validatedEvidenceCount === 0 &&
         row.wisdomScore === 0 &&
         row.globalVerifiedRate === 0.5 &&
         row.totalInquiryAttempts === attempts &&
         row.totalValidationSamples === 0 &&
+        row.unsupportedStatusControl.experienceScore === 1 &&
         row.unsupportedStatusControl.validatedEvidenceCount === 0 &&
         row.unsupportedStatusControl.wisdomScore === 0 &&
         row.unsupportedStatusControl.stat?.unverified === 1 &&
