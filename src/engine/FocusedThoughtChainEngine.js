@@ -1498,22 +1498,32 @@ export class FocusedThoughtChainEngine {
 
     // F. Autonomous Thought Selector Record: Update verification yield, visited buffer & wisdom
     if (this.agent?.thoughtSelector && typeof this.agent.thoughtSelector.recordInquiryOutcome === "function") {
-      this.agent.thoughtSelector.recordInquiryOutcome(
-        { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: conclusionObj.conclusionSDR },
-        {
-          verificationStatus,
-          internalProgressScore,
-          evidenceValidation,
-          dialecticTriads: options.dialecticTriads || [],
-          coreUpdatesApplied: {
-            logicCore: logicUpdated,
-            worldModelCore: worldModelUpdated,
-            memoryCore: memoryUpdated,
-            languageCore: languageUpdated,
-            dynamicCortices: corticesUpdated
+      // The visited signature must represent the inquiry being recorded, not its
+      // conclusion. Mixing premise text with conclusion SDRs makes paraphrase
+      // detection miss repeated inquiries and can penalize legitimate follow-ups.
+      const inquirySignatureSDR = SDR.simHash(premiseText);
+      try {
+        this.agent.thoughtSelector.recordInquiryOutcome(
+          { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: inquirySignatureSDR },
+          {
+            verificationStatus,
+            internalProgressScore,
+            evidenceValidation,
+            dialecticTriads: options.dialecticTriads || [],
+            coreUpdatesApplied: {
+              logicCore: logicUpdated,
+              worldModelCore: worldModelUpdated,
+              memoryCore: memoryUpdated,
+              languageCore: languageUpdated,
+              dynamicCortices: corticesUpdated
+            }
           }
-        }
-      );
+        );
+      } finally {
+        // recordInquiryOutcome clones the supplied SDR into its bounded visited
+        // buffer, so this temporary signature can be returned to the pool here.
+        SDR.release(inquirySignatureSDR);
+      }
     }
 
     // 5. Virtual File System (VFS) Logging & Long-Term Memory Persistence

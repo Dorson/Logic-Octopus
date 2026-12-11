@@ -253,3 +253,42 @@ node experiments/sensory_sweep_bounded_browser_ab.mjs
 
 The report is written to `artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json`. The helper removes its temporary harness files and terminates both Vite servers. It does not claim that a synthetic 8,000-file VFS is identical to every persisted user workspace; it demonstrates that the candidate no longer creates work proportional to the entire root inventory.
 
+## Thought-chain rumination-signature A/B benchmark
+
+`rumination_signature_contract_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `FocusedThoughtChainEngine.applyByproductLearning()` and `AutonomousThoughtSelector` modules in Chromium.
+
+The test records one inquiry through the real thought-chain byproduct path, captures the actual SDR passed by the producer, verifies that the selector stores an independent clone, and confirms that the producer-owned temporary premise SDR is returned to the pool. It then probes four controlled candidates: exact duplicate, paraphrased repeat, natural follow-up that resembles the prior conclusion, and an unrelated inquiry. Seven sequential paired samples alternate baseline/candidate order. The baseline must reproduce the mismatch (premise text paired with conclusion SDR); the candidate must store a premise-derived SDR, penalize the paraphrased repeat, and allow the natural follow-up. Exact-repeat protection, unrelated-query neutrality, bounded visited memory and zero browser page errors remain hard gates.
+
+The harness substitutes deterministic local controls for unrelated cognitive subsystems and does not execute external tools or a full user conversation. Promotion still requires lint/type-check and production build on the candidate branch.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=5d0752ca2271a31639e8622f1eec6321703e82fd
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+RUMINATION_AB_SAMPLES=7 \\
+node experiments/rumination_signature_contract_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/rumination-signature-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Do not promote unless the baseline reproduces the mismatch and every candidate gate passes.
