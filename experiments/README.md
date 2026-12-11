@@ -135,3 +135,45 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Promote only if the real pool counters show that temporary selected SDRs are returned on both normal and exceptional execution, while caller-owned SDRs remain untouched.
+
+## Graph inquiry scan fairness A/B benchmark
+
+`selector_graph_scan_fairness_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector.gatherCandidateInquiries()` in Chromium.
+
+The fixture creates 120 graph nodes in insertion order. The first 119 are stable and ineligible; the final node has low belief and high curiosity. Six consecutive selector calls use the same graph. The test runs both the Map fallback path and the active-node Set path, with seven sequential paired samples and alternating build order.
+
+The baseline must fail to reach the final node because it restarts at the first 40 entries each call. The candidate must reach it on call three while preserving a maximum 40-node scan budget per call, retaining only its source reference and iterator, and producing no browser errors. The test also statically checks that the baseline and candidate contain the expected source implementations.
+
+This test isolates graph candidate sourcing; other candidate generators are disabled. It covers both stable-tail fairness and mutations during native Map/Set iteration (deleting unseen entries and appending an eligible tail), source-object replacement, and cursor cleanup in destroy(). It does not claim to model every possible concurrent application mutation schedule. Candidate lint/type-check and production build are still required.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+GRAPH_SCAN_AB_SAMPLES=7 \\
+node experiments/selector_graph_scan_fairness_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/graph-scan-fairness-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Promote only if the baseline reproduces starvation and the candidate reaches the tail within the same bounded scan budget on both Map and Set paths.
