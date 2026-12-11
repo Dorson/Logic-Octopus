@@ -1,0 +1,113 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T00:55:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/contextual-novelty-selector-ab",
+  "baselineCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateSourceCommit": "10049d2dd0cb0061de3d6dfdeae930fa3cdc7dcf",
+  "localEnvironment": {
+    "browser": "Headless Chromium",
+    "driver": "Python Playwright",
+    "samplesPerBuild": 7,
+    "productionCode": "AutonomousThoughtSelector class extracted from exact main production Vite bundle",
+    "dependencyStubs": "Deterministic SDR, bitwise, MDL, event bus and temporal collaborators",
+    "fixtures": "Five equal-size 22-bit SDR candidates: exact, 18/22 overlap, 11/22 overlap, 4/22 overlap, and zero overlap",
+    "limitations": [
+      "This local test uses the actual production selector class but applies the candidate scoring change to an isolated in-browser variant rather than importing candidate source files through Vite.",
+      "The committed repository-side Vite/Chromium helper imports the real source module from both immutable baseline and candidate checkouts.",
+      "This is selector-level prioritization evidence, not full reasoning/application E2E or independent evidence validation."
+    ]
+  },
+  "results": {
+    "baselineContextOnlyRanking": [
+      {
+        "id": "unrelated",
+        "score": 2.05,
+        "expectedEvidenceGain": 0.654
+      },
+      {
+        "id": "weakly_related_extension",
+        "score": 2.03,
+        "expectedEvidenceGain": 0.605
+      },
+      {
+        "id": "balanced_contextual_extension",
+        "score": 1.99,
+        "expectedEvidenceGain": 0.512
+      },
+      {
+        "id": "highly_related_extension",
+        "score": 1.945,
+        "expectedEvidenceGain": 0.406
+      },
+      {
+        "id": "exact_repeat",
+        "score": 1.942,
+        "expectedEvidenceGain": 0.398
+      }
+    ],
+    "candidateContextOnlyRanking": [
+      {
+        "id": "balanced_contextual_extension",
+        "score": 2.17,
+        "expectedEvidenceGain": 0.938
+      },
+      {
+        "id": "highly_related_extension",
+        "score": 2.068,
+        "expectedEvidenceGain": 0.695
+      },
+      {
+        "id": "weakly_related_extension",
+        "score": 2.068,
+        "expectedEvidenceGain": 0.695
+      },
+      {
+        "id": "exact_repeat",
+        "score": 1.917,
+        "expectedEvidenceGain": 0.338
+      },
+      {
+        "id": "unrelated",
+        "score": 1.917,
+        "expectedEvidenceGain": 0.338
+      }
+    ],
+    "counts": {
+      "baselineUnrelatedCandidateRankedFirst": "7/7",
+      "candidateBalancedContextualExtensionRankedFirst": "7/7",
+      "candidateExplicitGoalOverrideRankedFirst": "7/7",
+      "noContextScoresUnchanged": "7/7",
+      "candidateEmptyContextEqualsNoContext": "7/7",
+      "browserPageErrors": 0
+    },
+    "emptyContext": {
+      "baselineExpectedEvidenceGainForAllCandidates": 0.896,
+      "candidateExpectedEvidenceGainForAllCandidates": 0.578,
+      "candidateBehavior": "All-zero context uses the same neutral fallback as an absent context."
+    }
+  },
+  "resourceMeasurement": {
+    "evaluationsPerBatch": 1000,
+    "candidatesPerEvaluation": 5,
+    "medianBaselineBatchMs": 9.4,
+    "medianCandidateBatchMs": 9.1,
+    "interpretation": "The 0.3 ms difference is within browser timing noise at this scale. No speedup is claimed and no material compute regression was measured."
+  },
+  "gates": {
+    "baselineReproducesUnrelatedNoveltyBias": true,
+    "candidatePrioritizesBalancedContextualNovelty": true,
+    "explicitGoalAlignmentStillOverridesContext": true,
+    "noContextFallbackPreserved": true,
+    "emptyContextTreatedAsNoUsableContext": true,
+    "finiteScores": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligibleForControlledSelectorBehavior": true,
+  "interpretation": "The current selector's OR-density entropy delta can reward a completely unrelated candidate more than a context-linked extension. The candidate uses 4*cosine*(1-cosine), a bounded inverted-U contextual-novelty prioritization proxy. It preserves explicit goal alignment and neutral behavior without context. This is a heuristic improvement demonstrated on controlled SDR fixtures, not a claim of true mutual information or general reasoning improvement.",
+  "requiredBeforeMerge": [
+    "Run the committed Vite/Chromium helper on the exact candidate source branch.",
+    "Run npm run lint and npm run build on the candidate branch.",
+    "Review the score calibration on broader real-world application inquiry traces before replacing the current metric."
+  ]
+}
