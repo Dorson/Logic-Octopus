@@ -161,19 +161,24 @@ export class AutonomousThoughtSelector {
       // 3. Detection of "Merely Interesting Associations" (Superficial Connections)
       // A concept has high surface similarity / co-occurrence, but ZERO uncertainty and zero gap.
       // E.g. Rehashing two well-known axioms that share cosine similarity without unresolved tension.
+      const isFamiliarAndCertain =
+        familiarity > 0.85 &&
+        belief > 0.85 &&
+        epistemicUncertainty < 0.25;
       let isMerelyInterestingAssociation = false;
       let associationQualityNote = "Worthwhile new inquiry";
 
-      if (
-        familiarity > 0.85 &&
-        belief > 0.85 &&
-        epistemicUncertainty < 0.25 &&
-        curiosityDrive < 0.75
-      ) {
-        // Well-known concepts with negligible uncertainty and no strong curiosity signal.
+      if (isFamiliarAndCertain && curiosityDrive < 0.75) {
+        // Diagnostic classification only; the utility penalty is attenuated smoothly below.
         isMerelyInterestingAssociation = true;
         associationQualityNote = "Superficial association: high familiarity, high belief and low curiosity drive";
       }
+
+      // Let curiosity relax the superficial-association penalty continuously.
+      // Keep the 0.75 label threshold, but avoid a large utility jump at that boundary.
+      const superficialPenaltyScale = isFamiliarAndCertain
+        ? 1 - curiosityDrive
+        : 0;
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
@@ -265,7 +270,7 @@ export class AutonomousThoughtSelector {
         mdlReward -
         mdlPenalty -
         (this.weights.circularityPenalty * circularityPenalty) -
-        (isMerelyInterestingAssociation ? this.weights.superficialPenalty : 0.0) -
+        (this.weights.superficialPenalty * superficialPenaltyScale) -
         (this.weights.complexityCost * complexityCost);
 
       const compositeScore = Number(Math.max(-1.0, Math.min(3.5, rawQ)).toFixed(3));
@@ -277,6 +282,7 @@ export class AutonomousThoughtSelector {
         expectedEvidenceGain,
         epistemicUncertainty,
         curiosityDrive,
+        superficialPenaltyScale,
         validationSampleCount,
         explorationBonus,
         verificationYield: compositeYieldScore,
