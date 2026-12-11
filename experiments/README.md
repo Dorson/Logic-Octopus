@@ -144,7 +144,7 @@ The fixture creates 120 graph nodes in insertion order. The first 119 are stable
 
 The baseline must fail to reach the final node because it restarts at the first 40 entries each call. The candidate must reach it on call three while preserving a maximum 40-node scan budget per call, retaining only its source reference and iterator, and producing no browser errors. The test also statically checks that the baseline and candidate contain the expected source implementations.
 
-This test isolates graph candidate sourcing; other candidate generators are disabled. The fixture is static and does not model concurrent graph mutation. Candidate lint/type-check and production build are still required.
+This test isolates graph candidate sourcing; other candidate generators are disabled. It covers both stable-tail fairness and mutations during native Map/Set iteration (deleting unseen entries and appending an eligible tail), source-object replacement, and cursor cleanup in destroy(). It does not claim to model every possible concurrent application mutation schedule. Candidate lint/type-check and production build are still required.
 
 ### Run locally
 
@@ -160,7 +160,7 @@ npm run build
 npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
 npx playwright install chromium
 
-BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+BASELINE_SHA=0d2b8782fdb5c546b619e39fdb481c7818f3baaa
 git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
 ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
 
