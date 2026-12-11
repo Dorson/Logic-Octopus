@@ -94,3 +94,43 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
+
+## Thought-chain rumination-signature A/B benchmark
+
+`rumination_signature_contract_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `FocusedThoughtChainEngine.applyByproductLearning()` and `AutonomousThoughtSelector` modules in Chromium.
+
+The test records one inquiry through the real thought-chain byproduct path, then probes four controlled candidates: exact duplicate, paraphrased repeat, natural follow-up that resembles the prior conclusion, and an unrelated inquiry. Seven sequential paired samples alternate baseline/candidate order. The baseline must reproduce the mismatch (premise text paired with conclusion SDR); the candidate must store a premise-derived SDR, penalize the paraphrased repeat, and allow the natural follow-up. Exact-repeat protection, unrelated-query neutrality, bounded visited memory and zero browser page errors remain hard gates.
+
+The harness substitutes deterministic local controls for unrelated cognitive subsystems and does not execute external tools or a full user conversation. Promotion still requires lint/type-check and production build on the candidate branch.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+RUMINATION_AB_SAMPLES=7 \\
+node experiments/rumination_signature_contract_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/rumination-signature-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Do not promote unless the baseline reproduces the mismatch and every candidate gate passes.
