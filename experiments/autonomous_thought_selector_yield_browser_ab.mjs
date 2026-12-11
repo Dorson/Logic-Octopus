@@ -297,8 +297,8 @@ try {
           () => probeBuild(browser, "candidate", candidateServer, sample),
           () => probeBuild(browser, "baseline", baselineServer, sample)
         ];
-    const [first, second] = await Promise.all(order.map(run => run()));
-    for (const result of [first, second]) {
+    for (const run of order) {
+      const result = await run();
       (result.build === "baseline" ? baselineRows : candidateRows).push(result);
     }
   }
