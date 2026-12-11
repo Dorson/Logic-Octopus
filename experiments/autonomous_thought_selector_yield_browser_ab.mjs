@@ -72,7 +72,7 @@ async function probeBuild(browser, build, server, sample) {
       timeout: 60000
     });
 
-    const metrics = await page.evaluate(async ({ attempts }) => {
+    const metrics = await page.evaluate(async ({ build, sample, attempts }) => {
       const [
         { AutonomousThoughtSelector },
         { SDR }
@@ -365,7 +365,7 @@ async function probeBuild(browser, build, server, sample) {
 
       selector.destroy();
       return output;
-    }, { attempts });
+    }, { build, sample, attempts });
 
     return { ...metrics, pageErrors };
   } finally {
