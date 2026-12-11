@@ -1,0 +1,96 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T01:14:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/temporary-inquiry-sdr-release-ab",
+  "baselineCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateSourceCommits": [
+    "a9beca2a0c23fbd9769102c3686839ff09f824e5",
+    "055cfa9a0c43e1ff3948f3100338340dd27e0269"
+  ],
+  "method": {
+    "browser": "Local headless Chromium",
+    "driver": "Python Playwright",
+    "samplesPerBuild": 7,
+    "repeatedSelectedInquiriesPerSample": 40,
+    "variants": [
+      "normal repeated execution",
+      "intentional thought-execution exception",
+      "caller-owned SDR control"
+    ],
+    "runtimeUnderTest": "AutonomousThoughtSelector and FocusedThoughtChainEngine classes extracted from the exact main production Vite bundle",
+    "candidate": "The candidate selector-driven finally block was substituted into the extracted production thought-chain class.",
+    "poolModel": "Deterministic local pool stub implementing the production SDR acquire/release ownership contract.",
+    "limitations": [
+      "Method-level browser A/B against exact production classes, with the candidate cleanup applied as a local adapter.",
+      "The committed source-module Vite/Chromium helper imports the real SDR pool and both source classes from the baseline/candidate checkouts.",
+      "Full candidate branch lint/type-check and production build are still required."
+    ]
+  },
+  "results": {
+    "baselineRepeated": {
+      "medianAllocations": 40,
+      "medianReleases": 0,
+      "medianPoolSize": 0
+    },
+    "candidateRepeated": {
+      "medianAllocations": 1,
+      "medianReleases": 40,
+      "medianPoolSize": 1
+    },
+    "baselineThrowReleaseCounts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "candidateThrowReleaseCounts": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "candidateCallerOwnedReleaseCounts": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "candidateCallerOwnershipPreserved": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "browserPageErrors": 0
+  },
+  "gates": {
+    "baselineFailsToRecycleRepeatedTemporarySDRs": true,
+    "candidateRecyclesSelectedTemporarySDRs": true,
+    "candidateReleasesOnThrownExecution": true,
+    "callerOwnedSDRIsNeverReleased": true,
+    "selectorDiagnosticAliasDoesNotPointAtRecycledSDR": true,
+    "ponderingLockAlwaysResets": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligibleForFocusedOwnershipBehavior": true,
+  "interpretation": "The selector returns ownership of a synthesized candidate SDR with isTempSDR=true. The thought-loop caller uses only seed and metadata, not the SDR, but previously did not release it. Across forty repeated cycles, baseline required forty fresh allocations and released none; candidate returned all forty to the pool and reused one object. Cleanup also executes after an intentional thought-processing exception, leaves caller-owned SDRs untouched, and clears the selector's stale pooled-object alias.",
+  "resourceImpact": "Eliminates repeated SDR allocation churn for the tested selector-driven thought path. No general performance speedup is claimed.",
+  "remainingVerification": [
+    "Run the committed Vite/Chromium helper against exact baseline and candidate source checkouts.",
+    "Run npm run lint and npm run build on the candidate branch.",
+    "Inspect any other callers of selectNextInquiry() for transferred temporary-SDR ownership."
+  ]
+}
