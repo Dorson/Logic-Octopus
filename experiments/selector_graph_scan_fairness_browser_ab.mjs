@@ -338,7 +338,7 @@ async function probeMutationBuild(browser, build, server, sample, useActiveSet) 
       return { mutationResult, replacementResult };
     }, { build, sample, useActiveSet });
 
-    return { ...result, pageErrors };
+    return { build, ...result, pageErrors };
   } finally {
     await page.close();
   }
