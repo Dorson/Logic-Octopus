@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T01:02:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/graph-scan-iterator-fairness-ab",
+  "baselineCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateSourceCommit": "90da5fb13fb2b79e0d35559a339712c82815436a",
+  "browserEnvironment": {
+    "browser": "Headless Chromium",
+    "driver": "Python Playwright",
+    "samplesPerBuild": 7,
+    "runtimeUnderTest": "AutonomousThoughtSelector class extracted from the exact main production Vite bundle; the candidate graph iterator block was substituted into the same class",
+    "isolation": "Only graph candidate sourcing is enabled. Temporal-gap and unrelated generators are disabled so the scan cursor is isolated.",
+    "fixture": {
+      "graphSize": 120,
+      "stableIneligiblePrefix": 119,
+      "eligibleTargetIndexZeroBased": 119,
+      "perCallScanBudget": 40,
+      "callsPerSample": 6,
+      "sourceTypes": [
+        "Map fallback",
+        "active-node Set"
+      ]
+    }
+  },
+  "results": {
+    "baseline": {
+      "mapFallback": {
+        "tailTargetFound": "0/7",
+        "firstTargetCall": null,
+        "interpretation": "Each call restarts at the first 40 Map keys."
+      },
+      "activeNodeSet": {
+        "tailTargetFound": "0/7",
+        "firstTargetCall": null,
+        "interpretation": "Each call restarts at the first 40 Set values."
+      }
+    },
+    "candidate": {
+      "mapFallback": {
+        "tailTargetFound": "7/7",
+        "firstTargetCall": "3/7 on call 3",
+        "targetFoundAcrossSixCalls": "2 times per sample (call 3 and wrapped call 6)"
+      },
+      "activeNodeSet": {
+        "tailTargetFound": "7/7",
+        "firstTargetCall": "3/7 on call 3",
+        "targetFoundAcrossSixCalls": "2 times per sample (call 3 and wrapped call 6)"
+      },
+      "scanBudget": "40 entries maximum per gatherCandidateInquiries call",
+      "iteratorAndSourceRetained": "7/7 for both source types"
+    },
+    "browserPageErrors": 0
+  },
+  "gates": {
+    "baselineMapScanStarvesTail": true,
+    "candidateMapScanFindsTailByThirdCall": true,
+    "baselineActiveSetScanStarvesTail": true,
+    "candidateActiveSetScanFindsTailByThirdCall": true,
+    "fixedPerCallScanBudgetPreserved": true,
+    "boundedIteratorAndSourceState": true,
+    "zeroBrowserPageErrors": true
+  },
+  "promotionEligibleForGraphScanFairness": true,
+  "interpretation": "The baseline repeatedly inspects only the same 40-entry prefix, permanently starving later eligible nodes when the prefix is stable and ineligible. A persistent native Map/Set iterator reaches the tail on the third call while retaining the same 40-entry per-call budget. The improvement is fairness and eventual reachability, not more per-call computation.",
+  "limitations": [
+    "This local browser test used the exact production selector class extracted from the main bundle and substituted the candidate scan block; it did not import the candidate source branch directly.",
+    "The committed source-module Vite/Chromium helper has not been run from a full local source checkout.",
+    "Fixtures are static; concurrent Map/Set insertions, deletions and source replacement require further regression coverage.",
+    "Candidate branch lint/type-check and production build are still required."
+  ]
+}

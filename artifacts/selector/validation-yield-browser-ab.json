@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T00:31:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "pullRequest": 23,
+  "candidateBranch": "experiment/selector-valid-evidence-yield-ab",
+  "candidateSourceCommit": "58071d21334233864c6f4f9dd90fa33bca08cc2d",
+  "candidateBranchHeadAfterHarnessTimingUpdate": "615f857cc7bb7d40be426d1a6c988b94ba79776c",
+  "baseline": {
+    "samples": 7,
+    "inquiryRankLostAfterUnverifiedAttempts": "7/7",
+    "medianScoreGapAttemptedMinusUntouched": -1.512,
+    "totalAttemptsEachSample": 20,
+    "unverifiedOutcomesEachSample": 20,
+    "scoresFinite": true,
+    "boundedMemory": true,
+    "browserPageErrors": 0,
+    "medianEvaluationBatchMs": 27,
+    "medianEvaluationPerPairMs": 0.027
+  },
+  "method": {
+    "environment": "Local headless Chromium driven by Python Playwright",
+    "samplesPerBuild": 7,
+    "ordering": "Sequential paired runs with baseline/candidate order alternating by sample",
+    "attemptsPerSample": 20,
+    "runtimeUnderTest": "AutonomousThoughtSelector class extracted from the exact main production minified bundle; candidate variant applies the PR #23 selector scoring, receipt-gating, and telemetry changes to that same runtime class",
+    "isolation": "SDR, bitwise, event bus, and temporal collaborators were deterministic local stubs so the test isolates the real selector methods. This is a method-level browser A/B, not a full application E2E run and not a production build of the candidate branch.",
+    "timing": "1000 two-candidate evaluateCandidateInquiries calls per sample; per-pair time is the batch duration divided by 1000. Timing is diagnostic only."
+  },
+  "candidate": {
+    "samples": 7,
+    "inquiryRankPreservedAfterUnverifiedAttempts": "7/7",
+    "medianScoreGapAttemptedMinusUntouched": 0,
+    "totalAttemptsEachSample": 20,
+    "unverifiedOutcomesEachSample": 20,
+    "validatedEvidenceCountAfterUnverifiedAttempts": 0,
+    "wisdomScoreAfterUnverifiedAttempts": 0,
+    "globalVerifiedRateWithNoValidatedSamples": 0.5,
+    "totalValidationSamplesAfterUnverifiedAttempts": 0,
+    "authenticatedProvenControl": "7/7 passed",
+    "authenticatedDisprovenControl": "7/7 passed",
+    "authenticatedUnsupportedInternalSupportRejected": "7/7 passed",
+    "scoresFinite": true,
+    "boundedMemory": true,
+    "browserPageErrors": 0,
+    "medianEvaluationBatchMs": 27.1,
+    "medianEvaluationPerPairMs": 0.0271
+  },
+  "gates": {
+    "baselineReproducesUnverifiedPenalty": true,
+    "candidateDoesNotPenalizeUnverifiedWork": true,
+    "authenticatedPositiveAndNegativeControls": true,
+    "authenticatedUnsupportedStatusRejected": true,
+    "finiteScoresAndBoundedMemory": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligibleForFocusedSelectorBehavior": true,
+  "interpretation": "The targeted cognitive-selection defect is reproduced on baseline and removed by the candidate in all seven paired samples. Authenticated positive and negative outcomes continue to influence yield, unsupported authenticated statuses receive no validation credit, and operational experience remains distinct from wisdom. Timing is effectively unchanged within measurement resolution; no speedup is claimed.",
+  "remainingVerification": [
+    "The candidate branch's full npm lint/type-check and production Vite build were not run in this local session.",
+    "The candidate was tested as a patched variant of the exact production selector class, rather than a full app build generated from the candidate source tree.",
+    "Keep PR #23 draft until source-branch lint/type-check and production build are run."
+  ],
+  "note": "Historical local adapter-level evidence only. Exact-source branch validation is produced by the fact-locator-pairing-browser-ab GitHub Actions artifact.",
+  "followUpExactSourceBaseline": "a74140dcd0aa447bf69e7ecdb110693381b85e5b"
+}

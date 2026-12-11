@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 3,
+  "generatedAt": "2026-12-11T01:08:29.614Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/temporary-inquiry-sdr-release-ab",
+  "baselineMainCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateBranchHeadTested": "59f0c9cf6120f85610eed127bd35017a930c9651",
+  "candidatePr": 28,
+  "method": {
+    "browser": "Local headless Chromium via Python Playwright",
+    "samplesPerBuild": 7,
+    "repeatedSelectedInquiriesPerSample": 2100,
+    "controls": [
+      "intentional thought-execution exception",
+      "caller-owned SDR"
+    ],
+    "runtimeUnderTest": "Exact production SDR pool, AutonomousThoughtSelector and FocusedThoughtChainEngine class bodies extracted from the deployed main Vite bundle",
+    "candidateMode": "Exact PR #28 finally-block logic inserted into the extracted production thought-chain method as a local adapter",
+    "dependencies": "Deterministic utility/hash stubs and a stub formulateThoughtChain isolate ownership transfer; the actual SDR class and its 2,048-object preallocated pool are used",
+    "limitations": [
+      "This local A/B does not import candidate source modules through Vite; it applies the exact PR #28 cleanup block to the production thought-chain class body extracted from the baseline deployment.",
+      "The committed source-module Vite/Chromium helper is a separate test path and was not executed in this local container.",
+      "The thought-generation body is stubbed so this experiment verifies resource ownership, not reasoning quality or end-to-end throughput."
+    ]
+  },
+  "metricsDefinition": {
+    "initialPoolSize": 2048,
+    "acquireCalls": "Number of SDR.acquire calls, including the one-time simHash cache clone.",
+    "selectedReleases": "Number of selected inquiry SDRs returned to SDR.release.",
+    "poolDelta": "Final minus initial SDR._pool length. One persistent simHash-cache clone accounts for a -1 candidate delta.",
+    "newBackingAllocations": "Increase in SDR._bufferOffset after the preallocated pool is exhausted; reported separately from pooled acquisitions.",
+    "baselinePoolDelta": "Negative initial pool size when the preallocated pool is fully exhausted; post-exhaustion acquire calls are measured separately as new backing allocations."
+  },
+  "repeatedStress": {
+    "iterationsPerSample": 2100,
+    "baseline": {
+      "samples": 7,
+      "medianAcquireCalls": 2101,
+      "medianSelectedReleases": 0,
+      "medianPoolDelta": -2048,
+      "medianPoolEnd": 0,
+      "medianNewBackingAllocations": 53,
+      "netPoolEntriesConsumed": 2048
+    },
+    "candidate": {
+      "samples": 7,
+      "medianAcquireCalls": 2101,
+      "medianSelectedReleases": 2100,
+      "medianPoolDelta": -1,
+      "medianPoolEnd": 2047,
+      "medianNewBackingAllocations": 0,
+      "netPoolEntriesConsumed": 1,
+      "remainingPoolEntries": 2047
+    }
+  },
+  "exceptionControl": {
+    "samples": 7,
+    "baseline": {
+      "selectedReleaseCalls": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "caught": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "candidate": {
+      "selectedReleaseCalls": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "caught": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  },
+  "callerOwnedControl": {
+    "samples": 7,
+    "candidate": {
+      "selectedReleaseCalls": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "ownershipRetained": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "remainsUnpooled": [
+        true,
+        true,
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    }
+  },
+  "gates": {
+    "baselineShowsUnreturnedTemporarySDRs": true,
+    "candidateReturnsEveryTemporarySDR": true,
+    "candidateReturnsSDROnThrownThought": true,
+    "baselineThrowMissesSDRRelease": true,
+    "callerOwnedSDRRemainsOwnedByCaller": true,
+    "selectorDiagnosticAliasClearedBeforeReuse": true,
+    "ponderingLockAlwaysResets": true,
+    "zeroBrowserPageErrors": true
+  },
+  "promotionEligibleForFocusedOwnershipBehavior": true,
+  "interpretation": "Across 2,100 selected-inquiry cycles the baseline drained all 2,048 preallocated SDR pool entries and then created 53 additional SDR backing allocations. The candidate returned all 2,100 selected temporary SDRs, retained only the one expected simHash cache clone, and needed zero new backing allocations. In all seven exception controls, candidate cleanup ran; in all seven caller-owned controls, the external SDR remained unpooled and unreleased.",
+  "resourceImpact": "Reduces repeated pool depletion and post-exhaustion backing allocations for this selector-driven thought path. No general application speedup is claimed."
+}

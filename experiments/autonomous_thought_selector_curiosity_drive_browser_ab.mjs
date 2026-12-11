@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const candidateRoot = process.cwd();
 const baselineRoot = path.resolve(process.env.BASELINE_ROOT || "../Logic-Octopus-baseline");
-const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3";
+const baselineSha = process.env.BASELINE_SHA || "3c08f9b305947c3489e792a7a7b358e33f4e72bf";
 const reportPath = process.env.CURIOSITY_DRIVE_REPORT ||
   "artifacts/selector/curiosity-drive-browser-ab.json";
 const samples = Math.max(7, Number(process.env.CURIOSITY_DRIVE_SAMPLES || 7));
@@ -25,12 +25,14 @@ async function prepareRoot(root, expected) {
     }
   } else {
     if (
+      source.includes("ucbRadius") ||
+      !source.includes("        explorationBonus +") ||
       !source.includes("const curiosityDrive = Number.isFinite(curiosity)") ||
       !source.includes("curiosityDrive < 0.75") ||
       !source.includes("this.weights.curiosityDrive * curiosityDrive") ||
       !source.includes("curiosityDrive,")
     ) {
-      throw new Error("Candidate source does not contain the separate bounded curiosity-drive signal.");
+      throw new Error("Candidate source must preserve current UCB scoring and contain the separate bounded curiosity-drive signal.");
     }
   }
   const file = path.join(root, harnessRelative);
@@ -314,7 +316,7 @@ try {
   const report = {
     generatedAt: new Date().toISOString(),
     baselineSha,
-    candidateHead: process.env.GITHUB_SHA || "local-working-tree",
+    candidateHead: process.env.CANDIDATE_SHA || process.env.GITHUB_SHA || "local-working-tree",
     design: "Paired Chromium A/B of the actual AutonomousThoughtSelector.evaluateCandidateInquiries() source module. High-familiarity/high-belief target nodes have identical SDR, seed, type and belief; only local curiosity differs. Global curiosity fallback and a genuinely unknown low-curiosity control are tested. Seven sequential alternating-order samples.",
     baseline,
     candidate,
