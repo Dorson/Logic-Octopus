@@ -251,7 +251,7 @@ try {
   const gates = {
     baselineMapScanStarvesTail: baseline.mapFallback.raw.every(row => row.firstTargetCall === null),
     candidateMapScanFindsTailByThirdCall: candidate.mapFallback.raw.every(row =>
-      row.firstTargetCall === 3 && row.targetFoundCount === 1
+      row.firstTargetCall === 3 && row.targetFoundCount === 2
     ),
     baselineActiveSetScanStarvesTail: baseline.activeSet.raw.every(row => row.firstTargetCall === null),
     candidateActiveSetScanFindsTailByThirdCall: candidate.activeSet.raw.every(row =>
