@@ -94,3 +94,44 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
+
+## Temporary selected-inquiry SDR ownership A/B benchmark
+
+`temporary_inquiry_sdr_ownership_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector`, `FocusedThoughtChainEngine.stepContinuousThoughtLoop()` and `SDR` pool modules in Chromium.
+
+The helper wraps the real `SDR.acquire()` and `SDR.release()` to count pool traffic, then records pool occupancy and new backing allocations separately. The production pool begins with 2,048 preallocated SDRs, so an acquire from the pool is not itself a new backing allocation. The default stress run performs 2,100 selected temporary-inquiry cycles per build, plus an intentional execution exception and a caller-owned SDR control. Seven paired samples alternate baseline/candidate order.
+
+Promotion gates require the baseline to show no release/recycling, the candidate to recycle selected temporary SDRs, release on the error path, leave caller-owned SDRs untouched, clear the selector's stale pooled-object alias, reset the pondering lock and produce zero browser page errors.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+TEMP_INQUIRY_SDR_SAMPLES=7 \\
+TEMP_INQUIRY_SDR_ITERATIONS=2100 \\
+node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
+```
+
+The report is written to `artifacts/memory/temporary-inquiry-sdr-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Promote only if the real pool counters show that temporary selected SDRs are returned on both normal and exceptional execution, while caller-owned SDRs remain untouched.
