@@ -7,7 +7,7 @@ permissions:
 jobs:
   locator-pairing:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -28,6 +28,11 @@ jobs:
         with:
           ref: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
           path: selector-baseline
+      # Exact main commit immediately before the graph-scan fairness experiment is tested.
+      - uses: actions/checkout@v6
+        with:
+          ref: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+          path: graph-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -39,6 +44,8 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Share locked dependencies with pinned SDR baseline
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
+      - name: Share locked dependencies with pinned graph baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/graph-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -82,6 +89,13 @@ jobs:
           TEMP_INQUIRY_SDR_SAMPLES: 7
           TEMP_INQUIRY_SDR_ITERATIONS: 2100
         run: node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
+      - name: Run graph scan fairness source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../graph-baseline
+          BASELINE_SHA: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+          GRAPH_SCAN_AB_SAMPLES: 7
+        run: node experiments/selector_graph_scan_fairness_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -114,6 +128,7 @@ jobs:
           path: |
             candidate/artifacts/fact-state/
             candidate/artifacts/memory/temporary-inquiry-sdr-browser-ab.json
+            candidate/artifacts/selector/graph-scan-fairness-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
