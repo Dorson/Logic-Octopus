@@ -138,6 +138,14 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4181
           CANDIDATE_URL: http://127.0.0.1:4174
         run: node experiments/polarity_conflict_transitions_browser_ab.mjs
+      - name: Run internal-only assumption verification tests
+        working-directory: candidate
+        run: node --test --test-force-exit experiments/assumption_verifier_internal_only.test.mjs
+      - name: Run web-fetch redirect and credential isolation browser regression
+        working-directory: candidate
+        env:
+          CANDIDATE_URL: http://127.0.0.1:4174
+        run: node experiments/web_fetch_redirect_safety_browser.mjs
       - name: Run epistemic grounding and dialogue synergy unit tests
         working-directory: candidate
         run: node --test --test-force-exit experiments/epistemic_context_grounding.test.mjs experiments/dialogue_structured_synergy.test.mjs
@@ -178,6 +186,7 @@ jobs:
             candidate/artifacts/dialogue-memory-synergy/
             candidate/artifacts/fact-memory/
             candidate/artifacts/fact-state/
+            candidate/artifacts/web-fetch-security/
             /tmp/reasoning-baseline.log
             /tmp/reasoning-candidate.log
             /tmp/fact-baseline.log

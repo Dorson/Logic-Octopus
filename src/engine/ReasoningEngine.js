@@ -716,21 +716,27 @@ export class ReasoningEngine {
       }
     }
 
-    // Epistemic Safety Pre-Gate: If predicted next state is empirically refuted with high spuriousness
+    // Internal-consistency safety pre-gate: this is a model-based warning, not
+    // independent evidence that the external-world transition is false.
     if (predictedNextState && this.agent?.assumptionVerifier) {
-      const verification = this.agent.assumptionVerifier.verifyAssumption(
+      const assessment = this.agent.assumptionVerifier.verifyAssumption(
         `ToolAction_${name}`,
         predictedNextState,
         { contextSDR: preActionSDR, silent: true }
       );
-      if (!verification.verified && verification.confidence < 0.2 && verification.spuriousness > 0.75) {
+      if (
+        assessment.internalStatus === "INTERNAL_REFUTATION" &&
+        !assessment.internallySupported &&
+        assessment.confidence < 0.2 &&
+        assessment.spuriousness > 0.75
+      ) {
         bus.emit("SYS_LOG", {
           type: "WARN",
-          msg: `ReasoningEngine: Aborted execution of tool [${name}]. Predicted state transition refuted by epistemic verifier (Spuriousness: ${(verification.spuriousness * 100).toFixed(1)}%).`,
+          msg: `ReasoningEngine: Paused tool [${name}] because its predicted state transition conflicts strongly with the current internal model (spuriousness signal: ${(assessment.spuriousness * 100).toFixed(1)}%). This is an internal consistency warning, not an external factual refutation.`,
         });
         if (preActionSDR) SDR.release(preActionSDR);
         if (predictedNextState) SDR.release(predictedNextState);
-        return `Execution of [${name}] aborted: Forward simulation predicted an epistemically unstable/spurious state transition.`;
+        return `Execution of [${name}] paused: forward simulation conflicts strongly with the current internal model. No independent external refutation was established.`;
       }
     }
 

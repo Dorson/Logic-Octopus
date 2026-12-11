@@ -52,6 +52,7 @@ import { KnowledgeSynthesizer } from "../cognition/KnowledgeSynthesizer.js";
 import { BitwiseEpistemicDebate } from "../cognition/BitwiseEpistemicDebate.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
+import { EpistemicEvidenceLedger } from "../cognition/EpistemicEvidenceLedger.js";
 import { vocabularyManager } from "../cognition/VocabularyManager.js";
 
 import { BitwisePersistentHomology } from "../intel/BitwisePersistentHomology.js";
@@ -267,6 +268,9 @@ export class AgentCore {
     this.reflexes = new ReflexEngine(this);
 
     this.knowledge = new KnowledgeManager(this);
+    // Persist source provenance separately from the semantic knowledge graph.
+    // Observations are never treated as independently validated facts by default.
+    this.epistemicEvidenceLedger = new EpistemicEvidenceLedger(this);
     this.persistence = new PersistenceManager(this);
     this.dreaming = new DreamingEngine(this);
     this.syntaxFlywheel = new SyntaxFlywheel(this);
@@ -758,6 +762,9 @@ export class AgentCore {
     }
     if (this.assumptionVerifier && typeof this.assumptionVerifier.destroy === "function") {
       try { this.assumptionVerifier.destroy(); } catch (e) {}
+    }
+    if (this.epistemicEvidenceLedger && typeof this.epistemicEvidenceLedger.destroy === "function") {
+      try { this.epistemicEvidenceLedger.destroy(); } catch (e) {}
     }
     if (this.dialogue && typeof this.dialogue.destroy === "function") {
       try { this.dialogue.destroy(); } catch (e) {}

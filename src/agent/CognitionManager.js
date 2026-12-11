@@ -71,6 +71,7 @@ export class CognitionManager {
     this._gapScanOffset = 0;
     this._preConflictEntropy = null;
     this._lastUnresolvedConflicts = 0;
+    this._appliedValidationRecords = new WeakSet();
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
       Profiler.registerEscapeHandler((reason) => this.escapeStall(reason));
     }
@@ -103,11 +104,93 @@ export class CognitionManager {
     return Number((base + (ceiling - base) * pressure).toFixed(4));
   }
 
+  /**
+   * Applies one authenticated evidence event to scalar coherence / epistemic entropy.
+   * Repeated or caller-forged records are ignored; unresolved conflicts block contraction.
+   */
+  applyValidatedEvidenceDelta(evidenceValidation) {
+    const ledger = this.agent?.epistemicEvidenceLedger;
+    if (
+      !evidenceValidation ||
+      typeof evidenceValidation !== "object" ||
+      !ledger ||
+      typeof ledger.isValidationRecord !== "function" ||
+      !ledger.isValidationRecord(evidenceValidation) ||
+      evidenceValidation.validated !== true ||
+      !Number.isFinite(evidenceValidation.evidenceGain) ||
+      evidenceValidation.evidenceGain <= 0 ||
+      this._appliedValidationRecords.has(evidenceValidation)
+    ) {
+      return { applied: false, reason: "missing, untrusted, duplicate, or zero-gain evidence record" };
+    }
+
+    this._appliedValidationRecords.add(evidenceValidation);
+    const a = this.agent;
+    const gain = Math.max(0, Math.min(1, evidenceValidation.evidenceGain));
+    const { unresolvedCount } = this._collectConflictState();
+    const entropyBefore = Number.isFinite(a.entropy) ? a.entropy : 0.5;
+    const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
+
+    if (unresolvedCount === 0) {
+      // Small, bounded response: evidence can improve calibration, not create certainty.
+      const contraction = Math.min(0.06, 0.06 * gain);
+      a.entropy = Number(Math.max(0.02, entropyBefore * (1.0 - contraction)).toFixed(4));
+      a.coherence = Number(Math.min(0.98, coherenceBefore + 0.015 * gain).toFixed(4));
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
+    } else {
+      // Evidence does not erase unrelated unresolved conflicts or lower their floor.
+      if (this._preConflictEntropy === null) this._preConflictEntropy = entropyBefore;
+      this._lastUnresolvedConflicts = unresolvedCount;
+      const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+      a.entropy = Math.min(0.95, Math.max(entropyBefore, 0.02, floor));
+    }
+
+    const result = {
+      applied: true,
+      evidenceGain: gain,
+      unresolvedCount,
+      entropyBefore,
+      entropyAfter: a.entropy,
+      coherenceBefore,
+      coherenceAfter: a.coherence
+    };
+    bus.emit("SYS_LOG", {
+      type: "EVIDENCE",
+      msg: `[Validated Evidence Event] Gain ${gain.toFixed(3)}; unresolved conflicts ${unresolvedCount}; entropy ${entropyBefore.toFixed(4)} -> ${a.entropy.toFixed(4)}.`
+    });
+    return result;
+  }
+
   updateConflictEntropy(options = {}) {
     const a = this.agent;
     if (!a) return 0.25;
     const { unresolvedCount } = this._collectConflictState();
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
+    const evidenceLedger = a.epistemicEvidenceLedger;
+    const evidenceValidation = options.evidenceValidation || null;
+    const ledgerGain = Boolean(
+      evidenceLedger &&
+      typeof evidenceLedger.isValidationRecord === "function" &&
+      evidenceLedger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true &&
+      Number.isFinite(evidenceValidation.evidenceGain)
+    ) ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain)) : 0;
+
+    // A context partition changes representation, not the truth status of either claim.
+    // Preserve remaining conflict pressure, but do not grant a global certainty contraction.
+    if (options.contextScopedPartition || options.conflictStateChanged) {
+      if (unresolvedCount > 0) {
+        if (this._preConflictEntropy === null) this._preConflictEntropy = prevEntropy;
+        this._lastUnresolvedConflicts = unresolvedCount;
+        const floor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
+        a.entropy = Math.min(0.95, Math.max(0.02, floor));
+        return a.entropy;
+      }
+      this._preConflictEntropy = null;
+      this._lastUnresolvedConflicts = 0;
+      return prevEntropy;
+    }
 
     if (unresolvedCount > 0) {
       if (this._preConflictEntropy === null) {
@@ -120,11 +203,17 @@ export class CognitionManager {
     }
 
     if (this._preConflictEntropy !== null || (options.contradictionResolved && this._lastUnresolvedConflicts > 0)) {
+      if (!(ledgerGain > 0)) {
+        // Conflict disappearance / correction is not independent confirmation.
+        this._preConflictEntropy = null;
+        this._lastUnresolvedConflicts = 0;
+        return prevEntropy;
+      }
       const basePre = this._preConflictEntropy !== null ? this._preConflictEntropy : prevEntropy;
       const mdlf = a.mdlfEngine || a.mdlf;
       if (mdlf && typeof mdlf.stepWisdomLyapunov === "function" && options.stepMdlf !== false) {
         mdlf.stepWisdomLyapunov({
-          evidenceGain: 0.85,
+          evidenceGain: Math.max(0, Math.min(1, ledgerGain)),
           contradictionResolved: true,
           noiseLevel: 0
         });
@@ -178,7 +267,7 @@ export class CognitionManager {
     this.agent = null;
   }
 
-  metaReasoning() {
+  metaReasoning(options = {}) {
     const a = this.agent;
 
     // Step 119: Update Bitwise Emotional Model using real-time dynamic metaprocess metrics
@@ -205,7 +294,19 @@ export class CognitionManager {
 
     // Ground scalar entropy & coherence in MDLF PAC-Bayes Lyapunov flow, SVGD, SMC normalized entropy, dialectic synthesis & graph conflict pressure
     const { unresolvedCount } = this._collectConflictState();
-    const wisdomDeltaGain = (a.thoughtSelector?.wisdomScore || 0) > 0 || (a.dialecticFlywheel?.totalParadoxesResolved || 0) > 0 || (a.mdlf?.wisdomLyapunovTotal || 0) > 0;
+    const evidenceLedger = a.epistemicEvidenceLedger || null;
+    const evidenceValidation = options.evidenceValidation || null;
+    const validatedGain = Boolean(
+      evidenceLedger &&
+      typeof evidenceLedger.isValidationRecord === "function" &&
+      evidenceLedger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true &&
+      Number.isFinite(evidenceValidation.evidenceGain) &&
+      evidenceValidation.evidenceGain > 0
+    ) ? Math.max(0, Math.min(1, evidenceValidation.evidenceGain)) : 0;
+    // A one-time validation event is supplied to this cycle explicitly; persistent
+    // ledger history must never replay the same coherence/entropy bonus while idle.
+    const wisdomDeltaGain = validatedGain > 0;
     if (wisdomDeltaGain && unresolvedCount === 0) {
       a.coherence = Number(Math.min(0.98, Math.max(a.coherence ?? 0.5, (a.coherence ?? 0.5) + 0.015)).toFixed(4));
     }
@@ -253,8 +354,8 @@ export class CognitionManager {
     if (activeEntropies.length > 0) {
       variationalTerm = activeEntropies.reduce((s, v) => s + v, 0) / activeEntropies.length;
     }
-    const pacBonus = a.mdlf && a.mdlf.totalEvaluations > 0 ? Math.max(0, (1.0 - Math.min(1.0, a.mdlf.currentPacBound || 0.5)) * 0.08) : 0;
-    const wisdomCompaction = Math.min(0.22, ((a.thoughtSelector?.wisdomScore || 0) * 0.004) + ((a.dialecticFlywheel?.totalParadoxesResolved || 0) * 0.03) + pacBonus);
+    // Only the explicit validation record for this invocation can compact entropy.
+    const wisdomCompaction = wisdomDeltaGain ? Math.min(0.22, validatedGain * 0.22) : 0;
     const targetEntropy = Math.max(0.04, Math.min(0.95, 0.55 * variationalTerm + 0.45 * structuralDisorder - wisdomCompaction));
     const prevEntropy = Number.isFinite(a.entropy) ? a.entropy : 0.50;
     if (unresolvedCount > 0) {
@@ -265,17 +366,25 @@ export class CognitionManager {
       const conflictFloor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
       a.entropy = Math.min(0.95, Math.max(0.02, conflictFloor));
     } else if (this._preConflictEntropy !== null) {
-      const basePre = this._preConflictEntropy;
-      const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
       const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-      a.entropy = Math.min(contracted, nextEntropy);
-      a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      if (wisdomDeltaGain) {
+        const basePre = this._preConflictEntropy;
+        const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+        a.entropy = Math.min(contracted, nextEntropy);
+        a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      } else {
+        // The conflict is no longer represented, but without validated evidence
+        // epistemic uncertainty is not permitted to contract.
+        a.entropy = Math.max(prevEntropy, nextEntropy);
+      }
       this._preConflictEntropy = null;
       this._lastUnresolvedConflicts = 0;
     } else {
       this._lastUnresolvedConflicts = 0;
       const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : nextEntropy;
+      // Without validated evidence, structural metrics may raise uncertainty but
+      // must not claim a reduction in epistemic uncertainty.
+      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : Math.max(prevEntropy, nextEntropy);
     }
 
     // FLYWHEEL INTEGRATION: Critical Entropy Overload -> Autonomic Sleep/Consolidation

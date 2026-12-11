@@ -103,9 +103,24 @@ export function registerWebTools(forge) {
         const url = args.trim();
         if (!url.startsWith("http"))
           return "Error: Must provide a valid HTTP/HTTPS URL.";
+        const ledger = forge.agent?.epistemicEvidenceLedger;
+        if (
+          ledger &&
+          typeof ledger.isAdmissibleSourceUrl === "function" &&
+          !ledger.isAdmissibleSourceUrl(url)
+        ) {
+          return "Error: Source fetch is restricted to public HTTP/HTTPS URLs without embedded credentials or obvious local/private destinations.";
+        }
 
         // Native fetch (without proxy) + DOMParser with 8s timeout
-        const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+        const response = await fetch(url, {
+          signal: AbortSignal.timeout(8000),
+          // Do not follow a validated public URL into an unvalidated redirect target.
+          redirect: "error",
+          // A user-selected source must never inherit app cookies or page referrer data.
+          credentials: "omit",
+          referrerPolicy: "no-referrer"
+        });
         if (!response.ok) return `HTTP Error: ${response.status}`;
         const html = await response.text();
 
@@ -118,7 +133,7 @@ export function registerWebTools(forge) {
         );
         noisyElements.forEach((el) => el.remove());
 
-        // Extract semantic content: headings, paragraphs, and lists
+        // Extract semantic content: headings, paragraphs, and lists.
         const semanticTags = Array.from(
           doc.querySelectorAll("h1, h2, h3, p, li"),
         );
@@ -128,17 +143,111 @@ export function registerWebTools(forge) {
           .join("\n");
         if (!text) {
           // Fallback if no clean semantic tags
-          text = doc.body.innerText.replace(/\s+/g, " ");
+          text = doc.body?.innerText?.replace(/\s+/g, " ") || "";
         }
 
-        text = text.trim().substring(0, 3000);
-        return `[Extracted Semantic Content from ${url}]:\n${text}...`;
+        const sourceText = text.trim().slice(0, 250000);
+        const displayText = sourceText.slice(0, 3000);
+        const readMeta = (...selectors) => {
+          for (const selector of selectors) {
+            const value = doc.querySelector(selector)?.getAttribute("content");
+            if (value && value.trim()) return value.trim();
+          }
+          return "";
+        };
+        const canonicalUrl = doc.querySelector('link[rel="canonical"]')?.href || "";
+        const pageTitle = doc.title || readMeta('meta[property="og:title"]', 'meta[name="title"]');
+        const publisher = readMeta(
+          'meta[property="og:site_name"]',
+          'meta[name="application-name"]',
+          'meta[name="publisher"]'
+        );
+        const author = readMeta('meta[name="author"]', 'meta[property="article:author"]');
+        const publishedAt = readMeta(
+          'meta[property="article:published_time"]',
+          'meta[name="datePublished"]',
+          'meta[itemprop="datePublished"]',
+          'meta[name="pubdate"]'
+        );
+        const finalUrl = response.url || url;
+
+        let observationNote = "\n[Source Observation] Not recorded; this fetch is not evidence.";
+        try {
+          if (ledger && typeof ledger.recordWebObservation === "function" && sourceText.length >= 20) {
+            const capture = await ledger.recordWebObservation({
+              requestedUrl: url,
+              finalUrl,
+              canonicalUrl,
+              httpStatus: response.status,
+              contentType: response.headers?.get("content-type") || "",
+              lastModified: response.headers?.get("last-modified") || "",
+              title: pageTitle,
+              publisher,
+              author,
+              publishedAt,
+              sourceText,
+              excerpt: sourceText.slice(0, 2400)
+            });
+            if (capture?.recorded) {
+              const obs = capture.observation;
+              observationNote =
+                `\n[Source Observation: OBSERVED / NOT VERIFIED] ID: ${obs.id}; Host: ${obs.sourceHost}; Retrieved: ${obs.retrievedAt}; Excerpt SHA-256: ${obs.contentHash || "unavailable"}; persisted: ${capture.persisted}. A fetched page is a source record, not proof that its claims are true.`;
+            }
+          }
+        } catch (captureError) {
+          observationNote = `\n[Source Observation] Capture failed: ${captureError?.message || "unknown error"}.`;
+        }
+
+        return `[Extracted Semantic Content from ${finalUrl}]:\n${displayText}...${observationNote}`;
       } catch (e) {
-        return `Fetch Error: ${e.message} (Note: Direct native fetch may be blocked by CORS unless the target server allows it)`;
+        return `Fetch Error: ${e.message} (Redirects are intentionally blocked; provide the final public URL directly. Direct native fetch may also be blocked by CORS.)`;
       }
     },
-    "Fetches and extracts semantic text content from a public URL using native DOMParser.",
+    "Fetches semantic text from a public URL without following redirects or sending browser credentials/referrers. Provide the final URL directly.",
     [{ name: "url", type: "string", desc: "The HTTP/HTTPS URL to fetch" }],
+    null,
+    null,
+    "WEB",
+  );
+
+  forge._nat(
+    "web_source_observations",
+    async (args) => {
+      const ledger = forge.agent?.epistemicEvidenceLedger;
+      if (!ledger || typeof ledger.getObservations !== "function") {
+        return "Epistemic source observation ledger unavailable.";
+      }
+
+      const requestedLimit = Number.parseInt(String(args || "10").trim(), 10);
+      const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(50, requestedLimit)) : 10;
+      const observations = await ledger.getObservations({ limit });
+      const snapshot = ledger.getSnapshot?.() || {};
+
+      if (observations.length === 0) {
+        return "No source observations have been recorded yet. Use web_fetch on a public URL to capture a provenance record.";
+      }
+
+      const lines = observations.map((item, index) => {
+        const hash = item.contentHash || "SHA-256 unavailable";
+        const title = item.title || "(untitled source)";
+        const publisher = item.publisher ? ` | Publisher: ${item.publisher}` : "";
+        const published = item.publishedAt ? ` | Page date: ${item.publishedAt}` : "";
+        return `${index + 1}. [${item.status}] ${title} — ${item.sourceHost}${publisher}${published}
+   Retrieved: ${item.retrievedAt}
+   URL: ${item.finalUrl}
+   Fingerprint (${item.hashScope || "unknown scope"}): ${hash}
+   Excerpt: ${item.excerpt}`;
+      });
+
+      return [
+        `Source observations: ${snapshot.observationCount || observations.length} stored; showing ${observations.length}.`,
+        "All records are UNVERIFIED_SOURCE_OBSERVATION. They prove only that content was captured from a URL, not that any claim is true.",
+        "Different hosts or matching content fingerprints do not establish claim-level independence or corroboration.",
+        ...lines
+      ].join("\n");
+    },
+    "Lists provenance records captured by web_fetch. Observations remain unverified and cannot award wisdom or contract epistemic entropy.",
+    [{ name: "limit", type: "number", desc: "Maximum number of recent observations to show (1-50; default 10)" }],
     null,
     null,
     "WEB",

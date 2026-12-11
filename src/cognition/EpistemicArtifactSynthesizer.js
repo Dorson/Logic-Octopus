@@ -37,33 +37,79 @@ export class EpistemicArtifactSynthesizer {
 
     const premise = thoughtData.premise || options.premise || "Autonomous Epistemic Inquiry";
     const conclusion = thoughtData.conclusionText || thoughtData.conclusion || "";
-    const status = thoughtData.verificationStatus || options.verificationStatus || "FRONTIER";
-    const evidenceGain = Number((thoughtData.evidenceGainActual !== undefined ? thoughtData.evidenceGainActual : options.evidenceGainActual || 0.65).toFixed(3));
+    const internalStatus = thoughtData.verificationStatus || options.verificationStatus || "FRONTIER";
+    const ledger = this.agent?.epistemicEvidenceLedger;
+    const evidenceValidation = thoughtData.evidenceValidation || options.evidenceValidation || null;
+    const evidenceValidated = Boolean(
+      ledger &&
+      typeof ledger.isValidationRecord === "function" &&
+      ledger.isValidationRecord(evidenceValidation) &&
+      evidenceValidation?.validated === true
+    );
+    const status = evidenceValidated && typeof evidenceValidation.status === "string"
+      ? evidenceValidation.status
+      : "UNVERIFIED_INTERNAL";
+    const evidenceGain = evidenceValidated && Number.isFinite(evidenceValidation.evidenceGain)
+      ? Number(Math.max(0, Math.min(1, evidenceValidation.evidenceGain)).toFixed(3))
+      : 0;
+    const internalProgressScore = Number.isFinite(thoughtData.internalProgressScore)
+      ? Number(Math.max(0, Math.min(1, thoughtData.internalProgressScore)).toFixed(3))
+      : 0;
 
     const wisdomScore = this.agent?.thoughtSelector?.wisdomScore || 0;
     const wisdomStatus = this.agent?.thoughtSelector?.getWisdomStatus?.() || { wisdomTitle: "Nascent Mind", maturityPct: 0.1 };
 
-    // 1. Extract formal theorems & proven propositions
+    // Internal "[PROVEN]" tags describe model support, not externally verified theorems.
     const rawSteps = thoughtData.steps || options.steps || [];
-    const theorems = rawSteps
+    const provisionalPropositions = rawSteps
       .filter(s => s && (s.tag === "[PROVEN]" || s.tag === "[DISPROVEN]"))
       .map(s => ({
+        claimId: String(s.claimId || s.id || ""),
         concept: s.concept || "unnamed",
         statement: s.premise || "",
-        tag: s.tag,
+        internalTag: s.tag,
         polarity: s.polarity || "[POSITIVE]",
-        relation: s.relation || "entails",
-        confidence: typeof s.entailment === "number" ? Number(s.entailment.toFixed(2)) : 0.85
+        relation: s.relation || "candidate_entails",
+        internalConfidence: typeof s.entailment === "number" ? Number(s.entailment.toFixed(2)) : null
+      }));
+    const validatedClaimIds = new Set(
+      Array.isArray(evidenceValidation?.validatedClaimIds)
+        ? evidenceValidation.validatedClaimIds.map(String)
+        : []
+    );
+    const theorems = provisionalPropositions
+      .filter(p => evidenceValidated && p.claimId && validatedClaimIds.has(p.claimId))
+      .map(p => ({
+        claimId: p.claimId,
+        concept: p.concept,
+        statement: p.statement,
+        tag: p.internalTag,
+        polarity: p.polarity,
+        relation: p.relation,
+        confidence: p.internalConfidence
       }));
 
-    // 2. Extract dialectic syntheses (thesis-antithesis resolution)
+    // Generated triads remain candidate syntheses unless the receipt names this conflict.
     const rawTriads = thoughtData.dialecticTriads || options.dialecticTriads || [];
-    const dialecticTriads = rawTriads.map(t => ({
+    const candidateSyntheses = rawTriads.map(t => ({
       thesis: t.thesis,
       antithesis: t.antithesis,
       synthesis: t.synthesis,
-      context: t.context || ""
+      context: t.context || "",
+      epistemicallyResolved: false,
+      evidenceGrounded: false
     }));
+    const validatedConflictIds = new Set(
+      Array.isArray(evidenceValidation?.validatedConflictIds)
+        ? evidenceValidation.validatedConflictIds.map(String)
+        : []
+    );
+    const dialecticTriads = candidateSyntheses
+      .filter((t, index) => {
+        const raw = rawTriads[index];
+        return evidenceValidated && raw?.conflictId && validatedConflictIds.has(String(raw.conflictId));
+      })
+      .map(t => ({ ...t, epistemicallyResolved: true, evidenceGrounded: true }));
 
     // 3. Extract multi-cortex interplay consensus
     const cortexConsensus = this._extractCortexConsensus(thoughtData, options);
@@ -81,14 +127,19 @@ export class EpistemicArtifactSynthesizer {
       premise,
       conclusion,
       status,
+      internalStatus,
+      evidenceValidated,
       evidenceGain,
+      internalProgressScore,
       wisdom: {
         score: wisdomScore,
         title: wisdomStatus.wisdomTitle,
         maturityPct: wisdomStatus.maturityPct
       },
       theorems,
+      provisionalPropositions,
       dialecticTriads,
+      candidateSyntheses,
       cortexConsensus,
       coreUpdates: thoughtData.coreUpdatesApplied || options.coreUpdatesApplied || {},
       toolsDispatched,
@@ -114,22 +165,27 @@ export class EpistemicArtifactSynthesizer {
         timestamp: artifact.timestamp,
         premise: artifact.premise,
         status: artifact.status,
+        internalStatus: artifact.internalStatus,
+        evidenceValidated: artifact.evidenceValidated,
         evidenceGain: artifact.evidenceGain,
+        internalProgressScore: artifact.internalProgressScore,
         theoremsCount: artifact.theorems.length,
+        provisionalPropositionsCount: artifact.provisionalPropositions.length,
         dialecticCount: artifact.dialecticTriads.length,
+        candidateSynthesisCount: artifact.candidateSyntheses.length,
         jsonFile: jsonPath,
         mdFile: mdPath
       });
 
       // Update consolidated /memory/knowledge_synthesis.json
-      if (theorems.length > 0 || dialecticTriads.length > 0) {
+      if (artifact.evidenceValidated && (theorems.length > 0 || dialecticTriads.length > 0)) {
         await this._updateKnowledgeSynthesis(artifact);
       }
 
       // Append concise audit line to scratchpad
       await VFS.append(
         "/memory/scratchpad.txt",
-        `\n[Artifact Committed] #${artifact.index} "${artifact.premise}" -> ${artifact.status} (Evidence Gain: ${artifact.evidenceGain}, Theorems: ${artifact.theorems.length}, Triads: ${artifact.dialecticTriads.length})\n`
+        `\n[Artifact Committed] #${artifact.index} "${artifact.premise}" -> ${artifact.status} (Validated: ${artifact.evidenceValidated}, Evidence Gain: ${artifact.evidenceGain}, Internal Progress: ${artifact.internalProgressScore}, Provisional Propositions: ${artifact.provisionalPropositions.length}, Theorems: ${artifact.theorems.length}, Candidate Syntheses: ${artifact.candidateSyntheses.length})\n`
       );
 
       bus.emit("SYS_EPISTEMIC_ARTIFACT", artifact);
@@ -160,8 +216,10 @@ export class EpistemicArtifactSynthesizer {
       ``,
       `**Artifact ID**: \`${artifact.id}\`  `,
       `**Timestamp**: ${artifact.timestamp}  `,
-      `**Verification Status**: \`${artifact.status}\`  `,
-      `**Evidence Gain**: ${artifact.evidenceGain}  `,
+      `**Epistemic Status**: \`${artifact.status}\`  `,
+      `**Independent Evidence Validated**: ${artifact.evidenceValidated}  `,
+      `**Validated Evidence Gain**: ${artifact.evidenceGain}  `,
+      `**Internal Progress Score**: ${artifact.internalProgressScore}  `,
       `**Epistemic Wisdom**: ${artifact.wisdom.title} (${artifact.wisdom.score} points)  `,
       ``,
       `## Synthesized Conclusion`,
@@ -177,19 +235,38 @@ export class EpistemicArtifactSynthesizer {
       lines.push(``);
     }
 
+    if (artifact.provisionalPropositions.length > 0) {
+      lines.push(`## Provisional Internal Propositions`);
+      for (const proposition of artifact.provisionalPropositions) {
+        lines.push(`- **${proposition.internalTag}** ${proposition.concept}: ${proposition.statement} (internal confidence: ${proposition.internalConfidence ?? "unrated"})`);
+      }
+      lines.push(``);
+    }
+
+    if (artifact.candidateSyntheses.length > 0) {
+      lines.push(`## Candidate Dialectic Syntheses (Not Factually Resolved)`);
+      for (const tri of artifact.candidateSyntheses) {
+        lines.push(`- **Thesis**: ${tri.thesis}`);
+        lines.push(`  **Antithesis**: ${tri.antithesis}`);
+        lines.push(`  **Candidate synthesis**: *${tri.synthesis}*`);
+        lines.push(`  **Evidence grounded**: No`);
+      }
+      lines.push(``);
+    }
+
     if (artifact.dialecticTriads.length > 0) {
-      lines.push(`## Dialectic Triads & Higher-Order Syntheses`);
+      lines.push(`## Independently Validated Dialectic Resolutions`);
       for (const tri of artifact.dialecticTriads) {
         lines.push(`- **Thesis**: ${tri.thesis}`);
         lines.push(`  **Antithesis**: ${tri.antithesis}`);
-        lines.push(`  **Synthesis**: *${tri.synthesis}*`);
+        lines.push(`  **Validated synthesis**: *${tri.synthesis}*`);
       }
       lines.push(``);
     }
 
     if (artifact.cortexConsensus && Array.isArray(artifact.cortexConsensus.opinions) && artifact.cortexConsensus.opinions.length > 0) {
-      lines.push(`## Multi-Cortex Interplay Peer Review`);
-      lines.push(`*Average Peer Confidence*: ${artifact.cortexConsensus.confidence}  `);
+      lines.push(`## Internal Cortex Agreement (Not Independent Evidence)`);
+      lines.push(`*Internal Agreement Score* (not factual confidence): ${artifact.cortexConsensus.confidence}  `);
       for (const op of artifact.cortexConsensus.opinions) {
         lines.push(`- **[${op.source}]**: ${op.message} *(conf: ${op.confidence})*`);
       }
@@ -223,30 +300,46 @@ export class EpistemicArtifactSynthesizer {
 
     if (lastConsensus && Array.isArray(lastConsensus.opinions)) {
       return {
-        confidence: Number((lastConsensus.confidence || 0.85).toFixed(2)),
-        epistemicEntropy: Number((lastConsensus.epistemicEntropy || 0).toFixed(3)),
-        synthesizedText: lastConsensus.synthesizedText || "Consensus aligned.",
+        // Preserve the model's internal agreement score, but never label it factual
+        // confidence or independent evidence.
+        confidence: Number.isFinite(lastConsensus.confidence)
+          ? Number(lastConsensus.confidence.toFixed(2))
+          : 0.5,
+        confidenceType: "internal_agreement_score",
+        evidenceValidated: false,
+        epistemicEntropy: Number.isFinite(lastConsensus.epistemicEntropy)
+          ? Number(lastConsensus.epistemicEntropy.toFixed(3))
+          : null,
+        entropyType: "internal_representation_metric",
+        synthesizedText: `Internal cortex agreement only (not independent evidence): ${lastConsensus.synthesizedText || "No synthesis text available."}`,
         opinions: lastConsensus.opinions.map(op => ({
           source: op.source || "Cortex",
-          confidence: Number((op.confidence || 0.8).toFixed(2)),
-          message: op.message || ""
+          confidence: Number.isFinite(op.confidence) ? Number(op.confidence.toFixed(2)) : 0.5,
+          confidenceType: "internal_opinion_score",
+          evidenceValidated: false,
+          message: `Internal opinion only (not independent evidence): ${op.message || "No message supplied."}`
         }))
       };
     }
 
-    // Fallback: Construct from registered cortices
+    // Fallback: registered cortices are components of one system, not independent reviewers.
     const cortexList = interplay?.registeredCortexes
       ? Array.from(interplay.registeredCortexes.keys())
       : ["Logic", "Memory", "Compassion", "Decision", "Discovery", "WorldModel", "Language"];
 
     return {
-      confidence: 0.88,
-      epistemicEntropy: 0.0,
-      synthesizedText: "Internal cortex consensus affirmed.",
+      confidence: 0.5,
+      confidenceType: "internal_agreement_score",
+      evidenceValidated: false,
+      epistemicEntropy: null,
+      entropyType: "internal_representation_metric",
+      synthesizedText: "No independent source evidence is attached; these are internal components, not external reviewers.",
       opinions: cortexList.map(name => ({
         source: name,
-        confidence: 0.88,
-        message: `${name} cortex verified internal coherence.`
+        confidence: 0.5,
+        confidenceType: "internal_opinion_score",
+        evidenceValidated: false,
+        message: `${name} is an internal component; no independent source evidence is attached.`
       }))
     };
   }

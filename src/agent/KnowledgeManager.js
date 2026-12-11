@@ -57,7 +57,7 @@ export class KnowledgeManager {
       locatorConflicts: 0
     };
     this._scopedResolutions = new Map();
-    this._awardedConflictKeys = new Set();
+    this._handledConflictKeys = new Set();
   }
 
   clusterKnowledge() {
@@ -829,10 +829,9 @@ export class KnowledgeManager {
       const scoped = this._getScopedResolution(subjectNode, subject, verb);
       const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims);
 
-      // Skip conflicts explicitly partitioned into orthogonal contexts via DialecticSynthesisFlywheel
-      if (scoped && scoped.claimSignature === claimSignature) {
-        continue;
-      }
+      // Context partitioning is metadata, not proof that a factual conflict vanished.
+      // Keep it globally unresolved and annotate it until claim-level evidence resolves it.
+      const contextPartitioned = Boolean(scoped && scoped.claimSignature === claimSignature);
 
       // 1. Polarity conflicts (same subject + verb + object, compatible locator)
       const collidedPolarObjects = new Set();
@@ -854,7 +853,8 @@ export class KnowledgeManager {
             verb,
             object: neg.object,
             assumptions: [posClaimId, negClaimId],
-            claimSignature
+            claimSignature,
+            contextPartitioned
           });
         }
       }
@@ -875,7 +875,8 @@ export class KnowledgeManager {
             `fact:${subject}:${verb}:positive:${objs[0]}${loc0 ? `@${loc0}` : ""}`,
             `fact:${subject}:${verb}:positive:${objs[1]}${loc1 ? `@${loc1}` : ""}`
           ],
-          claimSignature
+          claimSignature,
+          contextPartitioned
         });
       }
 
@@ -895,7 +896,8 @@ export class KnowledgeManager {
               `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[0]}`,
               `fact:${subject}:${verb}:positive:${obj}@${sortedLocs[1]}`
             ],
-            claimSignature
+            claimSignature,
+            contextPartitioned
           });
         }
       }
@@ -954,37 +956,8 @@ export class KnowledgeManager {
     }
   }
 
-  _awardReconciliationWisdom(conflictKey, domain = "StructuredReconciliation") {
-    if (!conflictKey || this._awardedConflictKeys.has(conflictKey)) return false;
-    this._awardedConflictKeys.add(conflictKey);
 
-    const a = this.agent;
-    const mdlf = a?.mdlfEngine || a?.mdlf;
-    if (mdlf && typeof mdlf.stepWisdomLyapunov === "function") {
-      mdlf.stepWisdomLyapunov({
-        evidenceGain: 0.85,
-        contradictionResolved: true,
-        noiseLevel: 0
-      });
-    }
-
-    if (a?.thoughtSelector) {
-      const ts = a.thoughtSelector;
-      ts.wisdomScore = Number(((ts.wisdomScore || 0) + 1).toFixed(1));
-      const progress = ts.wisdomScore / 150.0;
-      ts.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
-      ts.wisdomTitle = typeof ts.getMaturityTitle === "function" ? ts.getMaturityTitle() : (ts.wisdomTitle || "Initiate");
-      a.wisdomScore = ts.wisdomScore;
-      a.epistemicMaturity = ts.epistemicMaturity;
-      a.wisdomTitle = ts.wisdomTitle;
-      if (a.dialecticFlywheel) {
-        a.dialecticFlywheel.wisdomScore = ts.wisdomScore;
-      }
-    }
-    return true;
-  }
-
-  _awardResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts = []) {
+  _recordResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts = []) {
     const activeKeySet = new Set((activeConflicts || []).map((c) => c.key));
     let resolvedAny = false;
     for (const key of prevKeys) {
@@ -996,7 +969,7 @@ export class KnowledgeManager {
           rec.resolvedBy = "structured_transition";
           this.agent.truthMaintenanceEngine.stats.nogoodsResolved++;
         }
-        this._awardReconciliationWisdom(key);
+        this._handledConflictKeys.add(key);
         resolvedAny = true;
       }
     }
@@ -1022,8 +995,9 @@ export class KnowledgeManager {
       }
     }
 
-    const resolvedAny = this._awardResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts);
-    this.agent?.cognition?.updateConflictEntropy?.({ contradictionResolved: resolvedAny });
+    const resolvedAny = this._recordResolvedConflictTransitions(prevKeys, subjectNode, activeConflicts);
+    // A structured conflict disappearing is a state transition, not independent evidence.
+    this.agent?.cognition?.updateConflictEntropy?.({ conflictStateChanged: resolvedAny });
   }
 
   getStructuredConflictSummary() {
@@ -1119,7 +1093,6 @@ export class KnowledgeManager {
       : `${normSubj} ${normVerb} ${normObjB}`;
 
     let synthesis = null;
-    const prevWisdom = this.agent?.thoughtSelector?.wisdomScore ?? 0;
     if (this.agent?.dialecticFlywheel?.synthesizeContradiction) {
       synthesis = this.agent.dialecticFlywheel.synthesizeContradiction(
         { statement: thesisStmt, context: thesisContext, confidence: 0.85 },
@@ -1146,22 +1119,9 @@ export class KnowledgeManager {
     subjectNode.scopedResolutions[normVerb] = record;
     this._scopedResolutions.set(`${normSubj}::${normVerb}`, record);
     for (const k of prevKeys) {
-      this._awardedConflictKeys.add(k);
+      this._handledConflictKeys.add(k);
     }
 
-    if (this.agent?.thoughtSelector && this.agent.thoughtSelector.wisdomScore <= prevWisdom) {
-      const ts = this.agent.thoughtSelector;
-      ts.wisdomScore = Number(((ts.wisdomScore || 0) + 1).toFixed(1));
-      const progress = ts.wisdomScore / 150.0;
-      ts.epistemicMaturity = Math.min(1.0, Number((0.05 + 0.95 * (progress / (1.0 + progress))).toFixed(3)));
-      ts.wisdomTitle = typeof ts.getMaturityTitle === "function" ? ts.getMaturityTitle() : (ts.wisdomTitle || "Initiate");
-      this.agent.wisdomScore = ts.wisdomScore;
-      this.agent.epistemicMaturity = ts.epistemicMaturity;
-      this.agent.wisdomTitle = ts.wisdomTitle;
-    }
-    if (this.agent?.dialecticFlywheel && this.agent?.thoughtSelector) {
-      this.agent.dialecticFlywheel.wisdomScore = this.agent.thoughtSelector.wisdomScore;
-    }
 
     if (this.agent?.truthMaintenanceEngine) {
       const claimA = `fact:${normSubj}:${normVerb}:positive:${normObjA}`;
@@ -1179,10 +1139,14 @@ export class KnowledgeManager {
     graph.markDirty(subjectNode.id);
     graph.markConflictDirty(subjectNode.id);
     const summary = this.getStructuredConflictSummary();
-    this.agent?.cognition?.updateConflictEntropy?.({ contradictionResolved: true });
+    // Context-scoping separates claims; it does not establish which claim is true.
+    this.agent?.cognition?.updateConflictEntropy?.({ contextScopedPartition: true });
 
     return {
       reconciled: true,
+      resolutionStatus: "CONTEXT_PARTITIONED",
+      epistemicallyResolved: false,
+      evidenceGrounded: false,
       subject: normSubj,
       verb: normVerb,
       claimSignature,

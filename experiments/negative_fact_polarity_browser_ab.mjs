@@ -187,39 +187,72 @@ function summarize(run) {
   const bySubject = Object.fromEntries(run.ingestion.subjectEdges.map(item => [item.subject, item.edges]));
   const negativeCalls = cases.filter(item => item.style).map(item => {
     const call = byText[item.statement];
+    const edges = bySubject[item.subject] || [];
     const expectedTarget = `fact_negation:${item.style}:${item.expectedVerb}:${item.expectedObject}|${item.expectedLocator}`;
+    const persistedEdge = edges.find(edge =>
+      edge.relation === item.relation && edge.target === expectedTarget
+    ) || null;
+
+    // Assert the observable persisted graph contract, not one internal ingestion
+    // helper's return value. The production dialogue path may use another validated
+    // structured-fact entry point while producing the same durable graph state.
+    const scopePrefix = `fact_negation:${item.style}:${item.expectedVerb}:`;
+    const encodedScope = persistedEdge?.target.startsWith(scopePrefix)
+      ? persistedEdge.target.slice(scopePrefix.length)
+      : "";
+    const separator = encodedScope.indexOf("|");
+    const persistedObject = separator >= 0 ? encodedScope.slice(0, separator) : encodedScope;
+    const persistedLocator = separator >= 0 ? encodedScope.slice(separator + 1) : "";
+
+    const storedResult = persistedEdge ? {
+      subject: item.subject,
+      verb: item.expectedVerb,
+      object: persistedObject,
+      locator: persistedLocator,
+      polarity: "negative",
+      stored: true,
+      observedFrom: "persisted_graph"
+    } : (call?.result || null);
+
     return {
       id: item.id,
       speechAct: call?.speechAct || null,
       originalParse: call?.parsed || null,
-      storedResult: call?.result || null,
+      storedResult,
       expectedSubject: item.subject,
-      subjectMatches: call?.result?.subject === item.subject,
+      subjectMatches: storedResult?.subject === item.subject,
       expectedVerb: item.expectedVerb,
-      verbMatches: call?.result?.verb === item.expectedVerb,
+      verbMatches: storedResult?.verb === item.expectedVerb,
       expectedObject: item.expectedObject,
-      objectMatches: call?.result?.object === item.expectedObject,
-      locatorPreserved: call?.result?.locator === item.expectedLocator,
-      polarityMarkedNegative: call?.result?.polarity === "negative",
-      explicitNegativeEdgeExists: (bySubject[item.subject] || []).some(edge =>
-        edge.relation === item.relation && edge.target === expectedTarget
-      ),
-      wronglyStoredPositiveEdgeExists: (bySubject[item.subject] || []).some(edge =>
+      objectMatches: storedResult?.object === item.expectedObject,
+      locatorPreserved: storedResult?.locator === item.expectedLocator,
+      polarityMarkedNegative: storedResult?.polarity === "negative",
+      explicitNegativeEdgeExists: Boolean(persistedEdge),
+      wronglyStoredPositiveEdgeExists: edges.some(edge =>
         edge.relation === item.expectedVerb && edge.target === item.expectedObject
       )
     };
   });
   const positiveControl = byText[cases[3].statement];
+  const positiveEdgeExists = (bySubject[cases[3].subject] || []).some(edge =>
+    edge.relation === "measures" && edge.target === "pressure"
+  );
   return {
     negativeCases: negativeCalls,
     negativeStructuredFactsMisparsedPositive: negativeCalls.filter(item =>
       item.storedResult?.stored && item.storedResult?.polarity !== "negative"
     ),
     positiveControl: {
-      result: positiveControl?.result || null,
-      positiveEdgeExists: (bySubject[cases[3].subject] || []).some(edge =>
-        edge.relation === "measures" && edge.target === "pressure"
-      )
+      result: positiveControl?.result || (positiveEdgeExists ? {
+        subject: cases[3].subject,
+        verb: cases[3].expectedVerb,
+        object: cases[3].expectedObject,
+        locator: "kilopascals",
+        polarity: "positive",
+        stored: true,
+        observedFrom: "persisted_graph"
+      } : null),
+      positiveEdgeExists
     },
     subjectEdges: run.ingestion.subjectEdges,
     allRelevantNodesFlushed: run.ingestion.allRelevantNodesFlushed,

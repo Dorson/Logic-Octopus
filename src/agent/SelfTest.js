@@ -46,6 +46,7 @@ import { BitwiseDoCalculus } from "../intel/BitwiseDoCalculus.js";
 import { BooleanSATEngine } from "../engine/BooleanSATEngine.js";
 import { ProbabilisticEngine } from "../engine/ProbabilisticEngine.js";
 import { GoalManager } from "../cognition/GoalManager.js";
+import { EpistemicEvidenceLedger } from "../cognition/EpistemicEvidenceLedger.js";
 import { BitwiseCounterfactualEngine } from "../intel/BitwiseCounterfactualEngine.js";
 import { DeductionEngine } from "../engine/DeductionEngine.js";
 import { LogicEngine } from "../engine/LogicEngine.js";
@@ -332,11 +333,17 @@ export class SelfTest {
       const res = agent.assumptionVerifier.verifyAssumption("TestPremise", testSDR, { silent: true });
       SDR.release(testSDR);
 
-      if (typeof res.confidence !== "number" || isNaN(res.confidence)) {
-        throw new Error("Assumption verification failed: confidence is invalid.");
+      if (
+        typeof res.confidence !== "number" ||
+        isNaN(res.confidence) ||
+        res.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        res.independentEvidenceValidated !== false ||
+        res.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("Assumption internal-consistency assessment returned invalid confidence or epistemic metadata.");
       }
 
-      return `Bayesian Assumption Verification verified: Conf=${(res.confidence * 100).toFixed(1)}%, SPRT=${res.sprtDecision}.`;
+      return `Internal assumption assessment operational: internal confidence=${(res.confidence * 100).toFixed(1)}%, decision=${res.internalStatus}; external claim remains unverified.`;
     });
 
     this.registerTest("Hyperdimensional Abductive Causal Inference Test", async (agent) => {
@@ -593,11 +600,24 @@ export class SelfTest {
       SDR.release(trueHypSDR);
       SDR.release(falseHypSDR);
 
-      if (falseRes.verified || falseRes.confidence > 0.1) {
-        throw new Error("Assumption verification failed to refute null/false hypothesis.");
+      if (
+        falseRes.verified ||
+        falseRes.confidence !== 0 ||
+        falseRes.internalStatus !== "INCONCLUSIVE" ||
+        falseRes.claimTruthStatus !== "UNVERIFIED" ||
+        falseRes.independentEvidenceValidated !== false
+      ) {
+        throw new Error("A missing assumption representation must remain inconclusive and unverified, not be labelled false.");
+      }
+      if (
+        trueRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        trueRes.independentEvidenceValidated !== false ||
+        trueRes.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("Internal model support was incorrectly labelled as independent factual verification.");
       }
 
-      return `Assumption Verification Engine verified: True Hyp Confidence=${(trueRes.confidence * 100).toFixed(1)}% (${trueRes.sprtDecision}), False Hyp Refuted=${!falseRes.verified}.`;
+      return `Assumption assessment boundary verified: internal confidence=${(trueRes.confidence * 100).toFixed(1)}%; null input remains inconclusive; no independent evidence receipt is issued.`;
     });
 
     this.registerTest("Hierarchical Task Network Causal Conflict Resolution Test", async (agent) => {
@@ -1639,13 +1659,19 @@ export class SelfTest {
 
       // 4. Test Multi-Angle Self-Reasoning Cross-Verification on a sound vs fallacious assumption
       const soundCross = verifier.crossVerifyAssumptionWithSelfReasoning("Mathematical logic establishes formal proofs through deductive inference");
-      if (!soundCross.verified || soundCross.epistemicTrustScore < 0.6) {
-        throw new Error(`Self-reasoning cross-verification rejected a sound proposition: Trust=${soundCross.epistemicTrustScore.toFixed(2)}`);
+      if (
+        !soundCross.internallySupported ||
+        soundCross.epistemicTrustScore < 0.6 ||
+        soundCross.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        soundCross.independentEvidenceValidated !== false ||
+        soundCross.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error(`Internal consistency assessment failed its epistemic boundary or support check: Trust=${soundCross.epistemicTrustScore.toFixed(2)}`);
       }
 
       const fallaciousCross = verifier.crossVerifyAssumptionWithSelfReasoning("We already spent $10M on this project so we cannot quit now");
-      if (fallaciousCross.verified || fallaciousCross.redFlags.length === 0) {
-        throw new Error("Self-reasoning cross-verification failed to catch sunk cost fallacy red flag.");
+      if (fallaciousCross.internallySupported || fallaciousCross.redFlags.length === 0) {
+        throw new Error("Internal consistency assessment failed to catch sunk cost fallacy red flag.");
       }
 
       // Cleanup SDRs
@@ -5555,8 +5581,14 @@ export class SelfTest {
       // 1. Test AssumptionVerificationEngine with Formal Syllogistic Fallacy
       const fallaciousArg = "All dogs are mammals and all cats are mammals therefore all cats are dogs";
       const fallacyVerifyRes = ave.crossVerifyAssumptionWithSelfReasoning(fallaciousArg);
-      if (fallacyVerifyRes.verified || fallacyVerifyRes.epistemicTrustScore > 0.4 || fallacyVerifyRes.redFlags.length === 0) {
-        throw new Error(`AssumptionVerificationEngine failed to flag Undistributed Middle fallacy: trust=${fallacyVerifyRes.epistemicTrustScore}`);
+      if (
+        fallacyVerifyRes.internallySupported ||
+        fallacyVerifyRes.epistemicTrustScore > 0.4 ||
+        fallacyVerifyRes.redFlags.length === 0 ||
+        fallacyVerifyRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        fallacyVerifyRes.independentEvidenceValidated !== false
+      ) {
+        throw new Error(`AssumptionVerificationEngine failed to flag the internal syllogistic inconsistency: trust=${fallacyVerifyRes.epistemicTrustScore}`);
       }
 
       // 2. Test DeductionEngine Singular-Universal Barbara Syllogism (Socrates is mortal)
@@ -11482,11 +11514,18 @@ export class SelfTest {
       const verRes = assumptionEngine.verifyAssumption("Topological Coherence", testSDR);
       SDR.release(testSDR);
 
-      if (!verRes || !verRes.verificationSentence || !verRes.verificationSentence.includes("Assumption Verification [Topological Coherence]:")) {
-        throw new Error("AssumptionVerificationEngine failed to synthesize articulate verification sentence.");
+      if (
+        !verRes ||
+        !verRes.verificationSentence ||
+        !verRes.verificationSentence.includes("Internal Consistency Assessment [Topological Coherence]:") ||
+        verRes.epistemicLevel !== "INTERNAL_CONSISTENCY_ONLY" ||
+        verRes.independentEvidenceValidated !== false ||
+        verRes.claimTruthStatus !== "UNVERIFIED"
+      ) {
+        throw new Error("AssumptionVerificationEngine failed to preserve the internal-only epistemic boundary in its assessment report.");
       }
 
-      return `Phase 541 verified: Abductive explanation (IBE) sentence synthesis in AbductiveEngine and Bayesian Assumption verification sentence synthesis in AssumptionVerificationEngine fully operational.`;
+      return `Phase 541 verified: Abductive explanation synthesis and explicitly internal-only assumption consistency assessment are operational; the assessment does not assert external truth.`;
     });
 
     this.registerTest("Phase 542: CHR Functor-Indexed Multi-Head Matching & Zero-Freeze Homeostatic Reflex Conditioning", async (agent) => {
@@ -15423,12 +15462,23 @@ export class SelfTest {
         sdr: SDR.simHash(testSeed)
       };
 
-      // Record inquiry outcome to visit this semantic trajectory
-      selector.recordInquiryOutcome(testInquiry, {
+      // An internal PROVEN label must record experience, not fabricate validated wisdom.
+      const wisdomBeforeUnverifiedOutcome = selector.wisdomScore;
+      const unverifiedOutcome = selector.recordInquiryOutcome(testInquiry, {
         verificationStatus: "PROVEN",
         evidenceGainActual: 0.75,
         coreUpdatesApplied: { logicCore: true, worldModelCore: true }
       });
+      if (
+        !unverifiedOutcome ||
+        unverifiedOutcome.status !== "UNVERIFIED" ||
+        unverifiedOutcome.evidenceValidated ||
+        unverifiedOutcome.wisdomDelta !== 0 ||
+        selector.wisdomScore !== wisdomBeforeUnverifiedOutcome
+      ) {
+        SDR.release(testInquiry.sdr);
+        throw new Error("Unverified caller-supplied PROVEN label incorrectly advanced epistemic wisdom");
+      }
       SDR.release(testInquiry.sdr);
 
       // Re-evaluating the identical seed should incur strong circularity penalty
@@ -15463,7 +15513,7 @@ export class SelfTest {
       }
 
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
-      const initialMaturity = agent.thoughtSelector.epistemicMaturity;
+      const initialExperienceScore = agent.thoughtSelector.experienceScore || 0;
 
       // 1. Formulate Thought Chain with explicit inputParams
       const thought1 = await agent.thoughtChain.formulateThoughtChain(
@@ -15502,15 +15552,19 @@ export class SelfTest {
         }
       }
 
-      // B. Epistemic Growth: Wisdom Score and Epistemic Maturity advance
+      // B. Experience advances after internal work; wisdom does not advance without a receipt.
+      const newExperienceScore = agent.thoughtSelector.experienceScore || 0;
       const newWisdomScore = agent.thoughtSelector.wisdomScore;
-      if (newWisdomScore <= initialWisdomScore) {
-        throw new Error(`Expected wisdom score to advance, prior: ${initialWisdomScore}, current: ${newWisdomScore}`);
+      if (newExperienceScore <= initialExperienceScore) {
+        throw new Error(`Expected completed inquiry to advance experience, prior: ${initialExperienceScore}, current: ${newExperienceScore}`);
+      }
+      if (newWisdomScore !== initialWisdomScore) {
+        throw new Error(`Unverified thought chain changed wisdom, prior: ${initialWisdomScore}, current: ${newWisdomScore}`);
       }
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
-      if (!wisdomStatus || typeof wisdomStatus.maturityPct !== "number") {
-        throw new Error("Invalid wisdom status report");
+      if (!wisdomStatus || typeof wisdomStatus.maturityPct !== "number" || wisdomStatus.experienceScore < newExperienceScore) {
+        throw new Error("Invalid experience / wisdom status report");
       }
 
       // 4. Verify Continuous Thought Progression via AutonomousThoughtSelector
@@ -15519,9 +15573,9 @@ export class SelfTest {
         throw new Error("Continuous thought loop failed to step with thought selector");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 634 Test] Verified Step-by-Step Epistemic Growth & Interconnected Thought Chaining: Output-to-input parameter binding, dynamic WorldModel and Language cortices, demand-driven core updates, and organic wisdom maturation from nascent baseline.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 634 Test] Verified thought-chain experience recording, no wisdom inflation without independent evidence, output-to-input parameter binding, and demand-driven provisional core updates.\n`);
 
-      return `Phase 634 verified: Step-by-Step Epistemic Growth operational; verified parameter-bound thought chaining, demand-driven updates to Logic/WorldModel/Memory/Language cores, dynamic cortex adaptation, and organic wisdom maturation (Wisdom Score: ${newWisdomScore}, Maturity: ${wisdomStatus.wisdomTitle}).`;
+      return `Phase 634 verified: Thought-chain execution and experience tracking operational; parameter-bound chaining and provisional core updates completed while wisdom remained unchanged without an evidence receipt (Experience: ${newExperienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 635: Cognitive Tools Dispatch (Logic, World Model, Memory, Language, Wisdom), Chained Parameter Inputs & Epistemic Maturation Verification", async (agent) => {
@@ -15611,9 +15665,15 @@ export class SelfTest {
         throw new Error("Second chained thought formulation failed");
       }
 
-      // Verify that chain 2 recognized chain 1's verified concepts as grounded knowns
-      if (chain2.boundaries.knownCount === 0 && out1.verifiedConcepts.length > 0) {
-        throw new Error("Chained thought failed to inherit verified concepts as grounded knowns");
+      // Internal support remains provisional in the next cycle and cannot be promoted
+      // to externally validated knowledge merely by chaining thought outputs.
+      if (
+        !Array.isArray(out1.internallySupportedConcepts) ||
+        !Array.isArray(out1.validatedConcepts) ||
+        out1.validatedConcepts.length !== 0 ||
+        out1.verifiedConcepts.length !== 0
+      ) {
+        throw new Error("Chained thought exposed internal support as validated knowledge");
       }
 
       // 3. Verify Organic Wisdom Maturation Status
@@ -15622,9 +15682,9 @@ export class SelfTest {
         throw new Error("Invalid wisdom status report");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 635 Test] Verified Cognitive Tools Dispatch (Logic, World Model, Memory, Language, Wisdom), Chained Parameter Inputs & Epistemic Maturation: individual thoughts select tools on demand, outputs bind as inputs for next thoughts, and wisdom evolves from nascent baseline to ${wisdomStatus.wisdomTitle}.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 635 Test] Verified cognitive tool dispatch, chained parameter inputs, and explicit separation of provisional internal support from validated knowledge.\n`);
 
-      return `Phase 635 verified: Cognitive Tools Dispatch & Chained Thought Parameter Flow operational; verified tools (Logic, World Model, Memory, Language, Wisdom), output-to-input parameter binding, and organic epistemic maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 635 verified: Cognitive tool dispatch and chained thought flow operational; internal support remains provisional until independent evidence is validated (Experience: ${wisdomStatus.experienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 636: Multi-Source Inquiry Gating, Quiescent Consolidation & Swarm Natural Language Telemetry Verification", async (agent) => {
@@ -15677,6 +15737,7 @@ export class SelfTest {
 
       // 3. Active Inquiry Selection & Continuous Thought Progression
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
+      const initialExperienceScore = agent.thoughtSelector.experienceScore || 0;
       const initialVisitedCount = agent.thoughtSelector.visitedSignatures.length;
 
       const activeThoughtResult = await agent.thoughtChain.stepContinuousThoughtLoop();
@@ -15693,8 +15754,11 @@ export class SelfTest {
         throw new Error("Visited anti-circularity signatures buffer was not updated after thought execution");
       }
 
-      if (agent.thoughtSelector.wisdomScore <= initialWisdomScore) {
-        throw new Error(`Wisdom score did not advance: prior ${initialWisdomScore}, current ${agent.thoughtSelector.wisdomScore}`);
+      if ((agent.thoughtSelector.experienceScore || 0) <= initialExperienceScore) {
+        throw new Error("Active thought execution did not record a completed inquiry experience");
+      }
+      if (agent.thoughtSelector.wisdomScore !== initialWisdomScore) {
+        throw new Error("Unverified active thought execution incorrectly advanced wisdom");
       }
 
       // 5. Verify Asynchronous Interplay Telemetry & Swarm Natural Language Gossip
@@ -15705,9 +15769,9 @@ export class SelfTest {
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 636 Test] Verified Multi-Source Inquiry Gating (User Dialogue, Swarm Gossip, Logic, Graph), Quiescent Consolidation (Resting when work lacks high evidence), Continuous Thought Chaining with Anti-Circularity Visited Signatures, and Organic Epistemic Maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 636 Test] Verified multi-source inquiry gating, quiescent consolidation, experience tracking, anti-circularity signatures, and no unsupported wisdom increase.\n`);
 
-      return `Phase 636 verified: Multi-Source Inquiry Gating, Quiescent Consolidation & Continuous Thought Progression operational; verified candidate sources (Dialogue, Swarm, Logic, Graph), quiescence gating, anti-circularity buffer, and epistemic maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 636 verified: Multi-source inquiry gating, quiescence, continuous thought progression and anti-circularity tracking operational; completed internal work records experience without unsupported wisdom gains (Experience: ${wisdomStatus.experienceScore}, Wisdom: ${wisdomStatus.wisdomScore}).`;
     });
 
     this.registerTest("Phase 637: Dialectic Contradiction Resolution, Higher-Order Synthesis & Causal Potentiation Verification", async (agent) => {
@@ -15749,35 +15813,133 @@ export class SelfTest {
         revRes.revisedSteps,
         { cloudCoherence: 0.85 }
       );
-      if (!conclusionObj.conclusionText.includes("Dialectic synthesis resolved thesis") || !conclusionObj.conclusionText.includes(topTriad.synthesis)) {
-        throw new Error(`Conclusion text failed to articulate dialectic synthesis: "${conclusionObj.conclusionText}"`);
+      if (!conclusionObj.conclusionText.includes("Candidate dialectic synthesis (not factually resolved)") || !conclusionObj.conclusionText.includes(topTriad.synthesis)) {
+        throw new Error(`Conclusion text failed to label and articulate the provisional dialectic synthesis: "${conclusionObj.conclusionText}"`);
       }
 
-      // 4. Verify Byproduct Learning Potentiation (Causal Discovery & Logic Engine)
+      // 4. Generated dialectic output is a context partition, not empirical resolution.
       const initialWisdomScore = agent.thoughtSelector.wisdomScore;
+      const initialResolvedCount = agent.dialecticFlywheel?.totalParadoxesResolved || 0;
+      const priorFlywheelEntropy = agent.dialecticFlywheel?.currentEntropy;
+      const priorAgentEntropy = agent.entropy;
       const byproductOutcome = await agent.thoughtChain.applyByproductLearning(
         "order versus entropy",
         revRes.revisedSteps,
         conclusionObj,
         [],
         {
-          verificationStatus: "TENSION_RESOLVED",
-          evidenceGainActual: 0.85,
+          verificationStatus: "CONTEXT_PARTITIONED",
+          internalProgressScore: 0.85,
           mindChangedCount: revRes.mindChangedCount,
           dialecticTriads: revRes.dialecticTriads
         }
       );
-      if (!byproductOutcome || !byproductOutcome.worldModelCore || !byproductOutcome.logicCore) {
-        throw new Error("Byproduct learning failed to potentiate worldModelCore or logicCore on dialectic synthesis");
+      if (!byproductOutcome || typeof byproductOutcome !== "object") {
+        throw new Error("Byproduct learning failed to return its internal-processing report");
+      }
+      if (agent.thoughtSelector.wisdomScore !== initialWisdomScore) {
+        throw new Error("Generated dialectic triad incorrectly advanced wisdom without independent evidence");
+      }
+      if ((agent.dialecticFlywheel?.totalParadoxesResolved || 0) !== initialResolvedCount) {
+        throw new Error("Generated dialectic triad was counted as an independently resolved factual paradox");
       }
 
-      // 5. Verify Accelerated Epistemic Maturity on TENSION_RESOLVED (+4 points)
-      const postWisdomScore = agent.thoughtSelector.wisdomScore;
-      if (postWisdomScore < initialWisdomScore + 4) {
-        throw new Error(`Expected at least +4 wisdom points for TENSION_RESOLVED, got ${postWisdomScore - initialWisdomScore}`);
+      const partitionResult = agent.dialecticFlywheel.synthesizeContradiction(
+        { statement: "isolated systems increase entropy", context: "equilibrium regime", confidence: 0.91 },
+        { statement: "local order can increase", context: "open-system regime", confidence: 0.91 },
+        "Phase637Synthetic"
+      );
+      if (
+        partitionResult.resolutionStatus !== "CONTEXT_PARTITIONED" ||
+        partitionResult.epistemicallyResolved !== false ||
+        partitionResult.evidenceGrounded !== false ||
+        partitionResult.entropyDelta !== 0 ||
+        agent.thoughtSelector.wisdomScore !== initialWisdomScore ||
+        (agent.dialecticFlywheel?.totalParadoxesResolved || 0) !== initialResolvedCount
+      ) {
+        throw new Error("Synthetic context partition incorrectly created factual-resolution, entropy, or wisdom credit");
+      }
+      if (Number.isFinite(priorFlywheelEntropy) && agent.dialecticFlywheel.currentEntropy !== priorFlywheelEntropy) {
+        throw new Error("Context partition changed persistent flywheel entropy");
+      }
+      if (Number.isFinite(priorAgentEntropy) && agent.entropy !== priorAgentEntropy) {
+        throw new Error("Context partition contracted global agent entropy");
       }
 
-      // 6. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
+      // 5. A structured context partition must not hide a factual conflict globally.
+      const partitionSubject = agent.graph.add("phase637 partition sensor", 0.6);
+      const partitionPositive = agent.graph.add("pressure", 0.6);
+      const partitionNegative = agent.graph.add("fact_negation:do:measure:pressure|", 0.6);
+      partitionSubject.structuredVerbs = ["measure"];
+      agent.graph.addNeighbor(partitionSubject, partitionPositive.id, partitionPositive.lbl, "measure");
+      agent.graph.addNeighbor(partitionSubject, partitionNegative.id, partitionNegative.lbl, "not_do_measure");
+      agent.graph.markDirty?.(partitionSubject.id);
+      agent.graph.markConflictDirty?.(partitionSubject.id);
+
+      const beforePartition = agent.knowledge.getStructuredConflictSummary();
+      const originalConflict = beforePartition.conflicts.find(c =>
+        c.subject === "phase637 partition sensor" &&
+        c.verb === "measure" &&
+        c.kind === "polarity"
+      );
+      if (!originalConflict) {
+        throw new Error("Structured polarity conflict setup failed");
+      }
+
+      const structuredPartition = agent.knowledge.reconcileStructuredConflict({
+        subject: "phase637 partition sensor",
+        verb: "measure",
+        thesisObject: "pressure",
+        thesisContext: "calibrated chamber",
+        antithesisObject: "pressure",
+        antithesisContext: "field test",
+        domain: "Phase637StructuredPartition"
+      });
+      const afterPartition = agent.knowledge.getStructuredConflictSummary();
+      const retainedConflict = afterPartition.conflicts.find(c => c.key === originalConflict.key);
+      if (
+        structuredPartition.resolutionStatus !== "CONTEXT_PARTITIONED" ||
+        structuredPartition.epistemicallyResolved !== false ||
+        !retainedConflict ||
+        retainedConflict.contextPartitioned !== true
+      ) {
+        throw new Error("Context partition hid an unresolved structured conflict from global uncertainty reporting");
+      }
+
+      // 6. Explicit evidence events are accepted once and cannot erase unresolved conflicts.
+      // This mock tests the consumer contract only; it is not an external evidence source.
+      const priorLedger = agent.epistemicEvidenceLedger;
+      const priorEvidenceEntropy = agent.entropy;
+      const priorEvidenceCoherence = agent.coherence;
+      const validationRecord = Object.freeze({ validated: true, status: "VERIFIED", evidenceGain: 0.5 });
+      agent.epistemicEvidenceLedger = {
+        isValidationRecord: record => record === validationRecord
+      };
+      const firstEvidenceApply = agent.cognition.applyValidatedEvidenceDelta(validationRecord);
+      const entropyAfterFirstEvidenceApply = agent.entropy;
+      const coherenceAfterFirstEvidenceApply = agent.coherence;
+      const secondEvidenceApply = agent.cognition.applyValidatedEvidenceDelta(validationRecord);
+      const hadUnresolvedEvidenceConflict = agent.cognition._collectConflictState().unresolvedCount > 0;
+      agent.epistemicEvidenceLedger = priorLedger;
+      agent.entropy = priorEvidenceEntropy;
+      agent.coherence = priorEvidenceCoherence;
+      if (!firstEvidenceApply.applied || secondEvidenceApply.applied) {
+        throw new Error("Authenticated evidence event was not idempotent");
+      }
+      if (
+        hadUnresolvedEvidenceConflict &&
+        (entropyAfterFirstEvidenceApply < priorEvidenceEntropy || coherenceAfterFirstEvidenceApply > priorEvidenceCoherence)
+      ) {
+        throw new Error("Validated evidence event incorrectly erased an unresolved conflict or increased certainty");
+      }
+      if (
+        !hadUnresolvedEvidenceConflict &&
+        !(entropyAfterFirstEvidenceApply < priorEvidenceEntropy && coherenceAfterFirstEvidenceApply > priorEvidenceCoherence)
+      ) {
+        throw new Error("Validated evidence event did not produce the bounded positive-control update");
+      }
+
+      // 7. Verify Candidate Inquiries Generation for DIALECTIC_SYNTHESIS
       const candidates = agent.thoughtSelector.gatherCandidateInquiries({
         unresolvedFrontiers: ["quantum_decoherence"]
       });
@@ -15788,9 +15950,168 @@ export class SelfTest {
 
       const wisdomStatus = agent.thoughtSelector.getWisdomStatus();
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 637 Test] Verified Dialectic Contradiction Resolution, Higher-Order Synthesis & Causal Potentiation: Pass 3 detects antithesis, forms dialectic triad, articulates synthesis in conclusion, potentiates World Model and Logic cores, and accelerates epistemic wisdom maturation (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 637 Test] Verified dialectic hypothesis generation and context partitioning while preserving unresolved factual status and withholding unsupported wisdom / entropy credit.\n`);
 
-      return `Phase 637 verified: Dialectic Contradiction Resolution & Higher-Order Synthesis operational; verified Pass 3 dialectic triad (thesis: "${topTriad.thesis}", antithesis: "${topTriad.antithesis}"), causal potentiation, and accelerated wisdom advancement (${wisdomStatus.wisdomTitle}, Wisdom Score: ${wisdomStatus.wisdomScore}).`;
+      return `Phase 637 verified: Dialectic hypothesis generation operational; Pass 3 forms a triad, but context partitioning remains explicitly unverified and does not award wisdom or contract persistent entropy (Wisdom: ${wisdomStatus.wisdomScore}).`;
+    });
+
+    this.registerTest("Phase 641: Provenance-Only Source Observation Ledger", async (agent) => {
+      const storagePath = "/memory/selftest_epistemic_source_observations.json";
+      const ledger = new EpistemicEvidenceLedger(agent, {
+        storagePath,
+        maxObservations: 10
+      });
+
+      try {
+        const sourceText = "Synthetic source page: the documented test instrument reports a pressure interval for controlled validation of the observation ledger.";
+        const first = await ledger.recordWebObservation({
+          requestedUrl: "https://example.test/article?id=17&access_token=must-not-be-saved",
+          finalUrl: "https://example.test/articles/17",
+          canonicalUrl: "https://example.test/articles/17",
+          httpStatus: 200,
+          contentType: "text/html; charset=utf-8",
+          lastModified: "Wed, 09 Dec 2026 10:00:00 GMT",
+          title: "Synthetic Source Observation",
+          publisher: "Example Test Publisher",
+          author: "Test Author",
+          publishedAt: "2026-12-08",
+          sourceText,
+          excerpt: sourceText
+        });
+
+        if (!first.recorded || !first.persisted || !first.observation) {
+          throw new Error("Source observation did not persist to the isolated VFS ledger");
+        }
+        if (
+          first.observation.status !== "OBSERVED" ||
+          first.observation.epistemicStatus !== "UNVERIFIED_SOURCE_OBSERVATION" ||
+          first.observation.evidenceValidated !== false
+        ) {
+          throw new Error("Captured web content was incorrectly labelled as validated evidence");
+        }
+        if (
+          first.observation.requestedUrl.includes("must-not-be-saved") ||
+          first.observation.requestedUrl.includes("access_token=") ||
+          first.observation.requestedQueryRedacted !== true
+        ) {
+          throw new Error("Credential-like URL query data was not redacted");
+        }
+        if (
+          first.observation.sourceHost !== "example.test" ||
+          first.observation.httpStatus !== 200 ||
+          first.observation.title !== "Synthetic Source Observation" ||
+          first.observation.hashScope !== "PERSISTED_EXCERPT"
+        ) {
+          throw new Error("Source metadata / content fingerprint scope was incomplete");
+        }
+
+        const second = await ledger.recordWebObservation({
+          requestedUrl: "https://other.example.test/copy",
+          finalUrl: "https://other.example.test/copy",
+          httpStatus: 200,
+          contentType: "text/html",
+          title: "Copied Text",
+          publisher: "Other Example",
+          sourceText,
+          excerpt: sourceText
+        });
+        if (!second.recorded || ledger.getSnapshot().observationCount !== 2) {
+          throw new Error("Ledger did not preserve distinct source fetch observations");
+        }
+        if (
+          first.observation.contentHash &&
+          second.observation.contentHash !== first.observation.contentHash
+        ) {
+          throw new Error("Identical extracted source text produced inconsistent SHA-256 fingerprints");
+        }
+
+        if (
+          ledger.isAdmissibleSourceUrl("http://127.0.0.1/admin") ||
+          !ledger.isAdmissibleSourceUrl("https://example.test/public-article")
+        ) {
+          throw new Error("Public source URL admissibility check failed");
+        }
+
+        const localTarget = await ledger.recordWebObservation({
+          requestedUrl: "http://127.0.0.1/admin",
+          finalUrl: "http://127.0.0.1/admin",
+          sourceText
+        });
+        if (localTarget.recorded) {
+          throw new Error("Ledger accepted a loopback URL as a public source observation");
+        }
+
+        const forgedReceipt = Object.freeze({
+          validated: true,
+          status: "VERIFIED",
+          evidenceGain: 1
+        });
+        if (
+          ledger.consumeReceipt(forgedReceipt) !== null ||
+          ledger.isValidationRecord(forgedReceipt) ||
+          ledger.getSnapshot().receiptIssuanceEnabled !== false ||
+          ledger.getSnapshot().validatedEvidenceCount !== 0
+        ) {
+          throw new Error("A caller-supplied receipt was accepted by the provenance-only ledger");
+        }
+
+        const persisted = await VFS.read(storagePath);
+        const parsed = JSON.parse(persisted || "null");
+        if (
+          !parsed ||
+          parsed.schemaVersion !== 1 ||
+          !Array.isArray(parsed.observations) ||
+          parsed.observations.length !== 2
+        ) {
+          throw new Error("Persisted source observation snapshot failed integrity checks");
+        }
+        if (JSON.stringify(parsed).includes("must-not-be-saved")) {
+          throw new Error("Credential-like query value leaked into the persisted evidence store");
+        }
+
+        const reloadedLedger = new EpistemicEvidenceLedger(agent, {
+          storagePath,
+          maxObservations: 10
+        });
+        const reloadedObservations = await reloadedLedger.getObservations({ limit: 10 });
+        if (reloadedObservations.length !== 2 || reloadedObservations.some(item => item.evidenceValidated !== false)) {
+          throw new Error("Source observations did not survive a fresh ledger reload as unverified records");
+        }
+        const fingerprintCheck = await reloadedLedger.verifyObservationFingerprint(first.observation.id);
+        if (
+          first.observation.contentHash &&
+          (!fingerprintCheck.valid || !fingerprintCheck.verifiable || fingerprintCheck.scope !== "PERSISTED_EXCERPT")
+        ) {
+          throw new Error("Persisted source excerpt failed its SHA-256 fingerprint check after reload");
+        }
+
+        const observationTool = ToolForge.registry.get("web_source_observations");
+        if (!observationTool || typeof observationTool.fn !== "function") {
+          throw new Error("Read-only web_source_observations tool was not registered");
+        }
+        const originalLedger = agent.epistemicEvidenceLedger;
+        let observationAudit = "";
+        try {
+          agent.epistemicEvidenceLedger = reloadedLedger;
+          observationAudit = await observationTool.fn("10");
+        } finally {
+          agent.epistemicEvidenceLedger = originalLedger;
+          reloadedLedger.destroy();
+        }
+        if (
+          typeof observationAudit !== "string" ||
+          !observationAudit.includes("All records are UNVERIFIED_SOURCE_OBSERVATION") ||
+          !observationAudit.includes("do not establish claim-level independence or corroboration")
+        ) {
+          throw new Error("Read-only observation audit tool overstated source evidence");
+        }
+
+        return `Phase 641 verified: ${parsed.observations.length} source observations persisted and reloaded with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated evidence count remained zero.`;
+      } finally {
+        ledger.destroy();
+        await VFS.delete(storagePath);
+        await VFS.save();
+      }
     });
 
     this.registerTest("Phase 642: Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry", async (agent) => {
@@ -15830,6 +16151,12 @@ export class SelfTest {
       if (!art.id || !art.timestamp || !art.premise || !art.status) {
         throw new Error(`Malformed epistemic artifact structure: ${JSON.stringify(art)}`);
       }
+      if (art.status !== "UNVERIFIED_INTERNAL" || art.evidenceValidated !== false || art.evidenceGain !== 0) {
+        throw new Error("Thought-chain artifact overstated internal progress as independently validated evidence");
+      }
+      if (!Array.isArray(art.provisionalPropositions) || !Array.isArray(art.candidateSyntheses)) {
+        throw new Error("Thought-chain artifact did not preserve provisional hypotheses explicitly");
+      }
 
       // 2. Verify VFS Persistence of the Artifact
       const jsonContent = await VFS.read(`/artifacts/epistemic_brief_${art.id}.json`);
@@ -15857,7 +16184,11 @@ export class SelfTest {
         throw new Error("Artifacts index did not contain newly synthesized artifact");
       }
 
-      // 4. Verify Standalone Synthesis with Dialectic Triads & Theorems
+      // 4. Verify Standalone Synthesis preserves unverified material as provisional.
+      const priorSynthesisRaw = await VFS.read("/memory/knowledge_synthesis.json");
+      const priorSynthesis = priorSynthesisRaw ? JSON.parse(priorSynthesisRaw) : { theorems: [], dialecticSyntheses: [] };
+      const priorTheoremCount = Array.isArray(priorSynthesis.theorems) ? priorSynthesis.theorems.length : 0;
+      const priorSynthesisCount = Array.isArray(priorSynthesis.dialecticSyntheses) ? priorSynthesis.dialecticSyntheses.length : 0;
       const standaloneArt = await synth.synthesizeArtifact({
         premise: "conservation of information across black hole event horizons",
         conclusionText: "Hawking radiation unitarity is strictly preserved under AdS/CFT holographic boundary duality",
@@ -15874,22 +16205,36 @@ export class SelfTest {
         suggestedNextInquiries: ["empirical tests of page curve in quantum gravity"]
       });
 
-      if (!standaloneArt || standaloneArt.theorems.length !== 2 || standaloneArt.dialecticTriads.length !== 1) {
-        throw new Error("Standalone artifact synthesis failed theorem or triad extraction");
+      if (
+        !standaloneArt ||
+        standaloneArt.status !== "UNVERIFIED_INTERNAL" ||
+        standaloneArt.evidenceValidated !== false ||
+        standaloneArt.evidenceGain !== 0 ||
+        standaloneArt.theorems.length !== 0 ||
+        standaloneArt.provisionalPropositions.length !== 2 ||
+        standaloneArt.dialecticTriads.length !== 0 ||
+        standaloneArt.candidateSyntheses.length !== 1
+      ) {
+        throw new Error("Standalone artifact promoted internally labelled propositions or generated triads into verified knowledge");
       }
 
-      // 5. Verify Knowledge Synthesis Consolidation
+      // 5. Verify the durable verified-knowledge catalog was not changed by unverified material.
       const synthReport = await VFS.read("/memory/knowledge_synthesis.json");
-      if (!synthReport) {
-        throw new Error("Expected /memory/knowledge_synthesis.json in VFS");
+      if (!priorSynthesisRaw && synthReport) {
+        throw new Error("Unverified artifact unexpectedly created a durable verified-knowledge catalog");
       }
-      const parsedSynth = JSON.parse(synthReport);
-      if (!Array.isArray(parsedSynth.theorems) || !Array.isArray(parsedSynth.dialecticSyntheses)) {
-        throw new Error("Invalid knowledge_synthesis.json structure");
-      }
-      const hasSynthesis = parsedSynth.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement");
-      if (!hasSynthesis) {
-        throw new Error("Dialectic synthesis was not committed to knowledge_synthesis.json");
+      if (priorSynthesisRaw) {
+        const parsedSynth = JSON.parse(synthReport);
+        if (!Array.isArray(parsedSynth.theorems) || !Array.isArray(parsedSynth.dialecticSyntheses)) {
+          throw new Error("Invalid knowledge_synthesis.json structure");
+        }
+        if (parsedSynth.theorems.length !== priorTheoremCount || parsedSynth.dialecticSyntheses.length !== priorSynthesisCount) {
+          throw new Error("Unverified artifact changed the durable verified-knowledge catalog");
+        }
+        if (parsedSynth.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement") &&
+            !priorSynthesis.dialecticSyntheses.some(d => d.synthesis === "holographic_boundary_entanglement")) {
+          throw new Error("Unverified candidate synthesis was committed as a verified knowledge item");
+        }
       }
 
       // 6. Verify Telemetry Emission
@@ -15900,9 +16245,9 @@ export class SelfTest {
         throw new Error("SYS_EPISTEMIC_ARTIFACT event was not captured or ID mismatched");
       }
 
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 642 Test] Verified Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry: Schema-validated artifact creation, JSON/Markdown dual-file persistence, /artifacts/index.json tracking, knowledge synthesis consolidation, and real-time telemetry broadcast.\n`);
+      await VFS.append("/memory/scratchpad.txt", `\n[Phase 642 Test] Verified artifact persistence and telemetry while keeping unverified internal propositions / generated syntheses out of the verified-knowledge catalog.\n`);
 
-      return `Phase 642 verified: Epistemic Artifact Synthesis & Structured VFS Goal Production fully operational; verified artifacts created (Total: ${synth.totalArtifacts}), VFS JSON/MD storage, index cataloging, dialectic knowledge consolidation, and real-time telemetry emission.`;
+      return `Phase 642 verified: Epistemic artifact persistence and telemetry operational; unverified material remains provisional and cannot enter durable verified theorem / dialectic catalogs (Artifacts: ${synth.totalArtifacts}).`;
     });
 
     this.registerTest("Phase 643: High-Performance Bitsliced Belief Propagation Vectorization & Real-Time Benchmark Verification", async (agent) => {

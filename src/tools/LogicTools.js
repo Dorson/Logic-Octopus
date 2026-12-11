@@ -3342,19 +3342,27 @@ Converged into Stable Basin: ${res.converged ? "TRUE (Associative Attractor Mini
       const hypSDR = SDR.simHash(hypothesisStr);
       try {
         const res = verifier.verifyAssumption(hypothesisStr, hypSDR);
-        return `Bayesian Assumption Verification Report:
+        const statusLabel = res.internalStatus === "INTERNAL_SUPPORT"
+          ? "INTERNAL SUPPORT (NOT INDEPENDENTLY VERIFIED)"
+          : res.internalStatus === "INTERNAL_REFUTATION"
+            ? "INTERNAL REFUTATION (NOT INDEPENDENTLY DISPROVEN)"
+            : "INCONCLUSIVE INTERNAL ASSESSMENT";
+        return `Internal Consistency Assessment Report:
 Hypothesis: "${hypothesisStr}"
-Status: ${res.verified ? "VERIFIED (Empirically Coherent)" : "REFUTED (Dissonant / Spurious)"}
-Posterior Confidence: ${(res.confidence * 100).toFixed(1)}%
-Accumulated Log-Odds: ${res.logOdds.toFixed(2)}
-Wald SPRT State: ${res.sprtDecision}
-Spuriousness Ratio: ${(res.spuriousness * 100).toFixed(1)}%
+Status: ${statusLabel}
+Epistemic Level: INTERNAL_CONSISTENCY_ONLY
+Claim Truth: UNVERIFIED
+Independent Evidence Validation: NOT PERFORMED
+Internal Confidence: ${(res.confidence * 100).toFixed(1)}%
+Internal Log-Odds: ${res.logOdds.toFixed(2)}
+Internal Decision: ${res.internalDecision || res.sprtDecision}
+Spuriousness Signal: ${(res.spuriousness * 100).toFixed(1)}%
 Details: ${res.reason}`;
       } finally {
         SDR.release(hypSDR);
       }
     },
-    "Empirically tests and verifies an assumption hypothesis using 6-tier Bayesian Log-Odds Evidence Fusion (Entailment, Hopfield Energy, Causal Exogeneity, Epistemic Falsification, Convex Hull, Poincaré Geodesics).",
+    "Assesses internal representational consistency using graph, context, geometric, and predictive-model signals. It does not independently verify external facts or source claims.",
   );
 
   forge._nat(
@@ -3373,18 +3381,26 @@ Details: ${res.reason}`;
 
       try {
         const res = verifier.sequentialHypothesisTest(hypothesis, hypSDR, evSDRs);
-        return `Wald's Sequential Probability Ratio Test (SPRT):
+        const decisionLabel = res.internalStatus === "INTERNAL_SUPPORT"
+          ? "INTERNAL SUPPORT (NOT INDEPENDENTLY VERIFIED)"
+          : res.internalStatus === "INTERNAL_REFUTATION"
+            ? "INTERNAL REFUTATION (NOT INDEPENDENTLY DISPROVEN)"
+            : "INCONCLUSIVE INTERNAL ASSESSMENT";
+        return `Sequential Internal-Consistency Assessment:
 Hypothesis: "${hypothesis}"
-Evidence Sample Count: ${evidences.length}
-Final Decision: ${res.status === "ACCEPT_H1" ? "ACCEPT H1 (Hypothesis Confirmed)" : res.status === "ACCEPT_H0" ? "ACCEPT H0 (Hypothesis Refuted)" : "INCONCLUSIVE (Requires More Evidence)"}
-Accumulated Log-Odds: ${res.finalLogOdds.toFixed(2)}
+Provided SDR Samples: ${evidences.length}
+Decision: ${decisionLabel}
+Epistemic Level: INTERNAL_CONSISTENCY_ONLY
+Claim Truth: UNVERIFIED
+Independent Evidence Validation: NOT PERFORMED
+Internal Log-Odds: ${res.finalLogOdds.toFixed(2)}
 Steps Evaluated: ${res.stepsTaken}`;
       } finally {
         SDR.release(hypSDR);
         for (const s of evSDRs) SDR.release(s);
       }
     },
-    "Performs Wald's Sequential Probability Ratio Test (SPRT) over a stream of contextual evidence observations.",
+    "Compares the hypothesis and supplied SDR samples using internal representational similarity. The result is not independent source corroboration or proof of external claim truth.",
   );
 
   forge._nat(
@@ -3406,17 +3422,17 @@ Steps Evaluated: ${res.stepsTaken}`;
         verifier.refuteAndCorrect(flawSDR, countSDR, flawed);
         const prunedPop = flawSDR.popcount();
 
-        return `Assumption Refutation & Epistemic Correction:
-Flawed Concept: "${flawed}" (Initial bits: ${initialPop})
-Counter-Example: "${counter}"
-Corrected Concept Bits: ${prunedPop} (Purged ${initialPop - prunedPop} dissonant bits via Method of Difference)
-Belief Network Status: Updated graph priors and demoted false confidence.`;
+        return `Internal Representation Adjustment:
+Candidate Concept: "${flawed}" (Initial bits: ${initialPop})
+Candidate Counterexample: "${counter}"
+Adjusted Concept Bits: ${prunedPop} (Removed ${initialPop - prunedPop} dissonant bits via Method of Difference)
+Belief Network Status: Internal priors adjusted. This operation does not independently prove the candidate claim false.`;
       } finally {
         SDR.release(flawSDR);
         SDR.release(countSDR);
       }
     },
-    "Excises dissonant false-assumption bits from a concept representation in-place using the Bitwise Method of Difference.",
+    "Adjusts an internal concept representation using a candidate counterexample and the Bitwise Method of Difference; it does not independently establish external falsity.",
   );
 
   forge._nat(
