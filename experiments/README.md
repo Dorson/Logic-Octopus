@@ -94,3 +94,44 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
+
+## Autonomous thought-selector validation-yield A/B benchmark
+
+`autonomous_thought_selector_yield_browser_ab.mjs` serves an immutable baseline checkout and the candidate checkout with Vite, then runs the actual `AutonomousThoughtSelector` implementation in Chromium.
+
+The probe gives two otherwise identical inquiry candidates different history types, records twenty caller-claimed `PROVEN` outcomes without evidence-ledger receipts for one type, and checks whether those unverified attempts distort the next selection. Separate authenticated `PROVEN` and `DISPROVEN` receipts are positive/negative controls. It also checks finite scores, bounded history, browser errors and reports median evaluation time. Seven paired samples alternate baseline/candidate order.
+
+The promotion gates require the baseline to reproduce the unverified-attempt penalty, the candidate to remove that penalty, and authenticated positive/negative evidence to continue affecting empirical yield. A timing result is reported but is not a correctness gate because this is a small selector workload.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+# Pin the pre-change main commit as the immutable A/B baseline.
+BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \
+BASELINE_SHA="$BASELINE_SHA" \
+SELECTOR_AB_SAMPLES=7 \
+node experiments/autonomous_thought_selector_yield_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/validation-yield-browser-ab.json`. The helper creates/removes its temporary harness pages and terminates both Vite servers. Remove the baseline worktree when finished:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Do not promote the candidate unless the baseline reproduces the defect and every candidate gate passes. In particular, never accept a result where unverified attempts are silently treated as failed validation, or where caller-supplied status labels affect the empirical counters without an authenticated ledger receipt.
