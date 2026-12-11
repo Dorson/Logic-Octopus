@@ -63,7 +63,8 @@ export class AutonomousThoughtSelector {
       goalAlignment: 0.75,      // Synergy with active operational goals
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
-      complexityCost: 0.30      // Minor penalty for over-convoluted inquiries
+      complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
+      curiosityDrive: 0.25      // Bounded motivational signal; never treated as factual evidence
     };
   }
 
@@ -150,10 +151,21 @@ export class AutonomousThoughtSelector {
       let isMerelyInterestingAssociation = false;
       let associationQualityNote = "Worthwhile new inquiry";
 
-      if (familiarity > 0.85 && belief > 0.85 && epistemicUncertainty < 0.25) {
-        // Well-known concepts with no open questions or falsifiable hypotheses
+      // Curiosity is a motivational drive, not evidence and not a substitute for
+      // epistemic uncertainty. A highly curious target can still merit a deliberate
+      // revisit even when its current familiarity/belief are high.
+      const curiosityDrive = Number.isFinite(curiosity)
+        ? Math.max(0, Math.min(1, curiosity))
+        : 0.5;
+      if (
+        familiarity > 0.85 &&
+        belief > 0.85 &&
+        epistemicUncertainty < 0.25 &&
+        curiosityDrive < 0.75
+      ) {
+        // Well-known concepts with negligible uncertainty and no strong curiosity signal.
         isMerelyInterestingAssociation = true;
-        associationQualityNote = "Superficial association: high familiarity with negligible evidence gain";
+        associationQualityNote = "Superficial association: high familiarity, high belief and low curiosity drive";
       }
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
@@ -228,6 +240,7 @@ export class AutonomousThoughtSelector {
         ucbRadius +
         (epistemicInfoGain * 0.5) +
         (this.weights.goalAlignment * goalAlignment) +
+        (this.weights.curiosityDrive * curiosityDrive) +
         gapBonus +
         mdlReward -
         mdlPenalty -
@@ -243,6 +256,7 @@ export class AutonomousThoughtSelector {
         type: inqType,
         expectedEvidenceGain,
         epistemicUncertainty,
+        curiosityDrive,
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
         circularityPenalty,
