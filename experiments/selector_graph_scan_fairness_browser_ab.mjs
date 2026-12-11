@@ -360,7 +360,8 @@ function summarize(rows) {
     boundedCalls: group.every(row => row.calls.length === callsToCheck),
     iteratorRetained: group.every(row => row.iteratorRetained),
     sourceObjectRetained: group.every(row => row.sourceObjectRetained),
-    targetFoundCount: group.map(row => row.targetFoundCount)
+    targetFoundCount: group.map(row => row.targetFoundCount),
+    raw: group
   });
 
   return {
