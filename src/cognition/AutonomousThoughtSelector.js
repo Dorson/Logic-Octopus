@@ -158,9 +158,19 @@ export class AutonomousThoughtSelector {
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
-      const yieldStat = this.yieldByType.get(inqType) || { total: 2, verified: 1, revised: 0, disproven: 0 };
-      const verificationRate = (yieldStat.verified + 1) / (yieldStat.total + 2); // Laplace smoothing
-      const revisionRate = (yieldStat.revised || 0) / (yieldStat.total + 2);
+      // Inquiry attempts are operational telemetry, not negative validation evidence.
+      // Only authenticated PROVEN / VERIFIED / REVISED / TENSION_RESOLVED /
+      // DISPROVEN outcomes contribute to the empirical yield denominator.
+      const yieldStat = this.yieldByType.get(inqType) || {
+        total: 0, verified: 0, revised: 0, disproven: 0, unverified: 0
+      };
+      const verifiedCount = Math.max(0, Number(yieldStat.verified) || 0);
+      const revisedCount = Math.max(0, Number(yieldStat.revised) || 0);
+      const disprovenCount = Math.max(0, Number(yieldStat.disproven) || 0);
+      const validationSampleCount = verifiedCount + revisedCount + disprovenCount;
+      const validationDenominator = validationSampleCount + 2;
+      const verificationRate = (verifiedCount + 1) / validationDenominator;
+      const revisionRate = revisedCount / validationDenominator;
       const compositeYieldScore = Number((verificationRate * 0.8 + revisionRate * 0.4).toFixed(3));
 
       // 5. Circularity / Rumination Damping (Loop Detection via visited signatures)
@@ -209,12 +219,15 @@ export class AutonomousThoughtSelector {
       const wordCount = seedText.split(/\s+/).length;
       const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
 
-      // 8. Epistemic UCB-Bayes Scoring (Upper Confidence Bound + Shannon Mutual Information Gain)
-      // Formally balances empirical verification yield with UCB exploration radius and epistemic information gain:
-      // Q*(a) = mu(a) + c * sqrt(ln(N) / n_a) + 0.5 * I(Evidence_a; LatentHypotheses)
-      const totalInquiries = Math.max(1, this.inquiryHistory.length || 10);
-      const typeStats = this.yieldByType.get(inqType) || { total: 1, meanEvidenceGain: 0.5 };
-      const ucbRadius = 0.8 * Math.sqrt(Math.log(totalInquiries) / Math.max(1, typeStats.total));
+      // 8. Evidence-aware exploration bonus.
+      // Unverified attempts must not shrink exploration confidence: only authenticated
+      // outcomes count as observations for either the global or per-type UCB terms.
+      // The +10 prior preserves the existing initial exploration scale for a new agent.
+      const totalValidatedInquiries = Math.max(0, Number(this.validatedEvidenceCount) || 0);
+      const explorationPopulation = Math.max(10, totalValidatedInquiries + 10);
+      const explorationBonus = 0.8 * Math.sqrt(
+        Math.log(explorationPopulation) / Math.max(1, validationSampleCount)
+      );
       const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
 
       // Active Inference Expected Free Energy (EFE) with Minimum Description Length (MDL)
@@ -243,6 +256,8 @@ export class AutonomousThoughtSelector {
         type: inqType,
         expectedEvidenceGain,
         epistemicUncertainty,
+        validationSampleCount,
+        explorationBonus,
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
         circularityPenalty,
