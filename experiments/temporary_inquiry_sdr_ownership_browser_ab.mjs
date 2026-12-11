@@ -161,6 +161,8 @@ async function probeBuild(browser, build, server, sample, mode) {
           iterations: mode === "repeat" ? iterations : 1,
           acquireCalls,
           releases: releaseCalls,
+          initialPoolSize: startPool,
+          finalPoolSize: SDR._pool.length,
           poolDelta: SDR._pool.length - startPool,
           newBackingAllocations: SDR._bufferOffset - startOffset,
           formulateCalls,
@@ -237,9 +239,8 @@ try {
     baselineShowsUnreturnedTemporarySDRs:
       baselineRepeat.every(row =>
         row.releases === 0 &&
-        row.acquireCalls >= iterations &&
-        row.poolDelta <= -iterations &&
-        row.poolDelta === row.releases - row.acquireCalls
+        row.poolDelta === -row.initialPoolSize &&
+        row.newBackingAllocations > 0
       ),
     candidateReturnsEveryTemporarySDR:
       candidateRepeat.every(row =>
