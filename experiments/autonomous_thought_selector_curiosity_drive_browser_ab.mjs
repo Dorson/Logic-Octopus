@@ -160,6 +160,20 @@ async function probeBuild(browser, build, server, sample) {
       }]);
       const unknownControl = evaluate(0.10, [genuinelyUnknown]);
 
+      // Probe the threshold neighborhood and the entire upper drive range. The
+      // diagnostic label may switch at 0.75, but selector utility must stay smooth.
+      const curiositySweep = [0.74, 0.7499, 0.75, 0.7501, 0.76, 0.95, 1.0]
+        .map(level => ({
+          inputCuriosity: level,
+          ...evaluate(0.10, [{
+            lbl: `curiosity-boundary-${level}`,
+            fam: 230,
+            blf: 0.95,
+            curiosity: level,
+            sdr
+          }])[0]
+        }));
+
       const byConcept = Object.fromEntries([...localCuriosity, ...globalHigh, ...globalLow, ...unknownControl]
         .map(row => [row.concept, row]));
 
@@ -193,6 +207,7 @@ async function probeBuild(browser, build, server, sample) {
         globalHigh: globalHigh[0],
         globalLow: globalLow[0],
         unknownControl: unknownControl[0],
+        curiositySweep,
         rows: byConcept,
         batchMedianMs: [...batches].sort((a, b) => a - b)[Math.floor(batches.length / 2)],
         batchMs: batches
@@ -241,6 +256,16 @@ function summarize(rows) {
       row.globalLow.superficial &&
       row.globalLow.curiosityDrive <= 0.11
     ).length,
+    curiositySweepMonotonic: rows.filter(row =>
+      row.curiositySweep.every((item, index, sweep) =>
+        index === 0 || item.score >= sweep[index - 1].score - 1e-9
+      )
+    ).length,
+    maxCuriositySweepScoreStep: Math.max(...rows.flatMap(row =>
+      row.curiositySweep.slice(1).map((item, index) =>
+        Math.abs(item.score - row.curiositySweep[index].score)
+      )
+    )),
     genuinelyUnknownRemainsUnpenalized: rows.filter(row =>
       !row.unknownControl.superficial &&
       row.unknownControl.epistemicUncertainty > 0.7
@@ -304,6 +329,10 @@ try {
       candidate.candidateHighLocalCuriosityTop === samples,
     curiosityDoesNotMasqueradeAsEvidence:
       candidate.candidateEpistemicUncertaintySameAcrossCuriosity === samples,
+    curiosityScoreIsMonotonicAcrossBoundary:
+      candidate.curiositySweepMonotonic === samples,
+    curiosityBoundaryHasNoUtilityCliff:
+      candidate.maxCuriositySweepScoreStep < 0.25,
     globalCuriosityFallbackPreserved:
       candidate.candidateGlobalCuriosityRespected === samples,
     genuineEpistemicUnknownStillRecognized:
@@ -317,7 +346,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineSha,
     candidateHead: process.env.CANDIDATE_SHA || process.env.GITHUB_SHA || "local-working-tree",
-    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector.evaluateCandidateInquiries() source module. High-familiarity/high-belief target nodes have identical SDR, seed, type and belief; only local curiosity differs. Global curiosity fallback and a genuinely unknown low-curiosity control are tested. Seven sequential alternating-order samples.",
+    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector.evaluateCandidateInquiries() source module. High-familiarity/high-belief target nodes have identical SDR, seed, type and belief; only local curiosity differs. Global curiosity fallback, a genuinely unknown low-curiosity control and seven values around the 0.75 diagnostic boundary test score smoothness. Seven sequential alternating-order samples.",
     baseline,
     candidate,
     gates,
