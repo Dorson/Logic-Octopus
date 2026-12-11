@@ -48,6 +48,11 @@ export class AutonomousThoughtSelector {
     this.hasUsefulWork = true;
     this.lastSelectedInquiry = null;
 
+    // Persistent bounded graph cursor: do not restart every candidate scan at
+    // the first 40 Map/Set entries, or later uncertain nodes can starve forever.
+    this._graphScanSource = null;
+    this._graphScanIterator = null;
+
     // Experience records completed internal inquiry cycles; wisdom is reserved for
     // outcomes authenticated by a one-time independent-evidence receipt.
     this.experienceScore = 0;
@@ -357,13 +362,29 @@ export class AutonomousThoughtSelector {
 
     // 6. High-Uncertainty / High-Curiosity nodes from Graph
     if (this.agent?.graph?.nodes && this.agent.graph.nodes.size > 0) {
-      let scanned = 0;
-      const sourcePool = this.agent.graph.activeNodeSet?.size > 0
-        ? this.agent.graph.activeNodeSet
-        : this.agent.graph.nodes.keys();
+      const activeNodeSet = this.agent.graph.activeNodeSet;
+      const useActiveSet = Boolean(activeNodeSet && activeNodeSet.size > 0);
+      const source = useActiveSet ? activeNodeSet : this.agent.graph.nodes;
 
-      for (const id of sourcePool) {
-        if (++scanned > 40) break;
+      // Reuse a native Map/Set iterator across cognitive ticks. This keeps the
+      // scan bounded at 40 entries per call without repeatedly starving the tail.
+      if (this._graphScanSource !== source || !this._graphScanIterator) {
+        this._graphScanSource = source;
+        this._graphScanIterator = useActiveSet ? source.values() : source.keys();
+      }
+
+      let scanned = 0;
+      const scanBudget = Math.min(40, source.size);
+      while (scanned < scanBudget) {
+        let next = this._graphScanIterator.next();
+        if (next.done) {
+          this._graphScanIterator = useActiveSet ? source.values() : source.keys();
+          next = this._graphScanIterator.next();
+          if (next.done) break;
+        }
+
+        const id = next.value;
+        scanned++;
         const n = this.agent.graph.nodes.get(id);
         if (!n || !n.lbl || n.lbl.startsWith("tool:") || n.lbl.startsWith("file:")) continue;
         const blf = typeof n.blf === "number" ? n.blf : 0.5;
@@ -797,6 +818,8 @@ export class AutonomousThoughtSelector {
     this.visitedSignatures = [];
     this.inquiryHistory = [];
     this.yieldByType.clear();
+    this._graphScanSource = null;
+    this._graphScanIterator = null;
     this.agent = null;
   }
 }
