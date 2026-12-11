@@ -1,0 +1,373 @@
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const candidateRoot = process.cwd();
+const baselineRoot = path.resolve(process.env.BASELINE_ROOT || "../Logic-Octopus-baseline");
+const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3";
+const reportPath = process.env.SELECTOR_AB_REPORT ||
+  "artifacts/selector/validation-yield-browser-ab.json";
+const samples = Math.max(7, Number(process.env.SELECTOR_AB_SAMPLES || 7));
+const attempts = 20;
+const harnessRelative = "experiments/__selector_yield_harness.html";
+const harnessHtml = "<!doctype html><html><head><meta charset='utf-8'><title>Selector yield A/B</title></head><body>Ready</body></html>";
+
+async function prepareRoot(root) {
+  await fs.access(path.join(root, "src/cognition/AutonomousThoughtSelector.js"));
+  const file = path.join(root, harnessRelative);
+  await fs.writeFile(file, harnessHtml);
+  return file;
+}
+
+function startVite(root, port) {
+  const viteCli = path.join(root, "node_modules/vite/bin/vite.js");
+  const child = spawn(process.execPath, [
+    viteCli, "--host", "127.0.0.1", "--port", String(port), "--strictPort"
+  ], {
+    cwd: root,
+    stdio: "ignore",
+    env: { ...process.env, NODE_ENV: "development" }
+  });
+  return { child, origin: "http://127.0.0.1:" + port };
+}
+
+async function waitForServer(server) {
+  for (let attempt = 0; attempt < 120; attempt++) {
+    if (server.child.exitCode !== null) {
+      throw new Error("Vite exited with code " + server.child.exitCode + " at " + server.origin);
+    }
+    try {
+      const response = await fetch(server.origin + "/" + harnessRelative);
+      if (response.ok) return;
+    } catch {}
+    await delay(250);
+  }
+  throw new Error("Vite server did not become ready at " + server.origin);
+}
+
+function median(values) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? null;
+}
+
+async function probeBuild(browser, build, server, sample) {
+  const page = await browser.newPage({ serviceWorkers: "block" });
+  const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  try {
+    await page.goto(server.origin + "/" + harnessRelative, {
+      waitUntil: "domcontentloaded",
+      timeout: 60000
+    });
+
+    const metrics = await page.evaluate(async ({ attempts }) => {
+      const [
+        { AutonomousThoughtSelector },
+        { SDR }
+      ] = await Promise.all([
+        import("/src/cognition/AutonomousThoughtSelector.js"),
+        import("/src/core/structs.js")
+      ]);
+
+      function createSelector() {
+        const acceptedReceipts = new WeakSet();
+        const agent = {
+          graph: { nodes: new Map() },
+          epistemicEvidenceLedger: {
+            isValidationRecord: record => acceptedReceipts.has(record)
+          }
+        };
+        return {
+          selector: new AutonomousThoughtSelector(agent),
+          acceptedReceipts
+        };
+      }
+
+      function evaluatePair(selector) {
+        const seed = "Investigate the unresolved tool-selection policy under uncertainty";
+        const sdr = SDR.simHash(seed);
+        try {
+          const ranked = selector.evaluateCandidateInquiries([
+            { seed, type: "UNVERIFIED_ATTEMPTS", sdr },
+            { seed, type: "NEVER_ATTEMPTED", sdr }
+          ]);
+          return ranked.map(row => ({
+            type: row.type,
+            score: row.compositeScore,
+            yield: row.verificationYield,
+            validationSamples: row.validationSampleCount ?? null,
+            explorationBonus: row.explorationBonus ?? null
+          }));
+        } finally {
+          SDR.release(sdr);
+        }
+      }
+
+      function findType(rows, type) {
+        return rows.find(row => row.type === type) || null;
+      }
+
+      const harness = createSelector();
+      const selector = harness.selector;
+      const before = evaluatePair(selector);
+
+      // Deliberately submit caller-claimed PROVEN outcomes without ledger receipts.
+      // They must increase operational experience, but must not poison yield or UCB.
+      for (let i = 0; i < attempts; i++) {
+        const seed = "Unrelated unverified attempt " + i + " about a separate diagnostic topic";
+        const sdr = SDR.simHash(seed);
+        try {
+          selector.recordInquiryOutcome({
+            seed,
+            concept: "separate diagnostic topic " + i,
+            type: "UNVERIFIED_ATTEMPTS",
+            sdr
+          }, {
+            verificationStatus: "PROVEN",
+            evidenceGainActual: 0.95
+          });
+        } finally {
+          SDR.release(sdr);
+        }
+      }
+
+      const after = evaluatePair(selector);
+      const attempted = findType(after, "UNVERIFIED_ATTEMPTS");
+      const untouched = findType(after, "NEVER_ATTEMPTED");
+      const afterRank = after.findIndex(row => row.type === "UNVERIFIED_ATTEMPTS");
+      const beforeAttempt = findType(before, "UNVERIFIED_ATTEMPTS");
+      const stat = selector.yieldByType.get("UNVERIFIED_ATTEMPTS");
+
+      // Positive and negative controls ensure authenticated evidence still affects yield.
+      function authenticatedYield(status) {
+        const control = createSelector();
+        const receipt = Object.freeze({
+          validated: true,
+          status,
+          evidenceGain: 0.6
+        });
+        control.acceptedReceipts.add(receipt);
+        const validationSeed = "Authenticated " + status + " validation sample";
+        const validationSDR = SDR.simHash(validationSeed);
+        try {
+          control.selector.recordInquiryOutcome({
+            seed: validationSeed,
+            concept: "authenticated validation control",
+            type: "AUTHENTICATED_CONTROL",
+            sdr: validationSDR
+          }, {
+            verificationStatus: status,
+            evidenceValidation: receipt
+          });
+        } finally {
+          SDR.release(validationSDR);
+        }
+
+        const querySeed = "Evaluate the same fixed authenticated validation control";
+        const querySDR = SDR.simHash(querySeed);
+        try {
+          const row = control.selector.evaluateCandidateInquiries([{
+            seed: querySeed,
+            type: "AUTHENTICATED_CONTROL",
+            sdr: querySDR
+          }])[0];
+          return {
+            verificationYield: row.verificationYield,
+            validationSamples: row.validationSampleCount,
+            validatedEvidenceCount: control.selector.validatedEvidenceCount
+          };
+        } finally {
+          SDR.release(querySDR);
+          control.selector.destroy();
+        }
+      }
+
+      const positiveControl = authenticatedYield("PROVEN");
+      const negativeControl = authenticatedYield("DISPROVEN");
+
+      // Report selector latency without making a noisy microbenchmark a correctness gate.
+      const timings = [];
+      for (let i = 0; i < 40; i++) {
+        const startedAt = performance.now();
+        evaluatePair(selector);
+        timings.push(performance.now() - startedAt);
+      }
+
+      const output = {
+        build,
+        sample,
+        attempts,
+        before: {
+          attemptedScore: beforeAttempt?.score ?? null,
+          attemptedYield: beforeAttempt?.yield ?? null,
+          rank: before.findIndex(row => row.type === "UNVERIFIED_ATTEMPTS")
+        },
+        after: {
+          attemptedScore: attempted?.score ?? null,
+          untouchedScore: untouched?.score ?? null,
+          attemptedYield: attempted?.yield ?? null,
+          untouchedYield: untouched?.yield ?? null,
+          attemptedRank: afterRank,
+          scoreGap: (attempted?.score ?? NaN) - (untouched?.score ?? NaN),
+          validationSamples: attempted?.validationSamples ?? null,
+          explorationBonus: attempted?.explorationBonus ?? null
+        },
+        attemptedTypeStats: stat ? {
+          totalAttempts: stat.total,
+          unverifiedAttempts: stat.unverified,
+          verified: stat.verified,
+          revised: stat.revised,
+          disproven: stat.disproven
+        } : null,
+        validatedEvidenceCount: selector.validatedEvidenceCount,
+        wisdomScore: selector.wisdomScore,
+        experienceScore: selector.experienceScore,
+        positiveControl,
+        negativeControl,
+        evaluationMedianMs: median(timings),
+        finiteScores: after.every(row => Number.isFinite(row.score)),
+        boundedMemory:
+          selector.visitedSignatures.length <= selector.maxVisitedSignatures &&
+          selector.inquiryHistory.length <= selector.maxInquiryHistory
+      };
+
+      selector.destroy();
+      return output;
+    }, { attempts });
+
+    return { ...metrics, pageErrors };
+  } finally {
+    await page.close();
+  }
+}
+
+function summarize(rows) {
+  const gaps = rows.map(row => row.after.scoreGap);
+  const timings = rows.map(row => row.evaluationMedianMs);
+  const baselineAttemptRank = rows.filter(row => row.after.attemptedRank > 0).length;
+  const candidateAttemptRank = rows.filter(row => row.after.attemptedRank === 0).length;
+  const positiveWins = rows.filter(row =>
+    row.positiveControl.verificationYield > 0.4
+  ).length;
+  const negativeBelowPrior = rows.filter(row =>
+    row.negativeControl.verificationYield < 0.4
+  ).length;
+  return {
+    samples: rows.length,
+    baselineAttemptRank,
+    candidateAttemptRank,
+    medianScoreGap: median(gaps),
+    medianEvaluationMs: median(timings),
+    positiveControlWins: positiveWins,
+    negativeControlBelowNeutralPrior: negativeBelowPrior,
+    allScoresFinite: rows.every(row => row.finiteScores),
+    boundedMemory: rows.every(row => row.boundedMemory),
+    noBrowserPageErrors: rows.every(row => row.pageErrors.length === 0),
+    raw: rows
+  };
+}
+
+const temporaryFiles = [];
+let baselineServer;
+let candidateServer;
+let browser;
+
+try {
+  temporaryFiles.push(await prepareRoot(baselineRoot));
+  temporaryFiles.push(await prepareRoot(candidateRoot));
+  baselineServer = startVite(baselineRoot, 4175);
+  candidateServer = startVite(candidateRoot, 4176);
+  await Promise.all([waitForServer(baselineServer), waitForServer(candidateServer)]);
+  browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"]
+  });
+
+  const baselineRows = [];
+  const candidateRows = [];
+  for (let sample = 0; sample < samples; sample++) {
+    const order = sample % 2 === 0
+      ? [
+          () => probeBuild(browser, "baseline", baselineServer, sample),
+          () => probeBuild(browser, "candidate", candidateServer, sample)
+        ]
+      : [
+          () => probeBuild(browser, "candidate", candidateServer, sample),
+          () => probeBuild(browser, "baseline", baselineServer, sample)
+        ];
+    const [first, second] = await Promise.all(order.map(run => run()));
+    for (const result of [first, second]) {
+      (result.build === "baseline" ? baselineRows : candidateRows).push(result);
+    }
+  }
+
+  const baseline = summarize(baselineRows);
+  const candidate = summarize(candidateRows);
+  const gates = {
+    baselineReproducesUnverifiedPenalty:
+      baseline.baselineAttemptRank >= Math.ceil(samples * 0.85) &&
+      baseline.medianScoreGap < -0.05,
+    candidateDoesNotPenalizeUnverifiedWork:
+      candidate.candidateAttemptRank >= Math.ceil(samples * 0.85) &&
+      Math.abs(candidate.medianScoreGap) <= 0.005 &&
+      candidate.raw.every(row =>
+        row.after.validationSamples === 0 &&
+        row.attemptedTypeStats?.unverifiedAttempts === attempts &&
+        row.attemptedTypeStats?.verified === 0 &&
+        row.validatedEvidenceCount === 0 &&
+        row.wisdomScore === 0
+      ),
+    authenticatedPositiveAndNegativeControls:
+      candidate.positiveControlWins >= Math.ceil(samples * 0.85) &&
+      candidate.negativeControlBelowNeutralPrior >= Math.ceil(samples * 0.85),
+    finiteScoresAndBoundedState:
+      candidate.allScoresFinite && candidate.boundedMemory,
+    noBrowserPageErrors:
+      baseline.noBrowserPageErrors && candidate.noBrowserPageErrors
+  };
+
+  const report = {
+    generatedAt: new Date().toISOString(),
+    baselineSha,
+    candidateHead: process.env.GITHUB_SHA || "local-working-tree",
+    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN and DISPROVEN controls; alternating build order.",
+    baseline,
+    candidate,
+    gates,
+    promotionEligible: Object.values(gates).every(Boolean)
+  };
+
+  await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    baseline: {
+      attemptedRankLost: baseline.baselineAttemptRank + "/" + samples,
+      medianScoreGap: baseline.medianScoreGap
+    },
+    candidate: {
+      attemptedRankPreserved: candidate.candidateAttemptRank + "/" + samples,
+      medianScoreGap: candidate.medianScoreGap,
+      medianEvaluationMs: candidate.medianEvaluationMs
+    },
+    gates,
+    promotionEligible: report.promotionEligible,
+    report: reportPath
+  }, null, 2));
+
+  if (!report.promotionEligible) process.exitCode = 1;
+} catch (error) {
+  console.error("[selector-validation-yield-ab] fatal:", error);
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  for (const server of [baselineServer, candidateServer]) {
+    if (server?.child && server.child.exitCode === null) {
+      server.child.kill("SIGTERM");
+    }
+  }
+  for (const file of temporaryFiles) {
+    await fs.rm(file, { force: true }).catch(() => {});
+  }
+}
