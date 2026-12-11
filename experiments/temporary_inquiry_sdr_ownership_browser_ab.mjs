@@ -10,7 +10,7 @@ const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c3
 const reportPath = process.env.TEMP_INQUIRY_SDR_REPORT ||
   "artifacts/memory/temporary-inquiry-sdr-browser-ab.json";
 const samples = Math.max(7, Number(process.env.TEMP_INQUIRY_SDR_SAMPLES || 7));
-const iterations = Math.max(40, Number(process.env.TEMP_INQUIRY_SDR_ITERATIONS || 40));
+const iterations = Math.max(40, Number(process.env.TEMP_INQUIRY_SDR_ITERATIONS || 2100));
 const harnessRelative = "experiments/__temporary_inquiry_sdr_harness.html";
 const harnessHtml = "<!doctype html><html><head><meta charset='utf-8'><title>Temporary inquiry SDR ownership A/B</title></head><body>Ready</body></html>";
 
@@ -82,8 +82,14 @@ async function probeBuild(browser, build, server, sample, mode) {
         import("/src/core/structs.js")
       ]);
 
+      const originalAcquire = SDR.acquire;
       const originalRelease = SDR.release;
+      let acquireCalls = 0;
       let releaseCalls = 0;
+      SDR.acquire = function(...args) {
+        acquireCalls++;
+        return originalAcquire.apply(SDR, args);
+      };
       SDR.release = function(sdr) {
         if (sdr && !sdr._pooled) releaseCalls++;
         return originalRelease.call(SDR, sdr);
@@ -153,9 +159,10 @@ async function probeBuild(browser, build, server, sample, mode) {
           sample,
           mode,
           iterations: mode === "repeat" ? iterations : 1,
-          allocations: SDR._bufferOffset - startOffset,
+          acquireCalls,
           releases: releaseCalls,
-          poolSize: SDR._pool.length - startPool,
+          poolDelta: SDR._pool.length - startPool,
+          newBackingAllocations: SDR._bufferOffset - startOffset,
           formulateCalls,
           caught,
           ponderingReset: chain.isPonderingChain === false,
@@ -169,6 +176,7 @@ async function probeBuild(browser, build, server, sample, mode) {
       } finally {
         if (externalSdr) originalRelease.call(SDR, externalSdr);
         selector.destroy();
+        SDR.acquire = originalAcquire;
         SDR.release = originalRelease;
       }
     }, { build, sample, mode, iterations });
@@ -226,10 +234,20 @@ try {
   const candidateExternal = collect(candidateRows, "external");
 
   const gates = {
-    baselineFailsToRecycleRepeatedTemporarySDRs:
-      baselineRepeat.every(row => row.releases === 0 && row.allocations >= iterations),
-    candidateRecyclesSelectedTemporarySDRs:
-      candidateRepeat.every(row => row.releases === iterations && row.allocations < iterations / 2),
+    baselineShowsUnreturnedTemporarySDRs:
+      baselineRepeat.every(row =>
+        row.releases === 0 &&
+        row.acquireCalls >= iterations &&
+        row.poolDelta <= -iterations &&
+        row.poolDelta === row.releases - row.acquireCalls
+      ),
+    candidateReturnsEveryTemporarySDR:
+      candidateRepeat.every(row =>
+        row.releases === iterations &&
+        row.acquireCalls >= iterations &&
+        row.poolDelta === row.releases - row.acquireCalls &&
+        row.newBackingAllocations === 0
+      ),
     candidateReleasesOnThrownExecution:
       candidateThrow.every(row => row.caught && row.releases === 1 && row.ponderingReset),
     baselineThrowPathMissesRelease:
@@ -244,38 +262,50 @@ try {
       baselineRows.concat(candidateRows).every(row => row.pageErrors.length === 0)
   };
 
+  const median = values => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)] ?? 0;
+  };
+
   const report = {
     generatedAt: new Date().toISOString(),
     baselineSha,
     candidateHead: process.env.GITHUB_SHA || "local-working-tree",
-    design: "Paired Chromium A/B of the actual source AutonomousThoughtSelector, FocusedThoughtChainEngine.stepContinuousThoughtLoop, and SDR modules. Seven samples, with 40 selected temporary inquiries per repeat probe, one intentional thrown execution, and one caller-owned SDR control. Build order alternates by sample.",
+    design: `Paired Chromium A/B of the actual source AutonomousThoughtSelector, FocusedThoughtChainEngine.stepContinuousThoughtLoop, and SDR modules. Seven samples, with ${iterations} selected temporary inquiries per repeat probe, one intentional thrown execution, and one caller-owned SDR control. Build order alternates by sample.`,
     baseline: {
       repeat: {
         samples: baselineRepeat.length,
-        medianAllocationGrowth: baselineRepeat.map(row => row.allocations).sort((a,b)=>a-b)[Math.floor(baselineRepeat.length/2)],
-        medianReleaseCount: baselineRepeat.map(row => row.releases).sort((a,b)=>a-b)[Math.floor(baselineRepeat.length/2)],
-        medianPoolGrowth: baselineRepeat.map(row => row.poolSize).sort((a,b)=>a-b)[Math.floor(baselineRepeat.length/2)]
+        medianAcquireCalls: median(baselineRepeat.map(row => row.acquireCalls)),
+        medianReleaseCount: median(baselineRepeat.map(row => row.releases)),
+        medianPoolDelta: median(baselineRepeat.map(row => row.poolDelta)),
+        medianNewBackingAllocations: median(baselineRepeat.map(row => row.newBackingAllocations))
       },
       throw: baselineThrow.map(row => ({ releases: row.releases, caught: row.caught }))
     },
     candidate: {
       repeat: {
         samples: candidateRepeat.length,
-        medianAllocationGrowth: candidateRepeat.map(row => row.allocations).sort((a,b)=>a-b)[Math.floor(candidateRepeat.length/2)],
-        medianReleaseCount: candidateRepeat.map(row => row.releases).sort((a,b)=>a-b)[Math.floor(candidateRepeat.length/2)],
-        medianPoolGrowth: candidateRepeat.map(row => row.poolSize).sort((a,b)=>a-b)[Math.floor(candidateRepeat.length/2)]
+        medianAcquireCalls: median(candidateRepeat.map(row => row.acquireCalls)),
+        medianReleaseCount: median(candidateRepeat.map(row => row.releases)),
+        medianPoolDelta: median(candidateRepeat.map(row => row.poolDelta)),
+        medianNewBackingAllocations: median(candidateRepeat.map(row => row.newBackingAllocations))
       },
       throw: candidateThrow.map(row => ({ releases: row.releases, caught: row.caught })),
       callerOwnedSDRReleased: candidateExternal.map(row => row.releases),
       callerOwnerRetained: candidateExternal.map(row => row.externalOwnerRetained)
     },
+    metricsDefinition: {
+      acquireCalls: "Number of SDR.acquire calls, including a one-time simHash cache clone.",
+      poolDelta: "Final minus initial SDR._pool length; a negative value means pool depletion.",
+      newBackingAllocations: "Increase in SDR._bufferOffset, counted separately from pooled acquisitions."
+    },
     gates,
     promotionEligible: Object.values(gates).every(Boolean),
-    interpretation: "The source selector transfers a selected inquiry's temporary SDR to the thought-loop caller. The thought loop uses only the inquiry seed and metadata, not the SDR, but previously failed to release it. The candidate releases only when isTempSDR=true, clears the selector's stale diagnostic alias before pool reuse, and does so in finally so thrown execution also recycles the object. Caller-owned SDRs remain untouched.",
+    interpretation: "The SDR pool is preallocated, so acquire calls, pool depletion, and new backing allocations are distinct measurements. The baseline fails to return selected temporary SDRs; the candidate releases each selected temporary SDR, clears the selector diagnostic alias before reuse, and performs cleanup from finally on both success and failure. The one simHash cache clone remains owned by the cache. Caller-owned SDRs remain untouched.",
     limitations: [
-      "Runs the actual source modules through Vite and Chromium, including the repository SDR pool, rather than a local pool mock.",
+      "Runs the actual source modules through Vite and Chromium, including the repository SDR pool; it does not substitute a local pool mock.",
       "The fixture stubs formulateThoughtChain to isolate ownership transfer and test the error boundary; it does not execute the full cognitive reasoning pipeline.",
-      "Candidate lint/type-check and production build are still required."
+      "The pool preallocates 2,048 SDRs; the helper reports acquire calls, pool delta, and backing allocations separately."
     ],
     raw: { baseline: baselineRows, candidate: candidateRows }
   };
