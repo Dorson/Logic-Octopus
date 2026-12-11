@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "generatedAt": "2026-12-11T01:08:29.614Z",
   "repository": "Dorson/Logic-Octopus",
   "experimentBranch": "experiment/temporary-inquiry-sdr-release-ab",
@@ -28,7 +28,8 @@
     "acquireCalls": "Number of SDR.acquire calls, including the one-time simHash cache clone.",
     "selectedReleases": "Number of selected inquiry SDRs returned to SDR.release.",
     "poolDelta": "Final minus initial SDR._pool length. One persistent simHash-cache clone accounts for a -1 candidate delta.",
-    "newBackingAllocations": "Increase in SDR._bufferOffset after the preallocated pool is exhausted; reported separately from pooled acquisitions."
+    "newBackingAllocations": "Increase in SDR._bufferOffset after the preallocated pool is exhausted; reported separately from pooled acquisitions.",
+    "baselinePoolDelta": "Negative initial pool size when the preallocated pool is fully exhausted; post-exhaustion acquire calls are measured separately as new backing allocations."
   },
   "repeatedStress": {
     "iterationsPerSample": 2100,
@@ -38,7 +39,8 @@
       "medianSelectedReleases": 0,
       "medianPoolDelta": -2048,
       "medianPoolEnd": 0,
-      "medianNewBackingAllocations": 53
+      "medianNewBackingAllocations": 53,
+      "netPoolEntriesConsumed": 2048
     },
     "candidate": {
       "samples": 7,
@@ -46,7 +48,9 @@
       "medianSelectedReleases": 2100,
       "medianPoolDelta": -1,
       "medianPoolEnd": 2047,
-      "medianNewBackingAllocations": 0
+      "medianNewBackingAllocations": 0,
+      "netPoolEntriesConsumed": 1,
+      "remainingPoolEntries": 2047
     }
   },
   "exceptionControl": {
