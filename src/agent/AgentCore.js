@@ -202,6 +202,8 @@ bus.on("SYS_CONFIG_UPDATE", (config) => {
 
 const FLAG_PROTECTED = 32;
 
+const SENSORY_SWEEP_COOLDOWN_MS = 30_000;
+
 export class AgentCore {
   constructor() {
     this.bus = bus;
@@ -664,6 +666,9 @@ export class AgentCore {
     this.coherence = 0.5;
     this.preservation = 0;
     this.boredom = 0;
+    // Keep passive sensory telemetry bounded and prevent overlapping sweeps.
+    this._sensorySweepInFlight = false;
+    this._lastSensorySweepAt = 0;
     this.entropy = 0.5;
     this.shifts = 0;
     this.generation = 1;
@@ -1921,26 +1926,39 @@ export class AgentCore {
       this.boredom = Math.max(0.0, this.boredom - 0.05);
     }
 
-    // Trigger sensory sweep more often if bored
+    // Trigger a bounded, observational sweep when exploration drive is high.
+    // The telemetry path is rate-limited, single-flight, and deliberately does not
+    // feed its own status snapshot back into semantic memory.
     const sweepProb = 0.05 + (this.boredom * 0.2);
+    const sweepRequested = RNG.next() < sweepProb;
+    const now = Date.now();
+    const cooldownElapsed =
+      now - (this._lastSensorySweepAt || 0) >= SENSORY_SWEEP_COOLDOWN_MS;
 
-    if (RNG.next() < sweepProb) {
-      try {
-        ToolForge.use("bit_sensory_sweep", "")
-          .then((sensoryData) => {
-            bus.emit("SYS_LOG", { type: "OBS", msg: `Sensory Sweep (Boredom: ${(this.boredom*100).toFixed(0)}%): ${sensoryData.substring(0, 50)}...` });
-            this.ingest(sensoryData, 0.5);
-          })
-          .catch((e) =>
-            ErrorHandler.handleError("AgentCore", e, {
-              action: "bit_sensory_sweep",
-            }),
-          );
-      } catch (e) {
-        ErrorHandler.handleError("AgentCore", e, {
-          action: "bit_sensory_sweep_trigger",
+    if (sweepRequested && cooldownElapsed && !this._sensorySweepInFlight) {
+      this._sensorySweepInFlight = true;
+      this._lastSensorySweepAt = now;
+
+      Promise.resolve()
+        .then(() => ToolForge.use("bit_sensory_sweep", ""))
+        .then((sensoryData) => {
+          const summary = typeof sensoryData === "string"
+            ? sensoryData
+            : String(sensoryData ?? "");
+          const preview = summary.slice(0, 180);
+          bus.emit("SYS_LOG", {
+            type: "OBS",
+            msg: `Sensory Sweep (Boredom: ${(this.boredom * 100).toFixed(0)}%): ${preview}${summary.length > preview.length ? "..." : ""}`
+          });
+          // Internal status telemetry is not evidence or durable knowledge.
+          // Ingesting it can recursively inflate the graph and batcher queue.
+        })
+        .catch((e) => ErrorHandler.handleError("AgentCore", e, {
+          action: "bit_sensory_sweep"
+        }))
+        .finally(() => {
+          this._sensorySweepInFlight = false;
         });
-      }
     }
 
     autobiographicalMemory.prune(10000);
