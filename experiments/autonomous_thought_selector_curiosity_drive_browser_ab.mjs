@@ -162,7 +162,7 @@ async function probeBuild(browser, build, server, sample) {
 
       // Probe the threshold neighborhood and the entire upper drive range. The
       // diagnostic label may switch at 0.75, but selector utility must stay smooth.
-      const curiositySweep = [0.74, 0.7499, 0.75, 0.7501, 0.76, 0.95, 1.0]
+      const curiositySweep = [0.74, 0.745, 0.75, 0.755, 0.76, 0.95, 1.0]
         .map(level => ({
           inputCuriosity: level,
           ...evaluate(0.10, [{
@@ -261,9 +261,10 @@ function summarize(rows) {
         index === 0 || item.score >= sweep[index - 1].score - 1e-9
       )
     ).length,
-    maxCuriositySweepScoreStep: Math.max(...rows.flatMap(row =>
+    maxCuriositySweepScoreSlope: Math.max(...rows.flatMap(row =>
       row.curiositySweep.slice(1).map((item, index) =>
-        Math.abs(item.score - row.curiositySweep[index].score)
+        Math.abs(item.score - row.curiositySweep[index].score) /
+        Math.abs(item.inputCuriosity - row.curiositySweep[index].inputCuriosity)
       )
     )),
     genuinelyUnknownRemainsUnpenalized: rows.filter(row =>
@@ -332,7 +333,7 @@ try {
     curiosityScoreIsMonotonicAcrossBoundary:
       candidate.curiositySweepMonotonic === samples,
     curiosityBoundaryHasNoUtilityCliff:
-      candidate.maxCuriositySweepScoreStep < 0.25,
+      candidate.maxCuriositySweepScoreSlope < 2.5,
     globalCuriosityFallbackPreserved:
       candidate.candidateGlobalCuriosityRespected === samples,
     genuineEpistemicUnknownStillRecognized:
