@@ -94,3 +94,43 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
+
+## Autonomous thought-selector curiosity-drive A/B benchmark
+
+`autonomous_thought_selector_curiosity_drive_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector.evaluateCandidateInquiries()` in Chromium.
+
+The fixture gives two familiar/high-belief target nodes identical text, type and SDRs; only their local curiosity differs. It also checks the agent-wide curiosity fallback and a genuinely unknown low-curiosity control. Seven sequential paired samples alternate baseline/candidate order. The gates require low-curiosity familiar concepts to remain suppressed, high-curiosity familiar concepts to become eligible, and epistemic uncertainty / expected evidence gain to remain unchanged by curiosity. Curiosity changes motivation, not the evidence status.
+
+The candidate adds a bounded 0.25 curiosity-drive score weight and only suppresses the superficial-association penalty when curiosity reaches 0.75. The drive is clamped to [0,1] and never contributes to evidence receipts, truth labels or wisdom. The helper also reports batched selector evaluation time and browser errors.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+CURIOSITY_DRIVE_SAMPLES=7 \\
+node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/curiosity-drive-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
