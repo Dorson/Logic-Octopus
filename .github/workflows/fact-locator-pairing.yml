@@ -33,6 +33,11 @@ jobs:
         with:
           ref: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
           path: graph-baseline
+      # Exact main commit immediately before validation-yield selector changes.
+      - uses: actions/checkout@v6
+        with:
+          ref: a74140dcd0aa447bf69e7ecdb110693381b85e5b
+          path: validation-yield-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -46,6 +51,8 @@ jobs:
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
       - name: Share locked dependencies with pinned graph baseline
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/graph-baseline/node_modules"
+      - name: Share locked dependencies with validation-yield baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -96,6 +103,14 @@ jobs:
           BASELINE_SHA: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
           GRAPH_SCAN_AB_SAMPLES: 7
         run: node experiments/selector_graph_scan_fairness_browser_ab.mjs
+      - name: Run selector validation-yield source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../validation-yield-baseline
+          BASELINE_SHA: a74140dcd0aa447bf69e7ecdb110693381b85e5b
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          SELECTOR_AB_SAMPLES: 7
+        run: node experiments/autonomous_thought_selector_yield_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -129,6 +144,7 @@ jobs:
             candidate/artifacts/fact-state/
             candidate/artifacts/memory/temporary-inquiry-sdr-browser-ab.json
             candidate/artifacts/selector/graph-scan-fairness-browser-ab.json
+            candidate/artifacts/selector/validation-yield-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log

@@ -5,6 +5,10 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
 
+const VALIDATED_OUTCOME_STATUSES = new Set([
+  "PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"
+]);
+
 /**
  * AutonomousThoughtSelector
  * 
@@ -163,9 +167,19 @@ export class AutonomousThoughtSelector {
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
-      const yieldStat = this.yieldByType.get(inqType) || { total: 2, verified: 1, revised: 0, disproven: 0 };
-      const verificationRate = (yieldStat.verified + 1) / (yieldStat.total + 2); // Laplace smoothing
-      const revisionRate = (yieldStat.revised || 0) / (yieldStat.total + 2);
+      // Inquiry attempts are operational telemetry, not negative validation evidence.
+      // Only authenticated PROVEN / VERIFIED / REVISED / TENSION_RESOLVED /
+      // DISPROVEN outcomes contribute to the empirical yield denominator.
+      const yieldStat = this.yieldByType.get(inqType) || {
+        total: 0, verified: 0, revised: 0, disproven: 0, unverified: 0
+      };
+      const verifiedCount = Math.max(0, Number(yieldStat.verified) || 0);
+      const revisedCount = Math.max(0, Number(yieldStat.revised) || 0);
+      const disprovenCount = Math.max(0, Number(yieldStat.disproven) || 0);
+      const validationSampleCount = verifiedCount + revisedCount + disprovenCount;
+      const validationDenominator = validationSampleCount + 2;
+      const verificationRate = (verifiedCount + 1) / validationDenominator;
+      const revisionRate = revisedCount / validationDenominator;
       const compositeYieldScore = Number((verificationRate * 0.8 + revisionRate * 0.4).toFixed(3));
 
       // 5. Circularity / Rumination Damping (Loop Detection via visited signatures)
@@ -214,12 +228,15 @@ export class AutonomousThoughtSelector {
       const wordCount = seedText.split(/\s+/).length;
       const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
 
-      // 8. Epistemic UCB-Bayes Scoring (Upper Confidence Bound + Shannon Mutual Information Gain)
-      // Formally balances empirical verification yield with UCB exploration radius and epistemic information gain:
-      // Q*(a) = mu(a) + c * sqrt(ln(N) / n_a) + 0.5 * I(Evidence_a; LatentHypotheses)
-      const totalInquiries = Math.max(1, this.inquiryHistory.length || 10);
-      const typeStats = this.yieldByType.get(inqType) || { total: 1, meanEvidenceGain: 0.5 };
-      const ucbRadius = 0.8 * Math.sqrt(Math.log(totalInquiries) / Math.max(1, typeStats.total));
+      // 8. Evidence-aware exploration bonus.
+      // Unverified attempts must not shrink exploration confidence: only authenticated
+      // outcomes count as observations for either the global or per-type UCB terms.
+      // The +10 prior preserves the existing initial exploration scale for a new agent.
+      const totalValidatedInquiries = Math.max(0, Number(this.validatedEvidenceCount) || 0);
+      const explorationPopulation = Math.max(10, totalValidatedInquiries + 10);
+      const explorationBonus = 0.8 * Math.sqrt(
+        Math.log(explorationPopulation) / Math.max(1, validationSampleCount)
+      );
       const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
 
       // Active Inference Expected Free Energy (EFE) with Minimum Description Length (MDL)
@@ -230,7 +247,7 @@ export class AutonomousThoughtSelector {
 
       const rawQ =
         (this.weights.verificationYield * compositeYieldScore) +
-        ucbRadius +
+        explorationBonus +
         (epistemicInfoGain * 0.5) +
         (this.weights.goalAlignment * goalAlignment) +
         gapBonus +
@@ -248,6 +265,8 @@ export class AutonomousThoughtSelector {
         type: inqType,
         expectedEvidenceGain,
         epistemicUncertainty,
+        validationSampleCount,
+        explorationBonus,
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
         circularityPenalty,
@@ -626,18 +645,16 @@ export class AutonomousThoughtSelector {
     const ledger = this.agent?.epistemicEvidenceLedger;
     const validation = outcome.evidenceValidation || null;
 
-    // The orchestrator consumes a receipt once. Downstream consumers may inspect
-    // the same opaque record only when the ledger authenticates its identity.
-    const evidenceValidated = Boolean(
+    // Authentication alone is insufficient: accept only the closed set of
+    // outcome classes that this selector knows how to score.
+    const receiptAuthenticated = Boolean(
       ledger &&
       typeof ledger.isValidationRecord === "function" &&
       ledger.isValidationRecord(validation) &&
       validation?.validated === true
     );
-    const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
-    const status = evidenceValidated && allowedStatuses.has(validation.status)
-      ? validation.status
-      : "UNVERIFIED";
+    const evidenceValidated = receiptAuthenticated && VALIDATED_OUTCOME_STATUSES.has(validation.status);
+    const status = evidenceValidated ? validation.status : "UNVERIFIED";
     const actualEvidenceGain = evidenceValidated && Number.isFinite(validation.evidenceGain)
       ? Math.max(0, Math.min(1, validation.evidenceGain))
       : 0;
@@ -786,13 +803,19 @@ export class AutonomousThoughtSelector {
    * @returns {object}
    */
   getWisdomStatus() {
-    let totalInquiries = 0;
+    let totalInquiryAttempts = 0;
+    let totalValidationSamples = 0;
     let totalVerified = 0;
     for (const stat of this.yieldByType.values()) {
-      totalInquiries += stat.total;
+      totalInquiryAttempts += stat.total;
       totalVerified += stat.verified;
+      totalValidationSamples += stat.verified + stat.revised + stat.disproven;
     }
-    const globalVerifiedRate = totalInquiries > 0 ? (totalVerified / totalInquiries) : 0.5;
+    // Report validation yield over authenticated outcome samples only. Unverified
+    // attempts remain visible as operational work, not as evidence of failure.
+    const globalVerifiedRate = totalValidationSamples > 0
+      ? (totalVerified / totalValidationSamples)
+      : 0.5;
 
     return {
       epistemicMaturity: this.epistemicMaturity,
@@ -800,6 +823,8 @@ export class AutonomousThoughtSelector {
       wisdomScore: this.wisdomScore,
       experienceScore: this.experienceScore,
       validatedEvidenceCount: this.validatedEvidenceCount,
+      totalInquiryAttempts,
+      totalValidationSamples,
       wisdomTitle: this.wisdomTitle,
       hasUsefulWork: this.hasUsefulWork,
       consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
