@@ -1,0 +1,65 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T01:12:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/selector-curiosity-drive-separation-ab",
+  "baselineCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateSourceCommit": "a02b1eba9bf981aa4d591e68964be69c4eeacd23",
+  "method": {
+    "browser": "Local headless Chromium",
+    "driver": "Python Playwright",
+    "samplesPerBuild": 7,
+    "runtimeUnderTest": "AutonomousThoughtSelector class extracted from exact main production Vite bundle; candidate variant applies the candidate curiosity gate and score term to the same production class",
+    "fixtures": "Identical seed, candidate SDR, inquiry type, familiarity and belief; local curiosity differs. Global curiosity fallback and a genuinely unknown low-curiosity control are included.",
+    "limitations": [
+      "Method-level browser A/B against the exact production selector class; candidate was applied as an isolated in-browser variant rather than importing candidate source files through Vite.",
+      "A repository-side Vite/Chromium helper has been committed to test the actual source branch.",
+      "This does not represent the full population distribution of curiosity values or long-horizon closed-loop behavior."
+    ]
+  },
+  "results": {
+    "baseline": {
+      "lowCuriosityFamiliarTargetMarkedSuperficial": "7/7",
+      "highCuriosityFamiliarTargetMarkedSuperficial": "7/7",
+      "scoreDifferenceBetweenHighAndLowCuriosity": "0 in 7/7",
+      "interpretation": "The curiosity variable is read and updated, but it does not affect the uncertainty calculation, superficial-association gate or composite score."
+    },
+    "candidate": {
+      "lowCuriosityFamiliarTargetRemainsSuperficial": "7/7",
+      "highCuriosityFamiliarTargetNoLongerSuperficial": "7/7",
+      "highCuriosityTargetScoresHigherThanLow": "7/7",
+      "highCuriosityTargetMedianScore": 2.025,
+      "lowCuriosityTargetMedianScore": 0.013,
+      "expectedEvidenceGainAndEpistemicUncertaintyUnchangedAcrossCuriosity": "7/7",
+      "globalHighCuriosityFallbackRespected": "7/7",
+      "globalLowCuriosityFallbackPreserved": "7/7",
+      "genuinelyUnknownLowCuriosityControlRemainsUnpenalized": "7/7",
+      "unknownControlEpistemicUncertainty": 0.836,
+      "globalHighCuriosityScore": 2.025,
+      "globalLowCuriosityScore": 0.013
+    },
+    "resourceMeasurement": {
+      "evaluationsPerBatch": 1000,
+      "candidatesPerEvaluation": 2,
+      "baselineMedianBatchMs": 3,
+      "candidateMedianBatchMs": 3.1,
+      "interpretation": "Difference is within browser timer noise at this scale. No speedup is claimed and no material compute regression was measured."
+    },
+    "browserPageErrors": 0
+  },
+  "gates": {
+    "baselineDemonstratesCuriosityIgnored": true,
+    "candidateUsesCuriosityForMotivation": true,
+    "curiosityDoesNotMasqueradeAsEpistemicEvidence": true,
+    "globalCuriosityFallbackPreserved": true,
+    "genuinelyUnknownControlPreserved": true,
+    "finiteScoresAndNoBrowserPageErrors": true
+  },
+  "promotionEligibleForControlledSelectorBehavior": true,
+  "interpretation": "The candidate separates motivational curiosity from epistemic uncertainty. A highly curious but familiar concept can be deliberately revisited without falsely increasing its uncertainty/evidence-gain estimate; a low-curiosity familiar concept remains suppressed, and a genuinely unknown low-curiosity concept remains epistemically uncertain. Curiosity receives no evidence receipt, truth status or wisdom credit.",
+  "remainingVerification": [
+    "Run the committed Vite/Chromium helper against exact baseline and candidate source checkouts.",
+    "Run npm run lint and npm run build on the candidate branch.",
+    "Check actual curiosity-scalar distributions and closed-loop behavior on real application inquiry traces before promotion."
+  ]
+}
