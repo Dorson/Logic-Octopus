@@ -520,7 +520,7 @@ try {
   const report = {
     generatedAt: new Date().toISOString(),
     baselineSha,
-    candidateHead: process.env.GITHUB_SHA || "local-working-tree",
+    candidateHead: process.env.CANDIDATE_SHA || process.env.GITHUB_SHA || "local-working-tree",
     design: "Paired Chromium A/B of the actual source AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN, VERIFIED, REVISED, TENSION_RESOLVED and DISPROVEN controls; a mismatched caller-claim/receipt-status control; unsupported-status control; sequential alternating build order.",
     baseline,
     candidate,
