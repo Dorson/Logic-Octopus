@@ -23,6 +23,11 @@ jobs:
         with:
           ref: ac81a701c2460b5e490384d81661f53c7a416cda
           path: missing-baseline
+      # Exact main commit from which the temporary-SDR ownership candidate branches.
+      - uses: actions/checkout@v6
+        with:
+          ref: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+          path: selector-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -32,6 +37,8 @@ jobs:
       - name: Install candidate dependencies
         working-directory: candidate
         run: npm install --no-audit --no-fund
+      - name: Share locked dependencies with pinned SDR baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -67,6 +74,14 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Run temporary SDR ownership source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../selector-baseline
+          BASELINE_SHA: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+          TEMP_INQUIRY_SDR_SAMPLES: 7
+          TEMP_INQUIRY_SDR_ITERATIONS: 2100
+        run: node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -98,6 +113,7 @@ jobs:
           name: fact-locator-pairing-browser-ab
           path: |
             candidate/artifacts/fact-state/
+            candidate/artifacts/memory/temporary-inquiry-sdr-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log

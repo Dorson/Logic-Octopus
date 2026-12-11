@@ -1851,7 +1851,24 @@ export class FocusedThoughtChainEngine {
           maxPasses: 3
         });
       } finally {
-        this.isPonderingChain = false;
+        try {
+          // selectNextInquiry transfers ownership of a synthesized SDR to this
+          // caller. This path only consumes the inquiry text/metadata, so return
+          // that temporary vector to the pool after execution (also on failure).
+          if (inquiry?.isTempSDR && inquiry.sdr) {
+            const selector = this.agent?.thoughtSelector;
+            const lastSelected = selector?.lastSelectedInquiry;
+            if (lastSelected?.sdr === inquiry.sdr) {
+              // Preserve diagnostics, but do not retain an alias to a pooled SDR
+              // that may be reused by an unrelated future computation.
+              lastSelected.sdr = null;
+              lastSelected.isTempSDR = false;
+            }
+            SDR.release(inquiry.sdr);
+          }
+        } finally {
+          this.isPonderingChain = false;
+        }
       }
     }
 
