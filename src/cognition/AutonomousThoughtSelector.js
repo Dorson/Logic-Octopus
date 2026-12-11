@@ -72,7 +72,8 @@ export class AutonomousThoughtSelector {
       goalAlignment: 0.75,      // Synergy with active operational goals
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
-      complexityCost: 0.30      // Minor penalty for over-convoluted inquiries
+      complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
+      curiosityDrive: 0.25      // Bounded motivational signal, never evidence
     };
   }
 
@@ -138,8 +139,12 @@ export class AutonomousThoughtSelector {
         belief = 0.20;
       }
 
-      // Epistemic Uncertainty = high when belief is uncertain (away from 1.0) and entity is curious
+      // Epistemic uncertainty comes only from familiarity and belief.
+      // Curiosity is a separate motivational signal, not evidence of uncertainty.
       const epistemicUncertainty = Math.max(0.1, (1.0 - belief) * 0.7 + (1.0 - familiarity) * 0.3);
+      const curiosityDrive = Number.isFinite(curiosity)
+        ? Math.max(0, Math.min(1, curiosity))
+        : 0.5;
 
       // 2. Expected Evidence Gain (Shannon Entropy Reduction Delta)
       let entropyDelta = 0.4;
@@ -156,14 +161,24 @@ export class AutonomousThoughtSelector {
       // 3. Detection of "Merely Interesting Associations" (Superficial Connections)
       // A concept has high surface similarity / co-occurrence, but ZERO uncertainty and zero gap.
       // E.g. Rehashing two well-known axioms that share cosine similarity without unresolved tension.
+      const isFamiliarAndCertain =
+        familiarity > 0.85 &&
+        belief > 0.85 &&
+        epistemicUncertainty < 0.25;
       let isMerelyInterestingAssociation = false;
       let associationQualityNote = "Worthwhile new inquiry";
 
-      if (familiarity > 0.85 && belief > 0.85 && epistemicUncertainty < 0.25) {
-        // Well-known concepts with no open questions or falsifiable hypotheses
+      if (isFamiliarAndCertain && curiosityDrive < 0.75) {
+        // Diagnostic classification only; the utility penalty is attenuated smoothly below.
         isMerelyInterestingAssociation = true;
-        associationQualityNote = "Superficial association: high familiarity with negligible evidence gain";
+        associationQualityNote = "Superficial association: high familiarity, high belief and low curiosity drive";
       }
+
+      // Let curiosity relax the superficial-association penalty continuously.
+      // Keep the 0.75 label threshold, but avoid a large utility jump at that boundary.
+      const superficialPenaltyScale = isFamiliarAndCertain
+        ? 1 - curiosityDrive
+        : 0;
 
       // 4. Historical Verification Yield (Laplace smoothed from empirical track record)
       const inqType = cand.type || cand.inquiryType || "FRONTIER_EXPLORATION";
@@ -250,11 +265,12 @@ export class AutonomousThoughtSelector {
         explorationBonus +
         (epistemicInfoGain * 0.5) +
         (this.weights.goalAlignment * goalAlignment) +
+        (this.weights.curiosityDrive * curiosityDrive) +
         gapBonus +
         mdlReward -
         mdlPenalty -
         (this.weights.circularityPenalty * circularityPenalty) -
-        (isMerelyInterestingAssociation ? this.weights.superficialPenalty : 0.0) -
+        (this.weights.superficialPenalty * superficialPenaltyScale) -
         (this.weights.complexityCost * complexityCost);
 
       const compositeScore = Number(Math.max(-1.0, Math.min(3.5, rawQ)).toFixed(3));
@@ -265,6 +281,8 @@ export class AutonomousThoughtSelector {
         type: inqType,
         expectedEvidenceGain,
         epistemicUncertainty,
+        curiosityDrive,
+        superficialPenaltyScale,
         validationSampleCount,
         explorationBonus,
         verificationYield: compositeYieldScore,

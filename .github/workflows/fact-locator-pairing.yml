@@ -43,6 +43,11 @@ jobs:
         with:
           ref: 25dd6a578da6d51241be96123b033d65034b271a
           path: rumination-baseline
+      # Exact current main before the independent curiosity-drive experiment.
+      - uses: actions/checkout@v6
+        with:
+          ref: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
+          path: curiosity-baseline
       # Exact main commit before the sensory-sweep boundedness fix.
       - uses: actions/checkout@v6
         with:
@@ -65,6 +70,8 @@ jobs:
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
       - name: Share locked dependencies with rumination baseline
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/rumination-baseline/node_modules"
+      - name: Share locked dependencies with curiosity baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/curiosity-baseline/node_modules"
       - name: Share locked dependencies with sensory-sweep baseline
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/sensory-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
@@ -142,6 +149,14 @@ jobs:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           RUMINATION_AB_SAMPLES: 7
         run: node experiments/rumination_signature_contract_browser_ab.mjs
+      - name: Run selector curiosity-drive source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../curiosity-baseline
+          BASELINE_SHA: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CURIOSITY_DRIVE_SAMPLES: 7
+        run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -178,6 +193,7 @@ jobs:
             candidate/artifacts/selector/validation-yield-browser-ab.json
             candidate/artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json
             candidate/artifacts/selector/rumination-signature-browser-ab.json
+            candidate/artifacts/selector/curiosity-drive-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
