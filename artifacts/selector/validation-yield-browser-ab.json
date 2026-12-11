@@ -60,5 +60,7 @@
     "The candidate branch's full npm lint/type-check and production Vite build were not run in this local session.",
     "The candidate was tested as a patched variant of the exact production selector class, rather than a full app build generated from the candidate source tree.",
     "Keep PR #23 draft until source-branch lint/type-check and production build are run."
-  ]
+  ],
+  "note": "Historical local adapter-level evidence only. Exact-source branch validation is produced by the fact-locator-pairing-browser-ab GitHub Actions artifact.",
+  "followUpExactSourceBaseline": "a74140dcd0aa447bf69e7ecdb110693381b85e5b"
 }

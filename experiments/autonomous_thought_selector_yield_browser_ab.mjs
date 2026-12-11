@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const candidateRoot = process.cwd();
 const baselineRoot = path.resolve(process.env.BASELINE_ROOT || "../Logic-Octopus-baseline");
-const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3";
+const baselineSha = process.env.BASELINE_SHA || "a74140dcd0aa447bf69e7ecdb110693381b85e5b";
 const reportPath = process.env.SELECTOR_AB_REPORT ||
   "artifacts/selector/validation-yield-browser-ab.json";
 const samples = Math.max(7, Number(process.env.SELECTOR_AB_SAMPLES || 7));
@@ -14,8 +14,18 @@ const attempts = 20;
 const harnessRelative = "experiments/__selector_yield_harness.html";
 const harnessHtml = "<!doctype html><html><head><meta charset='utf-8'><title>Selector yield A/B</title></head><body>Ready</body></html>";
 
-async function prepareRoot(root) {
-  await fs.access(path.join(root, "src/cognition/AutonomousThoughtSelector.js"));
+async function prepareRoot(root, expected) {
+  const selectorPath = path.join(root, "src/cognition/AutonomousThoughtSelector.js");
+  const source = await fs.readFile(selectorPath, "utf8");
+  if (expected === "candidate") {
+    if (
+      source.includes("ucbRadius") ||
+      !source.includes("const explorationBonus =") ||
+      !source.includes("        explorationBonus +")
+    ) {
+      throw new Error("Candidate source does not declare and apply explorationBonus in composite scoring.");
+    }
+  }
   const file = path.join(root, harnessRelative);
   await fs.writeFile(file, harnessHtml);
   return file;
@@ -173,19 +183,83 @@ async function probeBuild(browser, build, server, sample) {
             type: "AUTHENTICATED_CONTROL",
             sdr: querySDR
           }])[0];
-          return {
+          const stat = control.selector.yieldByType.get("AUTHENTICATED_CONTROL");
+          const wisdomStatus = control.selector.getWisdomStatus();
+          const result = {
+            status,
             verificationYield: row.verificationYield,
-            validationSamples: row.validationSampleCount,
-            validatedEvidenceCount: control.selector.validatedEvidenceCount
+            validationSamples: row.validationSampleCount ?? null,
+            explorationBonus: row.explorationBonus ?? null,
+            validatedEvidenceCount: control.selector.validatedEvidenceCount,
+            totalValidationSamples: wisdomStatus.totalValidationSamples ?? null,
+            stat: stat ? {
+              total: stat.total,
+              unverified: stat.unverified,
+              verified: stat.verified,
+              revised: stat.revised,
+              disproven: stat.disproven
+            } : null
           };
+          return result;
         } finally {
           SDR.release(querySDR);
           control.selector.destroy();
         }
       }
 
-      const positiveControl = authenticatedYield("PROVEN");
-      const negativeControl = authenticatedYield("DISPROVEN");
+      const acceptedStatusControls = Object.fromEntries(
+        ["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]
+          .map(status => [status, authenticatedYield(status)])
+      );
+      const positiveControl = acceptedStatusControls.PROVEN;
+      const negativeControl = acceptedStatusControls.DISPROVEN;
+
+      // The ledger receipt, not the caller's label, determines the scored class.
+      function authenticatedMismatchedClaimControl() {
+        const control = createSelector();
+        const receipt = Object.freeze({
+          validated: true,
+          status: "DISPROVEN",
+          evidenceGain: 0.3
+        });
+        control.acceptedReceipts.add(receipt);
+        const seed = "Mismatched caller claim against authenticated DISPROVEN receipt";
+        const sdr = SDR.simHash(seed);
+        try {
+          control.selector.recordInquiryOutcome({
+            seed,
+            concept: "authenticated status source precedence",
+            type: "MISMATCHED_STATUS_CONTROL",
+            sdr
+          }, {
+            verificationStatus: "PROVEN",
+            evidenceValidation: receipt
+          });
+        } finally {
+          SDR.release(sdr);
+        }
+        const history = control.selector.inquiryHistory.at(-1);
+        const stat = control.selector.yieldByType.get("MISMATCHED_STATUS_CONTROL");
+        const wisdomStatus = control.selector.getWisdomStatus();
+        const result = {
+          reportedStatus: history?.reportedStatus,
+          authenticatedStatus: history?.status,
+          evidenceValidated: history?.evidenceValidated,
+          validatedEvidenceCount: control.selector.validatedEvidenceCount,
+          totalValidationSamples: wisdomStatus.totalValidationSamples ?? null,
+          globalVerifiedRate: wisdomStatus.globalVerifiedRate,
+          stat: stat ? {
+            total: stat.total,
+            unverified: stat.unverified,
+            verified: stat.verified,
+            revised: stat.revised,
+            disproven: stat.disproven
+          } : null
+        };
+        control.selector.destroy();
+        return result;
+      }
+      const mismatchedClaimControl = authenticatedMismatchedClaimControl();
 
       // A receipt can be authentic yet carry an unsupported outcome status.
       // It must remain experience-only and cannot inflate validated counts.
@@ -259,7 +333,8 @@ async function probeBuild(browser, build, server, sample) {
           attemptedRank: afterRank,
           scoreGap: (attempted?.score ?? NaN) - (untouched?.score ?? NaN),
           validationSamples: attempted?.validationSamples ?? null,
-          explorationBonus: attempted?.explorationBonus ?? null
+          explorationBonus: attempted?.explorationBonus ?? null,
+          expectedExplorationBonus: 0.8 * Math.sqrt(Math.log(10))
         },
         attemptedTypeStats: stat ? {
           totalAttempts: stat.total,
@@ -276,6 +351,8 @@ async function probeBuild(browser, build, server, sample) {
         totalValidationSamples: selector.getWisdomStatus().totalValidationSamples,
         positiveControl,
         negativeControl,
+        acceptedStatusControls,
+        mismatchedClaimControl,
         unsupportedStatusControl,
         measurementIterations,
         evaluationBatchMs,
@@ -307,6 +384,42 @@ function summarize(rows) {
   const negativeBelowPrior = rows.filter(row =>
     row.negativeControl.verificationYield < 0.4
   ).length;
+  const expectedBuckets = {
+    PROVEN: "verified",
+    VERIFIED: "verified",
+    REVISED: "revised",
+    TENSION_RESOLVED: "revised",
+    DISPROVEN: "disproven"
+  };
+  const allSupportedStatusesCounted = rows.every(row =>
+    Object.entries(expectedBuckets).every(([status, bucket]) => {
+      const control = row.acceptedStatusControls?.[status];
+      const stat = control?.stat;
+      return control?.status === status &&
+        control?.validationSamples === 1 &&
+        control?.validatedEvidenceCount === 1 &&
+        control?.totalValidationSamples === 1 &&
+        stat?.total === 1 &&
+        stat?.unverified === 0 &&
+        stat?.[bucket] === 1 &&
+        stat.verified + stat.revised + stat.disproven === 1;
+    })
+  );
+  const receiptStatusOverridesCallerClaim = rows.every(row => {
+    const control = row.mismatchedClaimControl;
+    return control?.reportedStatus === "PROVEN" &&
+      control?.authenticatedStatus === "DISPROVEN" &&
+      control?.evidenceValidated === true &&
+      control?.validatedEvidenceCount === 1 &&
+      control?.totalValidationSamples === 1 &&
+      control?.globalVerifiedRate === 0 &&
+      control?.stat?.disproven === 1 &&
+      control?.stat?.verified === 0;
+  });
+  const explorationBonusMatchesExpectedPrior = rows.every(row =>
+    Number.isFinite(row.after.explorationBonus) &&
+    Math.abs(row.after.explorationBonus - row.after.expectedExplorationBonus) < 1e-12
+  );
   return {
     samples: rows.length,
     baselineAttemptRank,
@@ -316,6 +429,9 @@ function summarize(rows) {
     medianEvaluationBatchMs: median(rows.map(row => row.evaluationBatchMs)),
     positiveControlWins: positiveWins,
     negativeControlBelowNeutralPrior: negativeBelowPrior,
+    allSupportedStatusesCounted,
+    receiptStatusOverridesCallerClaim,
+    explorationBonusMatchesExpectedPrior,
     allScoresFinite: rows.every(row => row.finiteScores),
     boundedMemory: rows.every(row => row.boundedMemory),
     noBrowserPageErrors: rows.every(row => row.pageErrors.length === 0),
@@ -329,8 +445,8 @@ let candidateServer;
 let browser;
 
 try {
-  temporaryFiles.push(await prepareRoot(baselineRoot));
-  temporaryFiles.push(await prepareRoot(candidateRoot));
+  temporaryFiles.push(await prepareRoot(baselineRoot, "baseline"));
+  temporaryFiles.push(await prepareRoot(candidateRoot, "candidate"));
   baselineServer = startVite(baselineRoot, 4175);
   candidateServer = startVite(candidateRoot, 4176);
   await Promise.all([waitForServer(baselineServer), waitForServer(candidateServer)]);
@@ -377,6 +493,8 @@ try {
         row.globalVerifiedRate === 0.5 &&
         row.totalInquiryAttempts === attempts &&
         row.totalValidationSamples === 0 &&
+        Number.isFinite(row.after.explorationBonus) &&
+        Math.abs(row.after.explorationBonus - row.after.expectedExplorationBonus) < 1e-12 &&
         row.unsupportedStatusControl.experienceScore === 1 &&
         row.unsupportedStatusControl.validatedEvidenceCount === 0 &&
         row.unsupportedStatusControl.wisdomScore === 0 &&
@@ -387,6 +505,12 @@ try {
     authenticatedPositiveAndNegativeControls:
       candidate.positiveControlWins >= Math.ceil(samples * 0.85) &&
       candidate.negativeControlBelowNeutralPrior >= Math.ceil(samples * 0.85),
+    allSupportedOutcomeStatusesCounted:
+      candidate.allSupportedStatusesCounted,
+    authenticatedReceiptOverridesCallerClaim:
+      candidate.receiptStatusOverridesCallerClaim,
+    explorationBonusFormulaMatchesInitialPrior:
+      candidate.explorationBonusMatchesExpectedPrior,
     finiteScoresAndBoundedState:
       candidate.allScoresFinite && candidate.boundedMemory,
     noBrowserPageErrors:
@@ -397,7 +521,7 @@ try {
     generatedAt: new Date().toISOString(),
     baselineSha,
     candidateHead: process.env.GITHUB_SHA || "local-working-tree",
-    design: "Paired Chromium A/B of the actual AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN, DISPROVEN, and unsupported-status controls; sequential alternating build order to limit resource contention.",
+    design: "Paired Chromium A/B of the actual source AutonomousThoughtSelector; identical inquiry text and SDRs; twenty caller-claimed PROVEN outcomes without receipts; authenticated PROVEN, VERIFIED, REVISED, TENSION_RESOLVED and DISPROVEN controls; a mismatched caller-claim/receipt-status control; unsupported-status control; sequential alternating build order.",
     baseline,
     candidate,
     gates,
@@ -414,7 +538,7 @@ try {
     candidate: {
       attemptedRankPreserved: candidate.candidateAttemptRank + "/" + samples,
       medianScoreGap: candidate.medianScoreGap,
-      medianEvaluationMs: candidate.medianEvaluationMs
+      medianEvaluationMs: candidate.medianEvaluationPerPairMs
     },
     gates,
     promotionEligible: report.promotionEligible,
