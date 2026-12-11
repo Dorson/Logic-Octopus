@@ -130,7 +130,8 @@ export class AutonomousThoughtSelector {
         belief = 0.20;
       }
 
-      // Epistemic Uncertainty = high when belief is uncertain (away from 1.0) and entity is curious
+      // Epistemic uncertainty comes only from familiarity and belief.
+      // Curiosity is a separate motivational signal, not evidence of uncertainty.
       const epistemicUncertainty = Math.max(0.1, (1.0 - belief) * 0.7 + (1.0 - familiarity) * 0.3);
 
       // 2. Expected Evidence Gain (Shannon Entropy Reduction Delta)
