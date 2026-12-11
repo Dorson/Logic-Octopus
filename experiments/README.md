@@ -95,11 +95,135 @@ git worktree remove ../Logic-Octopus-baseline
 
 Promote a routing change only when repeated runs show improved exact tool selection, preserve explicit routes, and keep the added selection cost acceptably low. When a benchmark fixes one task family but breaks another, retain the experiment on its branch and refine it before merging.
 
+## Temporary selected-inquiry SDR ownership A/B benchmark
+
+`temporary_inquiry_sdr_ownership_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector`, `FocusedThoughtChainEngine.stepContinuousThoughtLoop()` and `SDR` pool modules in Chromium.
+
+The helper wraps the real `SDR.acquire()` and `SDR.release()` to count pool traffic, then records pool occupancy and new backing allocations separately. The production pool begins with 2,048 preallocated SDRs, so an acquire from the pool is not itself a new backing allocation. The default stress run performs 2,100 selected temporary-inquiry cycles per build, plus an intentional execution exception and a caller-owned SDR control. Seven paired samples alternate baseline/candidate order.
+
+Promotion gates require the baseline to show no release/recycling, the candidate to recycle selected temporary SDRs, release on the error path, leave caller-owned SDRs untouched, clear the selector's stale pooled-object alias, reset the pondering lock and produce zero browser page errors.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+TEMP_INQUIRY_SDR_SAMPLES=7 \\
+TEMP_INQUIRY_SDR_ITERATIONS=2100 \\
+node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
+```
+
+The report is written to `artifacts/memory/temporary-inquiry-sdr-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Promote only if the real pool counters show that temporary selected SDRs are returned on both normal and exceptional execution, while caller-owned SDRs remain untouched.
+
+## Graph inquiry scan fairness A/B benchmark
+
+`selector_graph_scan_fairness_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector.gatherCandidateInquiries()` in Chromium.
+
+The fixture creates 120 graph nodes in insertion order. The first 119 are stable and ineligible; the final node has low belief and high curiosity. Six consecutive selector calls use the same graph. The test runs both the Map fallback path and the active-node Set path, with seven sequential paired samples and alternating build order.
+
+The baseline must fail to reach the final node because it restarts at the first 40 entries each call. The candidate must reach it on call three while preserving a maximum 40-node scan budget per call, retaining only its source reference and iterator, and producing no browser errors. The test also statically checks that the baseline and candidate contain the expected source implementations.
+
+This test isolates graph candidate sourcing; other candidate generators are disabled. It covers both stable-tail fairness and mutations during native Map/Set iteration (deleting unseen entries and appending an eligible tail), source-object replacement, and cursor cleanup in destroy(). It does not claim to model every possible concurrent application mutation schedule. Candidate lint/type-check and production build are still required.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=0d2b8782fdb5c546b619e39fdb481c7818f3baaa
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \\
+BASELINE_SHA="$BASELINE_SHA" \\
+GRAPH_SCAN_AB_SAMPLES=7 \\
+node experiments/selector_graph_scan_fairness_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/graph-scan-fairness-browser-ab.json`. Remove the baseline worktree after testing:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Promote only if the baseline reproduces starvation and the candidate reaches the tail within the same bounded scan budget on both Map and Set paths.
+
+## Autonomous thought-selector validation-yield A/B benchmark
+
+`autonomous_thought_selector_yield_browser_ab.mjs` serves an immutable baseline checkout and the candidate checkout with Vite, then runs the actual `AutonomousThoughtSelector` implementation in Chromium.
+
+The probe gives two otherwise identical inquiry candidates different history types, records twenty caller-claimed `PROVEN` outcomes without evidence-ledger receipts for one type, and checks whether those unverified attempts distort the next selection. Authenticated `PROVEN`, `VERIFIED`, `REVISED`, `TENSION_RESOLVED` and `DISPROVEN` receipts are accepted-outcome controls. A mismatched caller label versus receipt status checks that the authenticated receipt is authoritative; an authenticated unsupported status must remain unverified. It also checks finite scores, bounded history, browser errors and reports median evaluation time. Seven paired samples alternate baseline/candidate order.
+
+The promotion gates require the baseline to reproduce the unverified-attempt penalty, the candidate to remove that penalty, and authenticated positive/negative evidence to continue affecting empirical yield. A timing result is reported but is not a correctness gate because this is a small selector workload.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run audit:pages
+npm run lint
+npm run build
+
+# Playwright is optional and is not added to application dependencies.
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+# Pin the pre-change main commit as the immutable A/B baseline.
+BASELINE_SHA=a74140dcd0aa447bf69e7ecdb110693381b85e5b
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \
+BASELINE_SHA="$BASELINE_SHA" \
+SELECTOR_AB_SAMPLES=7 \
+node experiments/autonomous_thought_selector_yield_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/validation-yield-browser-ab.json`. The helper creates/removes its temporary harness pages and terminates both Vite servers. Remove the baseline worktree when finished:
+
+```bash
+git worktree remove ../Logic-Octopus-baseline
+```
+
+Do not promote the candidate unless the baseline reproduces the defect and every candidate gate passes. In particular, never accept a result where unverified attempts are silently treated as failed validation, or where caller-supplied status labels affect the empirical counters without an authenticated ledger receipt.
+
 ## Thought-chain rumination-signature A/B benchmark
 
 `rumination_signature_contract_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `FocusedThoughtChainEngine.applyByproductLearning()` and `AutonomousThoughtSelector` modules in Chromium.
 
-The test records one inquiry through the real thought-chain byproduct path, then probes four controlled candidates: exact duplicate, paraphrased repeat, natural follow-up that resembles the prior conclusion, and an unrelated inquiry. Seven sequential paired samples alternate baseline/candidate order. The baseline must reproduce the mismatch (premise text paired with conclusion SDR); the candidate must store a premise-derived SDR, penalize the paraphrased repeat, and allow the natural follow-up. Exact-repeat protection, unrelated-query neutrality, bounded visited memory and zero browser page errors remain hard gates.
+The test records one inquiry through the real thought-chain byproduct path, captures the actual SDR passed by the producer, verifies that the selector stores an independent clone, and confirms that the producer-owned temporary premise SDR is returned to the pool. It then probes four controlled candidates: exact duplicate, paraphrased repeat, natural follow-up that resembles the prior conclusion, and an unrelated inquiry. Seven sequential paired samples alternate baseline/candidate order. The baseline must reproduce the mismatch (premise text paired with conclusion SDR); the candidate must store a premise-derived SDR, penalize the paraphrased repeat, and allow the natural follow-up. Exact-repeat protection, unrelated-query neutrality, bounded visited memory and zero browser page errors remain hard gates.
 
 The harness substitutes deterministic local controls for unrelated cognitive subsystems and does not execute external tools or a full user conversation. Promotion still requires lint/type-check and production build on the candidate branch.
 
@@ -117,7 +241,7 @@ npm run build
 npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
 npx playwright install chromium
 
-BASELINE_SHA=c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
+BASELINE_SHA=5d0752ca2271a31639e8622f1eec6321703e82fd
 git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
 ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
 

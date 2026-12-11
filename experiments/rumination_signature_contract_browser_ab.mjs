@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const candidateRoot = process.cwd();
 const baselineRoot = path.resolve(process.env.BASELINE_ROOT || "../Logic-Octopus-baseline");
-const baselineSha = process.env.BASELINE_SHA || "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3";
+const baselineSha = process.env.BASELINE_SHA || "5d0752ca2271a31639e8622f1eec6321703e82fd";
 const reportPath = process.env.RUMINATION_AB_REPORT ||
   "artifacts/selector/rumination-signature-browser-ab.json";
 const samples = Math.max(7, Number(process.env.RUMINATION_AB_SAMPLES || 7));
@@ -163,6 +163,12 @@ async function probeBuild(browser, build, server, sample) {
       };
       const selector = new AutonomousThoughtSelector(agent);
       agent.thoughtSelector = selector;
+      const originalRecordInquiryOutcome = selector.recordInquiryOutcome.bind(selector);
+      let producerSignature = null;
+      selector.recordInquiryOutcome = (inquiry, outcome) => {
+        producerSignature = inquiry?.sdr || null;
+        return originalRecordInquiryOutcome(inquiry, outcome);
+      };
 
       const chain = Object.create(FocusedThoughtChainEngine.prototype);
       Object.assign(chain, {
@@ -219,6 +225,12 @@ async function probeBuild(browser, build, server, sample) {
             activeBits(stored.sdr).every((bit, index) => bit === activeBits(expectedPremiseSDR)[index]),
           storedSignatureMatchesConclusion: activeBits(stored.sdr).length === activeBits(conclusionSDR).length &&
             activeBits(stored.sdr).every((bit, index) => bit === activeBits(conclusionSDR)[index]),
+          producerPassedConclusionSDR: producerSignature === conclusionSDR,
+          producerSignatureWasPremiseDerived: producerSignature !== conclusionSDR &&
+            activeBits(producerSignature).length === activeBits(expectedPremiseSDR).length &&
+            activeBits(producerSignature).every((bit, index) => bit === activeBits(expectedPremiseSDR)[index]),
+          producerTemporarySDRReturnedToPool: Boolean(producerSignature?._pooled),
+          storedSignatureDoesNotAliasProducerTemporary: stored.sdr !== producerSignature,
           penalties,
           visitedSignatureCount: selector.visitedSignatures.length,
           page: { title: document.title }
@@ -293,10 +305,16 @@ try {
   const gates = {
     baselineReproducesSignatureMismatch:
       baseline.conclusionSignatureMatches === samples &&
+      baseline.raw.every(row => row.producerPassedConclusionSDR && !row.producerTemporarySDRReturnedToPool) &&
       baseline.medianPenalties.paraphrased_repeat === 0 &&
       baseline.medianPenalties.natural_followup > 0.8,
     candidateUsesPremiseSignature:
       candidate.premiseSignatureMatches === samples &&
+      candidate.raw.every(row =>
+        row.producerSignatureWasPremiseDerived &&
+        row.producerTemporarySDRReturnedToPool &&
+        row.storedSignatureDoesNotAliasProducerTemporary
+      ) &&
       candidate.medianPenalties.paraphrased_repeat > 0.8 &&
       candidate.medianPenalties.natural_followup === 0,
     exactDuplicateStillPenalized:
@@ -315,7 +333,7 @@ try {
   const report = {
     generatedAt: new Date().toISOString(),
     baselineSha,
-    candidateHead: process.env.GITHUB_SHA || "local-working-tree",
+    candidateHead: process.env.CANDIDATE_SHA || process.env.GITHUB_SHA || "local-working-tree",
     design: "Paired Chromium A/B of the actual FocusedThoughtChainEngine.applyByproductLearning() and AutonomousThoughtSelector; each call records one inquiry and then probes exact repeat, paraphrased repeat, natural follow-up and unrelated inquiry. Seven sequential alternating-order samples.",
     baseline,
     candidate,
@@ -324,6 +342,7 @@ try {
     limitations: [
       "Uses the production source modules through Vite and Chromium, but substitutes deterministic local controls for unrelated cognitive subsystems.",
       "Does not run a full conversation or external tool call.",
+      "The helper asserts the producer-owned temporary SDR is returned to the pool after the selector clones it, while the stored signature remains independently owned.",
       "A promotion decision still requires project lint/type-check and production build."
     ]
   };
