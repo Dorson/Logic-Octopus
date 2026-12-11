@@ -234,13 +234,13 @@ async function probeBuild(browser, build, server, sample) {
 
       const unsupportedStatusControl = authenticatedUnsupportedStatus();
 
-      // Report selector latency without making a noisy microbenchmark a correctness gate.
-      const timings = [];
-      for (let i = 0; i < 40; i++) {
-        const startedAt = performance.now();
-        evaluatePair(selector);
-        timings.push(performance.now() - startedAt);
-      }
+      // Batch repeated selector calls so the browser's timer resolution does
+      // not collapse sub-millisecond per-call timings to zero.
+      const measurementIterations = 1000;
+      const measurementStarted = performance.now();
+      for (let i = 0; i < measurementIterations; i++) evaluatePair(selector);
+      const evaluationBatchMs = performance.now() - measurementStarted;
+      const evaluationPerPairMs = evaluationBatchMs / measurementIterations;
 
       const output = {
         build,
@@ -277,7 +277,9 @@ async function probeBuild(browser, build, server, sample) {
         positiveControl,
         negativeControl,
         unsupportedStatusControl,
-        evaluationMedianMs: median(timings),
+        measurementIterations,
+        evaluationBatchMs,
+        evaluationPerPairMs,
         finiteScores: after.every(row => Number.isFinite(row.score)),
         boundedMemory:
           selector.visitedSignatures.length <= selector.maxVisitedSignatures &&
@@ -296,7 +298,7 @@ async function probeBuild(browser, build, server, sample) {
 
 function summarize(rows) {
   const gaps = rows.map(row => row.after.scoreGap);
-  const timings = rows.map(row => row.evaluationMedianMs);
+  const timings = rows.map(row => row.evaluationPerPairMs);
   const baselineAttemptRank = rows.filter(row => row.after.attemptedRank > 0).length;
   const candidateAttemptRank = rows.filter(row => row.after.attemptedRank === 0).length;
   const positiveWins = rows.filter(row =>
@@ -310,7 +312,8 @@ function summarize(rows) {
     baselineAttemptRank,
     candidateAttemptRank,
     medianScoreGap: median(gaps),
-    medianEvaluationMs: median(timings),
+    medianEvaluationPerPairMs: median(timings),
+    medianEvaluationBatchMs: median(rows.map(row => row.evaluationBatchMs)),
     positiveControlWins: positiveWins,
     negativeControlBelowNeutralPrior: negativeBelowPrior,
     allScoresFinite: rows.every(row => row.finiteScores),
