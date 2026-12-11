@@ -620,18 +620,17 @@ export class AutonomousThoughtSelector {
     const ledger = this.agent?.epistemicEvidenceLedger;
     const validation = outcome.evidenceValidation || null;
 
-    // The orchestrator consumes a receipt once. Downstream consumers may inspect
-    // the same opaque record only when the ledger authenticates its identity.
-    const evidenceValidated = Boolean(
+    // Authentication alone is insufficient: accept only the closed set of
+    // outcome classes that this selector knows how to score.
+    const receiptAuthenticated = Boolean(
       ledger &&
       typeof ledger.isValidationRecord === "function" &&
       ledger.isValidationRecord(validation) &&
       validation?.validated === true
     );
     const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
-    const status = evidenceValidated && allowedStatuses.has(validation.status)
-      ? validation.status
-      : "UNVERIFIED";
+    const evidenceValidated = receiptAuthenticated && allowedStatuses.has(validation.status);
+    const status = evidenceValidated ? validation.status : "UNVERIFIED";
     const actualEvidenceGain = evidenceValidated && Number.isFinite(validation.evidenceGain)
       ? Math.max(0, Math.min(1, validation.evidenceGain))
       : 0;
@@ -780,13 +779,19 @@ export class AutonomousThoughtSelector {
    * @returns {object}
    */
   getWisdomStatus() {
-    let totalInquiries = 0;
+    let totalInquiryAttempts = 0;
+    let totalValidationSamples = 0;
     let totalVerified = 0;
     for (const stat of this.yieldByType.values()) {
-      totalInquiries += stat.total;
+      totalInquiryAttempts += stat.total;
       totalVerified += stat.verified;
+      totalValidationSamples += stat.verified + stat.revised + stat.disproven;
     }
-    const globalVerifiedRate = totalInquiries > 0 ? (totalVerified / totalInquiries) : 0.5;
+    // Report validation yield over authenticated outcome samples only. Unverified
+    // attempts remain visible as operational work, not as evidence of failure.
+    const globalVerifiedRate = totalValidationSamples > 0
+      ? (totalVerified / totalValidationSamples)
+      : 0.5;
 
     return {
       epistemicMaturity: this.epistemicMaturity,
@@ -798,6 +803,8 @@ export class AutonomousThoughtSelector {
       hasUsefulWork: this.hasUsefulWork,
       consecutiveQuiescentSteps: this.consecutiveQuiescentSteps,
       globalVerifiedRate: Number(globalVerifiedRate.toFixed(3)),
+      totalInquiryAttempts,
+      totalValidationSamples,
       visitedSignaturesCount: this.visitedSignatures.length,
       historyCount: this.inquiryHistory.length
     };
