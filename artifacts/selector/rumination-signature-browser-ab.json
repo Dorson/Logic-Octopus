@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-11T00:40:00Z",
+  "repository": "Dorson/Logic-Octopus",
+  "experimentBranch": "experiment/rumination-signature-premise-ab",
+  "baselineCommit": "c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3",
+  "candidateSourceCommit": "6365e07591473e3b6849bda649a3d6725f9857d1",
+  "environment": {
+    "browser": "Local headless Chromium",
+    "driver": "Python Playwright",
+    "samplesPerCondition": 7,
+    "deterministicSdrFixtures": true,
+    "productionCode": "AutonomousThoughtSelector class extracted from the exact main production Vite bundle",
+    "testedContract": "Compare current call contract (premise text paired with conclusion SDR) against the proposed contract (premise text paired with premise SDR)",
+    "limitations": [
+      "This local test exercises the real production selector methods with deterministic SDR/bitwise/support stubs.",
+      "It isolates the producer-to-selector signature contract but does not execute the full FocusedThoughtChainEngine.applyByproductLearning() source method.",
+      "The repository-side experiments/rumination_signature_contract_browser_ab.mjs imports the actual producer and selector source modules through Vite for the full local checkout test.",
+      "Candidate source lint/type-check and production build are still required before merge."
+    ]
+  },
+  "results": {
+    "currentContractMedianCircularityPenalty": {
+      "exactRepeat": 1.125,
+      "paraphrasedRepeat": 0,
+      "naturalFollowup": 1.144,
+      "unrelatedInquiry": 0
+    },
+    "premiseSignatureContractMedianCircularityPenalty": {
+      "exactRepeat": 1.25,
+      "paraphrasedRepeat": 1.023,
+      "naturalFollowup": 0,
+      "unrelatedInquiry": 0
+    },
+    "sampleGates": {
+      "currentContractMissesParaphrasedRepeat": "7/7",
+      "currentContractPenalizesNaturalFollowup": "7/7",
+      "premiseSignaturePenalizesParaphrasedRepeat": "7/7",
+      "premiseSignatureAllowsNaturalFollowup": "7/7",
+      "exactDuplicateRemainsPenalized": "7/7",
+      "unrelatedInquiryRemainsUnpenalized": "7/7",
+      "browserPageErrors": 0
+    }
+  },
+  "gates": {
+    "baselineReproducesPremiseConclusionMismatch": true,
+    "candidateUsesPremiseSignature": true,
+    "paraphraseDetectionImproves": true,
+    "validFollowupNoLongerPenalized": true,
+    "exactDuplicateProtectionPreserved": true,
+    "unrelatedInquiryUnaffected": true,
+    "browserPageErrorsZero": true
+  },
+  "promotionEligibleForSignatureContract": true,
+  "interpretation": "The mismatched signature contract allows paraphrased repetitions to evade the rumination detector and makes semantic similarity to a prior conclusion suppress a legitimate next-step inquiry. Recording the premise-derived SDR instead aligns the textual seed and semantic signature. This is a focused behavior correction, not evidence of general reasoning improvement.",
+  "remainingVerification": [
+    "Run the repository-side Vite/Chromium harness on the exact candidate branch head; this local isolated run used the actual selector class but not the full producer source method.",
+    "Run npm run lint and npm run build on the candidate branch.",
+    "Review the measured allocation cost of one premise SDR signature per completed thought before merge."
+  ]
+}
