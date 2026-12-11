@@ -299,7 +299,7 @@ Do not promote unless the baseline reproduces the mismatch and every candidate g
 
 The fixture gives two familiar/high-belief target nodes identical text, type and SDRs; only their local curiosity differs. It also checks the agent-wide curiosity fallback and a genuinely unknown low-curiosity control. Seven sequential paired samples alternate baseline/candidate order. The gates require low-curiosity familiar concepts to remain suppressed, high-curiosity familiar concepts to become eligible, and epistemic uncertainty / expected evidence gain to remain unchanged by curiosity. Curiosity changes motivation, not the evidence status.
 
-The candidate adds a bounded 0.25 curiosity-drive score weight. Curiosity now reduces the superficial-association penalty continuously through (1 - curiosityDrive); the 0.75 threshold remains a diagnostic label and does not create a discontinuous score jump. The drive is clamped to [0,1] and never contributes to evidence receipts, truth labels or wisdom. The seven-point boundary sweep requires monotonic scores and no adjacent jump of 0.25 or more.
+The candidate adds a bounded 0.25 curiosity-drive score weight. Curiosity now reduces the superficial-association penalty continuously through (1 - curiosityDrive); the 0.75 threshold remains a diagnostic label and does not create a discontinuous score jump. The drive is clamped to [0,1] and never contributes to evidence receipts, truth labels or wisdom. The seven-point boundary sweep uses evenly spaced points around 0.75 and requires monotonic scores with a maximum score slope below 2.5 per unit of curiosity.
 
 ### Run locally
 
