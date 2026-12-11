@@ -5,6 +5,10 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { MultiScaleTemporalEngine } from "./MultiScaleTemporalEngine.js";
 
+const VALIDATED_OUTCOME_STATUSES = new Set([
+  "PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"
+]);
+
 /**
  * AutonomousThoughtSelector
  * 
@@ -628,8 +632,7 @@ export class AutonomousThoughtSelector {
       ledger.isValidationRecord(validation) &&
       validation?.validated === true
     );
-    const allowedStatuses = new Set(["PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"]);
-    const evidenceValidated = receiptAuthenticated && allowedStatuses.has(validation.status);
+    const evidenceValidated = receiptAuthenticated && VALIDATED_OUTCOME_STATUSES.has(validation.status);
     const status = evidenceValidated ? validation.status : "UNVERIFIED";
     const actualEvidenceGain = evidenceValidated && Number.isFinite(validation.evidenceGain)
       ? Math.max(0, Math.min(1, validation.evidenceGain))
