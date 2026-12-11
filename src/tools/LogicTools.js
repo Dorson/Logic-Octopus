@@ -2322,27 +2322,6 @@ export function registerLogicTools(forge) {
   );
 
   forge._nat(
-    "bit_sensory_sweep",
-    async (args) => {
-      let memUsage = forge.agent?.graph?.nodes?.size || 0;
-      let stressLevel = VM?.stress?.toFixed(2) || "0.00";
-      let curiosityLevel = forge.agent?.curiosity?.toFixed?.(2) || "0.00";
-      let files = "";
-      try {
-        files = await ToolForge.use("fs_list", "/");
-      } catch (e) {
-        files = "Error reading filesystem.";
-      }
-      return `Sensory Sweep: Files in root: ${files}. Internal state: ${memUsage} nodes, Stress: ${stressLevel}, Curiosity: ${curiosityLevel}.`;
-    },
-    "Gathers sensory data about the environment and internal state.",
-    [],
-    null,
-    null,
-    "WEB",
-  );
-
-  forge._nat(
     "bit_inner_monologue",
     async (args) => {
       const seed = args.trim().toLowerCase();

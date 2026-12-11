@@ -219,6 +219,40 @@ git worktree remove ../Logic-Octopus-baseline
 
 Do not promote the candidate unless the baseline reproduces the defect and every candidate gate passes. In particular, never accept a result where unverified attempts are silently treated as failed validation, or where caller-supplied status labels affect the empirical counters without an authenticated ledger receipt.
 
+## Sensory-sweep boundedness and cognitive-feed A/B benchmark
+
+`sensory_sweep_bounded_browser_ab.mjs` serves an immutable baseline and candidate checkout with Vite, then runs the actual `registerWebTools()`, `registerLogicTools()`, and `AgentCore._autonomic()` source modules in Chromium.
+
+The probe reproduces the production ToolForge registration order (WebTools before LogicTools), adds 8,000 synthetic VFS paths, and executes the final registered `bit_sensory_sweep` implementation. It measures duplicate registration count, root-list calls, output bytes, and the size of the data returned by the tool.
+
+It then holds the actual ToolForge sensory-sweep promise open while invoking `AgentCore._autonomic()` twelve times at 95% boredom. This checks for overlapping requests, status telemetry being sent to knowledge ingestion, single-flight cleanup, and the 30-second cooldown. The baseline uses a stub ingest sink so the test measures the data and call fan-out without running the full KnowledgeManager chunk processor.
+
+The candidate gates require one registration, no VFS root enumeration, a compact status result, one in-flight request maximum, no telemetry ingestion, lock release after completion, and one permitted retry only after cooldown expiry. Seven paired Chromium samples alternate baseline/candidate order.
+
+### Run locally
+
+From the candidate checkout:
+
+```bash
+npm ci --no-audit --no-fund
+npm run lint
+npm run build
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=5d0752ca2271a31639e8622f1eec6321703e82fd
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \
+BASELINE_SHA="$BASELINE_SHA" \
+SENSORY_SWEEP_SAMPLES=7 \
+SENSORY_SWEEP_FILES=8000 \
+node experiments/sensory_sweep_bounded_browser_ab.mjs
+```
+
+The report is written to `artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json`. The helper removes its temporary harness files and terminates both Vite servers. It does not claim that a synthetic 8,000-file VFS is identical to every persisted user workspace; it demonstrates that the candidate no longer creates work proportional to the entire root inventory.
+
 ## Thought-chain rumination-signature A/B benchmark
 
 `rumination_signature_contract_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `FocusedThoughtChainEngine.applyByproductLearning()` and `AutonomousThoughtSelector` modules in Chromium.

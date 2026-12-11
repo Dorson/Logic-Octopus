@@ -38,11 +38,16 @@ jobs:
         with:
           ref: a74140dcd0aa447bf69e7ecdb110693381b85e5b
           path: validation-yield-baseline
-      # Exact current main before the rumination-signature producer fix.
+      # Exact main commit before the premise-signature producer correction.
+      - uses: actions/checkout@v6
+        with:
+          ref: 25dd6a578da6d51241be96123b033d65034b271a
+          path: rumination-baseline
+      # Exact main commit before the sensory-sweep boundedness fix.
       - uses: actions/checkout@v6
         with:
           ref: 5d0752ca2271a31639e8622f1eec6321703e82fd
-          path: rumination-baseline
+          path: sensory-baseline
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -60,6 +65,8 @@ jobs:
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
       - name: Share locked dependencies with rumination baseline
         run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/rumination-baseline/node_modules"
+      - name: Share locked dependencies with sensory-sweep baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/sensory-baseline/node_modules"
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -95,6 +102,15 @@ jobs:
             sleep 2
           done
           exit 1
+      - name: Run sensory-sweep boundedness source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../sensory-baseline
+          BASELINE_SHA: 5d0752ca2271a31639e8622f1eec6321703e82fd
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          SENSORY_SWEEP_SAMPLES: 7
+          SENSORY_SWEEP_FILES: 8000
+        run: node experiments/sensory_sweep_bounded_browser_ab.mjs
       - name: Run temporary SDR ownership source-module Chromium A/B
         working-directory: candidate
         env:
@@ -122,7 +138,7 @@ jobs:
         working-directory: candidate
         env:
           BASELINE_ROOT: ../rumination-baseline
-          BASELINE_SHA: 5d0752ca2271a31639e8622f1eec6321703e82fd
+          BASELINE_SHA: 25dd6a578da6d51241be96123b033d65034b271a
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           RUMINATION_AB_SAMPLES: 7
         run: node experiments/rumination_signature_contract_browser_ab.mjs
@@ -160,6 +176,7 @@ jobs:
             candidate/artifacts/memory/temporary-inquiry-sdr-browser-ab.json
             candidate/artifacts/selector/graph-scan-fairness-browser-ab.json
             candidate/artifacts/selector/validation-yield-browser-ab.json
+            candidate/artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json
             candidate/artifacts/selector/rumination-signature-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
