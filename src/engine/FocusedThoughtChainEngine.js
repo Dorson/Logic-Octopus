@@ -1857,8 +1857,12 @@ export class FocusedThoughtChainEngine {
           // that temporary vector to the pool after execution (also on failure).
           if (inquiry?.isTempSDR && inquiry.sdr) {
             const selector = this.agent?.thoughtSelector;
-            if (selector?.lastSelectedInquiry?.sdr === inquiry.sdr) {
-              selector.lastSelectedInquiry = null;
+            const lastSelected = selector?.lastSelectedInquiry;
+            if (lastSelected?.sdr === inquiry.sdr) {
+              // Preserve diagnostics, but do not retain an alias to a pooled SDR
+              // that may be reused by an unrelated future computation.
+              lastSelected.sdr = null;
+              lastSelected.isTempSDR = false;
             }
             SDR.release(inquiry.sdr);
           }
