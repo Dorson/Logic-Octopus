@@ -94,7 +94,10 @@ export class AutonomousThoughtSelector {
     if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
     const ctx = activeContextSDR || this.agent?.ctxSDR || null;
-    const ctxEntropy = ctx ? this.calculateEntropy(ctx) : 0.5;
+    const contextPop = ctx?.b
+      ? (typeof ctx.popcount === "function" ? ctx.popcount() : Bitwise.popcount256(ctx.b, 0))
+      : 0;
+    const hasUsableContext = contextPop > 0;
     const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal() || null;
     const activeGoalSDR = activeGoal?.sdr || null;
 
@@ -132,17 +135,20 @@ export class AutonomousThoughtSelector {
       // Epistemic Uncertainty = high when belief is uncertain (away from 1.0) and entity is curious
       const epistemicUncertainty = Math.max(0.1, (1.0 - belief) * 0.7 + (1.0 - familiarity) * 0.3);
 
-      // 2. Expected Evidence Gain (Shannon Entropy Reduction Delta)
-      let entropyDelta = 0.4;
-      if (ctx) {
-        const jointPop = Bitwise.popcountOr(ctx.b, candSDR.b);
-        const p1 = jointPop / 256;
-        const p0 = 1 - p1;
-        const jointEntropy = (p1 > 0 && p1 < 1) ? -(p1 * Math.log2(p1) + p0 * Math.log2(p0)) : 0;
-        entropyDelta = Math.max(0.1, Math.min(1.0, Math.abs(jointEntropy - ctxEntropy) * 2.2));
+      // 2. Contextual novelty proxy. A density change in the bitwise OR is not
+      // conditional entropy or mutual information: unrelated SDRs can appear to
+      // have the largest "gain". Reward both context relevance and residual novelty.
+      // This bounded inverted-U is a prioritization heuristic, not evidence validation.
+      let contextualNovelty = 0.4;
+      if (hasUsableContext) {
+        const contextSimilarity = Bitwise.cosine(ctx.b, candSDR.b);
+        contextualNovelty = Math.max(
+          0,
+          Math.min(1, 4 * contextSimilarity * (1 - contextSimilarity))
+        );
       }
 
-      const expectedEvidenceGain = Number((entropyDelta * 0.6 + epistemicUncertainty * 0.4).toFixed(3));
+      const expectedEvidenceGain = Number((contextualNovelty * 0.6 + epistemicUncertainty * 0.4).toFixed(3));
 
       // 3. Detection of "Merely Interesting Associations" (Superficial Connections)
       // A concept has high surface similarity / co-occurrence, but ZERO uncertainty and zero gap.
@@ -242,6 +248,7 @@ export class AutonomousThoughtSelector {
         seed: seedText,
         type: inqType,
         expectedEvidenceGain,
+        contextualNovelty,
         epistemicUncertainty,
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
