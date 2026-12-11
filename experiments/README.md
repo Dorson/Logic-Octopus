@@ -99,7 +99,7 @@ Promote a routing change only when repeated runs show improved exact tool select
 
 `temporary_inquiry_sdr_ownership_browser_ab.mjs` serves an immutable baseline checkout and a candidate checkout with Vite, then runs the actual production `AutonomousThoughtSelector`, `FocusedThoughtChainEngine.stepContinuousThoughtLoop()` and `SDR` pool modules in Chromium.
 
-The helper wraps the real `SDR.release()` only to count releases, and measures the real pool/allocation counters. Each paired sample performs 40 selected temporary-inquiry cycles, an intentional exception during thought execution, and a caller-owned SDR control. Seven sequential paired samples alternate baseline/candidate order.
+The helper wraps the real `SDR.acquire()` and `SDR.release()` to count pool traffic, then records pool occupancy and new backing allocations separately. The production pool begins with 2,048 preallocated SDRs, so an acquire from the pool is not itself a new backing allocation. The default stress run performs 2,100 selected temporary-inquiry cycles per build, plus an intentional execution exception and a caller-owned SDR control. Seven paired samples alternate baseline/candidate order.
 
 Promotion gates require the baseline to show no release/recycling, the candidate to recycle selected temporary SDRs, release on the error path, leave caller-owned SDRs untouched, clear the selector's stale pooled-object alias, reset the pondering lock and produce zero browser page errors.
 
@@ -124,7 +124,7 @@ ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
 BASELINE_ROOT=../Logic-Octopus-baseline \\
 BASELINE_SHA="$BASELINE_SHA" \\
 TEMP_INQUIRY_SDR_SAMPLES=7 \\
-TEMP_INQUIRY_SDR_ITERATIONS=40 \\
+TEMP_INQUIRY_SDR_ITERATIONS=2100 \\
 node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
 ```
 
