@@ -60,6 +60,10 @@
         equal(classifyToolExecution({ response: { success: true, error: true, result: "unknown" } }).executionDisposition, "CONFLICTED");
       });
 
+      test("success flag conflicts with an explicit fault result prefix", () => {
+        equal(classifyToolExecution({ response: { success: true, result: "Fault: precondition failed" } }).executionDisposition, "CONFLICTED");
+      });
+
       test("natural-language unknown does not mean execution failure", () => {
         const outcome = classifyToolExecution({ response: "The unknown term appears in the glossary." });
         equal(outcome.executionDisposition, "RETURNED");
