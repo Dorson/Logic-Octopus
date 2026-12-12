@@ -20,8 +20,8 @@ const COMMON_DIMENSION_EXAMPLES = Object.freeze([
   { key: "resourceCost", kind: "cost" },
   { key: "irreversibility", kind: "cost" },
   { key: "confidence", kind: "benefit" },
-]);
-const VALID_SOURCES = new Set([
+].map((example) => Object.freeze(example)));
+const VALID_SOURCES = Object.freeze([
   "USER_TASK", "THOUGHT_CHAIN", "AUTONOMOUS", "MAINTENANCE", "SAFETY", "RECOVERY", "SYSTEM",
 ]);
 const MAX_CONTEXT_DIMENSIONS = 12;
@@ -420,7 +420,7 @@ export class ContextualMotivationField {
         deferred.push({ id: candidate.id, reason: "ADMISSIBILITY_REVIEW" });
         continue;
       }
-      if (!VALID_SOURCES.has(trustedPolicy.source)) {
+      if (!VALID_SOURCES.includes(trustedPolicy.source)) {
         deferred.push({ id: candidate.id, reason: "SOURCE_PROVENANCE_UNKNOWN" });
         continue;
       }
