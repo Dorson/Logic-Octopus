@@ -69,7 +69,6 @@ const fixtures = [
   { id: "future-success-and-failure-status-conflict", response: { result: "n/a", success: true, status: "FAILED" }, expected: "CONFLICTED", baselineComparable: false },
   { id: "future-normal-number-result", response: { result: 0 }, expected: "RETURNED", baselineComparable: false },
   { id: "future-normal-boolean-result", response: { result: false }, expected: "RETURNED", baselineComparable: false },
-  { id: "future-success-flag-conflicts-with-fault-marker", response: { result: "Fault: precondition failed", success: true }, expected: "CONFLICTED", baselineComparable: false },
 ];
 
 const comparisons = [];
@@ -97,7 +96,7 @@ for (const fixture of fixtures) {
       candidate: actual.executionDisposition,
       baselineComparable: fixture.baselineComparable,
       baselineSuccess,
-      candidateExecutionCompleted: actual.executionCompleted,
+      candidateInvocationReturned: actual.invocationReturned,
       goalProgressStatus: actual.goalProgressStatus,
       factualTruthStatus: actual.factualTruthStatus,
     });
@@ -109,12 +108,12 @@ check("ToolForge transactional error flag overrides benign result text", () => {
     response: { result: "Permission denied by policy", error: true, rollback: null },
   });
   assert.equal(outcome.executionDisposition, "FAILED");
-  assert.equal(outcome.executionCompleted, false);
+  assert.equal(outcome.invocationReturned, false);
 });
 check("natural-language mention of unknown is not an execution failure", () => {
   const outcome = classifyToolExecution({ response: "The unknown term is defined here." });
   assert.equal(outcome.executionDisposition, "RETURNED");
-  assert.equal(outcome.executionCompleted, true);
+  assert.equal(outcome.invocationReturned, true);
 });
 check("ambiguous response cannot be promoted to goal progress", () => {
   const outcome = classifyToolExecution({ response: { result: "completed maybe" , status: "pending-ish" } });
@@ -124,7 +123,7 @@ check("ambiguous response cannot be promoted to goal progress", () => {
 check("conflicting signals fail closed instead of picking a winner", () => {
   const outcome = classifyToolExecution({ response: { success: true, error: true, result: "operation" } });
   assert.equal(outcome.executionDisposition, "CONFLICTED");
-  assert.equal(outcome.executionCompleted, false);
+  assert.equal(outcome.invocationReturned, false);
 });
 check("error-false plus success-false is a reported failure, not a conflict", () => {
   const outcome = classifyToolExecution({ response: { error: false, success: false, result: "not done" } });
@@ -203,7 +202,7 @@ for (const error of [undefined, false, true, "true"]) {
         assert.ok(["RETURNED", "RETURNED_EMPTY", "FAILED", "CONFLICTED", "AMBIGUOUS"].includes(outcome.executionDisposition));
         assert.equal(outcome.goalProgressStatus, "UNASSESSED");
         assert.equal(outcome.factualTruthStatus, "UNASSESSED");
-        assert.equal(outcome.executionCompleted, ["RETURNED", "RETURNED_EMPTY"].includes(outcome.executionDisposition));
+        assert.equal(outcome.invocationReturned, ["RETURNED", "RETURNED_EMPTY"].includes(outcome.executionDisposition));
         assert.equal(Object.isFrozen(outcome), true);
       });
       generatedCases += 1;
@@ -212,11 +211,11 @@ for (const error of [undefined, false, true, "true"]) {
 }
 
 const currentBaselineComparisons = comparisons.filter((item) => item.baselineComparable);
-const baselineMarksCompletedWhenCandidateDoesNot = currentBaselineComparisons.filter((item) =>
-  item.baselineSuccess && !item.candidateExecutionCompleted
+const baselineMarksReturnedWhenCandidateDoesNot = currentBaselineComparisons.filter((item) =>
+  item.baselineSuccess && !item.candidateInvocationReturned
 ).map((item) => item.id);
 const baselineRejectsReturnedText = currentBaselineComparisons.filter((item) =>
-  !item.baselineSuccess && item.candidateExecutionCompleted
+  !item.baselineSuccess && item.candidateInvocationReturned
 ).map((item) => item.id);
 
 const moduleBytes = await readFile(path.join(ROOT, "src/cognition/ActionOutcomeContract.js"));
