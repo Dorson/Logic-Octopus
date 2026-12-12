@@ -332,3 +332,37 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+## Autonomous thought-selector contextual-priority A/B benchmark
+
+`autonomous_thought_selector_contextual_novelty_browser_ab.mjs` serves an immutable baseline and candidate checkout with Vite and runs the actual selector source in Chromium.
+
+The production candidate adds a bounded contextual-priority bonus (`0.25 × 4s(1-s)`, where `s` is cosine similarity to a non-empty active context). This inverted-U is a ranking heuristic for a moderately related extension; it is **not** mutual information, entropy reduction, expected evidence gain, or evidence validation.
+
+The candidate does not change `expectedEvidenceGain` or `epistemicUncertainty` for valid-context candidates, and it does not change validation receipts or evidence counters. An all-zero SDR is treated as no usable context, so it receives no contextual bonus and scores identically to an absent context.
+
+The exact-source helper tests five controlled equal-size SDRs (exact, highly related, balanced, weakly related, unrelated), explicit goal override, no/empty-context fallback, contextual bonus bounds, and baseline-versus-candidate equality of epistemic fields. Seven alternating-order Chromium samples are required.
+
+### Run locally
+
+```bash
+npm ci --no-audit --no-fund
+npm run lint
+npm run build
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+
+BASELINE_SHA=24506337a27029080789893f0ffe18a125185059
+git worktree add ../Logic-Octopus-baseline "$BASELINE_SHA"
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-baseline/node_modules
+
+BASELINE_ROOT=../Logic-Octopus-baseline \
+BASELINE_SHA="$BASELINE_SHA" \
+CONTEXTUAL_NOVELTY_SAMPLES=7 \
+node experiments/autonomous_thought_selector_contextual_novelty_browser_ab.mjs
+```
+
+The report is written to `artifacts/selector/contextual-novelty-browser-ab.json`. Remove the baseline worktree after testing.
+
+This is a selector-level prioritization experiment, not a full conversation or general-reasoning benchmark. Promotion requires that the baseline defect reproduces, the contextual extension ranks first, explicit goals still override, no-context behavior is neutral, epistemic fields are unchanged, contextual bonus remains bounded, and all scores remain finite.
+

@@ -73,7 +73,8 @@ export class AutonomousThoughtSelector {
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
       complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
-      curiosityDrive: 0.25      // Bounded motivational signal, never evidence
+      curiosityDrive: 0.25,      // Bounded motivational signal, never evidence
+      contextualNovelty: 0.25    // Small ranking prior; never evidence gain
     };
   }
 
@@ -103,7 +104,15 @@ export class AutonomousThoughtSelector {
   evaluateCandidateInquiries(candidates, activeContextSDR = null) {
     if (!Array.isArray(candidates) || candidates.length === 0) return [];
 
-    const ctx = activeContextSDR || this.agent?.ctxSDR || null;
+    const contextCandidate = activeContextSDR || this.agent?.ctxSDR || null;
+    const contextPop = contextCandidate?.b
+      ? (typeof contextCandidate.popcount === "function"
+          ? contextCandidate.popcount()
+          : Bitwise.popcount256(contextCandidate.b, 0))
+      : 0;
+    const hasUsableContext = contextPop > 0;
+    // An all-zero SDR is absence of usable context, not a low-entropy observation.
+    const ctx = hasUsableContext ? contextCandidate : null;
     const ctxEntropy = ctx ? this.calculateEntropy(ctx) : 0.5;
     const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal() || null;
     const activeGoalSDR = activeGoal?.sdr || null;
@@ -118,6 +127,20 @@ export class AutonomousThoughtSelector {
 
       const candSDR = cand.sdr || SDR.simHash(seedText);
       const isCandTempSDR = !cand.sdr;
+
+      // Contextual novelty is a bounded prioritization prior, separate from
+      // expected evidence gain and authenticated validation.
+      let contextualNovelty = 0;
+      if (hasUsableContext) {
+        const contextualSimilarity = Bitwise.cosine(ctx.b, candSDR.b);
+        if (Number.isFinite(contextualSimilarity)) {
+          contextualNovelty = Math.max(
+            0,
+            Math.min(1, 4 * contextualSimilarity * (1 - contextualSimilarity))
+          );
+        }
+      }
+      const contextualPriorityBonus = this.weights.contextualNovelty * contextualNovelty;
 
       // 1. Target Concept Uncertainty & Epistemic Gap Analysis
       const targetWord = cand.concept || cand.targetWord || seedText.split(" ")[0];
@@ -264,6 +287,7 @@ export class AutonomousThoughtSelector {
         (this.weights.verificationYield * compositeYieldScore) +
         explorationBonus +
         (epistemicInfoGain * 0.5) +
+        contextualPriorityBonus +
         (this.weights.goalAlignment * goalAlignment) +
         (this.weights.curiosityDrive * curiosityDrive) +
         gapBonus +
@@ -281,6 +305,8 @@ export class AutonomousThoughtSelector {
         type: inqType,
         expectedEvidenceGain,
         epistemicUncertainty,
+        contextualNovelty,
+        contextualPriorityBonus,
         curiosityDrive,
         superficialPenaltyScale,
         validationSampleCount,
