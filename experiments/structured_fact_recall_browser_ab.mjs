@@ -46,15 +46,26 @@ async function waitForAgent(page) {
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(180000);
+  page.setDefaultTimeout(30000);
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
 
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const ingestion = await page.evaluate(async ({ assertions, questions }) => {
+  const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withTimeout = (promise, label) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(
+            `${label} exceeded ${callTimeoutMs} ms`
+          )), callTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
     window.isPaused = true;
@@ -154,15 +165,28 @@ async function probeBuild(browser, build, url) {
       unsavedRequiredIds,
       deferredDirtyCount: deferredDirtyIds.length
     };
-  }, { assertions, questions });
+  }, { assertions, questions, callTimeoutMs },
+  "fact ingestion and persistence",
+  callTimeoutMs * (assertions.length + 2) + 15000);
 
   // A new document must restore the typed relations from IndexedDB before
   // normal chat can answer. This guards against a session-only memory fix.
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const retrieval = await page.evaluate(async questions => {
+  const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withTimeout = (promise, label) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(
+            `${label} exceeded ${callTimeoutMs} ms`
+          )), callTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const agent = window.Octopus;
     if (!agent) throw new Error("AgentCore was not restored after page reload.");
     window.isPaused = true;
