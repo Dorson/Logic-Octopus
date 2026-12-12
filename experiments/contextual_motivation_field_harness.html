@@ -256,6 +256,28 @@
         candidates: Array.from({ length: 65 }, (_, index) => makeCandidate("overflow_" + index)),
       },
       {
+        id: "task_context_can_ignore_all_nonselected_motive_dimensions",
+        context: {
+          dimensionSchema: [{ key: "novelty", kind: "benefit" }],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "novel_option",
+        candidates: [
+          makeCandidate("familiar_task_fit", {
+            signals: {
+              taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1,
+              irreversibility: 0.1, novelty: 0.1,
+            },
+          }),
+          makeCandidate("novel_option", {
+            signals: {
+              taskFit: 0.1, necessity: 0.1, urgency: 0.1, expectedBenefit: 0.1,
+              irreversibility: 0.9, novelty: 0.9,
+            },
+          }),
+        ],
+      },
+      {
         id: "pareto_dominated_action_removed",
         context: {},
         expectedStatus: "SELECTED",
@@ -817,6 +839,27 @@
           dimensionSchema: [{ key: "risk", kind: "benefit" }],
         });
         if (invalidSchema.status !== "DEFERRED") throw new Error("Invalid dimension schema was accepted.");
+        const missingDimensionSchema = field.evaluate(
+          [{ id: "no_dimension_schema", signals: { ...baseSignals } }],
+          {
+            stakes: "ROUTINE",
+            snapshotAt: Date.now(),
+            resourceBudget: 1,
+            riskTolerance: 1,
+            candidatePolicyById: {
+              no_dimension_schema: {
+                source: "AUTONOMOUS",
+                taskId: null,
+                admissibility: { status: "ALLOWED" },
+                requiresConsent: false,
+              },
+            },
+          },
+        );
+        if (missingDimensionSchema.status !== "DEFERRED" ||
+          !missingDimensionSchema.reasons.includes("INVALID_DIMENSION_SCHEMA")) {
+          throw new Error("Missing task-selected dimensions did not defer.");
+        }
         const missingResourcePolicy = evaluateCMF(field, [makeCandidate("resource_policy_missing")], {
           snapshotAt: Date.now(), riskTolerance: 1,
         });
