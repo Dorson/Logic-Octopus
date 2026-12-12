@@ -478,7 +478,7 @@ const reportPath = path.join(root, "artifacts/contextual-motivation/contextual-m
 await (await import("node:fs/promises")).mkdir(path.dirname(reportPath), { recursive: true });
 await (await import("node:fs/promises")).writeFile(
   reportPath,
-  JSON.stringify({ ...report, generatedAt: new Date().toISOString(), reportPath }, null, 2) + "\\n",
+  JSON.stringify({ ...report, generatedAt: new Date().toISOString(), reportPath }, null, 2) + "\n",
 );
 console.log(JSON.stringify({ ...report, reportPath }, null, 2));
 if (report.status !== "PASS") process.exitCode = 1;
