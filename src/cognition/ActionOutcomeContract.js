@@ -12,11 +12,11 @@ const SUCCESS_STATUSES = new Set(["OK", "SUCCESS", "COMPLETED", "COMPLETE", "RET
 const SIGNAL_FIELDS = Object.freeze(["error", "success", "status", "result"]);
 
 function resultRecord(disposition, reasonCode, resultPresent = false) {
-  const executionCompleted = disposition === "RETURNED" || disposition === "RETURNED_EMPTY";
+  const invocationReturned = disposition === "RETURNED" || disposition === "RETURNED_EMPTY";
   return Object.freeze({
     contractVersion: 1,
     executionDisposition: disposition,
-    executionCompleted,
+    invocationReturned,
     resultPresent,
     goalProgressStatus: "UNASSESSED",
     factualTruthStatus: "UNASSESSED",
