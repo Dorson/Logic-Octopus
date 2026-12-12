@@ -55,7 +55,7 @@ function copyDataFields(value, allowedFields) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value")) return null;
       // Read the descriptor's data value once. Never use value[key] on caller
-      // objects: a Proxy get trap can lie after a verifier checked the payload.
+      // objects: an accessor could execute arbitrary code during verification.
       Object.defineProperty(copy, key, {
         value: descriptor.value,
         enumerable: true,
@@ -63,6 +63,11 @@ function copyDataFields(value, allowedFields) {
         configurable: false,
       });
     }
+    // Descriptor checks alone do not reject a Proxy: its descriptor trap can
+    // lie as well. Structured cloning rejects Proxies without invoking their
+    // get trap. The descriptor scan above has already rejected accessors, so
+    // cloning an ordinary data object cannot run caller code.
+    structuredClone(value);
     return copy;
   } catch {
     // Hostile Proxy traps and exotic reflective objects are invalid input.
