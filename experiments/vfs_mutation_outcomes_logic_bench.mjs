@@ -1,0 +1,122 @@
+#!/usr/bin/env node
+/**
+ * Deterministic contract benchmark for VFS mutation result propagation.
+ * Synthetic boolean results model VFS quota acceptance/rejection; Chromium
+ * exercises the actual ToolForge and MemoryCondenser paths.
+ */
+import assert from "node:assert/strict";
+import { readFile, mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { requireVfsMutationSucceeded } from "../src/tools/VfsMutationContract.js";
+
+const ROOT = process.cwd();
+const checks = [];
+const failures = [];
+
+function check(name, fn) {
+  try {
+    fn();
+    checks.push(name);
+  } catch (error) {
+    failures.push({ name, message: error?.stack || error?.message || String(error) });
+  }
+}
+
+check("VFS write true is accepted", () => {
+  assert.equal(requireVfsMutationSucceeded(true, "write", "/tmp/file.txt"), true);
+});
+check("VFS append true is accepted", () => {
+  assert.equal(requireVfsMutationSucceeded(true, "append", "/memory/log.txt"), true);
+});
+
+for (const operation of ["write", "append"]) {
+  for (const result of [false, undefined, null, 0, "true", {}]) {
+    check("VFS " + operation + " rejects non-true result " + String(result), () => {
+      assert.throws(
+        () => requireVfsMutationSucceeded(result, operation, "/tmp/rejected.txt"),
+        error => error?.code === "VFS_MUTATION_REJECTED" &&
+          error?.operation === operation &&
+          error?.path === "/tmp/rejected.txt"
+      );
+    });
+  }
+}
+
+check("unsupported mutation kinds are rejected", () => {
+  assert.throws(() => requireVfsMutationSucceeded(true, "delete", "/tmp/file.txt"), /Unsupported/);
+});
+check("error path is bounded before being propagated to logs", () => {
+  const longPath = "/" + "x".repeat(500);
+  assert.throws(
+    () => requireVfsMutationSucceeded(false, "write", longPath),
+    error => error?.code === "VFS_MUTATION_REJECTED" && error.path.length === 256
+  );
+});
+
+const [fsTools, condenser, helper] = await Promise.all([
+  readFile(path.join(ROOT, "src/tools/FSTools.js"), "utf8"),
+  readFile(path.join(ROOT, "src/cognition/MemoryCondenser.js"), "utf8"),
+  readFile(path.join(ROOT, "src/tools/VfsMutationContract.js"), "utf8")
+]);
+
+check("filesystem write tool checks the VFS write result before success output", () => {
+  const guard = fsTools.indexOf('requireVfsMutationSucceeded(\n        await VFS.write(path, content');
+  const success = fsTools.indexOf("Successfully wrote", guard);
+  assert.ok(guard >= 0 && success > guard);
+});
+check("filesystem append tool checks the VFS append result before success output", () => {
+  const guard = fsTools.indexOf('requireVfsMutationSucceeded(\n        await VFS.append(path, content + "\\n"');
+  const success = fsTools.indexOf("Successfully appended", guard);
+  assert.ok(guard >= 0 && success > guard);
+});
+check("memory record checks append and uses a machine-readable failure prefix", () => {
+  assert.ok(fsTools.includes('requireVfsMutationSucceeded(\n          await VFS.append(path, entry'));
+  assert.ok(fsTools.includes('return "Fault: Memory record failed:'));
+});
+check("weekly condensation commits its summary before deleting source logs", () => {
+  const guard = condenser.indexOf('requireVfsMutationSucceeded(\n            await VFS.write(weekPath, summary)');
+  const deletion = condenser.indexOf("for (const p of paths)", guard);
+  assert.ok(guard >= 0 && deletion > guard, "source deletion must follow confirmed summary write");
+});
+check("scratchpad compaction commits long-term append before rewriting the scratchpad", () => {
+  const append = condenser.indexOf('requireVfsMutationSucceeded(\n        await VFS.append(longTermPath, entry)');
+  const rewrite = condenser.indexOf('requireVfsMutationSucceeded(\n        await VFS.write(path, "[Context Preserved]: " + activeContext');
+  assert.ok(append >= 0 && rewrite > append);
+});
+check("mutation helper is strict and reports a stable failure code", () => {
+  assert.ok(helper.includes("if (result !== true)"));
+  assert.ok(helper.includes('error.code = "VFS_MUTATION_REJECTED"'));
+});
+
+const gitBlobSha = bytes => createHash("sha1")
+  .update(Buffer.from("blob " + bytes.length + "\0"))
+  .update(bytes)
+  .digest("hex");
+const [fsBytes, condenserBytes] = await Promise.all([
+  readFile(path.join(ROOT, "src/tools/FSTools.js")),
+  readFile(path.join(ROOT, "src/cognition/MemoryCondenser.js"))
+]);
+const report = {
+  status: failures.length === 0 ? "PASS" : "FAIL",
+  testType: "deterministic VFS mutation contract and source-order regression; no browser runtime",
+  checksPassed: checks.length,
+  failures,
+  checks,
+  generatedNonSuccessResultsPerOperation: 6,
+  operationSuccessRequiresLiteralTrue: true,
+  weeklySourceDeletionRequiresCommittedSummary: true,
+  scratchpadReplacementRequiresCommittedLongTermAppend: true,
+  limitations: [
+    "Synthetic false results exercise the quota-rejection contract; real storage quota behavior is exercised by the VFS implementation, not allocated to the browser test.",
+    "This benchmark validates result propagation and destructive-operation ordering, not IndexedDB crash recovery or durable commit semantics."
+  ],
+  helperGitBlobSha: gitBlobSha(Buffer.from(helper)),
+  filesystemToolsGitBlobSha: gitBlobSha(fsBytes),
+  memoryCondenserGitBlobSha: gitBlobSha(condenserBytes)
+};
+const reportPath = path.join(ROOT, "artifacts/vfs-mutation-outcomes/vfs-mutation-outcomes-logic.json");
+await mkdir(path.dirname(reportPath), { recursive: true });
+await writeFile(reportPath, JSON.stringify({ ...report, generatedAt: new Date().toISOString(), reportPath }, null, 2) + "\n");
+console.log(JSON.stringify({ ...report, reportPath }, null, 2));
+if (report.status !== "PASS") process.exitCode = 1;
