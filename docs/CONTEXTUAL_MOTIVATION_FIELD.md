@@ -91,9 +91,9 @@ Predictions should be distributions or calibrated intervals where the system can
 
 ### Layer E — Context-selected dimensions
 
-The prototype deliberately does **not** make a permanent taxonomy of human motivations mandatory. It has a small set of generic action-evaluation dimensions needed to compare a proposal against the current task and real constraints:
+The prototype deliberately does **not** activate any universal Pareto objectives by default. A non-empty, trusted `context.dimensionSchema` is mandatory for every decision; without it the field defers with `INVALID_DIMENSION_SCHEMA`. This prevents even seemingly sensible generic priorities from silently becoming permanent motivational gravity. The following are common dimension examples, not defaults:
 
-| Default Pareto dimension | Meaning | Direction |
+| Common dimension example (not active by default) | Meaning | Direction |
 |---|---|---|
 | `taskFit` | Fit to the active task or thought lineage | Benefit |
 | `necessity` | Whether action is needed now | Benefit |
@@ -105,7 +105,7 @@ The prototype deliberately does **not** make a permanent taxonomy of human motiv
 
 Every active dimension must be a finite normalized value in [0, 1]. Candidate proposals must provide all active dimensions and a separate finite `confidence` signal; missing or malformed values are not silently filled with neutral values. Confidence is required epistemic metadata, not one of the default Pareto benefits. Optional prediction bounds may be supplied. The prototype compares benefit lower bounds and cost upper bounds, so optimistic point estimates cannot dominate a candidate when valid conservative bounds are available.
 
-Task-specific dimensions are added through a trusted `context.dimensionSchema` containing a key and direction (`benefit` or `cost`). Up to twelve additional dimensions can be active in one decision. The tie-break policy, when needed, is separately declared by the trusted context resolver and may prioritize a different active dimension order for each task. Examples include:
+The trusted `context.dimensionSchema` explicitly selects every active dimension and its direction (`benefit` or `cost`); there is no hidden base set. Up to twelve dimensions can be active in one decision. Resource and risk budgets remain policy gates, and confidence remains required epistemic metadata plus a high-stakes threshold; none of them becomes a default motivational objective. The tie-break policy, when needed, is separately declared by the trusted context resolver and may prioritize a different active dimension order for each task. Examples include:
 
 - `affectedPartyImpact` when assessing effects on other people;
 - `evidenceValue` or `knowledgeSeeking` when the task is genuinely investigative;
@@ -336,7 +336,7 @@ CHROMIUM_BIN=/usr/bin/chromium npm run test:motivation-field
 
 The harness imports the current production `AutonomousThoughtSelector.evaluateCandidateInquiries()` directly and compares its actual score/ranking output with the isolated CMF on identical fixtures. It includes task-preemption, policy-gate, safety-interrupt, stale-task, provenance, dynamic-dimension, Pareto-dominance, high-stakes defer, fairness, consent, missing-signal, resource-budget, overflow, context-integrity, confidence-invariance, and near-epsilon comparator cases.
 
-**Executed decision-logic validation:** the exact experimental module and current harness scenario fixtures were executed in an isolated V8 test pass. All 31 scenarios passed seven replays (217/217). A further 500 deterministic candidate clouds passed reversal-invariance checks, and 500/500 were unchanged when unused curiosity, novelty, free-energy, and reward metadata was perturbed. All six permutations of the near-epsilon three-candidate case retained the same winner while all three candidates remained on the Pareto front. Two added scenarios verified that confidence alone does not affect routine ranking unless the task explicitly activates confidence as a decision dimension. The same candidate set selected differently under two trusted tie-break policies, while missing tie-break context deferred. The reproducible local command is `npm run test:motivation-field:logic`.
+**Executed decision-logic validation:** the exact experimental module and current harness scenario fixtures were executed in an isolated V8 test pass. All 32 scenarios passed seven replays (224/224). A further 500 deterministic candidate clouds passed reversal-invariance checks, and 500/500 were unchanged when unused curiosity, novelty, free-energy, and reward metadata was perturbed. All six permutations of the near-epsilon three-candidate case retained the same winner while all three candidates remained on the Pareto front. The suite verifies that confidence alone does not affect routine ranking unless the task explicitly activates confidence, and that no objective is activated unless the trusted context supplies a schema. A novelty-only task also ignores all inactive common dimensions. The same candidate set selected differently under two trusted tie-break policies, while missing tie-break context deferred. The reproducible local command is `npm run test:motivation-field:logic`.
 
 This is a **decision-module logic pass**, not a browser result or a selector-source arbitration result. The Chromium harness has not yet been executed. Neither this logic pass nor the selector A/B can establish general reasoning quality, consciousness, or superhuman wisdom. The full AgentCore/scheduler/action-execution comparison remains outstanding.
 
@@ -361,6 +361,7 @@ Promote only if the candidate is demonstrably better on predeclared task-relevan
 - prevents pre-emption of an active explicit task unless the trusted policy envelope names the matching task continuation or a separate trusted interrupt authorization exists;
 - requires an explicit trusted consent policy on each candidate-policy record and a separate trusted grant for actions that require consent;
 - bounds waiting-age and interrupt metadata and uses context-declared tie-break policies rather than fixed universal risk aversion;
+- requires an explicit non-empty task-selected dimension schema; no Pareto objective is active by default;
 - compares only context-selected dimensions by Pareto dominance, including benefit/cost direction for dynamic dimensions; prediction confidence is required epistemic metadata but is not a default reward dimension;
 - permits confidence to become a Pareto dimension only when the trusted task context explicitly activates it;
 - defers high-stakes incomparable or low-confidence options and overlarge candidate clouds; repeated high-stakes deferral requests authorized escalation without forcing a winner;
