@@ -839,6 +839,19 @@
           dimensionSchema: [{ key: "risk", kind: "benefit" }],
         });
         if (invalidSchema.status !== "DEFERRED") throw new Error("Invalid dimension schema was accepted.");
+        const explicitRiskReduction = evaluateCMF(field, [
+          makeCandidate("lower_reduction", { signals: { riskReduction: 0.2 } }),
+          makeCandidate("higher_reduction", { signals: { riskReduction: 0.9 } }),
+        ], {
+          snapshotAt: Date.now(),
+          resourceBudget: 1,
+          riskTolerance: 1,
+          dimensionSchema: [{ key: "riskReduction", kind: "benefit" }],
+        });
+        if (explicitRiskReduction.status !== "SELECTED" ||
+          explicitRiskReduction.selected?.id !== "higher_reduction") {
+          throw new Error("A separately named risk-reduction benefit was not accepted.");
+        }
         const missingDimensionSchema = field.evaluate(
           [{ id: "no_dimension_schema", signals: { ...baseSignals } }],
           {
@@ -903,7 +916,7 @@
           samples: 7,
           scenarioCount: scenarios.length,
           scenarioGatesPassed: scenarios.length * 7,
-          additionalAdversarialChecksPassed: 12,
+          additionalAdversarialChecksPassed: 14,
           nearEpsilonPermutationChecks: 6,
           generatedCloudFuzzTrials: 250,
           generatedCloudPermutationChecks: 250,
