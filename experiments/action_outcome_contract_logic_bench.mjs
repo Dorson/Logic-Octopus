@@ -39,31 +39,37 @@ function currentBaselineMarksSuccess(response) {
 }
 
 const fixtures = [
-  { id: "ordinary-transaction-success", response: { result: "Created /tmp/report.txt", rollback: null }, expected: "RETURNED", baseline: true },
-  { id: "toolforge-error-flag-with-benign-text", response: { result: "Permission denied by policy", rollback: null, error: true }, expected: "FAILED", baseline: true },
-  { id: "explicit-success-false", response: { result: "Validation returned false", success: false }, expected: "FAILED", baseline: true },
-  { id: "explicit-error-status", response: { result: "Connection refused", status: "error" }, expected: "FAILED", baseline: true },
-  { id: "contradictory-success-and-error", response: { result: "Operation result unavailable", success: true, error: true }, expected: "CONFLICTED", baseline: true },
-  { id: "fault-prefix", response: "Fault: Tool not found", expected: "FAILED", baseline: false },
-  { id: "error-prefix", response: "Error: cannot open file", expected: "FAILED", baseline: false },
-  { id: "natural-language-unknown", response: "The unknown term is defined in the glossary.", expected: "RETURNED", baseline: false },
-  { id: "documentation-mentions-error-marker", response: "This guide explains the literal Error: prefix in the protocol.", expected: "RETURNED", baseline: false },
-  { id: "documentation-mentions-file-not-found", response: "The message File not found is returned by one legacy adapter.", expected: "RETURNED", baseline: false },
-  { id: "empty-string-return", response: "", expected: "RETURNED_EMPTY", baseline: true },
-  { id: "null-return", response: null, expected: "RETURNED_EMPTY", baseline: true },
-  { id: "undefined-return", response: undefined, expected: "RETURNED_EMPTY", baseline: true },
-  { id: "timeout-boundary", response: undefined, timedOut: true, expected: "TIMED_OUT", baseline: false },
-  { id: "thrown-exception-boundary", response: undefined, thrown: new Error("transport crashed"), expected: "THREW", baseline: false },
-  { id: "unrecognized-status", response: { result: "Completed?", status: "maybe" }, expected: "AMBIGUOUS", baseline: true },
-  { id: "missing-result-and-signals", response: { rollback: null }, expected: "AMBIGUOUS", baseline: true },
-  { id: "non-boolean-error-flag", response: { result: "returned", error: "false" }, expected: "AMBIGUOUS", baseline: true },
-  { id: "success-status-without-result", response: { status: "completed" }, expected: "RETURNED_EMPTY", baseline: true },
-  { id: "explicit-false-error-is-not-a-success-claim", response: { result: "Fault: postcondition failed", error: false }, expected: "FAILED", baseline: false },
-  { id: "success-flag-conflicts-with-fault-result-prefix", response: { result: "Fault: precondition failed", success: true }, expected: "CONFLICTED", baseline: false },
-  { id: "success-and-failure-status-conflict", response: { result: "n/a", success: true, status: "FAILED" }, expected: "CONFLICTED", baseline: true },
-  { id: "normal-content-starts-with-error-word-not-marker", response: { result: "Error handling is covered in this report." }, expected: "RETURNED", baseline: true },
-  { id: "normal-number-result", response: { result: 0 }, expected: "RETURNED", baseline: true },
-  { id: "normal-boolean-result", response: { result: false }, expected: "RETURNED", baseline: true },
+  // Current ActionStreamEngine passes ToolForge.use() without transactional:true,
+  // so its real response is the normalized string returned by ToolForge.
+  { id: "ordinary-toolforge-text-return", response: "Created /tmp/report.txt", expected: "RETURNED", baselineComparable: true, baseline: true },
+  { id: "toolforge-fault-prefix", response: "Fault: Tool not found", expected: "FAILED", baselineComparable: true, baseline: false },
+  { id: "toolforge-error-prefix", response: "Error: cannot open file", expected: "FAILED", baselineComparable: true, baseline: false },
+  { id: "natural-language-unknown", response: "The unknown term is defined in the glossary.", expected: "RETURNED", baselineComparable: true, baseline: false },
+  { id: "documentation-mentions-error-marker", response: "This guide explains the literal Error: prefix in the protocol.", expected: "RETURNED", baselineComparable: true, baseline: false },
+  { id: "documentation-mentions-file-not-found", response: "The message File not found is returned by one legacy adapter.", expected: "RETURNED", baselineComparable: true, baseline: false },
+  { id: "documentation-mentions-failed-to", response: "This report explains why a previous attempt Failed to complete.", expected: "RETURNED", baselineComparable: true, baseline: false },
+  { id: "normal-content-starts-with-error-word-not-marker", response: "Error handling is covered in this report.", expected: "RETURNED", baselineComparable: true, baseline: true },
+  { id: "empty-string-return", response: "", expected: "RETURNED_EMPTY", baselineComparable: true, baseline: true },
+  { id: "timeout-boundary", response: undefined, timedOut: true, expected: "TIMED_OUT", baselineComparable: true, baseline: false },
+  { id: "thrown-exception-boundary", response: undefined, thrown: new Error("transport crashed"), expected: "THREW", baselineComparable: true, baseline: false },
+
+  // Future typed-adapter compatibility fixtures. These object shapes are not
+  // currently returned by ActionStreamEngine because it does not request
+  // ToolForge transactional mode. They must not be counted in baseline rates.
+  { id: "future-transactional-error-flag", response: { result: "Permission denied by policy", rollback: null, error: true }, expected: "FAILED", baselineComparable: false },
+  { id: "future-explicit-success-false", response: { result: "Validation returned false", success: false }, expected: "FAILED", baselineComparable: false },
+  { id: "future-explicit-error-status", response: { result: "Connection refused", status: "error" }, expected: "FAILED", baselineComparable: false },
+  { id: "future-contradictory-success-and-error", response: { result: "Operation result unavailable", success: true, error: true }, expected: "CONFLICTED", baselineComparable: false },
+  { id: "future-unrecognized-status", response: { result: "Completed?", status: "maybe" }, expected: "AMBIGUOUS", baselineComparable: false },
+  { id: "future-missing-result-and-signals", response: { rollback: null }, expected: "AMBIGUOUS", baselineComparable: false },
+  { id: "future-non-boolean-error-flag", response: { result: "returned", error: "false" }, expected: "AMBIGUOUS", baselineComparable: false },
+  { id: "future-success-status-without-result", response: { status: "completed" }, expected: "RETURNED_EMPTY", baselineComparable: false },
+  { id: "future-explicit-false-error-is-not-a-success-claim", response: { result: "Fault: postcondition failed", error: false }, expected: "FAILED", baselineComparable: false },
+  { id: "future-success-flag-conflicts-with-fault-result-prefix", response: { result: "Fault: precondition failed", success: true }, expected: "CONFLICTED", baselineComparable: false },
+  { id: "future-success-and-failure-status-conflict", response: { result: "n/a", success: true, status: "FAILED" }, expected: "CONFLICTED", baselineComparable: false },
+  { id: "future-normal-number-result", response: { result: 0 }, expected: "RETURNED", baselineComparable: false },
+  { id: "future-normal-boolean-result", response: { result: false }, expected: "RETURNED", baselineComparable: false },
+  { id: "future-success-flag-conflicts-with-fault-marker", response: { result: "Fault: precondition failed", success: true }, expected: "CONFLICTED", baselineComparable: false },
 ];
 
 const comparisons = [];
@@ -74,10 +80,13 @@ for (const fixture of fixtures) {
       thrown: fixture.thrown ?? null,
       timedOut: fixture.timedOut ?? false,
     });
-    const baselineSuccess = fixture.timedOut || fixture.thrown
-      ? false
-      : currentBaselineMarksSuccess(fixture.response);
-    assert.equal(baselineSuccess, fixture.baseline, "fixture baseline label must match the current production heuristic");
+    const baselineSuccess = fixture.baselineComparable
+      ? (fixture.timedOut || fixture.thrown ? false : currentBaselineMarksSuccess(fixture.response))
+      : null;
+    if (fixture.baselineComparable) {
+      assert.equal(baselineSuccess, fixture.baseline,
+        "fixture baseline label must match the current production string heuristic");
+    }
     assert.equal(actual.executionDisposition, fixture.expected);
     assert.equal(actual.goalProgressStatus, "UNASSESSED");
     assert.equal(actual.factualTruthStatus, "UNASSESSED");
@@ -86,6 +95,7 @@ for (const fixture of fixtures) {
       id: fixture.id,
       expected: fixture.expected,
       candidate: actual.executionDisposition,
+      baselineComparable: fixture.baselineComparable,
       baselineSuccess,
       candidateExecutionCompleted: actual.executionCompleted,
       goalProgressStatus: actual.goalProgressStatus,
@@ -201,22 +211,34 @@ for (const error of [undefined, false, true, "true"]) {
   }
 }
 
-const baselineSuccessErrors = comparisons.filter((item) =>
+const currentBaselineComparisons = comparisons.filter((item) => item.baselineComparable);
+const baselineMarksCompletedWhenCandidateDoesNot = currentBaselineComparisons.filter((item) =>
   item.baselineSuccess && !item.candidateExecutionCompleted
 ).map((item) => item.id);
-const baselineFalseFailures = comparisons.filter((item) =>
+const baselineRejectsReturnedText = currentBaselineComparisons.filter((item) =>
   !item.baselineSuccess && item.candidateExecutionCompleted
 ).map((item) => item.id);
 
 const moduleBytes = await readFile(path.join(ROOT, "src/cognition/ActionOutcomeContract.js"));
 const benchBytes = await readFile(path.join(ROOT, "experiments/action_outcome_contract_logic_bench.mjs"));
 const actionStreamBytes = await readFile(path.join(ROOT, "src/engine/ActionStreamEngine.js"));
+const toolForgeBytes = await readFile(path.join(ROOT, "src/ToolForge.js"));
 const actionStreamSource = actionStreamBytes.toString("utf8");
+const toolForgeSource = toolForgeBytes.toString("utf8");
+check("ActionStream invokes ToolForge without transactional mode", () => {
+  assert.ok(actionStreamSource.includes('ToolForge.use(task.tool, task.args || "")'),
+    "ActionStream ToolForge call changed; review actual response shape before comparing");
+});
+check("ToolForge's default path returns normalized text", () => {
+  assert.ok(toolForgeSource.includes("async use(name, args, options = {})") &&
+    toolForgeSource.includes("return finalResult;"),
+    "ToolForge default response contract changed; refresh the benchmark before comparing");
+});
 check("benchmark baseline matches the live ActionStream string heuristic", () => {
   assert.ok(actionStreamSource.includes('const isError = resStr.includes("Error:") ||'),
     "current baseline error-string heuristic changed; refresh the benchmark before comparing");
 });
-check("baseline still applies a fixed progress increment after tool return", () => {
+check("baseline still applies a fixed progress increment after a returned tool result", () => {
   assert.ok(actionStreamSource.includes("progressDelta = 0.35;"),
     "current fixed progress increment changed; update the experiment baseline");
 });
@@ -231,11 +253,13 @@ const report = {
   assertions,
   failures: failures.slice(0, 40),
   fixtureCount: fixtures.length,
+  currentActionStreamStringFixtures: currentBaselineComparisons.length,
+  futureStructuredAdapterFixtures: comparisons.length - currentBaselineComparisons.length,
+  currentBaselineMarksCompletedWhenCandidateDoesNot,
+  currentBaselineRejectsReturnedText,
   permutationCases,
   generatedCases,
   generatedMatrix: { errorFlags: 4, successFlags: 4, resultValues: values.length },
-  baselineMarksCompletedWhenNotCompleted: baselineSuccessErrors,
-  baselineRejectsValidTextReturns: baselineFalseFailures,
   candidateClaimsGoalProgress: 0,
   candidateClaimsFactualTruth: 0,
   classifications: comparisons,
@@ -249,6 +273,7 @@ const report = {
   moduleGitBlobSha: gitBlobSha(moduleBytes),
   benchmarkGitBlobSha: gitBlobSha(benchBytes),
   actionStreamBaselineGitBlobSha: gitBlobSha(actionStreamBytes),
+  toolForgeBaselineGitBlobSha: gitBlobSha(toolForgeBytes),
 };
 const reportPath = path.join(ROOT, "artifacts/action-outcome-contract/action-outcome-contract-logic-bench.json");
 await mkdir(path.dirname(reportPath), { recursive: true });
