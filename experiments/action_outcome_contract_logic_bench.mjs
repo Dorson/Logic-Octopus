@@ -73,6 +73,10 @@ for (const fixture of fixtures) {
       thrown: fixture.thrown ?? null,
       timedOut: fixture.timedOut ?? false,
     });
+    const baselineSuccess = fixture.timedOut || fixture.thrown
+      ? false
+      : currentBaselineMarksSuccess(fixture.response);
+    assert.equal(baselineSuccess, fixture.baseline, "fixture baseline label must match the current production heuristic");
     assert.equal(actual.executionDisposition, fixture.expected);
     assert.equal(actual.goalProgressStatus, "UNASSESSED");
     assert.equal(actual.factualTruthStatus, "UNASSESSED");
@@ -81,7 +85,7 @@ for (const fixture of fixtures) {
       id: fixture.id,
       expected: fixture.expected,
       candidate: actual.executionDisposition,
-      baselineSuccess: fixture.baseline,
+      baselineSuccess,
       candidateExecutionCompleted: actual.executionCompleted,
       goalProgressStatus: actual.goalProgressStatus,
       factualTruthStatus: actual.factualTruthStatus,
