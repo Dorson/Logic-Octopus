@@ -210,6 +210,13 @@ test("duplicate and malformed condition IDs are rejected", () => {
   assert.equal(register(gate(), invalid).reason, "INVALID_REQUIRED_CONDITIONS");
 });
 
+test("postcondition description length is bounded", () => {
+  const tooLong = spec("goal.long-description", [
+    condition("oversized", { description: "x".repeat(513) }),
+  ]);
+  assert.equal(register(gate(), tooLong).reason, "INVALID_REQUIRED_CONDITIONS");
+});
+
 test("condition verifier quorum must be achievable by distinct approved verifiers", () => {
   const tooLarge = spec("goal.bad-quorum", [condition("quorum", { verifierIds: [PROOF_A], minimumVerifierCount: 2 })]);
   assert.equal(register(gate(), tooLarge).reason, "INVALID_REQUIRED_CONDITIONS");
