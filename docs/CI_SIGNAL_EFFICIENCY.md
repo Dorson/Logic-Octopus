@@ -13,9 +13,9 @@ Snapshot taken on 12 December 2026 at approximately 05:37 CET from the three ope
 | Goal Completion Proof Gate (PR #33) | 15 | 5 | 9 | 5 | 0 | 1 |
 | **Total** | **66** | **22** | **41** | **16** | **2** | **7** |
 
-The 66 runs correspond to 22 distinct heads in the sampled Actions page (the broader run scan initially counted 25 unique heads before filtering out unrelated workflows). Each code head generally triggered three workflows: the dedicated experiment gate, core interaction regressions, and fact-locator/selector regressions. The repeated workflow sets were caused by rapid successive commits; multiple full A/B suites were running against obsolete heads.
+The 66 runs correspond to 22 distinct heads across the three PR branches. Each code head generally triggered three workflows: the dedicated experiment gate, core interaction regressions, and fact-locator/selector regressions. The repeated workflow sets were caused by rapid successive commits; multiple full A/B suites were running against obsolete heads.
 
-The counters above are not an overall product-quality pass rate. A failed workflow can mean a candidate defect, a test fixture/runner defect, or an infrastructure timeout. Those categories must not be collapsed.
+The counters above are not an overall product-quality pass rate. The broad core and fact-locator regression workflows mostly succeeded; the dedicated experiment gates carried most of the failures during iterative development (PR #31: 1/8 success, PR #32: 5/9 success, PR #33: 0/5 success at this snapshot). A failed workflow can mean a candidate defect, a test fixture/runner defect, or an infrastructure timeout. Those categories must not be collapsed. The accurate aggregate is 41 successful, 16 failed, 2 cancelled, and 7 active runs—not “most entire workflows failed.”
 
 ## Failure taxonomy
 
