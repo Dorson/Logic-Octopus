@@ -24,12 +24,11 @@ function check(name, fn) {
   }
 }
 
-// Exact current ActionStreamEngine text heuristic copied from its main-branch
-// implementation. It does not inspect ToolForge's transactional error flag.
-function currentBaselineMarksSuccess(response) {
-  const resultText = response && typeof response === "object" && response.result !== undefined
-    ? String(response.result)
-    : String(response || "");
+// Exact current ActionStreamEngine heuristic for the actual live input shape:
+// ToolForge.use() returns a normalized string because ActionStream does not
+// enable transactional mode for this call.
+function currentBaselineMarksSuccess(responseText) {
+  const resultText = String(responseText || "");
   const isError = resultText.includes("Error:") ||
     resultText.includes("Failed to") ||
     resultText.includes("Fault:") ||
@@ -254,8 +253,8 @@ const report = {
   fixtureCount: fixtures.length,
   currentActionStreamStringFixtures: currentBaselineComparisons.length,
   futureStructuredAdapterFixtures: comparisons.length - currentBaselineComparisons.length,
-  currentBaselineMarksCompletedWhenCandidateDoesNot,
-  currentBaselineRejectsReturnedText,
+  baselineMarksReturnedWhenCandidateDoesNot,
+  baselineRejectsReturnedText,
   permutationCases,
   generatedCases,
   generatedMatrix: { errorFlags: 4, successFlags: 4, resultValues: values.length },
@@ -266,7 +265,7 @@ const report = {
     "No ActionStreamEngine integration is performed in this experiment.",
     "Execution-return classification is not goal completion or factual truth.",
     "The fixture truth labels describe the typed interface contract, not external-world verification.",
-    "ToolForge may normalize underlying tool payloads to strings; typed structured metadata must be preserved at the adapter boundary to retain its semantics.",
+    "Structured response-object fixtures are future-adapter compatibility tests, not present-day ActionStream return shapes.",
     "Real goal progress needs a separately authenticated postcondition check.",
   ],
   moduleGitBlobSha: gitBlobSha(moduleBytes),
