@@ -1137,7 +1137,8 @@ export class ReasoningEngine {
     const explainMatch = firstSentenceT.match(/^(what is|what are|explain|tell me about|describe|define|meaning of|who is|how does|why is|why does|why do)\s+(.+?)[.?!]*$/i);
     if (explainMatch && explainMatch[2]) {
       const leadOp = explainMatch[1].toLowerCase();
-      let concept = NaturalLanguageSynthesizer.extractFocalTopicPhrase(explainMatch[2]) || explainMatch[2].trim();
+      const clauses = NaturalLanguageSynthesizer.extractAnalyticalClauses(explainMatch[2], text);
+      let concept = clauses.primary || NaturalLanguageSynthesizer.extractFocalTopicPhrase(explainMatch[2]) || explainMatch[2].trim();
       concept = concept.replace(/^(a|an|the|the concept of|the principle of|the nature of)\s+/i, "").trim();
       const workMatch = concept.match(/^(.+?)\s+(?:work|operate|function)$/i);
       if (workMatch) {
@@ -1146,7 +1147,10 @@ export class ReasoningEngine {
       const isActionVPClause = /^(?:why does|why do|how does)\b/i.test(leadOp) &&
         /\b(?:eliminate|reduce|preserve|stabilize|increase|decrease|produce|induce|prevent|create|transform|modulate|govern|affect|evolve|converge|adapt|clarify|confirm)\b/i.test(concept);
       if (concept.length > 1 && !isActionVPClause && NaturalLanguageSynthesizer._isValidNominalConcept(concept)) {
-        const explanation = this._semanticExplanation(concept);
+        const explanation = this._semanticExplanation(concept, {
+          fullQuery: text,
+          contextTokens: clauses.secondaryConcepts,
+        });
         if (explanation) return explanation;
       }
     }
@@ -1507,9 +1511,13 @@ export class ReasoningEngine {
     const firstT = t.split(/[?!;]+|\.(?:\s+|$)/)[0].trim();
     const explainMatch = firstT.match(/^(?:what\s+(?:is|are)\s+(?:the\s+concept\s+of\s+)?(?:a|an|the)?\s*|explain\s+(?:the\s+concept\s+of\s+)?(?:a|an|the)?\s*|tell\s+me\s+about\s+(?:the\s+concept\s+of\s+)?(?:a|an|the)?\s*|describe\s+(?:the\s+concept\s+of\s+)?(?:a|an|the)?\s*|define\s+(?:the\s+concept\s+of\s+)?(?:a|an|the)?\s*)(.+?)\??$/i);
     if (explainMatch) {
-      const targetConcept = NaturalLanguageSynthesizer.extractFocalTopicPhrase(explainMatch[1]) || explainMatch[1].trim();
+      const clauses = NaturalLanguageSynthesizer.extractAnalyticalClauses(explainMatch[1], txt);
+      const targetConcept = clauses.primary || NaturalLanguageSynthesizer.extractFocalTopicPhrase(explainMatch[1]) || explainMatch[1].trim();
       if (targetConcept.length > 0 && NaturalLanguageSynthesizer._isValidNominalConcept(targetConcept)) {
-        const explanation = this._semanticExplanation(targetConcept);
+        const explanation = this._semanticExplanation(targetConcept, {
+          fullQuery: txt,
+          contextTokens: clauses.secondaryConcepts,
+        });
         if (explanation) return explanation;
       }
     }
@@ -1629,7 +1637,7 @@ export class ReasoningEngine {
     return null;
   }
 
-  _semanticExplanation(text) {
+  _semanticExplanation(text, options = {}) {
     if (!this.agent || !this.agent.graph) return null;
     const cleanText = text.replace(/^(context:|user:|instruction:|\W)+/gi, "").trim();
     if (!cleanText) return null;
@@ -1648,29 +1656,81 @@ export class ReasoningEngine {
       const cB = stripInterrog(pairMatch[2]);
       const idA = Sys.hash(cA.toLowerCase());
       const idB = Sys.hash(cB.toLowerCase());
-      const nodeA = this.agent.graph.nodes.get(idA) || this.agent.graph.add(cA, 0.8);
-      const nodeB = this.agent.graph.nodes.get(idB) || this.agent.graph.add(cB, 0.8);
+      const nodeA = this.agent.graph.nodes.get(idA) || null;
+      const nodeB = this.agent.graph.nodes.get(idB) || null;
       return NaturalLanguageSynthesizer.synthesizeRelationalReasoning(cA, cB, nodeA, nodeB);
     }
 
     const sId = Sys.hash(cleanText.toLowerCase());
-    let node = this.agent.graph.nodes.get(sId);
+    let node = this.agent.graph.nodes.get(sId) || null;
+    const transientNeighbors = [];
+    const seenNeighbors = new Set([cleanText.toLowerCase()]);
 
-    if (!node) {
-      const sdr = SDR.simHash(cleanText);
-      const candidates = BitIntel.findNeighbors(sdr, this.agent.graph.nodes, 1);
-      if (candidates.length > 0 && candidates[0].sim > 0.85) {
-        node = this.agent.graph.nodes.get(candidates[0].id);
+    const sdr = node?.sdr || SDR.simHash(cleanText);
+    const ownsSdr = !node?.sdr;
+    try {
+      if (!node && BitIntel && typeof BitIntel.findNeighbors === "function") {
+        const candidates = BitIntel.findNeighbors(sdr, this.agent.graph.nodes, 4) || [];
+        if (candidates.length > 0 && candidates[0].sim > 0.85) {
+          node = this.agent.graph.nodes.get(candidates[0].id) || null;
+        }
+        if (!node) {
+          for (const cand of candidates) {
+            if ((cand.sim ?? 0) < 0.68) continue;
+            const cNode = this.agent.graph.nodes.get(cand.id);
+            const lbl = cNode?.wordEquivalent || cNode?.lbl || cand.lbl;
+            if (!lbl || typeof lbl !== "string") continue;
+            const low = lbl.toLowerCase();
+            if (seenNeighbors.has(low) || !NaturalLanguageSynthesizer._isValidNominalConcept(lbl)) continue;
+            seenNeighbors.add(low);
+            transientNeighbors.push(lbl);
+          }
+        }
       }
-      SDR.release(sdr);
+
+      if (!node) {
+        const probeTokens = [
+          ...cleanText.toLowerCase().split(/\s+/),
+          ...(Array.isArray(options?.contextTokens) ? options.contextTokens.map((t) => String(t).toLowerCase()) : []),
+        ].filter((w) => w && w.length >= 3 && (!Sys.stopWords || !Sys.stopWords.has(w)));
+
+        for (const tok of probeTokens) {
+          const tNode = this.agent.graph.nodes.get(Sys.hash(tok));
+          if (!tNode) continue;
+          if (tNode.lbl && !seenNeighbors.has(tNode.lbl.toLowerCase()) && NaturalLanguageSynthesizer._isValidNominalConcept(tNode.lbl)) {
+            seenNeighbors.add(tNode.lbl.toLowerCase());
+            transientNeighbors.push(tNode.lbl);
+          }
+          if (Array.isArray(tNode.oNames)) {
+            for (const oLbl of tNode.oNames.slice(0, 3)) {
+              if (oLbl && !seenNeighbors.has(oLbl.toLowerCase()) && NaturalLanguageSynthesizer._isValidNominalConcept(oLbl)) {
+                seenNeighbors.add(oLbl.toLowerCase());
+                transientNeighbors.push(oLbl);
+              }
+            }
+          }
+        }
+
+        const descriptor = {
+          lbl: cleanText,
+          sdr,
+          oIds: [],
+          oRels: [],
+          oNames: transientNeighbors.slice(0, 4),
+        };
+        return NaturalLanguageSynthesizer.synthesizeExplanation(cleanText, descriptor, {
+          ...options,
+          graph: this.agent.graph,
+        });
+      }
+    } finally {
+      if (ownsSdr && sdr) SDR.release(sdr);
     }
 
-    if (!node) {
-      // Auto-register concept into the primary knowledge lattice
-      node = this.agent.graph.add(cleanText, 0.8);
-    }
-
-    return NaturalLanguageSynthesizer.synthesizeExplanation(cleanText, node);
+    return NaturalLanguageSynthesizer.synthesizeExplanation(cleanText, node, {
+      ...options,
+      graph: this.agent.graph,
+    });
   }
 
   async dreamToolFromSDR(targetSDR, targetConcept) {

@@ -15,13 +15,28 @@ export class SparseDistributedMemory {
     this._readBuf = new Int32Array(256);
     this._selectBuf = new Int32Array(256);
 
-    // Collision-resistant De Bruijn sequence initialization of address space
-    let seed = (RNG.next() * 0xffffffff) >>> 0;
-    const tempAddr = new Uint32Array(8);
-    for (let i = 0; i < this.addrs.length; i += 8) {
-      Bitwise.bitwiseDeBruijnSequenceGen(seed, tempAddr);
-      for (let j = 0; j < 8; j++) this.addrs[i + j] = tempAddr[j];
-      seed = tempAddr[7];
+    // Balanced constant-weight (120/256) address space eliminates low-popcount hub collapse
+    // when storing ~22-bit sparse SDRs while preserving randomized instance independence.
+    let state = ((RNG.next() * 0xffffffff) >>> 0) || 0x9e3779b9;
+    const targetWeight = 120;
+    const bitIdx = new Uint16Array(256);
+    for (let k = 0; k < 256; k++) bitIdx[k] = k;
+
+    for (let loc = 0; loc < numLocs; loc++) {
+      for (let i = 0; i < targetWeight; i++) {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        const j = i + ((state >>> 0) % (256 - i));
+        const tmp = bitIdx[i];
+        bitIdx[i] = bitIdx[j];
+        bitIdx[j] = tmp;
+      }
+      const off = loc << 3;
+      for (let i = 0; i < targetWeight; i++) {
+        const b = bitIdx[i];
+        this.addrs[off + (b >>> 5)] |= (1 << (b & 31)) >>> 0;
+      }
     }
 
     this.threshold = 256 * 0.44;

@@ -1,0 +1,84 @@
+{
+  "generatedAt": "2026-12-12T00:36:36.435Z",
+  "design": "paired Chromium A/B comparing multi-clause analytical grounding, stub elimination, secondary clause retention, sparse no-isA safety, and zero query-time graph mutation",
+  "baseline": {
+    "trials": 20,
+    "stubFallbacks": 0,
+    "singleSentenceCollapses": 0,
+    "graphMutations": 2,
+    "secondaryClauseDrops": 20,
+    "sparseNoIsAStubs": 20,
+    "cloudSingleCollapses": 0,
+    "epistemicHallucinations": 0,
+    "stemEchoCount": 0,
+    "focalPreserved": true,
+    "latencyP50Ms": 4.535,
+    "latencyP95Ms": 10.685,
+    "latencyMaxMs": 30.535,
+    "sampleOutputs": [
+      {
+        "prompt": "Explain continuous consistency flow, and clarify why its tangent reduces variance.",
+        "reply": "Continuous consistency flow directly calibrates fundamental working memory through the broader cognitive architecture. Consequently, this dynamic modulates working memory and an epistemic state within active inferential reasoning.",
+        "sentCount": 2
+      },
+      {
+        "prompt": "Explain adaptive variance reduction and what is convergence",
+        "reply": "Adaptive variance reduction directly interacts with reciprocal working memory within active inferential reasoning. Consequently, this dynamic sustains working memory and an epistemic state within systemic causal models.",
+        "sentCount": 2
+      },
+      {
+        "prompt": "Describe continuous consistency flow, and explain why equilibrium preserves convergence.",
+        "reply": "Continuous consistency flow directly calibrates fundamental working memory through the broader cognitive architecture. Consequently, this dynamic modulates working memory and an epistemic state within active inferential reasoning.",
+        "sentCount": 2
+      }
+    ],
+    "pageErrors": []
+  },
+  "candidate": {
+    "trials": 20,
+    "stubFallbacks": 0,
+    "singleSentenceCollapses": 0,
+    "graphMutations": 0,
+    "secondaryClauseDrops": 0,
+    "sparseNoIsAStubs": 0,
+    "cloudSingleCollapses": 0,
+    "epistemicHallucinations": 0,
+    "stemEchoCount": 0,
+    "focalPreserved": true,
+    "latencyP50Ms": 4.65,
+    "latencyP95Ms": 7.025,
+    "latencyMaxMs": 32.935,
+    "sampleOutputs": [
+      {
+        "prompt": "Explain continuous consistency flow, and clarify why its tangent reduces variance.",
+        "reply": "By shaping reciprocal tangent trajectories, continuous consistency flow constrains variance through systemic causal models. Consequently, this dynamic interacts with tangent trajectories and variance across the broader cognitive architecture.",
+        "sentCount": 2
+      },
+      {
+        "prompt": "Explain adaptive variance reduction and what is convergence",
+        "reply": "Adaptive variance reduction systematically generates convergence, demonstrating how essential invariants emerge within active inferential reasoning. Consequently, this dynamic sustains convergence and state trajectories within the broader cognitive architecture.",
+        "sentCount": 2
+      },
+      {
+        "prompt": "Describe continuous consistency flow, and explain why equilibrium preserves convergence.",
+        "reply": "By shaping reciprocal equilibrium, continuous consistency flow constrains convergence through systemic causal models. Consequently, this dynamic interacts with equilibrium and convergence across the broader cognitive architecture.",
+        "sentCount": 2
+      }
+    ],
+    "pageErrors": []
+  },
+  "gates": {
+    "baselineExhibitsDefects": true,
+    "candidateZeroStubFallbacks": true,
+    "candidateZeroSingleSentenceCollapses": true,
+    "candidateZeroQueryGraphMutations": true,
+    "candidateRetainsSecondaryClauses": true,
+    "candidateZeroSparseNoIsAStubs": true,
+    "candidateZeroCloudSingleCollapses": true,
+    "candidateZeroEpistemicHallucinations": true,
+    "candidateZeroStemEchoes": true,
+    "focalTopicContractPreserved": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligible": true
+}

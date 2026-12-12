@@ -149,6 +149,11 @@ export class DeductionEngine {
     if (this.cacheLSH) {
       this.cacheLSH = null;
     }
+    if (this._ruleCooldowns) {
+      this._ruleCooldowns.clear();
+    }
+    this._ruleScanSource = null;
+    this._ruleScanIterator = null;
   }
 
   constructor(agent) {
@@ -205,6 +210,12 @@ export class DeductionEngine {
     // Step 147: Semantic Caching for Reasoning
     this.semanticCache = new Map();
     this.cacheLSH = null; // Lazy init to avoid overhead if not used
+
+    // Step 154: Bounded LSH-indexed priority cursor for semantic rule induction
+    this._ruleCooldowns = new Map();
+    this._ruleScanSource = null;
+    this._ruleScanIterator = null;
+    this._forwardCursor = 0;
   }
 
   _seedDefaultAxioms() {
@@ -1121,70 +1132,155 @@ export class DeductionEngine {
   }
 
 
+  _recordRuleCooldown(nodeId, timestamp) {
+    if (!this._ruleCooldowns) this._ruleCooldowns = new Map();
+    if (this._ruleCooldowns.has(nodeId)) {
+      this._ruleCooldowns.delete(nodeId);
+    } else if (this._ruleCooldowns.size >= 1024) {
+      const oldestKey = this._ruleCooldowns.keys().next().value;
+      if (oldestKey !== undefined) this._ruleCooldowns.delete(oldestKey);
+    }
+    this._ruleCooldowns.set(nodeId, timestamp);
+  }
+
   /**
    * Step 154: Semantic Rule Induction
-   * Identifies recurring causal patterns (A -> B) in the episodic memory and promotes them to permanent inference rules.
+   * Uses a bounded, persistent-cursor priority frontier over active nodes and LSH-first
+   * candidate matching under a strict wall-clock budget to eliminate O(|A|*N) UI stalls.
+   * @param {object} [options]
+   * @returns {number} Count of newly induced rules
    */
-  induceSemanticRules() {
-    if (!this.agent || !BitIntel.temporal) return 0;
+  induceSemanticRules(options = {}) {
+    if (!this.agent || !this.agent.graph || !BitIntel.temporal) return 0;
 
     Profiler.start("DeductionEngine.induceSemanticRules");
+    const t0 = performance.now();
     try {
       const seqMem = BitIntel.temporal;
-      const activeNodes = Array.from(this.agent.graph.activeNodeSet)
-        .map((id) => this.agent.graph.nodes.get(id))
-        .filter((n) => n && n.act > 0.7);
+      const activeSet = this.agent.graph.activeNodeSet;
+      const nodesMap = this.agent.graph.nodes;
+      if (!activeSet || activeSet.size === 0 || !nodesMap || nodesMap.size === 0) return 0;
+
+      const maxScan = Math.max(8, Math.min(256, Number(options.maxScan) || 160));
+      const topK = Math.max(1, Math.min(32, Number(options.topK) || 8));
+      const budgetMs = Number.isFinite(options.budgetMs) ? Math.max(0.5, options.budgetMs) : 4.0;
+      const cooldownMs = Number.isFinite(options.cooldownMs) ? Math.max(0, options.cooldownMs) : 3000;
+      const bypassCooldown = activeSet.size <= topK;
+
+      if (this._ruleScanSource !== activeSet || !this._ruleScanIterator) {
+        this._ruleScanSource = activeSet;
+        this._ruleScanIterator = activeSet.values();
+      }
+
+      const scanCap = Math.min(maxScan, activeSet.size);
+      const priorityQueue = [];
+      let scanned = 0;
+      let wrapped = false;
+
+      while (scanned < scanCap) {
+        if ((scanned & 31) === 31 && (performance.now() - t0) >= budgetMs * 0.45) break;
+        let step = this._ruleScanIterator.next();
+        if (step.done) {
+          if (wrapped) break;
+          wrapped = true;
+          this._ruleScanIterator = activeSet.values();
+          step = this._ruleScanIterator.next();
+          if (step.done) break;
+        }
+        scanned++;
+
+        const n = nodesMap.get(step.value);
+        if (!n || !n.sdr || !(n.act > 0.7)) continue;
+
+        const lastChecked = this._ruleCooldowns?.get(n.id);
+        const onCooldown = !bypassCooldown && lastChecked !== undefined && (t0 - lastChecked) < cooldownMs;
+        if (onCooldown && n.act < 0.96) continue;
+
+        const edgeBonus = n.oIds && n.oIds.length > 0 ? Math.min(0.4, n.oIds.length * 0.05) : 0;
+        const curiosityBonus = typeof n.curiosity === "number" ? n.curiosity * 0.6 : 0;
+        const cooldownPenalty = onCooldown ? 0.9 : 0;
+        const score = (n.act * 1.5) + curiosityBonus + edgeBonus - cooldownPenalty;
+
+        if (priorityQueue.length < topK) {
+          priorityQueue.push({ node: n, score });
+          priorityQueue.sort((a, b) => b.score - a.score);
+        } else if (score > priorityQueue[priorityQueue.length - 1].score) {
+          priorityQueue[priorityQueue.length - 1] = { node: n, score };
+          priorityQueue.sort((a, b) => b.score - a.score);
+        }
+      }
+
+      if (priorityQueue.length === 0) return 0;
 
       let induced = 0;
-      for (const node of activeNodes) {
-        // Query sequence memory for what usually follows this node's SDR
+      let fallbackCalls = 0;
+      const hasLsh = Boolean(BitIntel.lsh && typeof BitIntel.lsh.query === "function");
+
+      for (let i = 0; i < priorityQueue.length; i++) {
+        if (i > 0 && (performance.now() - t0) >= budgetMs) break;
+        const node = priorityQueue[i].node;
         const prediction = seqMem.predict(node.sdr);
+        this._recordRuleCooldown(node.id, performance.now());
 
         try {
-          // Only proceed if the prediction is sufficiently sparse/distinct
-          if (prediction.popcount() > 8) {
-            // Find if this prediction matches an existing node
-            const neighbors = BitIntel.findNeighbors(
-              prediction,
-              this.agent.graph.nodes,
-              1,
-            );
-            if (neighbors.length > 0 && neighbors[0].sim > 0.85) {
-              const targetNode = this.agent.graph.nodes.get(neighbors[0].id);
-              if (targetNode && targetNode.id !== node.id) {
-                // We found a recurring transition: node -> targetNode
-                // Check if it's already a rule in the inference engine using SWAR bitwise pre-filtering
-                const existingRule = (BitIntel.inference && typeof BitIntel.inference.hasMatchingRule === "function")
-                  ? BitIntel.inference.hasMatchingRule(node.sdr, targetNode.sdr, 0.85)
-                  : BitIntel.inference.rules.find(
-                      (r) =>
-                        r.condition.hybridSimilarity(node.sdr) > 0.85 &&
-                        r.consequence.hybridSimilarity(targetNode.sdr) > 0.85,
-                    );
+          if (!prediction || prediction.popcount() <= 8) continue;
 
-                if (!existingRule) {
-                  bus.emit("SYS_LOG", {
-                    type: "LOGIC",
-                    msg: `Inducing Semantic Rule: [${node.lbl}] -> [${targetNode.lbl}] (Sim: ${neighbors[0].sim.toFixed(2)})`,
-                  });
-                  // Promote to permanent rule
-                  BitIntel.inference.addRule(
-                    node.sdr.clone(),
-                    targetNode.sdr.clone(),
-                    0.8,
-                  );
-                  induced++;
-                } else {
-                  // Strengthen existing rule
-                  existingRule.weight = Math.min(1.0, existingRule.weight + 0.05);
-                }
+          let targetNode = null;
+          let bestSim = 0;
+
+          if (hasLsh) {
+            const lshIds = BitIntel.lsh.query(prediction, 12);
+            for (let j = 0; j < lshIds.length; j++) {
+              const candId = lshIds[j];
+              if (candId === node.id) continue;
+              const cand = nodesMap.get(candId);
+              if (!cand || !cand.sdr) continue;
+              const sim = prediction.hybridSimilarity(cand.sdr);
+              if (sim > 0.85 && sim > bestSim) {
+                bestSim = sim;
+                targetNode = cand;
               }
             }
           }
+
+          if (!targetNode && fallbackCalls < 2 && (performance.now() - t0) < budgetMs * 0.75) {
+            fallbackCalls++;
+            const neighbors = BitIntel.findNeighbors(prediction, nodesMap, 1);
+            if (neighbors.length > 0 && neighbors[0].sim > 0.85 && neighbors[0].id !== node.id) {
+              targetNode = nodesMap.get(neighbors[0].id) || null;
+              bestSim = neighbors[0].sim;
+            }
+          }
+
+          if (targetNode && targetNode.id !== node.id && BitIntel.inference) {
+            const existingRule = typeof BitIntel.inference.hasMatchingRule === "function"
+              ? BitIntel.inference.hasMatchingRule(node.sdr, targetNode.sdr, 0.85)
+              : BitIntel.inference.rules.find(
+                  (r) =>
+                    r.condition.hybridSimilarity(node.sdr) > 0.85 &&
+                    r.consequence.hybridSimilarity(targetNode.sdr) > 0.85,
+                );
+
+            if (!existingRule) {
+              bus.emit("SYS_LOG", {
+                type: "LOGIC",
+                msg: `Inducing Semantic Rule: [${node.lbl}] -> [${targetNode.lbl}] (Sim: ${bestSim.toFixed(2)})`,
+              });
+              BitIntel.inference.addRule(
+                node.sdr.clone(),
+                targetNode.sdr.clone(),
+                0.8,
+              );
+              induced++;
+            } else {
+              existingRule.weight = Math.min(1.0, existingRule.weight + 0.05);
+            }
+          }
         } finally {
-          SDR.release(prediction);
+          if (prediction) SDR.release(prediction);
         }
       }
+
       return induced;
     } finally {
       Profiler.end("DeductionEngine.induceSemanticRules");
@@ -2111,9 +2207,15 @@ export class DeductionEngine {
     }
   }
 
-  bitwiseForwardChain() {
+  bitwiseForwardChain(options = {}) {
     if (!this.nsr || !this.agent.graph) return;
     Profiler.start("DeductionEngine.bitwiseForwardChain");
+    const tStart = performance.now();
+    const budgetMs = Number.isFinite(options?.budgetMs) ? Math.max(0.5, options.budgetMs) : 12.0;
+    const deadline = tStart + budgetMs;
+    const phase1Deadline = Math.min(deadline, tStart + budgetMs * 0.4);
+    const maxAdditions = Math.max(2, Math.min(8, Math.ceil(budgetMs * 1.2)));
+    let additions = 0;
     try {
       const nodes = [];
       // Prioritize nodes from the active cognitive chunk for localized inference
@@ -2137,12 +2239,19 @@ export class DeductionEngine {
         }
       }
 
+      if (nodes.length === 0) return;
+
+      const startNodeIdx = this._forwardCursor % nodes.length;
+      this._forwardCursor = (this._forwardCursor + 1) % nodes.length;
+
       // --- Phase 1: Direct Bitwise Syllogistic Containment (Algebraic VSA Inference) ---
       for (let i = 0; i < nodes.length; i++) {
-        const nodeA = nodes[i];
+        if (additions >= maxAdditions || performance.now() >= phase1Deadline) break;
+        const nodeA = nodes[(startNodeIdx + i) % nodes.length];
         // Optimized: Use LSH-based neighbor finding to avoid O(N^2) global scan
         const candidateIds = BitIntel.lsh.query(nodeA.sdr, 15);
         for (let j = 0; j < candidateIds.length; j++) {
+          if (additions >= maxAdditions || performance.now() >= phase1Deadline) break;
           const candId = candidateIds[j];
           if (candId === nodeA.id) continue;
           const nodeB = this.agent.graph.nodes.get(candId);
@@ -2169,16 +2278,21 @@ export class DeductionEngine {
                 [],
                 0,
               );
+              additions++;
             }
           }
         }
       }
 
-      // --- Phase 2: Neuro-Symbolic Cognitive Traversal with Strict SDR Reclaiming ---
+      // --- Phase 2: Neuro-Symbolic Cognitive Traversal with LSH-First & Budget Guard ---
       const relations = ["is_all", "is_singular", "causes", "part_of"];
+      let fallbackUsed = 0;
 
-      for (const node of nodes) {
+      for (let step = 0; step < nodes.length; step++) {
+        if (additions >= maxAdditions || performance.now() >= deadline) break;
+        const node = nodes[(startNodeIdx + step) % nodes.length];
         for (const relName of relations) {
+          if (additions >= maxAdditions || performance.now() >= deadline) break;
           const relSdr = this.nsr.getRelationVector(relName);
 
           // Ultra-optimized binding: Use pooled temp SDR to bypass binder allocation overhead
@@ -2187,154 +2301,155 @@ export class DeductionEngine {
           const nsb = node.sdr.b;
           const rsb = relSdr.b;
 
-          const wA0 = nsb[0];
-          const wB0 = rsb[0];
-          const shiftA0 = ((wA0 << 7) | (wA0 >>> 25)) >>> 0;
-          const shiftB0 = ((wB0 << 13) | (wB0 >>> 19)) >>> 0;
-          bnb[0] = (shiftA0 ^ shiftB0) >>> 0;
-
-          const wA1 = nsb[1];
-          const wB1 = rsb[1];
-          const shiftA1 = ((wA1 << 7) | (wA1 >>> 25)) >>> 0;
-          const shiftB1 = ((wB1 << 13) | (wB1 >>> 19)) >>> 0;
-          bnb[1] = (shiftA1 ^ shiftB1) >>> 0;
-
-          const wA2 = nsb[2];
-          const wB2 = rsb[2];
-          const shiftA2 = ((wA2 << 7) | (wA2 >>> 25)) >>> 0;
-          const shiftB2 = ((wB2 << 13) | (wB2 >>> 19)) >>> 0;
-          bnb[2] = (shiftA2 ^ shiftB2) >>> 0;
-
-          const wA3 = nsb[3];
-          const wB3 = rsb[3];
-          const shiftA3 = ((wA3 << 7) | (wA3 >>> 25)) >>> 0;
-          const shiftB3 = ((wB3 << 13) | (wB3 >>> 19)) >>> 0;
-          bnb[3] = (shiftA3 ^ shiftB3) >>> 0;
-
-          const wA4 = nsb[4];
-          const wB4 = rsb[4];
-          const shiftA4 = ((wA4 << 7) | (wA4 >>> 25)) >>> 0;
-          const shiftB4 = ((wB4 << 13) | (wB4 >>> 19)) >>> 0;
-          bnb[4] = (shiftA4 ^ shiftB4) >>> 0;
-
-          const wA5 = nsb[5];
-          const wB5 = rsb[5];
-          const shiftA5 = ((wA5 << 7) | (wA5 >>> 25)) >>> 0;
-          const shiftB5 = ((wB5 << 13) | (wB5 >>> 19)) >>> 0;
-          bnb[5] = (shiftA5 ^ shiftB5) >>> 0;
-
-          const wA6 = nsb[6];
-          const wB6 = rsb[6];
-          const shiftA6 = ((wA6 << 7) | (wA6 >>> 25)) >>> 0;
-          const shiftB6 = ((wB6 << 13) | (wB6 >>> 19)) >>> 0;
-          bnb[6] = (shiftA6 ^ shiftB6) >>> 0;
-
-          const wA7 = nsb[7];
-          const wB7 = rsb[7];
-          const shiftA7 = ((wA7 << 7) | (wA7 >>> 25)) >>> 0;
-          const shiftB7 = ((wB7 << 13) | (wB7 >>> 19)) >>> 0;
-          bnb[7] = (shiftA7 ^ shiftB7) >>> 0;
+          for (let w = 0; w < 8; w++) {
+            const wA = nsb[w];
+            const wB = rsb[w];
+            const shiftA = ((wA << 7) | (wA >>> 25)) >>> 0;
+            const shiftB = ((wB << 13) | (wB >>> 19)) >>> 0;
+            bnb[w] = (shiftA ^ shiftB) >>> 0;
+          }
 
           const conclusionSdr = this.nsr.settle(bound);
           SDR.release(bound); // Immediately reclaim binder state to avoid pool depletion
 
-          if (
-            this.agent.logicEngine &&
-            this.agent.logicEngine._shouldPrune(
-              { subject: node.lbl, relation: relName },
-              0,
-            )
-          ) {
-            SDR.release(conclusionSdr);
-            continue;
-          }
+          try {
+            if (performance.now() >= deadline) continue;
+            if (
+              this.agent.logicEngine &&
+              this.agent.logicEngine._shouldPrune(
+                { subject: node.lbl, relation: relName },
+                0,
+              )
+            ) {
+              continue;
+            }
 
-          const neighbors = BitIntel.findNeighbors(
-            conclusionSdr,
-            this.agent.graph.nodes,
-            3,
-          );
-          for (const neighbor of neighbors) {
-            if (neighbor.sim > 0.85 && neighbor.lbl !== node.lbl) {
-              const alreadyKnown = this.agent.graph.hasNeighbor(node, neighbor.id);
-              if (!alreadyKnown) {
-                const quantifier = relName.replace("is_", "");
-                const type =
-                  relName === "is_all"
-                    ? "UA"
-                    : relName === "is_singular"
-                      ? "SA"
-                      : "TRANSITIVE";
-                this.addPremise(
-                  {
-                    quantifier,
-                    subject: node.lbl,
-                    predicate: neighbor.lbl,
-                    type,
-                    relation: relName,
-                    confidence: neighbor.sim * ((node.ft || 255) / 255),
-                  },
-                  "Neuro-Symbolic Deduction",
-                  [],
-                  0,
-                );
+            let neighbors = [];
+            if (BitIntel.lsh && typeof BitIntel.lsh.query === "function") {
+              const lshIds = BitIntel.lsh.query(conclusionSdr, 4);
+              for (let k = 0; k < lshIds.length; k++) {
+                const cand = this.agent.graph.nodes.get(lshIds[k]);
+                if (!cand || !cand.sdr || cand.id === node.id) continue;
+                const sim = conclusionSdr.hybridSimilarity(cand.sdr);
+                if (sim > 0.85) {
+                  neighbors.push({ id: cand.id, lbl: cand.lbl, sim });
+                }
               }
             }
-          }
+            if (neighbors.length === 0 && fallbackUsed < 1 && performance.now() < deadline - 1.5) {
+              fallbackUsed++;
+              neighbors = BitIntel.findNeighbors(
+                conclusionSdr,
+                this.agent.graph.nodes,
+                3,
+              );
+            }
 
-          SDR.release(conclusionSdr); // Reclaim conclusion SDR to protect long-term endurance pool
+            for (const neighbor of neighbors) {
+              if (additions >= maxAdditions || performance.now() >= deadline) break;
+              if (neighbor.sim > 0.85 && neighbor.lbl !== node.lbl) {
+                const alreadyKnown = this.agent.graph.hasNeighbor(node, neighbor.id);
+                if (!alreadyKnown) {
+                  const quantifier = relName.replace("is_", "");
+                  const type =
+                    relName === "is_all"
+                      ? "UA"
+                      : relName === "is_singular"
+                        ? "SA"
+                        : "TRANSITIVE";
+                  this.addPremise(
+                    {
+                      quantifier,
+                      subject: node.lbl,
+                      predicate: neighbor.lbl,
+                      type,
+                      relation: relName,
+                      confidence: neighbor.sim * ((node.ft || 255) / 255),
+                    },
+                    "Neuro-Symbolic Deduction",
+                    [],
+                    0,
+                  );
+                  additions++;
+                }
+              }
+            }
+          } finally {
+            SDR.release(conclusionSdr); // Reclaim conclusion SDR to protect long-term endurance pool
+          }
         }
       }
 
       // --- Phase 3: Massively Parallel Bitwise Formal Concept Analysis (Abstraction) ---
       // Evaluates Galois Connection closure using bitsliced O(1) ops to discover structural ontologies natively.
-      const fca = new BitwiseFCA(Math.max(32, nodes.length));
-      for (const node of nodes) {
-        fca.addConcept(node.id, node.sdr);
-      }
+      if (additions < maxAdditions && nodes.length > 2 && performance.now() < deadline - 0.8) {
+        const fca = new BitwiseFCA(Math.max(32, nodes.length));
+        for (const node of nodes) {
+          fca.addConcept(node.id, node.sdr);
+        }
 
-      if (nodes.length > 2) {
         // Select an active pivot concept
-        const coreNode = nodes[0];
+        const coreNode = nodes[startNodeIdx];
         const closureSDR = fca.closure(coreNode.sdr);
 
-        if (closureSDR.popcount() > 8) {
-          const abstractNeighbors = BitIntel.findNeighbors(
-            closureSDR,
-            this.agent.graph.nodes,
-            1,
-          );
-          if (
-            abstractNeighbors.length > 0 &&
-            abstractNeighbors[0].sim > 0.85 &&
-            abstractNeighbors[0].lbl !== coreNode.lbl
-          ) {
-            bus.emit("SYS_LOG", {
-              type: "LOGIC",
-              msg: `Bitwise FCA Abstraction: Generalizing structure of [${coreNode.lbl}] implicitly maps to formal concept [${abstractNeighbors[0].lbl}]`,
-            });
-            // Link the extracted formal concept to the core node
-            if (
-              !coreNode.oIds ||
-              !this.agent.graph.hasNeighbor(coreNode, abstractNeighbors[0].id)
-            ) {
-              this.addPremise(
-                {
-                  quantifier: "some",
-                  subject: coreNode.lbl,
-                  predicate: abstractNeighbors[0].lbl,
-                  type: "PA",
-                  relation: "is_similar_to",
-                  confidence: abstractNeighbors[0].sim,
-                },
-                "Bitwise Formal Concept Abstraction",
-                [],
-                0,
+        try {
+          if (closureSDR.popcount() > 8) {
+            let bestAbs = null;
+            if (BitIntel.lsh && typeof BitIntel.lsh.query === "function") {
+              const lshIds = BitIntel.lsh.query(closureSDR, 4);
+              for (let k = 0; k < lshIds.length; k++) {
+                const cand = this.agent.graph.nodes.get(lshIds[k]);
+                if (!cand || !cand.sdr || cand.lbl === coreNode.lbl) continue;
+                const sim = closureSDR.hybridSimilarity(cand.sdr);
+                if (sim > 0.85 && (!bestAbs || sim > bestAbs.sim)) {
+                  bestAbs = { id: cand.id, lbl: cand.lbl, sim };
+                }
+              }
+            }
+            if (!bestAbs && performance.now() < deadline - 1.5) {
+              const abstractNeighbors = BitIntel.findNeighbors(
+                closureSDR,
+                this.agent.graph.nodes,
+                1,
               );
+              if (
+                abstractNeighbors.length > 0 &&
+                abstractNeighbors[0].sim > 0.85 &&
+                abstractNeighbors[0].lbl !== coreNode.lbl
+              ) {
+                bestAbs = abstractNeighbors[0];
+              }
+            }
+            if (bestAbs && performance.now() < deadline) {
+              bus.emit("SYS_LOG", {
+                type: "LOGIC",
+                msg: `Bitwise FCA Abstraction: Generalizing structure of [${coreNode.lbl}] implicitly maps to formal concept [${bestAbs.lbl}]`,
+              });
+              // Link the extracted formal concept to the core node
+              if (
+                !coreNode.oIds ||
+                !this.agent.graph.hasNeighbor(coreNode, bestAbs.id)
+              ) {
+                this.addPremise(
+                  {
+                    quantifier: "some",
+                    subject: coreNode.lbl,
+                    predicate: bestAbs.lbl,
+                    type: "PA",
+                    relation: "is_similar_to",
+                    confidence: bestAbs.sim,
+                  },
+                  "Bitwise Formal Concept Abstraction",
+                  [],
+                  0,
+                );
+                additions++;
+              }
             }
           }
+        } finally {
+          SDR.release(closureSDR);
         }
-        SDR.release(closureSDR);
       }
     } finally {
       Profiler.end("DeductionEngine.bitwiseForwardChain");

@@ -86,15 +86,23 @@ export class HolographicSequenceMemory {
       SDR.release(foldedHistory);
 
       // Signal-to-Noise Ratio (SNR) Precision Gating:
-      // If higher-order sequence prediction has strong signal (popcount >= 8), blend or superpose with GLU
+      // Combine Markovian (p1) and Higher-order sequence context (p2) only on strong structural resonance
       if (pop2 >= 8 && pop1 >= 8) {
-        p1.orMut(p2);
-        Bitwise.bitwiseGLU(p1.b, p1.b);
+        const overlap = Bitwise.popcountAnd(p1.b, p2.b);
+        const minResonance = Math.max(14, Math.floor(Math.min(pop1, pop2) * 0.72));
+        if (overlap >= minResonance) {
+          // Higher-order history strongly confirms first-order prediction: reinforce shared signal bits
+          const consensus = SDR.superposeSparsify([p1, p2], 24);
+          p1.copyFrom(consensus);
+          SDR.release(consensus);
+        } else if (pop1 < 12 && pop2 > pop1) {
+          p1.copyFrom(p2);
+        }
+        // Otherwise preserve clean Markovian p1 when higher-order foldingBuffer does not match current context
       } else if (pop2 > pop1) {
         // High-order history has stronger signal than Markovian context
         p1.copyFrom(p2);
       }
-      // Otherwise keep p1 (first-order) if p2 was noisy/empty
 
       SDR.release(p2);
       return p1;

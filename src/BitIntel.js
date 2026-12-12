@@ -1,16 +1,22 @@
 import { MemoryOrchestrator } from "./intel/MemoryOrchestrator.js";
 
-let _instance = null;
+const BITINTEL_KEY = Symbol.for("logic_octopus.bitintel_singleton");
+
+function getInstance() {
+  if (!globalThis[BITINTEL_KEY]) {
+    globalThis[BITINTEL_KEY] = new MemoryOrchestrator();
+  }
+  return globalThis[BITINTEL_KEY];
+}
+
 var BitIntel = new Proxy(
   {},
   {
     get: (target, prop) => {
-      if (!_instance) _instance = new MemoryOrchestrator();
-      return _instance[prop];
+      return getInstance()[prop];
     },
     set: (target, prop, value) => {
-      if (!_instance) _instance = new MemoryOrchestrator();
-      _instance[prop] = value;
+      getInstance()[prop] = value;
       return true;
     },
   },

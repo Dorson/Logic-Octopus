@@ -1,0 +1,70 @@
+{
+  "generatedAt": "2026-12-12T00:36:24.819Z",
+  "design": "paired Chromium A/B benchmark over 13,077-node graph with 3,200 act>0.7 active nodes, trained HolographicSequenceMemory transitions, LSH index, and 120 deduction history entries",
+  "baseline": {
+    "nodeCount": 13316,
+    "induce": {
+      "count": 20,
+      "meanMs": 496.072,
+      "p50Ms": 484.97,
+      "p95Ms": 539.97,
+      "p99Ms": 562.53,
+      "maxMs": 562.53
+    },
+    "metaReason": {
+      "count": 20,
+      "meanMs": 528.006,
+      "p50Ms": 510.735,
+      "p95Ms": 568.15,
+      "p99Ms": 712.385,
+      "maxMs": 712.385
+    },
+    "rulesAfterInduce": 0,
+    "poolDeltaInduce": 1,
+    "poolDeltaMeta": 6,
+    "pageErrors": []
+  },
+  "candidate": {
+    "nodeCount": 13096,
+    "induce": {
+      "count": 20,
+      "meanMs": 1.489,
+      "p50Ms": 0.98,
+      "p95Ms": 4.24,
+      "p99Ms": 4.97,
+      "maxMs": 4.97
+    },
+    "metaReason": {
+      "count": 20,
+      "meanMs": 6.195,
+      "p50Ms": 5.83,
+      "p95Ms": 8.11,
+      "p99Ms": 12.825,
+      "maxMs": 12.825
+    },
+    "rulesAfterInduce": 1,
+    "hasPersistentCursor": true,
+    "poolDeltaInduce": 1,
+    "poolDeltaMeta": 5,
+    "poolClampedAfterDestroy": true,
+    "pageErrors": []
+  },
+  "speedups": {
+    "induceP50x": 494.87,
+    "induceP95x": 127.35,
+    "metaReasonP95x": 70.06
+  },
+  "gates": {
+    "baselineExhibitsLargeGraphStall": true,
+    "candidateInduceSub12msP95": true,
+    "candidateInduceMaxUnder20ms": true,
+    "candidateMetaSub18msP95": true,
+    "candidateMetaMaxUnder30ms": true,
+    "significantSpeedupAchieved": true,
+    "candidateMaintainsRuleInductionYield": true,
+    "zeroSdrPoolLeaksInCandidate": true,
+    "cleanIteratorTeardown": true,
+    "noBrowserPageErrors": true
+  },
+  "promotionEligible": true
+}

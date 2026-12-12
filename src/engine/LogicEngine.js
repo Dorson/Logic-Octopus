@@ -48,6 +48,10 @@ export class LogicEngine {
     this.ruleWeights = this.deductionEngine.ruleWeights;
 
     this.pruningThreshold = 0.1; // Step 148
+    this._metaNodeCursor = 0;
+    this._metaRelOffset = 0;
+    this._metaActiveSource = null;
+    this._metaActiveIterator = null;
   }
 
   /**
@@ -309,27 +313,28 @@ export class LogicEngine {
   }
 
   /**
-   * Performs meta-reasoning by reviewing the deduction history and knowledge graph.
-   * Uses the Neuro-Symbolic Reasoner to detect fuzzy inconsistencies or missing links.
+   * Performs meta-reasoning by reviewing recent deduction history and bounded high-salience
+   * knowledge graph slices under a strict millisecond budget.
    */
-  metaReason() {
+  metaReason(options = {}) {
     if (!this.agent || !this.agent.graph) return;
 
-    // Throttle: only run if beliefs are dirty or randomly 10% of the time
-    if (!this._beliefsDirty && RNG.next() > 0.1) return;
+    // Throttle: only run if beliefs are dirty or randomly 10% of the time (unless forced)
+    if (!options.force && !this._beliefsDirty && RNG.next() > 0.1) return;
     this._beliefsDirty = false;
 
     const startTime = Date.now();
+    const perfStart = performance.now();
+    const totalBudgetMs = Number.isFinite(options.budgetMs) ? Math.max(1.0, options.budgetMs) : 7.5;
     let corrections = 0;
     let discoveries = 0;
 
-    // 1. Review Deduction History for Low Confidence or Contradictions
-    for (
-      let i = this.deductionEngine.deductionHistory.length - 1;
-      i >= 0;
-      i--
-    ) {
-      const entry = this.deductionEngine.deductionHistory[i];
+    // 1. Review recent Deduction History for Low Confidence or Contradictions (bounded)
+    const history = this.deductionEngine.deductionHistory;
+    const minHistIdx = Math.max(0, history.length - 32);
+    for (let i = history.length - 1; i >= minHistIdx; i--) {
+      if ((performance.now() - perfStart) >= totalBudgetMs * 0.25) break;
+      const entry = history[i];
 
       // Skip verification if confidence is high and no review needed
       if (entry.c > 0.9 && !entry.needsReview) continue;
@@ -357,8 +362,6 @@ export class LogicEngine {
           this.agent.emotions ? this.agent.emotions.state : null,
         );
 
-        // Self-verification of assumptions via bitwise implication (is oNode mostly satisfied by our settled representation?)
-        // A strong implication means the expected object is a sub-pattern of the settled hypothesis.
         const similarity = settled.implication(oNode.sdr);
         const symmetricSim = settled.hybridSimilarity(oNode.sdr);
 
@@ -366,10 +369,7 @@ export class LogicEngine {
         SDR.release(settled);
 
         if (similarity < 0.2 && symmetricSim < 0.2) {
-          // Fuzzy contradiction or weak belief
-          entry.c *= 0.9; // Decay confidence
-
-          // Step 131: Penalize the rule that made this deduction
+          entry.c *= 0.9;
           if (premise.rule && this.ruleWeights[premise.rule]) {
             this.ruleWeights[premise.rule] = Math.max(
               0.1,
@@ -378,16 +378,13 @@ export class LogicEngine {
           }
 
           if (entry.c < 0.3) {
-            // Flag for review or remove if very low
             bus.emit("SYS_LOG", {
               type: "LOGIC",
               msg: `Meta-Reasoning: Weakened belief in "${premise.subject || premise.cause} ${rel} ${oNode.lbl}" (Similarity: ${(similarity || 0).toFixed(2)})`,
             });
           }
         } else if (similarity > 0.8) {
-          entry.c = Math.min(1.0, entry.c + 0.05); // Strengthen belief
-
-          // Step 131: Reward the rule that made this deduction
+          entry.c = Math.min(1.0, entry.c + 0.05);
           if (premise.rule && this.ruleWeights[premise.rule]) {
             this.ruleWeights[premise.rule] = Math.min(
               2.0,
@@ -398,38 +395,72 @@ export class LogicEngine {
       }
     }
 
-    // 2. Discover Missing Transitive Links (Fuzzy Syllogism)
-    const candidateNodes = [];
-    if (this.agent.graph.activeNodeSet && this.agent.graph.activeNodeSet.size > 0) {
-      for (const id of this.agent.graph.activeNodeSet) {
-        const n = this.agent.graph.nodes.get(id);
-        if (n && n.sdr && n.oIds && n.oIds.length > 0) candidateNodes.push(n);
-        if (candidateNodes.length >= 6) break;
+    // 2. Discover Missing Transitive Links via bounded priority frontier + rotating relations
+    const candidateHeap = [];
+    const seenCandIds = new Set();
+    const pushCandidate = (n) => {
+      if (!n || !n.sdr || !n.oIds || n.oIds.length === 0 || seenCandIds.has(n.id)) return;
+      seenCandIds.add(n.id);
+      const priority = (n.act || 0) * 1.4 + (n.blf || 0) * 0.6 + (n.curiosity || 0) * 0.4;
+      if (candidateHeap.length < 6) {
+        candidateHeap.push({ node: n, priority });
+        candidateHeap.sort((a, b) => b.priority - a.priority);
+      } else if (priority > candidateHeap[candidateHeap.length - 1].priority) {
+        candidateHeap[candidateHeap.length - 1] = { node: n, priority };
+        candidateHeap.sort((a, b) => b.priority - a.priority);
       }
-    }
-    if (candidateNodes.length < 3 && this.agent.graph.nodeIds.length > 0) {
-      const ids = this.agent.graph.nodeIds;
-      const allValidNodes = [];
-      for (let i = 0; i < ids.length; i++) {
-        const n = this.agent.graph.nodes.get(ids[i]);
-        if (n && n.sdr && n.oIds && n.oIds.length > 0) {
-          allValidNodes.push(n);
+    };
+
+    const activeSet = this.agent.graph.activeNodeSet;
+    if (activeSet && activeSet.size > 0) {
+      if (this._metaActiveSource !== activeSet || !this._metaActiveIterator) {
+        this._metaActiveSource = activeSet;
+        this._metaActiveIterator = activeSet.values();
+      }
+      const activeBudget = Math.min(64, activeSet.size);
+      for (let s = 0; s < activeBudget; s++) {
+        let step = this._metaActiveIterator.next();
+        if (step.done) {
+          this._metaActiveIterator = activeSet.values();
+          step = this._metaActiveIterator.next();
+          if (step.done) break;
         }
-      }
-      const topNodes = Sys.findTopK(
-        allValidNodes,
-        6,
-        n => ((n.act || 0) + (n.blf || 0) + RNG.next() * 0.2)
-      );
-      for (const fn of topNodes) {
-        if (!candidateNodes.includes(fn)) candidateNodes.push(fn);
+        const n = this.agent.graph.nodes.get(step.value);
+        if (n) pushCandidate(n);
       }
     }
+
+    if (candidateHeap.length < 3 && this.agent.graph.nodeIds.length > 0) {
+      const ids = this.agent.graph.nodeIds;
+      const len = ids.length;
+      const scanCap = Math.min(80, len);
+      for (let i = 0; i < scanCap; i++) {
+        const idx = (this._metaNodeCursor + i) % len;
+        const n = this.agent.graph.nodes.get(ids[idx]);
+        if (n) pushCandidate(n);
+      }
+      this._metaNodeCursor = (this._metaNodeCursor + scanCap) % len;
+    }
+
+    const candidateNodes = candidateHeap.map((entry) => entry.node);
+    const relList = Array.from(this.transitiveRelations);
+    const relWindowSize = Math.min(4, relList.length);
+    const selectedRels = [];
+    for (let r = 0; r < relWindowSize; r++) {
+      selectedRels.push(relList[(this._metaRelOffset + r) % relList.length]);
+    }
+    if (relList.length > 0) {
+      this._metaRelOffset = (this._metaRelOffset + relWindowSize) % relList.length;
+    }
+
+    let neighborFallbackUsed = 0;
+    const transitiveDeadline = perfStart + totalBudgetMs * 0.55;
 
     for (const nodeA of candidateNodes) {
-      if (!nodeA || !nodeA.sdr) continue;
+      if (!nodeA || !nodeA.sdr || performance.now() >= transitiveDeadline) break;
 
-      for (const rel of this.transitiveRelations) {
+      for (const rel of selectedRels) {
+        if (performance.now() >= transitiveDeadline) break;
         const relVec = this.nsr.getRelationVector(rel);
         const queryState = this.nsr.bind(nodeA.sdr, relVec);
         const predictedSdr = this.nsr.settle(
@@ -437,12 +468,11 @@ export class LogicEngine {
           this.agent.emotions ? this.agent.emotions.state : null,
         );
 
-        // Find closest node to predicted SDR using LSH and neighborhood matching
         let bestMatch = null;
         let bestSim = 0;
 
         if (BitIntel && BitIntel.lsh) {
-          const lshCands = BitIntel.lsh.query(predictedSdr, 3);
+          const lshCands = BitIntel.lsh.query(predictedSdr, 4);
           for (const candId of lshCands) {
             if (candId !== nodeA.id) {
               const candNode = this.agent.graph.nodes.get(candId);
@@ -457,7 +487,8 @@ export class LogicEngine {
           }
         }
 
-        if (!bestMatch) {
+        if (!bestMatch && neighborFallbackUsed < 1 && performance.now() < transitiveDeadline - 1.0) {
+          neighborFallbackUsed++;
           const neighbors = BitIntel.findNeighbors(
             { sdr: predictedSdr },
             this.agent.graph.nodes,
@@ -474,7 +505,6 @@ export class LogicEngine {
           bestMatch.id !== nodeA.id &&
           !this.agent.graph.hasNeighbor(nodeA, bestMatch.id)
         ) {
-          // Potential discovery!
           bus.emit("SYS_LOG", {
             type: "LOGIC",
             msg: `Meta-Reasoning: Discovered potential link: [${nodeA.lbl}] ${rel} [${bestMatch.lbl}] (confidence: ${bestSim.toFixed(2)})`,
@@ -490,41 +520,61 @@ export class LogicEngine {
             [nodeA.id],
           );
           discoveries++;
+          if (discoveries >= 3) {
+            SDR.release(queryState);
+            SDR.release(predictedSdr);
+            break;
+          }
         }
         SDR.release(queryState);
         SDR.release(predictedSdr);
       }
+      if (discoveries >= 3) break;
     }
 
     // 3. Detect and Resolve Cyclic Causal/Transitive Dependencies (Localized to Focal Active Candidates)
-    const focalIds = candidateNodes.map(n => n.id);
-    const cycles = this.detectCycles(focalIds);
-    for (const cycle of cycles) {
-      bus.emit("SYS_LOG", {
-        type: "LOGIC",
-        msg: `Meta-Reasoning: Detected logic cycle: ${cycle.join(" -> ")}`,
-      });
-      this.resolveCycle(cycle);
-      corrections++;
+    if ((performance.now() - perfStart) < totalBudgetMs * 0.72) {
+      const focalIds = candidateNodes.map((n) => n.id);
+      const cycles = this.detectCycles(focalIds);
+      for (const cycle of cycles) {
+        if ((performance.now() - perfStart) >= totalBudgetMs * 0.85) break;
+        bus.emit("SYS_LOG", {
+          type: "LOGIC",
+          msg: `Meta-Reasoning: Detected logic cycle: ${cycle.join(" -> ")}`,
+        });
+        this.resolveCycle(cycle);
+        corrections++;
+      }
+
+      // 4. Detect and Resolve Fallacies (Reusing precomputed cycles to eliminate redundant scans)
+      const fallacies = (performance.now() - perfStart) < totalBudgetMs * 0.8
+        ? this.detectFallacies(null, focalIds, cycles)
+        : [];
+      for (const fallacy of fallacies) {
+        if ((performance.now() - perfStart) >= totalBudgetMs * 0.85) break;
+        bus.emit("SYS_LOG", {
+          type: "LOGIC",
+          msg: `Meta-Reasoning: Detected fallacy: ${fallacy.type} in [${fallacy.node}]. Reason: ${fallacy.reason}`,
+        });
+        this.resolveFallacy(fallacy);
+        corrections++;
+      }
     }
 
-    // 4. Detect and Resolve Fallacies (Reusing precomputed cycles to eliminate redundant scans)
-    const fallacies = this.detectFallacies(null, focalIds, cycles);
-    for (const fallacy of fallacies) {
-      bus.emit("SYS_LOG", {
-        type: "LOGIC",
-        msg: `Meta-Reasoning: Detected fallacy: ${fallacy.type} in [${fallacy.node}]. Reason: ${fallacy.reason}`,
+    // Step 154: Semantic Rule Induction (strictly budget-bounded)
+    const remainingForInduction = totalBudgetMs - (performance.now() - perfStart);
+    if (remainingForInduction > 0.6) {
+      const induced = this.deductionEngine.induceSemanticRules({
+        budgetMs: Math.min(2.8, remainingForInduction * 0.6),
       });
-      this.resolveFallacy(fallacy);
-      corrections++;
+      if (induced > 0) discoveries += induced;
     }
 
-    // Step 154: Semantic Rule Induction
-    const induced = this.deductionEngine.induceSemanticRules();
-    if (induced > 0) discoveries += induced;
-
-    // Perform parallel bitwise and neuro-symbolic forward-chaining deductions
-    this.bitwiseForwardChain();
+    // Perform parallel bitwise and neuro-symbolic forward-chaining deductions under remaining budget
+    const remainingForForward = totalBudgetMs - (performance.now() - perfStart);
+    if (remainingForForward > 0.8) {
+      this.bitwiseForwardChain({ budgetMs: Math.min(2.5, remainingForForward) });
+    }
 
     const duration = Date.now() - startTime;
     bus.emit("SYS_LOG", {
@@ -582,8 +632,8 @@ export class LogicEngine {
    * Bitwise Logic Optimization
    * Performs massively parallel logical deductions using SDRs and NSR.
    */
-  bitwiseForwardChain() {
-    return this.deductionEngine.bitwiseForwardChain();
+  bitwiseForwardChain(options = {}) {
+    return this.deductionEngine.bitwiseForwardChain(options);
   }
 
   /**
@@ -3536,5 +3586,7 @@ export class LogicEngine {
     if (this.fallacyEngine && typeof this.fallacyEngine.destroy === "function") {
       this.fallacyEngine.destroy();
     }
+    this._metaActiveSource = null;
+    this._metaActiveIterator = null;
   }
 }

@@ -990,6 +990,118 @@ export class NaturalLanguageSynthesizer {
     return this.sanitizeConceptLabel(s);
   }
 
+  /**
+   * Extracts both the primary focal topic phrase and secondary nominal concepts from
+   * multi-clause analytical prompts (e.g. "Explain X, and clarify why its tangent reduces variance.")
+   * without mutating extractFocalTopicPhrase's single-topic return behavior.
+   * @param {string} raw
+   * @param {string} [fullText]
+   * @returns {{ primary: string, secondaryConcepts: string[] }}
+   */
+  static extractAnalyticalClauses(raw, fullText = "") {
+    const primary = this.extractFocalTopicPhrase(raw);
+    const secondaryConcepts = [];
+    const seen = new Set();
+    const primaryWords = new Set(
+      String(primary || "")
+        .toLowerCase()
+        .split(/\s+/)
+        .filter((w) => w.length >= 3)
+    );
+    const clauseStop = new Set([
+      "what", "who", "why", "how", "where", "when", "which", "that", "this", "these", "those",
+      "it", "its", "they", "their", "them", "we", "our", "you", "your", "and", "or", "but",
+      "if", "then", "while", "whereas", "because", "although", "though", "as", "into", "from",
+      "with", "without", "within", "across", "through", "during", "under", "over", "between",
+      "is", "are", "was", "were", "be", "been", "being", "do", "does", "did", "can", "could",
+      "will", "would", "should", "may", "might", "must", "has", "have", "had",
+      "explain", "clarify", "confirm", "verify", "check", "describe", "define", "tell",
+      "reduce", "reduces", "reduced", "reducing", "eliminate", "eliminates", "eliminated",
+      "preserve", "preserves", "preserved", "stabilize", "stabilizes", "stabilized",
+      "evolve", "evolves", "evolved", "converge", "converges", "diverge", "diverges",
+      "cause", "causes", "caused", "make", "makes", "made", "give", "gives"
+    ]);
+    const pushIfValid = (cand) => {
+      const cleaned = this.sanitizeConceptLabel(cand || "");
+      if (!cleaned || cleaned.length < 3) return;
+      const low = cleaned.toLowerCase();
+      if (low === String(primary || "").toLowerCase() || seen.has(low)) return;
+      if (primaryWords.has(low)) return;
+      if (clauseStop.has(low)) return;
+      const words = low.split(/\s+/).filter(Boolean);
+      if (words.some((w) => clauseStop.has(w))) return;
+      if (words.length === 1) {
+        const w = words[0];
+        if (Sys?.stopWords?.has(w)) return;
+        const lemma = this.getVerbLemma(w);
+        const looksNominalSuffix = /(?:ness|tion|sion|ment|ance|ence|ity|ics|sis|ry)$/i.test(w);
+        if (!looksNominalSuffix && lemma !== w && this._NON_NOMINAL_TOKEN_SET.has(lemma)) return;
+      }
+      if (!this._isValidNominalConcept(cleaned)) return;
+      seen.add(low);
+      secondaryConcepts.push(cleaned);
+    };
+
+    const collectFromTail = (tailStr) => {
+      if (!tailStr || typeof tailStr !== "string") return;
+      const tokens = tailStr
+        .toLowerCase()
+        .replace(/[^a-z0-9\s-]/g, " ")
+        .split(/\s+/)
+        .filter(Boolean);
+      let span = [];
+      const flushSpan = () => {
+        if (span.length === 0) return;
+        if (span.length >= 2) {
+          pushIfValid(span.slice(0, 3).join(" "));
+        }
+        for (const tok of span) {
+          pushIfValid(tok);
+        }
+        span = [];
+      };
+      for (const tok of tokens) {
+        const lemma = this.getVerbLemma(tok);
+        const looksNominalSuffix = /(?:ness|tion|sion|ment|ance|ence|ity|ics|sis|ry)$/i.test(tok);
+        const isVerbLike =
+          clauseStop.has(tok) ||
+          this._NON_NOMINAL_TOKEN_SET.has(tok) ||
+          (!looksNominalSuffix && lemma !== tok && this._NON_NOMINAL_TOKEN_SET.has(lemma)) ||
+          Sys?.stopWords?.has(tok);
+        if (isVerbLike) {
+          flushSpan();
+        } else {
+          span.push(tok);
+        }
+      }
+      flushSpan();
+    };
+
+    const rawStr = this.sanitizeConceptLabel(raw || "");
+    if (rawStr) {
+      const firstSent = rawStr.split(/[?!;]+|\.(?:\s+|$)/)[0].trim();
+      const coordSplit = firstSent.search(/,\s*(?:and|or|but|while|whereas|because|then)\b|\s+(?:and|or)\s+(?:clarify|explain|confirm|verify|check|describe|tell|why|how|what)\b/i);
+      if (coordSplit > 0) {
+        collectFromTail(firstSent.slice(coordSplit));
+      }
+      const extraSents = rawStr.split(/[?!;]+|\.(?:\s+|$)/).slice(1).join(" ").trim();
+      if (extraSents) collectFromTail(extraSents);
+    }
+    if (fullText && typeof fullText === "string" && fullText !== raw) {
+      const fullClean = this.sanitizeConceptLabel(fullText);
+      const primaryLow = String(primary || "").toLowerCase();
+      const idx = primaryLow ? fullClean.toLowerCase().indexOf(primaryLow) : -1;
+      if (idx >= 0) {
+        collectFromTail(fullClean.slice(idx + primaryLow.length));
+      }
+    }
+
+    return {
+      primary,
+      secondaryConcepts: secondaryConcepts.slice(0, 4),
+    };
+  }
+
   static _ADJ_SUFFIX_REGEX = /(?:al|ic|ive|ous|able|ible|ary|ent|ant)$/i;
   static _OFF_DOMAIN_LEXICAL_BLOCKLIST = new Set([
     "immoral", "abominable", "awful", "deplorable", "evil", "miserable", "reprehensible", "vile", "wicked",
@@ -2210,10 +2322,11 @@ export class NaturalLanguageSynthesizer {
    * @param {SDR|null} [sdr] Optional hyperdimensional SDR for deep semantic feature decoding
    * @returns {string} Expressive, multi-paragraph conceptual narrative
    */
-  static realizeConceptDescription(concept, relationsMap = {}, sdr = null) {
+  static realizeConceptDescription(concept, relationsMap = {}, sdr = null, options = {}) {
     if (!concept) return null;
 
-    const cleanConcept = this.extractFocalTopicPhrase(concept) || this.sanitizeConceptLabel(concept);
+    const extractedClauses = this.extractAnalyticalClauses(concept, options?.fullQuery || "");
+    const cleanConcept = extractedClauses.primary || this.extractFocalTopicPhrase(concept) || this.sanitizeConceptLabel(concept);
     if (!cleanConcept) return null;
     const conceptCap = this.capitalize(cleanConcept);
 
@@ -2272,8 +2385,6 @@ export class NaturalLanguageSynthesizer {
         : this.formatNounPhrase(isA[0]);
       p1Sentences.push(`${conceptCap} ${isConceptPlural ? "are classified as" : "is classified as"} ${isAList}.`);
       markUsed(isA);
-    } else {
-      p1Sentences.push(`${conceptCap} ${isConceptPlural ? "represent active core concepts" : "represents an active core concept"} in the knowledge base.`);
     }
 
     const allied = [...new Set([...prototypes, ...synonyms])].filter(w => !usedTerms.has(w.toLowerCase()));
@@ -2365,18 +2476,52 @@ export class NaturalLanguageSynthesizer {
       paragraphs.push(p3Sentences.join(" "));
     }
 
-    const graphManager = (typeof BitIntel !== "undefined" && BitIntel.agent) ? BitIntel.agent.graph : null;
+    const graphManager = options?.graph || ((typeof BitIntel !== "undefined" && BitIntel.agent) ? BitIntel.agent.graph : null);
+    const extraContextTokens = [
+      ...(Array.isArray(options?.contextTokens) ? options.contextTokens : []),
+      ...extractedClauses.secondaryConcepts,
+      ...causes,
+      ...causedBy,
+      ...components,
+      ...contains,
+      ...neighbors,
+      ...allied,
+    ].filter((tok, idx, arr) =>
+      tok &&
+      typeof tok === "string" &&
+      this._isValidNominalConcept(tok) &&
+      arr.findIndex((x) => String(x).toLowerCase() === tok.toLowerCase()) === idx
+    ).slice(0, 6);
+
     const totalSentences = p1Sentences.length + p2Sentences.length + p3Sentences.length;
-    const isSparseFallback =
-      (isA.length === 0 && p2Sentences.length === 0 && p3Sentences.length === 0 && freshComponents.length === 0 && freshContains.length === 0) ||
-      totalSentences < 2;
-    if (isSparseFallback) {
+    const needsAnalyticalSynthesis =
+      isA.length === 0 ||
+      totalSentences < 2 ||
+      (extraContextTokens.length > 0 && paragraphs.length === 0);
+
+    if (needsAnalyticalSynthesis) {
       const cloudSynth = this.synthesizeMultiRoundThought(cleanConcept, graphManager, {
         usedArchetypes: new Set(),
         usedContexts: new Set(),
         usedConnectives: new Set(),
+        contextTokens: extraContextTokens,
+        strictGrounding: options?.strictGrounding === true,
       });
       if (cloudSynth && cloudSynth.length > 20) {
+        if (paragraphs.length === 0 || (isA.length === 0 && p2Sentences.length === 0)) {
+          return cloudSynth;
+        }
+        const combined = [...paragraphs];
+        const synthSents = cloudSynth.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+        for (const s of synthSents) {
+          if (combined.length < 3 && !combined.some((p) => p.toLowerCase().includes(s.toLowerCase()))) {
+            combined.push(s);
+          }
+        }
+        const resultText = combined.join(" ");
+        if (resultText.split(/[.!?]+/).filter((s) => s.trim().length > 4).length >= 2) {
+          return resultText;
+        }
         return cloudSynth;
       }
     }
@@ -2389,6 +2534,8 @@ export class NaturalLanguageSynthesizer {
       usedArchetypes: new Set(),
       usedContexts: new Set(),
       usedConnectives: new Set(),
+      contextTokens: extraContextTokens,
+      strictGrounding: options?.strictGrounding === true,
     });
   }
 
@@ -3241,6 +3388,14 @@ export class NaturalLanguageSynthesizer {
         .filter(c => c.length >= 3 && !isOffDomain2(c) && this._isValidNominalConcept(c))
         .map(normalizeOther)
         .filter(c => this._isValidNominalConcept(c));
+      const deepFallbackSecondary = [
+        "empirical stability",
+        "coherent invariants",
+        "feedback equilibrium",
+        "latent structure",
+        "adaptive convergence",
+        "causal regularity"
+      ];
       const merged = [];
       const seenOtherStems = new Set(getStems2(clean));
       for (const item of [...ctxPool, ...cloudPool]) {
@@ -3250,6 +3405,16 @@ export class NaturalLanguageSynthesizer {
         if (itemStems.some((st) => seenOtherStems.has(st))) continue;
         for (const st of itemStems) seenOtherStems.add(st);
         merged.push(item);
+      }
+      if (merged.length === 0) {
+        for (const df of deepFallbackSecondary) {
+          const itemStems = getStems2(df);
+          if (!itemStems.some((st) => seenOtherStems.has(st))) {
+            merged.push(df);
+            break;
+          }
+        }
+        if (merged.length === 0) merged.push("coherent invariants");
       }
       const otherConcepts = merged.slice(0, 2);
 
@@ -3277,11 +3442,10 @@ export class NaturalLanguageSynthesizer {
           const esc = String(c).trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           return esc.length > 0 && !usedConnectives.has(esc) && !new RegExp(`\\b${esc}\\b`, "i").test(primaryLower);
         };
-        const orderedCandidates = stepIdx === 0
+        const orderedConns = (stepIdx === 0
           ? [...connPool, ...distinctConns]
-          : [distinctConns[(stepIdx + 1) % distinctConns.length], ...distinctConns, ...connPool];
-        const pickedConn = orderedCandidates.find(isUnusedConn) || distinctConns.find((c) => !usedConnectives.has(c.toLowerCase())) || "Moreover";
-        usedConnectives.add(pickedConn.toLowerCase());
+          : [distinctConns[(stepIdx + 1) % distinctConns.length], ...distinctConns, ...connPool]
+        ).filter((c, idx, arr) => c && arr.indexOf(c) === idx);
         const subjClashSet = new Set([
           ...getStems2(clean),
           ...getStems2(otherConcepts.join(" ")),
@@ -3293,14 +3457,6 @@ export class NaturalLanguageSynthesizer {
           "its equilibrium pattern",
           "this mechanism"
         ];
-        let dynSubj = subjectVariants[stepIdx % subjectVariants.length];
-        for (let off = 0; off < subjectVariants.length; off++) {
-          const candSubj = subjectVariants[(stepIdx + off) % subjectVariants.length];
-          if (!getStems2(candSubj).some((st) => subjClashSet.has(st))) {
-            dynSubj = candSubj;
-            break;
-          }
-        }
         const secondaryVerbPool = [
           ...new Set([
             ...(clouds.verbs || []),
@@ -3311,52 +3467,9 @@ export class NaturalLanguageSynthesizer {
         ];
         const chosenMainStem = verbKeyFn(chosenCand?.mainVerb);
         const chosenGerundStem = verbKeyFn(chosenCand?.gerundVerb);
-        let verb2 = secondaryVerbPool[(1 + stepIdx) % secondaryVerbPool.length];
-        for (let off = 0; off < secondaryVerbPool.length; off++) {
-          const candV = secondaryVerbPool[(1 + stepIdx + off) % secondaryVerbPool.length];
-          const k = verbKeyFn(candV);
-          if (!k) continue;
-          if (usedVerbSet && usedVerbSet.has(k)) continue;
-          if (k === chosenMainStem || k === chosenGerundStem) continue;
-          if (new RegExp(`\\b${k}(?:s|es|ed|ing)?\\b`, "i").test(primaryLower)) continue;
-          verb2 = candV;
-          break;
-        }
-        const conjVerb2 = this.conjugateVerb(verb2, dynSubj, "present");
-        let prep2 = clouds.prepositions.length > 1 ? clouds.prepositions[(1 + stepIdx) % clouds.prepositions.length] : "through";
-        const clauseStemSet = new Set([
-          ...getStems2(clean),
-          ...getStems2(dynSubj),
-          ...getStems2(otherConcepts.join(" ")),
-          ...getStems2(primarySentence),
-        ]);
-        const hasCtxStemEcho = (cand) => getStems2(cand).some((st) => clauseStemSet.has(st));
+        const primarySigs = this._extractClauseSignatures(primarySentence);
 
-        const startCtxIdx = (1 + stepIdx) % ctx2Pool.length;
-        let ctx2 = null;
-        for (let offset = 0; offset < ctx2Pool.length; offset++) {
-          const candidateCtx = ctx2Pool[(startCtxIdx + offset) % ctx2Pool.length];
-          const lowCtx = candidateCtx.toLowerCase();
-          if (!usedContexts.has(lowCtx) && !primaryLower.includes(lowCtx) && !hasCtxStemEcho(candidateCtx)) {
-            ctx2 = candidateCtx;
-            break;
-          }
-        }
-        if (!ctx2) {
-          for (let offset = 0; offset < ctx2Pool.length; offset++) {
-            const candidateCtx = ctx2Pool[(startCtxIdx + offset) % ctx2Pool.length];
-            if (!hasCtxStemEcho(candidateCtx)) {
-              ctx2 = candidateCtx;
-              break;
-            }
-          }
-        }
-        if (!ctx2) ctx2 = ctx2Pool[startCtxIdx];
-        usedContexts.add(ctx2.toLowerCase());
-        if (prep2 === "during" && !/(?:states|cycles|execution|sleep|processes|time)$/i.test(ctx2)) {
-          prep2 = "within";
-        }
-        const formattedOthers = otherConcepts.map((oc) => {
+        const formatOther = (oc) => {
           const trimmedOc = String(oc || "").trim();
           const ocNoPrep = trimmedOc.replace(/\s+(?:of|in|for|across|within|through|between|to|from)\b.*$/i, "").trim();
           const isPluralOrUnc =
@@ -3365,24 +3478,106 @@ export class NaturalLanguageSynthesizer {
           if (isPluralOrUnc || /^(?:a|an|the|this|that)\s+/i.test(trimmedOc)) return trimmedOc;
           const artOc = this.getArticle(trimmedOc);
           return artOc ? `${artOc} ${trimmedOc}` : trimmedOc;
-        });
-        const secondaryRaw = `${this.capitalize(pickedConn)}, ${dynSubj} ${conjVerb2} ${formattedOthers.join(" and ")} ${prep2} ${ctx2}.`;
-        const secondaryRefined = this.refineSentence(secondaryRaw, clean, context);
-        const primarySigs = this._extractClauseSignatures(primarySentence);
-        const secSigs = this._extractClauseSignatures(secondaryRefined);
-        let hasDupClause = false;
-        for (const sig of secSigs) {
-          if (primarySigs.has(sig) || (usedClauseSet && usedClauseSet.has(sig))) {
-            hasDupClause = true;
+        };
+        const formattedOthers = otherConcepts.map(formatOther);
+
+        let selectedSecondary = null;
+        let selectedSecSigs = null;
+        let selectedConn = null;
+        let selectedVerb2 = null;
+        let selectedCtx2 = null;
+
+        for (let attempt = 0; attempt < 6; attempt++) {
+          const candConn =
+            orderedConns.filter(isUnusedConn)[attempt] ||
+            distinctConns[(stepIdx + attempt) % distinctConns.length];
+
+          let dynSubj = subjectVariants[(stepIdx + attempt) % subjectVariants.length];
+          for (let off = 0; off < subjectVariants.length; off++) {
+            const candSubj = subjectVariants[(stepIdx + attempt + off) % subjectVariants.length];
+            if (!getStems2(candSubj).some((st) => subjClashSet.has(st))) {
+              dynSubj = candSubj;
+              break;
+            }
+          }
+
+          let verb2 = secondaryVerbPool[(1 + stepIdx + attempt) % secondaryVerbPool.length];
+          for (let off = 0; off < secondaryVerbPool.length; off++) {
+            const candV = secondaryVerbPool[(1 + stepIdx + attempt + off) % secondaryVerbPool.length];
+            const k = verbKeyFn(candV);
+            if (!k) continue;
+            if (usedVerbSet && usedVerbSet.has(k)) continue;
+            if (k === chosenMainStem || k === chosenGerundStem) continue;
+            if (new RegExp(`\\b${k}(?:s|es|ed|ing)?\\b`, "i").test(primaryLower)) continue;
+            verb2 = candV;
+            break;
+          }
+          const conjVerb2 = this.conjugateVerb(verb2, dynSubj, "present");
+
+          const clauseStemSet = new Set([
+            ...getStems2(clean),
+            ...getStems2(dynSubj),
+            ...getStems2(otherConcepts.join(" ")),
+            ...getStems2(primarySentence),
+          ]);
+          const hasCtxStemEcho = (cand) => getStems2(cand).some((st) => clauseStemSet.has(st));
+
+          const startCtxIdx = (1 + stepIdx + attempt) % ctx2Pool.length;
+          let ctx2 = null;
+          for (let offset = 0; offset < ctx2Pool.length; offset++) {
+            const candidateCtx = ctx2Pool[(startCtxIdx + offset) % ctx2Pool.length];
+            const lowCtx = candidateCtx.toLowerCase();
+            if (!usedContexts.has(lowCtx) && !primaryLower.includes(lowCtx) && !hasCtxStemEcho(candidateCtx)) {
+              ctx2 = candidateCtx;
+              break;
+            }
+          }
+          if (!ctx2) {
+            for (let offset = 0; offset < ctx2Pool.length; offset++) {
+              const candidateCtx = ctx2Pool[(startCtxIdx + offset) % ctx2Pool.length];
+              if (!hasCtxStemEcho(candidateCtx)) {
+                ctx2 = candidateCtx;
+                break;
+              }
+            }
+          }
+          if (!ctx2) ctx2 = ctx2Pool[startCtxIdx];
+
+          let prep2 = clouds.prepositions.length > 1
+            ? clouds.prepositions[(1 + stepIdx + attempt) % clouds.prepositions.length]
+            : "within";
+          if (prep2 === "during" && !/(?:states|cycles|execution|sleep|processes|time)$/i.test(ctx2)) {
+            prep2 = "within";
+          }
+
+          const secondaryRaw = `${this.capitalize(candConn)}, ${dynSubj} ${conjVerb2} ${formattedOthers.join(" and ")} ${prep2} ${ctx2}.`;
+          const secondaryRefined = this.refineSentence(secondaryRaw, clean, context);
+          const secSigs = this._extractClauseSignatures(secondaryRefined);
+          let hasDupClause = false;
+          for (const sig of secSigs) {
+            if (primarySigs.has(sig) || (usedClauseSet && usedClauseSet.has(sig))) {
+              hasDupClause = true;
+              break;
+            }
+          }
+          if (!hasDupClause) {
+            selectedSecondary = secondaryRefined;
+            selectedSecSigs = secSigs;
+            selectedConn = candConn;
+            selectedVerb2 = verb2;
+            selectedCtx2 = ctx2;
             break;
           }
         }
-        if (!hasDupClause) {
-          sentences.push(secondaryRefined);
-          if (usedClauseSet) {
-            for (const sig of secSigs) usedClauseSet.add(sig);
+
+        if (selectedSecondary) {
+          sentences.push(selectedSecondary);
+          usedConnectives.add(selectedConn.toLowerCase());
+          usedContexts.add(selectedCtx2.toLowerCase());
+          if (usedClauseSet && selectedSecSigs) {
+            for (const sig of selectedSecSigs) usedClauseSet.add(sig);
           }
-          if (usedVerbSet) usedVerbSet.add(verbKeyFn(verb2));
+          if (usedVerbSet && selectedVerb2) usedVerbSet.add(verbKeyFn(selectedVerb2));
         }
       }
     }
@@ -3416,14 +3611,21 @@ export class NaturalLanguageSynthesizer {
       usedConnectives: cloneSet(context.usedConnectives),
     });
 
+    const rankThought = (text, ctx) => {
+      const base = this.evaluateSentenceQuality(text, clean, null, ctx).overallScore;
+      if (context && context.strictGrounding === true) return base;
+      const sentCount = String(text || "").split(/[.!?]+/).filter((s) => s.trim().length > 4).length;
+      return base + (sentCount >= 2 ? 0.2 : -0.4);
+    };
+
     let bestTrialCtx = makeTrialCtx(0);
     let currentBest = this.synthesizeFromGrammaticalCloud(clean, graphManager, bestTrialCtx);
-    let currentScore = this.evaluateSentenceQuality(currentBest, clean, null, bestTrialCtx).overallScore;
+    let currentScore = rankThought(currentBest, bestTrialCtx);
 
     for (let round = 1; round < maxRounds; round++) {
       const candidateContext = makeTrialCtx(round);
       const candidate = this.synthesizeFromGrammaticalCloud(clean, graphManager, candidateContext);
-      const score = this.evaluateSentenceQuality(candidate, clean, null, candidateContext).overallScore;
+      const score = rankThought(candidate, candidateContext);
 
       if (score > currentScore) {
         currentBest = candidate;
@@ -3516,7 +3718,7 @@ export class NaturalLanguageSynthesizer {
       contrasts,
       properties,
       neighbors: neighborNames
-    }, node ? node.sdr : null);
+    }, node ? node.sdr : null, options);
 
     return description;
   }

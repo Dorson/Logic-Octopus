@@ -155,7 +155,9 @@ export class ResponseGenerator {
         }
 
         if (!sentence || sentence.split(" ").length < 3) {
-          if (queryText || (bestCand.sim ?? 0) < 0.65) {
+          const isExplicitExplain = /^(?:explain|describe|define)\b/i.test(queryText.trim());
+          const hasStrongMatch = (bestCand.sim ?? 0) >= 0.65;
+          if ((queryText && !isExplicitExplain) || !hasStrongMatch) {
             const rels = NaturalLanguageSynthesizer.collectVerifiedGraphRelations(
               contentQueryWords.length > 0 ? contentQueryWords : [cleanFocal],
               this.agent.graph,
@@ -167,7 +169,10 @@ export class ResponseGenerator {
               rels
             );
           } else {
-            sentence = NaturalLanguageSynthesizer.synthesizeExplanation(cleanFocal, best);
+            sentence = NaturalLanguageSynthesizer.synthesizeExplanation(cleanFocal, best, {
+              contextTokens: contentQueryWords,
+              graph: this.agent.graph,
+            });
           }
         }
 
