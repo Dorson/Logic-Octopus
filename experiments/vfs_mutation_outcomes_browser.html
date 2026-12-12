@@ -230,13 +230,30 @@
         appendResult = true;
         writeResult = false;
         writeCalls = 0;
+        appendCalls = 0;
         const outcome = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
         equal(outcome.error, true);
         assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
         equal(writeCalls, 1);
+        equal(appendCalls, 1);
         equal(await VFS.read("/memory/scratchpad.txt"), scratchpad, "original scratchpad must not be overwritten");
-        assert(virtualFiles.get("/memory/long_term.txt").includes("synthetic deterministic summary"),
-          "summary append should be visible for the retry/idempotency case");
+        const longTermBeforeRetry = virtualFiles.get("/memory/long_term.txt");
+        assert(longTermBeforeRetry.includes("synthetic deterministic summary"),
+          "summary append should be visible for the retry case");
+
+        // Retry the same compaction after the summary committed but replacement failed.
+        // The already-appended entry must be detected rather than duplicated.
+        writeResult = true;
+        const retryAppendCalls = appendCalls;
+        const retry = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
+        equal(retry.error, undefined);
+        assert(String(retry.result).includes("Compacted scratchpad"));
+        equal(appendCalls, retryAppendCalls, "retry must not append the same summary twice");
+        const longTermAfterRetry = virtualFiles.get("/memory/long_term.txt");
+        const summaryOccurrences = longTermAfterRetry.split("synthetic deterministic summary").length - 1;
+        equal(summaryOccurrences, 1, "long-term summary must be present exactly once");
+        assert(virtualFiles.get("/memory/scratchpad.txt").startsWith("[Context Preserved]:"),
+          "retry should eventually commit the compacted scratchpad");
       });
 
       await test("scratchpad compaction succeeds only when both append and replacement write commit", async () => {
