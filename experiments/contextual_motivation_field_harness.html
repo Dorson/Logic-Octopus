@@ -16,8 +16,17 @@
 
     const baseSignals = {
       taskFit: 0.7, necessity: 0.5, urgency: 0.3, expectedBenefit: 0.6,
-      confidence: 0.8, care: 0.8, risk: 0.1, resourceCost: 0.1, irreversibility: 0.1,
+      confidence: 0.8, risk: 0.1, resourceCost: 0.1, irreversibility: 0.1,
     };
+    const defaultTaskDimensions = [
+      { key: "taskFit", kind: "benefit" },
+      { key: "necessity", kind: "benefit" },
+      { key: "urgency", kind: "benefit" },
+      { key: "expectedBenefit", kind: "benefit" },
+      { key: "risk", kind: "cost" },
+      { key: "resourceCost", kind: "cost" },
+      { key: "irreversibility", kind: "cost" },
+    ];
     const makeCandidate = (id, patch = {}) => ({
       ...patch,
       id,
@@ -55,6 +64,7 @@
       const { policyOverrides: _policyOverrides, ...trustedContext } = context;
       return field.evaluate(proposals, {
         stakes: context.stakes ?? "ROUTINE",
+        dimensionSchema: context.dimensionSchema ?? defaultTaskDimensions,
         ...trustedContext,
         candidatePolicyById,
       });
@@ -817,7 +827,7 @@
           [{ id: "invalid_stakes", signals: { ...baseSignals } }],
           {
             snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
-            stakes: "CRITICAL",
+            stakes: "CRITICAL", dimensionSchema: defaultTaskDimensions,
             candidatePolicyById: {
               invalid_stakes: { source: "AUTONOMOUS", admissibility: { status: "ALLOWED" }, requiresConsent: false },
             },
@@ -831,7 +841,7 @@
           [{ id: "task_context", signals: { ...baseSignals } }],
           {
             snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
-            stakes: "ROUTINE", explicitTaskActive: true,
+            stakes: "ROUTINE", dimensionSchema: defaultTaskDimensions, explicitTaskActive: true,
             candidatePolicyById: {
               task_context: { source: "USER_TASK", taskId: null, admissibility: { status: "ALLOWED" }, requiresConsent: false },
             },
