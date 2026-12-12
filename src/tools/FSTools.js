@@ -262,7 +262,6 @@ export function registerFSTools(forge) {
   forge._nat(
     "memory_record",
     async (args) => {
-      try {
         let content = typeof args === "string" ? args.trim() : "";
         if (!content || content.length < 3) {
           let activeGoal = forge.agent?.metaprocess?.goalManager?.getCurrentGoal?.();
@@ -300,9 +299,6 @@ export function registerFSTools(forge) {
             if (VFSUI) VFSUI.renderTree();
           },
         };
-      } catch (err) {
-        return `Fault: Memory record failed: ${err.message}`;
-      }
     },
     "Explicitly records a new natural language memory or insight into the episodic memory log.",
     [
