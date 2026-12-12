@@ -10,12 +10,17 @@
  * Keep it isolated until repeatable A/B evidence justifies integration.
  */
 
-const BENEFITS = Object.freeze([
-  "taskFit", "necessity", "urgency", "expectedBenefit",
+const REQUIRED_POLICY_SIGNALS = Object.freeze(["risk", "resourceCost", "confidence"]);
+const COMMON_DIMENSION_EXAMPLES = Object.freeze([
+  { key: "taskFit", kind: "benefit" },
+  { key: "necessity", kind: "benefit" },
+  { key: "urgency", kind: "benefit" },
+  { key: "expectedBenefit", kind: "benefit" },
+  { key: "risk", kind: "cost" },
+  { key: "resourceCost", kind: "cost" },
+  { key: "irreversibility", kind: "cost" },
+  { key: "confidence", kind: "benefit" },
 ]);
-const COSTS = Object.freeze(["risk", "resourceCost", "irreversibility"]);
-const REQUIRED = Object.freeze([...BENEFITS, ...COSTS]);
-const REQUIRED_SIGNALS = Object.freeze([...REQUIRED, "confidence"]);
 const VALID_SOURCES = new Set([
   "USER_TASK", "THOUGHT_CHAIN", "AUTONOMOUS", "MAINTENANCE", "SAFETY", "RECOVERY", "SYSTEM",
 ]);
@@ -57,7 +62,9 @@ const isCandidateId = (v) => typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:
 const unique = (xs) => [...new Set(xs)];
 
 function contextOf(input = {}) {
-  const activeDimensions = REQUIRED.map((key) => ({ key, kind: COSTS.includes(key) ? "cost" : "benefit" }));
+  // No universal motivation dimensions are active by default. The trusted
+  // context resolver must name the dimensions relevant to this decision.
+  const activeDimensions = [];
   const candidatePolicyInput = input.candidatePolicyById;
   const invalidCandidatePolicySchema =
     !candidatePolicyInput || typeof candidatePolicyInput !== "object" || Array.isArray(candidatePolicyInput) ||
@@ -91,13 +98,14 @@ function contextOf(input = {}) {
     }
   }
   const supplied = Array.isArray(input.dimensionSchema) ? input.dimensionSchema : [];
-  let invalidDimensionSchema = Boolean(input.dimensionSchema !== undefined && !Array.isArray(input.dimensionSchema));
-  if (supplied.length > MAX_CONTEXT_DIMENSIONS) invalidDimensionSchema = true;
+  let invalidDimensionSchema =
+    !Array.isArray(input.dimensionSchema) ||
+    supplied.length === 0 ||
+    supplied.length > MAX_CONTEXT_DIMENSIONS;
   for (const dimension of supplied.slice(0, MAX_CONTEXT_DIMENSIONS)) {
     const valid =
       dimension && typeof dimension.key === "string" &&
       /^[a-z][a-zA-Z0-9_]{0,47}$/.test(dimension.key) &&
-      !REQUIRED.includes(dimension.key) &&
       (dimension.kind === "benefit" || dimension.kind === "cost") &&
       !activeDimensions.some((entry) => entry.key === dimension.key);
     if (!valid) {
@@ -445,10 +453,11 @@ export class ContextualMotivationField {
       const signals = candidate.signals || {};
       const dimensions = ctx.activeDimensions.map((entry) => entry.key);
       const missing = dimensions.filter((key) => !isUnit(signals[key]));
-      // Confidence is mandatory epistemic metadata, but not a default reward.
-      // It affects arbitration only through a high-stakes policy gate or when
-      // the trusted context explicitly activates it as a dimension.
-      if (!isUnit(signals.confidence) && !missing.includes("confidence")) missing.push("confidence");
+      // These remain mandatory policy/epistemic inputs, but they are not
+      // automatically activated as Pareto objectives.
+      for (const key of REQUIRED_POLICY_SIGNALS) {
+        if (!isUnit(signals[key]) && !missing.includes(key)) missing.push(key);
+      }
       if (missing.length) {
         deferred.push({ id: candidate.id, reason: "INCOMPLETE_SIGNALS", missingDimensions: missing });
         continue;
