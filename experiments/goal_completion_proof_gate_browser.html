@@ -165,6 +165,12 @@
         equal(add(gate, event).reason, "INVALID_PROOF");
       });
 
+      test("invalid verifier clock cannot bypass future-time checks", () => {
+        const gate = createGate();
+        const input = spec("browser-invalid-now", [condition("a")]);
+        equal(gate.registerGoal(input, specReceipt(input), Number.NaN).reason, "INVALID_EVALUATION_TIME");
+      });
+
       test("expired evidence is stale, never completion", () => {
         const gate = createGate();
         const input = spec("browser-stale", [condition("a", { maxAgeMs: 100 })]);
