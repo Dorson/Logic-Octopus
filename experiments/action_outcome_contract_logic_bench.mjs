@@ -210,7 +210,7 @@ const baselineFalseFailures = comparisons.filter((item) =>
 const moduleBytes = await readFile(path.join(ROOT, "src/cognition/ActionOutcomeContract.js"));
 const benchBytes = await readFile(path.join(ROOT, "experiments/action_outcome_contract_logic_bench.mjs"));
 const gitBlobSha = (bytes) => createHash("sha1")
-  .update(Buffer.from(`blob ${bytes.length}\\0`))
+  .update(Buffer.from(`blob ${bytes.length}\0`))
   .update(bytes)
   .digest("hex");
 
@@ -240,6 +240,6 @@ const report = {
 };
 const reportPath = path.join(ROOT, "artifacts/action-outcome-contract/action-outcome-contract-logic-bench.json");
 await mkdir(path.dirname(reportPath), { recursive: true });
-await writeFile(reportPath, `${JSON.stringify({ ...report, generatedAt: new Date().toISOString(), reportPath }, null, 2)}\\n`);
+await writeFile(reportPath, `${JSON.stringify({ ...report, generatedAt: new Date().toISOString(), reportPath }, null, 2)}\n`);
 console.log(JSON.stringify({ ...report, reportPath }, null, 2));
 if (report.status !== "PASS") process.exitCode = 1;
