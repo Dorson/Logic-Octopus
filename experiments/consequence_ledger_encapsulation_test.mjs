@@ -45,8 +45,8 @@ assert.equal(ledger.getMetrics().predictionCount, 1, "public lookalike map must 
 assert.equal(ledger.getMetrics().predictionRejections, 1);
 assert.equal(Object.isFrozen(ledger.getMetrics()), true, "metrics snapshot must be immutable");
 
-// A Proxy can preserve data descriptors while lying through its get trap.
-// The ledger must consume the descriptor payload, not a second inconsistent read.
+// Proxies are rejected even when their descriptor traps imitate signed values.
+// This also blocks proxies whose getOwnPropertyDescriptor trap attempts payload substitution.
 const proxyLedger = new ConsequenceLedger({
   trustedPredictionIssuers: ["trusted.forecaster"],
   trustedOutcomeIssuers: ["trusted.observer"],
@@ -56,14 +56,27 @@ const lieAbout = (record, key, value) => new Proxy(record, {
   get(target, property, receiver) {
     return property === key ? value : Reflect.get(target, property, receiver);
   },
+  getOwnPropertyDescriptor(target, property) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(target, property);
+    if (property === key && descriptor && Object.hasOwn(descriptor, "value")) {
+      return { ...descriptor, value };
+    }
+    return descriptor;
+  },
 });
 const tamperedProposal = lieAbout(signedPrediction.input, "estimate", 0.01);
-const tamperedReceipt = lieAbout(signedPrediction.receipt, "estimate", 0.01);
-assert.equal(proxyLedger.recordPrediction(tamperedProposal, tamperedReceipt).status, "RECORDED");
-assert.equal(proxyLedger.getPrediction("proxy-payload-attack").estimate, 0.5,
-  "ledger must store the exact data payload whose descriptors were verified");
+assert.equal(proxyLedger.recordPrediction(tamperedProposal, signedPrediction.receipt).reason, "INVALID_PREDICTION_SCHEMA");
+assert.equal(proxyLedger.getPrediction("proxy-payload-attack"), null,
+  "proxy proposal must not enter the ledger");
+assert.equal(proxyLedger.recordPrediction(
+  signedPrediction.input,
+  lieAbout(signedPrediction.receipt, "estimate", 0.01),
+).reason, "UNTRUSTED_PREDICTION_RECEIPT");
+
+const plainPrediction = forecast("proxy-outcome-attack", "trusted.forecaster");
+assert.equal(proxyLedger.recordPrediction(plainPrediction.input, plainPrediction.receipt).status, "RECORDED");
 const signedOutcome = {
-  id: "proxy-outcome-event", predictionId: "proxy-payload-attack", value: 1,
+  id: "proxy-outcome-event", predictionId: "proxy-outcome-attack", value: 1,
   measuredAt: now + 60_000, evidenceRef: "evidence:proxy-outcome",
 };
 const outcomeAuth = {
@@ -73,8 +86,12 @@ const outcomeAuth = {
   measuredAt: signedOutcome.measuredAt, evidenceRef: signedOutcome.evidenceRef,
 };
 assert.equal(proxyLedger.recordOutcome(
-  lieAbout(signedOutcome, "value", 0), lieAbout(outcomeAuth, "value", 0),
-).status, "RECORDED");
-assert.equal(proxyLedger.getSnapshot().outcomes[0].value, 1,
-  "ledger must store the exact observed data payload whose descriptors were verified");
+  lieAbout(signedOutcome, "value", 0), outcomeAuth,
+).reason, "INVALID_OUTCOME_SCHEMA");
+assert.equal(proxyLedger.recordOutcome(
+  signedOutcome,
+  lieAbout(outcomeAuth, "value", 0),
+).reason, "UNTRUSTED_OUTCOME_RECEIPT");
+assert.equal(proxyLedger.getSnapshot().outcomes.length, 0,
+  "proxy outcome and proxy receipt must not alter stored evidence");
 console.log(JSON.stringify({ status: "PASS", checks: 30, privateStateKeys: privateNames.length, proxyPayloadSubstitution: "BLOCKED" }));
