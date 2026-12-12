@@ -37,7 +37,7 @@
       test("ordinary ToolForge transaction is only a returned execution", () => {
         const outcome = classifyToolExecution({ response: { result: "Created /tmp/file.txt", rollback: null } });
         equal(outcome.executionDisposition, "RETURNED");
-        equal(outcome.executionCompleted, true);
+        equal(outcome.invocationReturned, true);
         equal(outcome.goalProgressStatus, "UNASSESSED");
         equal(outcome.factualTruthStatus, "UNASSESSED");
       });
@@ -45,7 +45,7 @@
       test("ToolForge error flag overrides benign result text", () => {
         const outcome = classifyToolExecution({ response: { result: "Permission denied", error: true, rollback: null } });
         equal(outcome.executionDisposition, "FAILED");
-        equal(outcome.executionCompleted, false);
+        equal(outcome.invocationReturned, false);
       });
 
       test("explicit false success is a failure", () => {
@@ -67,7 +67,7 @@
       test("natural-language unknown does not mean execution failure", () => {
         const outcome = classifyToolExecution({ response: "The unknown term appears in the glossary." });
         equal(outcome.executionDisposition, "RETURNED");
-        equal(outcome.executionCompleted, true);
+        equal(outcome.invocationReturned, true);
       });
 
       test("error-marker text inside documentation is not a failure prefix", () => {
@@ -83,7 +83,7 @@
       test("null result remains empty and never counts as goal completion", () => {
         const outcome = classifyToolExecution({ response: { result: null } });
         equal(outcome.executionDisposition, "RETURNED_EMPTY");
-        equal(outcome.executionCompleted, true);
+        equal(outcome.invocationReturned, true);
         equal(outcome.goalProgressStatus, "UNASSESSED");
       });
 
