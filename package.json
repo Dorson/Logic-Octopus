@@ -11,7 +11,9 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "audit:pages": "node experiments/audit_github_pages_static.mjs",
-    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs"
+    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs",
+    "test:action-outcome:logic": "node experiments/action_outcome_contract_logic_bench.mjs",
+    "test:action-outcome:browser": "node experiments/action_outcome_contract_browser.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
