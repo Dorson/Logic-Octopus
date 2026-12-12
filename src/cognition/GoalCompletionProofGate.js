@@ -206,15 +206,15 @@ class GoalCompletionProofGate {
     }
     const conditions = normalizeConditions(spec.conditions);
     if (!conditions) return { status: "REJECTED", reason: "INVALID_REQUIRED_CONDITIONS" };
-    spec.conditions = conditions;
-    const authorization = receiptForSpec(receipt, this.#trustedSpecIssuers, spec, now);
+    const normalizedSpec = { ...spec, conditions };
+    const authorization = receiptForSpec(receipt, this.#trustedSpecIssuers, normalizedSpec, now);
     if (!authorization) return { status: "REJECTED", reason: "UNTRUSTED_GOAL_SPEC_RECEIPT" };
 
     const existing = this.#goals.get(spec.goalId);
     const record = deepFreeze({
-      goalId: spec.goalId,
-      revision: spec.revision,
-      registeredAt: spec.registeredAt,
+      goalId: normalizedSpec.goalId,
+      revision: normalizedSpec.revision,
+      registeredAt: normalizedSpec.registeredAt,
       conditions,
       registrationReceiptId: authorization.receiptId,
       registeredBy: authorization.issuerId,
@@ -247,8 +247,6 @@ class GoalCompletionProofGate {
     if (proof.observedAt < goal.record.registeredAt) return { status: "REJECTED", reason: "PROOF_PREDATES_GOAL_SPEC" };
     const condition = goal.record.conditions.find((item) => item.conditionId === proof.conditionId);
     if (!condition) return { status: "REJECTED", reason: "UNKNOWN_CONDITION" };
-    if (this.#proofCount >= this.#maxProofs) return { status: "REJECTED", reason: "PROOF_CAPACITY_REACHED" };
-
     const authorization = receiptForProof(receipt, this.#trustedProofIssuers, proof, now);
     if (!authorization || !condition.verifierIds.includes(authorization.issuerId)) {
       return { status: "REJECTED", reason: "UNTRUSTED_PROOF_RECEIPT" };
@@ -273,10 +271,14 @@ class GoalCompletionProofGate {
     }
     const reusedReceipt = this.#receiptIds.get(authorization.receiptId);
     if (reusedReceipt) return { status: "REJECTED", reason: "RECEIPT_REPLAY" };
+    if (this.#proofCount >= this.#maxProofs) return { status: "REJECTED", reason: "PROOF_CAPACITY_REACHED" };
 
     const events = goal.proofsByCondition.get(proof.conditionId);
     const latestObservedAt = events.length ? events[events.length - 1].observedAt : -1;
     if (proof.observedAt < latestObservedAt) return { status: "REJECTED", reason: "OUT_OF_ORDER_OBSERVATION" };
+    if (events.some((prior) => prior.observedAt === proof.observedAt && prior.issuerId === authorization.issuerId)) {
+      return { status: "REJECTED", reason: "VERIFIER_ALREADY_REPORTED_AT_OBSERVATION" };
+    }
 
     events.push(event);
     this.#proofIds.set(event.proofId, event);
