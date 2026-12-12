@@ -70,20 +70,24 @@ check("filesystem append tool checks the VFS append result before success output
   const success = fsTools.indexOf("Successfully appended", guard);
   assert.ok(guard >= 0 && success > guard);
 });
-check("memory record checks append and uses a machine-readable failure prefix", () => {
+check("memory record checks append and lets mutation errors reach ToolForge", () => {
   assert.ok(fsTools.includes('requireVfsMutationSucceeded(\n          await VFS.append(path, entry'));
-  assert.ok(fsTools.includes("Fault: Memory record failed:"));
+  assert.ok(!fsTools.includes("Fault: Memory record failed:"),
+    "memory_record must not stringify and swallow the thrown mutation error");
 });
 check("weekly condensation commits its summary before deleting source logs", () => {
   const guard = condenser.indexOf('requireVfsMutationSucceeded(\n            await VFS.write(weekPath, summary)');
   const deletion = condenser.indexOf("for (const p of paths)", guard);
   assert.ok(guard >= 0 && deletion > guard, "source deletion must follow confirmed summary write");
 });
-check("scratchpad compaction commits long-term append before rewriting the scratchpad", () => {
+check("scratchpad compaction is idempotent on retry after a partial commit", () => {
   const compactStart = condenser.indexOf("async compactScratchpad()");
-  const append = condenser.indexOf("requireVfsMutationSucceeded(", compactStart);
+  const readExisting = condenser.indexOf("const existingLongTerm = await VFS.read(longTermPath)", compactStart);
+  const append = condenser.indexOf("requireVfsMutationSucceeded(", readExisting);
   const rewrite = condenser.indexOf("requireVfsMutationSucceeded(", append + 1);
-  assert.ok(compactStart >= 0 && append > compactStart && rewrite > append);
+  assert.ok(compactStart >= 0 && readExisting > compactStart && append > readExisting && rewrite > append);
+  assert.ok(condenser.includes("!existingLongTerm.includes(entry)"),
+    "the exact appended entry must be checked before retrying an append");
 });
 check("mutation helper is strict and reports a stable failure code", () => {
   assert.ok(helper.includes("if (result !== true)"));
