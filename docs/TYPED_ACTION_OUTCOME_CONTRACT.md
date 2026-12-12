@@ -35,7 +35,7 @@ A text response is considered a failure only when it begins with the explicit `E
 
 ToolForge's transactional response includes fields such as `result`, `rollback`, and sometimes `error`. The current ActionStreamEngine reads only the text result. This prototype recognizes explicit execution metadata before considering result text, but does not infer a goal postcondition.
 
-The future adapter should preserve ToolForge's structured response before serializing it for the user interface. The typed execution record should update operational telemetry only. A separate verifier should assess a goal-specific postcondition, ideally with pre-state, target condition, post-state, and independently checkable evidence. Factual claims require the claim-level verifier described by the epistemic evidence architecture; operational success is never a substitute.
+The future adapter should preserve ToolForge's structured response before serializing it for the user interface. The typed execution record should update operational telemetry only. A future adapter may opt into ToolForge's structured transactional response so explicit execution flags are preserved, but that is not the current ActionStream call shape. A separate verifier should assess a goal-specific postcondition, ideally with pre-state, target condition, post-state, and independently checkable evidence. Factual claims require the claim-level verifier described by the epistemic evidence architecture; operational success is never a substitute.
 
 ## Deterministic benchmark
 
