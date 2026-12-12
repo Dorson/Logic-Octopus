@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VFS Mutation Outcome Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>VFS mutation outcome regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    import { ToolForge } from "../src/ToolForge.js";
+    import { VFS } from "../src/vfs.js";
+    import { FileExplorer } from "../src/FileExplorer.js";
+    import { MemoryCondenser } from "../src/cognition/MemoryCondenser.js";
+    import { registerFSTools } from "../src/tools/FSTools.js";
+
+    const failures = [];
+    const completed = [];
+    const pageErrors = [];
+    let assertions = 0;
+    window.addEventListener("error", event => pageErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event =>
+      pageErrors.push(String(event.reason?.message || event.reason || "unhandled rejection"))
+    );
+
+    function assert(condition, message = "assertion failed") {
+      if (!condition) throw new Error(message);
+    }
+    function equal(actual, expected, message) {
+      if (!Object.is(actual, expected)) {
+        throw new Error(message || "expected " + String(expected) + ", received " + String(actual));
+      }
+    }
+    async function test(name, fn) {
+      try {
+        await fn();
+        completed.push(name);
+        assertions += 1;
+      } catch (error) {
+        failures.push({ name, message: error?.stack || error?.message || String(error) });
+      }
+    }
+
+    const originalVfs = {
+      read: VFS.read,
+      write: VFS.write,
+      append: VFS.append,
+      delete: VFS.delete,
+      list: VFS.list
+    };
+    const originalRenderTree = FileExplorer.renderTree;
+    const originalScoreSentence = MemoryCondenser.scoreSentence;
+    const originalGenerateSummary = MemoryCondenser.generateSummaryFromScored;
+    const originalRegistry = ToolForge.registry;
+    const originalErrorHistory = ToolForge.errorHistory;
+    const originalSuccessHistory = ToolForge.successHistory;
+    const originalAgent = ToolForge.agent;
+    let writeCalls = 0;
+    let appendCalls = 0;
+    let deleteCalls = 0;
+    let writeResult = false;
+    let appendResult = false;
+    let readImpl = async () => null;
+    let listImpl = () => [];
+    const dailyLogPaths = [
+      "/memory/logs_2026-12-07.txt",
+      "/memory/logs_2026-12-08.txt",
+      "/memory/logs_2026-12-09.txt"
+    ];
+    const scratchpad = Array.from({ length: 14 }, (_, index) =>
+      "Sentence " + (index + 1) +
+      " records a distinct verified observation and preserves enough detail for a deterministic compaction regression " +
+      "x".repeat(55) + "."
+    ).join(" ");
+
+    const report = {
+      status: "FAIL",
+      browser: navigator.userAgent,
+      testType: "actual FSTools, ToolForge and MemoryCondenser module behavior with controlled VFS mutation outcomes"
+    };
+
+    try {
+      ToolForge.registry = new Map();
+      ToolForge.errorHistory = [];
+      ToolForge.successHistory = [];
+      ToolForge.agent = null;
+      registerFSTools(ToolForge);
+      FileExplorer.renderTree = () => {};
+      VFS.read = (...args) => readImpl(...args);
+      VFS.list = (...args) => listImpl(...args);
+      VFS.write = async (...args) => { writeCalls += 1; return writeResult; };
+      VFS.append = async (...args) => { appendCalls += 1; return appendResult; };
+      VFS.delete = async (...args) => { deleteCalls += 1; return true; };
+      MemoryCondenser.scoreSentence = () => 1;
+      MemoryCondenser.generateSummaryFromScored = () => "synthetic deterministic summary";
+
+      await test("registered tools use the real ToolForge runtime", async () => {
+        for (const name of ["fs_write", "fs_append", "memory_record", "fs_summarize", "fs_compact_scratchpad"]) {
+          assert(ToolForge.registry.has(name), "missing registered tool: " + name);
+        }
+      });
+
+      await test("quota-rejected fs_write is reported as an execution failure", async () => {
+        readImpl = async () => null;
+        writeResult = false;
+        writeCalls = 0;
+        const outcome = await ToolForge.use("fs_write", "/quota/write.txt|payload", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
+        equal(writeCalls, 1);
+      });
+
+      await test("quota-rejected fs_append is reported as an execution failure", async () => {
+        readImpl = async () => null;
+        appendResult = false;
+        appendCalls = 0;
+        const outcome = await ToolForge.use("fs_append", "/quota/append.txt|payload", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: VFS_APPEND_REJECTED"));
+        equal(appendCalls, 1);
+      });
+
+      await test("quota-rejected memory_record does not report successful recording", async () => {
+        readImpl = async () => null;
+        appendResult = false;
+        const outcome = await ToolForge.use("memory_record", "important memory", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: Memory record failed: VFS_APPEND_REJECTED"));
+      });
+
+      await test("successful fs_write preserves the transactional result contract", async () => {
+        readImpl = async () => null;
+        writeResult = true;
+        const raw = await ToolForge.registry.get("fs_write").fn("/ok/write.txt|payload");
+        assert(raw && raw.__transactional === true);
+        assert(String(raw.result).startsWith("Successfully wrote"));
+        equal(typeof raw.rollback, "function");
+      });
+
+      await test("successful fs_append preserves the transactional result contract", async () => {
+        readImpl = async () => null;
+        appendResult = true;
+        const raw = await ToolForge.registry.get("fs_append").fn("/ok/append.txt|payload");
+        assert(raw && raw.__transactional === true);
+        assert(String(raw.result).startsWith("Successfully appended"));
+        equal(typeof raw.rollback, "function");
+      });
+
+      await test("weekly condensation never deletes daily logs when summary write is rejected", async () => {
+        readImpl = async () => "A sufficiently useful daily log sentence records an actual observation. Another daily log sentence records a different useful observation.";
+        listImpl = () => [...dailyLogPaths];
+        writeResult = false;
+        writeCalls = 0;
+        deleteCalls = 0;
+        const outcome = await ToolForge.use("fs_summarize", "", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
+        equal(writeCalls, 1);
+        equal(deleteCalls, 0, "daily source logs must remain when replacement summary storage fails");
+        equal(MemoryCondenser._isCondensing, false, "condensation lock must be released");
+      });
+
+      await test("scratchpad is not rewritten when long-term append is rejected", async () => {
+        readImpl = async path => path === "/memory/scratchpad.txt" ? scratchpad : null;
+        appendResult = false;
+        writeCalls = 0;
+        const outcome = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: VFS_APPEND_REJECTED"));
+        equal(writeCalls, 0, "scratchpad replacement must not run after failed long-term append");
+        equal(MemoryCondenser._isCompacting, false, "compaction lock must be released");
+      });
+
+      await test("scratchpad remains intact when compacted replacement write is rejected", async () => {
+        readImpl = async path => path === "/memory/scratchpad.txt" ? scratchpad : null;
+        appendResult = true;
+        writeResult = false;
+        writeCalls = 0;
+        const outcome = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
+        equal(outcome.error, true);
+        assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
+        equal(writeCalls, 1);
+        equal(await VFS.read("/memory/scratchpad.txt"), scratchpad);
+      });
+
+    } catch (error) {
+      failures.push({ name: "browser harness setup", message: error?.stack || error?.message || String(error) });
+    } finally {
+      VFS.read = originalVfs.read;
+      VFS.write = originalVfs.write;
+      VFS.append = originalVfs.append;
+      VFS.delete = originalVfs.delete;
+      VFS.list = originalVfs.list;
+      FileExplorer.renderTree = originalRenderTree;
+      MemoryCondenser.scoreSentence = originalScoreSentence;
+      MemoryCondenser.generateSummaryFromScored = originalGenerateSummary;
+      ToolForge.registry = originalRegistry;
+      ToolForge.errorHistory = originalErrorHistory;
+      ToolForge.successHistory = originalSuccessHistory;
+      ToolForge.agent = originalAgent;
+    }
+
+    report.status = failures.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL";
+    report.assertions = assertions;
+    report.completed = completed;
+    report.failures = failures;
+    report.pageErrors = pageErrors;
+    report.generatedAt = new Date().toISOString();
+    document.querySelector("#status").textContent = report.status + ": " + assertions + " browser tests";
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(JSON.stringify(report));
+  </script>
+</body>
+</html>

@@ -4,6 +4,7 @@ import { bus } from "../bus.js";
 import { BitIntel } from "../BitIntel.js";
 import { SDR } from "../structs.js";
 import { Sys, RNG, Bitwise } from "../utils.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 
 let currentEntropy = 0.5;
 bus.on("SYS_METRICS", (metrics) => {
@@ -87,9 +88,13 @@ export const MemoryCondenser = {
 
           // Write weekly log
           const weekPath = `/memory/week_${weekKey}.txt`;
-          await VFS.write(weekPath, summary);
+          requireVfsMutationSucceeded(
+            await VFS.write(weekPath, summary),
+            "write",
+            weekPath,
+          );
 
-          // Delete daily logs
+          // Do not delete source logs unless the replacement summary was stored.
           for (const p of paths) {
             await VFS.delete(p);
           }
@@ -172,10 +177,19 @@ export const MemoryCondenser = {
       const longTermPath = "/memory/long_term.txt";
       const timestamp = new Date().toISOString().split("T")[0];
       const entry = `\n\n--- ${timestamp} ---\n${summary}`;
-      await VFS.append(longTermPath, entry);
+      requireVfsMutationSucceeded(
+        await VFS.append(longTermPath, entry),
+        "append",
+        longTermPath,
+      );
 
-      // Rewrite scratchpad with active context
-      await VFS.write(path, `[Context Preserved]: ${activeContext}`);
+      // Keep the original scratchpad unless the long-term copy is stored and
+      // the compacted replacement can also be committed successfully.
+      requireVfsMutationSucceeded(
+        await VFS.write(path, `[Context Preserved]: ${activeContext}`),
+        "write",
+        path,
+      );
 
       bus.emit("SYS_LOG", {
         type: "MEM",

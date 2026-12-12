@@ -11,7 +11,9 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "audit:pages": "node experiments/audit_github_pages_static.mjs",
-    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs"
+    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs",
+    "test:vfs-mutation:logic": "node experiments/vfs_mutation_outcomes_logic_bench.mjs",
+    "test:vfs-mutation:browser": "node experiments/vfs_mutation_outcomes_browser.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
