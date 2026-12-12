@@ -386,6 +386,66 @@ const missingTieBreak = evaluateCMF(
 assert.equal(missingTieBreak.status, "DEFERRED");
 assert.equal(missingTieBreak.decisionMode, "CONTEXTUAL_TIEBREAK_REQUIRED");
 
+// The module must never silently activate a default objective set.
+const noSchemaCandidate = makeCandidate("no_schema");
+const noSchemaDecision = new ContextualMotivationField().evaluate(
+  [{ id: noSchemaCandidate.id, signals: noSchemaCandidate.signals }],
+  {
+    stakes: "ROUTINE",
+    snapshotAt: Date.now(),
+    resourceBudget: 1,
+    riskTolerance: 1,
+    candidatePolicyById: {
+      no_schema: {
+        source: "AUTONOMOUS",
+        taskId: null,
+        admissibility: { status: "ALLOWED" },
+        requiresConsent: false,
+      },
+    },
+  },
+);
+assert.equal(noSchemaDecision.status, "DEFERRED");
+assert.ok(noSchemaDecision.reasons.includes("INVALID_DIMENSION_SCHEMA"));
+
+// With novelty as the only activated objective, high values in every inactive
+// common dimension must not pull the selection away from the novel candidate.
+const noveltyCandidates = [
+  makeCandidate("familiar_task_fit", {
+    signals: {
+      taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1,
+      irreversibility: 0.1, novelty: 0.1,
+    },
+  }),
+  makeCandidate("novel_option", {
+    signals: {
+      taskFit: 0.1, necessity: 0.1, urgency: 0.1, expectedBenefit: 0.1,
+      irreversibility: 0.9, novelty: 0.9,
+    },
+  }),
+];
+const noveltyDecision = new ContextualMotivationField().evaluate(
+  noveltyCandidates.map(({ id, signals }) => ({ id, signals })),
+  {
+    stakes: "ROUTINE",
+    snapshotAt: Date.now(),
+    resourceBudget: 1,
+    riskTolerance: 1,
+    dimensionSchema: [{ key: "novelty", kind: "benefit" }],
+    candidatePolicyById: Object.fromEntries(noveltyCandidates.map((candidate) => [
+      candidate.id,
+      {
+        source: "AUTONOMOUS",
+        taskId: null,
+        admissibility: { status: "ALLOWED" },
+        requiresConsent: false,
+      },
+    ])),
+  },
+);
+assert.equal(noveltyDecision.status, "SELECTED");
+assert.equal(noveltyDecision.selected.id, "novel_option");
+
 const report = {
   status: failures.length === 0 && fuzzFailures === 0 ? "PASS" : "FAIL",
   testType: "decision-module logic validation; not Chromium and not full runtime",
@@ -404,6 +464,8 @@ const report = {
   nearEpsilonSelections: epsilonSelections,
   contextPriorityFlip: { benefitPriority, riskPriority },
   missingContextTieBreak: missingTieBreak.status,
+  noSchemaDefers: noSchemaDecision.status === "DEFERRED",
+  noveltyOnlySelection: noveltyDecision.selected?.id || null,
   failures: failures.slice(0, 20),
   limitations: [
     "Does not execute AutonomousThoughtSelector or compare the live selector baseline.",
