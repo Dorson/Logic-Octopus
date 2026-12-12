@@ -209,6 +209,16 @@ const baselineFalseFailures = comparisons.filter((item) =>
 
 const moduleBytes = await readFile(path.join(ROOT, "src/cognition/ActionOutcomeContract.js"));
 const benchBytes = await readFile(path.join(ROOT, "experiments/action_outcome_contract_logic_bench.mjs"));
+const actionStreamBytes = await readFile(path.join(ROOT, "src/engine/ActionStreamEngine.js"));
+const actionStreamSource = actionStreamBytes.toString("utf8");
+check("benchmark baseline matches the live ActionStream string heuristic", () => {
+  assert.ok(actionStreamSource.includes('const isError = resStr.includes("Error:") ||'),
+    "current baseline error-string heuristic changed; refresh the benchmark before comparing");
+});
+check("baseline still applies a fixed progress increment after tool return", () => {
+  assert.ok(actionStreamSource.includes("progressDelta = 0.35;"),
+    "current fixed progress increment changed; update the experiment baseline");
+});
 const gitBlobSha = (bytes) => createHash("sha1")
   .update(Buffer.from(`blob ${bytes.length}\0`))
   .update(bytes)
@@ -237,6 +247,7 @@ const report = {
   ],
   moduleGitBlobSha: gitBlobSha(moduleBytes),
   benchmarkGitBlobSha: gitBlobSha(benchBytes),
+  actionStreamBaselineGitBlobSha: gitBlobSha(actionStreamBytes),
 };
 const reportPath = path.join(ROOT, "artifacts/action-outcome-contract/action-outcome-contract-logic-bench.json");
 await mkdir(path.dirname(reportPath), { recursive: true });
