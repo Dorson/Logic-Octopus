@@ -39,7 +39,15 @@ The broad workflows now have step-level deadlines for browser A/B tests, an expl
 
 The longer fact-correction/retraction A/B step has a 10-minute cap. The high-load 8,000-file sensory sweep has an 8-minute cap. Other browser steps have 5-minute caps; structured fact-memory has 6 minutes.
 
-### 3. Bound the fact-correction runner itself
+### 3. Share only provably identical baseline dependencies
+
+The pinned baseline and candidate package-lock hashes were compared before changing the workflow. The core workflow's five checkouts have identical lockfiles; their dependency manifests also match after excluding Playwright, which the candidate explicitly installs for browser tests. It now installs candidate dependencies once, installs Playwright once, verifies all four baseline manifest/lock hashes, then links the same candidate `node_modules` into those baseline trees.
+
+The locator workflow's six source-module baselines have byte-identical `package.json` and `package-lock.json` files to the candidate at the pinned commits. One guard now verifies both hashes before creating the six symlinks. The two baselines with a different package manifest continue to receive their own dependency installation.
+
+If a future baseline's package manifest or lockfile changes, the workflow fails at the parity guard and requires an explicit dependency decision. It does not silently run an A/B with mismatched environments.
+
+### 4. Bound the fact-correction runner itself
 
 The fact-correction/retraction browser test previously called `agent.handleUser()` inside `page.evaluate()` without an operation-level deadline. Playwright's `page.setDefaultTimeout()` does not bound an arbitrary JavaScript promise running inside `page.evaluate()`.
 
@@ -63,7 +71,7 @@ A stall should now become a named phase/operation timeout instead of silently oc
 
 ## Next efficiency improvement, after this PR is validated
 
-The core workflow currently installs dependencies separately in five checkout trees, while the locator workflow already shares candidate dependencies with pinned baseline checkouts through symlinks. We should compare package-lock hashes for the core baselines and, only if they are identical, adopt the same dependency sharing. A second possible improvement is to reduce multiple baseline checkout post-actions using one authenticated checkout plus pinned worktrees. Both changes should be benchmarked separately because they alter the A/B execution environment.
+Both broad workflows still create multiple independent `actions/checkout` workspaces. A later experiment could replace the pinned baseline checkouts with one authenticated candidate checkout plus detached Git worktrees. That may reduce checkout post-actions and cleanup time, but it changes workspace construction and should be benchmarked separately against the existing layout.
 
 ## Acceptance criteria
 
