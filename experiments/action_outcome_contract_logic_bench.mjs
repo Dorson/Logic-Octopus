@@ -59,6 +59,7 @@ const fixtures = [
   { id: "non-boolean-error-flag", response: { result: "returned", error: "false" }, expected: "AMBIGUOUS", baseline: true },
   { id: "success-status-without-result", response: { status: "completed" }, expected: "RETURNED_EMPTY", baseline: true },
   { id: "explicit-false-error-is-not-a-success-claim", response: { result: "Fault: postcondition failed", error: false }, expected: "FAILED", baseline: false },
+  { id: "success-flag-conflicts-with-fault-result-prefix", response: { result: "Fault: precondition failed", success: true }, expected: "CONFLICTED", baseline: false },
   { id: "success-and-failure-status-conflict", response: { result: "n/a", success: true, status: "FAILED" }, expected: "CONFLICTED", baseline: true },
   { id: "normal-content-starts-with-error-word-not-marker", response: { result: "Error handling is covered in this report." }, expected: "RETURNED", baseline: true },
   { id: "normal-number-result", response: { result: 0 }, expected: "RETURNED", baseline: true },
