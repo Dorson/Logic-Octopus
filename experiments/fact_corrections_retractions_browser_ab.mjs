@@ -25,7 +25,9 @@ async function evaluateWithDeadline(page, callback, argument, label) {
     console.log(`[fact-state-ab] ${label}: completed in ${Date.now() - startedAt}ms`);
     return result;
   } catch (error) {
-    if (timedOut) await page.close().catch(() => {});
+    // A failed/timed-out evaluation may leave a handleUser promise running in-page.
+    // Close the page before propagating the diagnostic to prevent orphan cognition.
+    await page.close().catch(() => {});
     throw error;
   } finally {
     clearTimeout(timer);
