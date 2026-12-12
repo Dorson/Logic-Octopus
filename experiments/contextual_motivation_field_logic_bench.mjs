@@ -13,7 +13,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { ContextualMotivationField } from "../src/cognition/ContextualMotivationField.js";
+import {
+  ContextualMotivationField,
+  MOTIVATION_VALID_SOURCES,
+  MOTIVATION_DIMENSION_EXAMPLES,
+} from "../src/cognition/ContextualMotivationField.js";
 
 const root = process.cwd();
 const modulePath = path.join(root, "src/cognition/ContextualMotivationField.js");
@@ -115,6 +119,14 @@ function evaluateCMF(field, candidates, context = {}) {
     candidatePolicyById,
   });
 }
+
+assert.ok(Object.isFrozen(MOTIVATION_VALID_SOURCES));
+assert.ok(Object.isFrozen(MOTIVATION_DIMENSION_EXAMPLES));
+assert.ok(MOTIVATION_DIMENSION_EXAMPLES.every(Object.isFrozen));
+assert.throws(() => MOTIVATION_VALID_SOURCES.push("UNTRUSTED_SOURCE"), TypeError);
+assert.throws(() => {
+  MOTIVATION_DIMENSION_EXAMPLES.find((item) => item.key === "risk").kind = "benefit";
+}, TypeError);
 
 const scenarios = extractScenarios(harnessText);
 const failures = [];
@@ -512,6 +524,7 @@ const report = {
   contextPriorityFlip: { benefitPriority, riskPriority },
   missingContextTieBreak: missingTieBreak.status,
   noSchemaDefers: noSchemaDecision.status === "DEFERRED",
+  publicPolicyMetadataImmutable: true,
   invertedCanonicalRiskDirectionRejected: invertedRiskSchema.status === "DEFERRED",
   explicitRiskReductionBenefit: riskReductionDecision.selected?.id || null,
   noveltyOnlySelection: noveltyDecision.selected?.id || null,
