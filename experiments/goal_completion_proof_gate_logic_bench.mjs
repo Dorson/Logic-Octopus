@@ -126,7 +126,7 @@ function addProof(instance, input, issuerId = PROOF_A, receiptPatch = {}, now = 
 }
 
 function goalStatusAt(instance, goalId, now = BASE + 10_000) {
-  return goalStatusAt(instance,goalId, now);
+  return instance.getGoalStatus(goalId, now);
 }
 
 test("constructor requires independent trusted issuer allowlists", () => {
@@ -515,12 +515,15 @@ test("accessor-based proof payloads fail without invoking getters", () => {
   const input = spec("goal.accessor");
   register(instance, input);
   const event = proof(input.goalId, "file.exists");
+  // Build the trusted receipt from the original plain data before replacing
+  // a field with an accessor. The gate must reject the DTO without invoking it.
+  const receipt = proofReceipt(event);
   let calls = 0;
   Object.defineProperty(event, "verdict", {
     enumerable: true,
     get() { calls += 1; return "SATISFIED"; },
   });
-  assert.equal(addProof(instance, event).reason, "INVALID_PROOF");
+  assert.equal(instance.recordProof(event, receipt, BASE + 10_000).reason, "INVALID_PROOF");
   assert.equal(calls, 0);
 });
 

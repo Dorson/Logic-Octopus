@@ -83,7 +83,7 @@
       const add = (gate, event, issuer = A) =>
         gate.recordProof(event, proofReceipt(event, issuer), BASE + 10_000);
       const goalStatusAt = (gate, goalId, now = BASE + 10_000) =>
-        goalStatusAt(gate,goalId, now);
+        gate.getGoalStatus(goalId, now);
 
       test("ES module loads in Chromium", () => equal(typeof GoalCompletionProofGate, "function"));
 
@@ -202,6 +202,38 @@
         const old = proof(input.goalId, "a", "CONTRADICTED", A, "old", BASE + 1_000);
         equal(gate.recordProof(old, proofReceipt(old), BASE + 10_000).reason, "OUT_OF_ORDER_OBSERVATION");
         equal(goalStatusAt(gate,input.goalId).status, "VERIFIED");
+      });
+
+      test("duplicate goal registration is idempotent", () => {
+        const gate = createGate();
+        const input = spec("browser-idempotent", [condition("a")]);
+        equal(register(gate, input).status, "RECORDED");
+        equal(register(gate, input).status, "DUPLICATE");
+      });
+
+      test("accessor proof payload is rejected without invoking getter", () => {
+        const gate = createGate();
+        const input = spec("browser-accessor", [condition("a")]);
+        register(gate, input);
+        const event = proof(input.goalId, "a");
+        const auth = proofReceipt(event);
+        let calls = 0;
+        Object.defineProperty(event, "verdict", {
+          enumerable: true,
+          get() { calls += 1; return "SATISFIED"; },
+        });
+        equal(gate.recordProof(event, auth, BASE + 10_000).reason, "INVALID_PROOF");
+        equal(calls, 0);
+      });
+
+      test("oversized goal condition arrays are rejected", () => {
+        const gate = createGate();
+        const input = spec(
+          "browser-oversized",
+          Array.from({ length: 65 }, (_, index) => condition(`c${index}`))
+        );
+        equal(register(gate, input).reason, "INVALID_GOAL_SPEC");
+        equal(goalStatusAt(gate, input.goalId).status, "UNKNOWN");
       });
 
       test("proof receipt cannot change verdict or evidence reference", () => {
