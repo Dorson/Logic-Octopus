@@ -408,6 +408,53 @@ const noSchemaDecision = new ContextualMotivationField().evaluate(
 assert.equal(noSchemaDecision.status, "DEFERRED");
 assert.ok(noSchemaDecision.reasons.includes("INVALID_DIMENSION_SCHEMA"));
 
+const invertedRiskSchema = new ContextualMotivationField().evaluate(
+  [{ id: "inverted_risk", signals: { ...baseSignals } }],
+  {
+    stakes: "ROUTINE",
+    snapshotAt: Date.now(),
+    resourceBudget: 1,
+    riskTolerance: 1,
+    dimensionSchema: [{ key: "risk", kind: "benefit" }],
+    candidatePolicyById: {
+      inverted_risk: {
+        source: "AUTONOMOUS",
+        taskId: null,
+        admissibility: { status: "ALLOWED" },
+        requiresConsent: false,
+      },
+    },
+  },
+);
+assert.equal(invertedRiskSchema.status, "DEFERRED");
+assert.ok(invertedRiskSchema.reasons.includes("INVALID_DIMENSION_SCHEMA"));
+
+const riskReductionCandidates = [
+  makeCandidate("lower_reduction", { signals: { riskReduction: 0.2 } }),
+  makeCandidate("higher_reduction", { signals: { riskReduction: 0.9 } }),
+];
+const riskReductionDecision = new ContextualMotivationField().evaluate(
+  riskReductionCandidates.map(({ id, signals }) => ({ id, signals })),
+  {
+    stakes: "ROUTINE",
+    snapshotAt: Date.now(),
+    resourceBudget: 1,
+    riskTolerance: 1,
+    dimensionSchema: [{ key: "riskReduction", kind: "benefit" }],
+    candidatePolicyById: Object.fromEntries(riskReductionCandidates.map((candidate) => [
+      candidate.id,
+      {
+        source: "AUTONOMOUS",
+        taskId: null,
+        admissibility: { status: "ALLOWED" },
+        requiresConsent: false,
+      },
+    ])),
+  },
+);
+assert.equal(riskReductionDecision.status, "SELECTED");
+assert.equal(riskReductionDecision.selected.id, "higher_reduction");
+
 // With novelty as the only activated objective, high values in every inactive
 // common dimension must not pull the selection away from the novel candidate.
 const noveltyCandidates = [
@@ -465,6 +512,8 @@ const report = {
   contextPriorityFlip: { benefitPriority, riskPriority },
   missingContextTieBreak: missingTieBreak.status,
   noSchemaDefers: noSchemaDecision.status === "DEFERRED",
+  invertedCanonicalRiskDirectionRejected: invertedRiskSchema.status === "DEFERRED",
+  explicitRiskReductionBenefit: riskReductionDecision.selected?.id || null,
   noveltyOnlySelection: noveltyDecision.selected?.id || null,
   failures: failures.slice(0, 20),
   limitations: [
