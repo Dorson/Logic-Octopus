@@ -38,6 +38,15 @@ const baseSignals = {
   resourceCost: 0.1,
   irreversibility: 0.1,
 };
+const defaultTaskDimensions = [
+  { key: "taskFit", kind: "benefit" },
+  { key: "necessity", kind: "benefit" },
+  { key: "urgency", kind: "benefit" },
+  { key: "expectedBenefit", kind: "benefit" },
+  { key: "risk", kind: "cost" },
+  { key: "resourceCost", kind: "cost" },
+  { key: "irreversibility", kind: "cost" },
+];
 
 function makeCandidate(id, patch = {}) {
   return {
@@ -101,6 +110,7 @@ function evaluateCMF(field, candidates, context = {}) {
   const { policyOverrides: _policyOverrides, ...trustedContext } = context;
   return field.evaluate(proposals, {
     stakes: context.stakes ?? "ROUTINE",
+    dimensionSchema: context.dimensionSchema ?? defaultTaskDimensions,
     ...trustedContext,
     candidatePolicyById,
   });
@@ -211,6 +221,10 @@ for (let trial = 0; trial < 500; trial++) {
     snapshotAt: Date.now(),
     resourceBudget: 1,
     riskTolerance: 1,
+    dimensionSchema: dimensions.map((key) => ({
+      key,
+      kind: ["risk", "resourceCost", "irreversibility"].includes(key) ? "cost" : "benefit",
+    })),
     tieBreakPolicy: fuzzTieBreak,
     candidatePolicyById: Object.fromEntries(items.map((candidate) => [
       candidate.id,
@@ -322,6 +336,10 @@ function testContextualTieBreak(order) {
     snapshotAt: Date.now(),
     resourceBudget: 1,
     riskTolerance: 1,
+    dimensionSchema: [
+      { key: "expectedBenefit", kind: "benefit" },
+      { key: "risk", kind: "cost" },
+    ],
     tieBreakPolicy: { mode: "LEXICOGRAPHIC", order },
     candidatePolicyById: Object.fromEntries(options.map((candidate) => [
       candidate.id,
@@ -359,6 +377,10 @@ const missingTieBreak = evaluateCMF(
     snapshotAt: Date.now(),
     resourceBudget: 1,
     riskTolerance: 1,
+    dimensionSchema: [
+      { key: "expectedBenefit", kind: "benefit" },
+      { key: "risk", kind: "cost" },
+    ],
   },
 );
 assert.equal(missingTieBreak.status, "DEFERRED");
