@@ -4,6 +4,33 @@ const baselineUrl = process.env.FACT_STATE_BASELINE_URL || "http://127.0.0.1:417
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_STATE_REPORT ||
   "artifacts/fact-state/fact-correction-retraction-browser-ab.json";
+const HANDLE_USER_TIMEOUT_MS = Number(process.env.FACT_STATE_HANDLE_USER_TIMEOUT_MS || 20000);
+const PAGE_EVALUATION_TIMEOUT_MS = Number(process.env.FACT_STATE_EVALUATION_TIMEOUT_MS || 180000);
+
+async function evaluateWithDeadline(page, callback, argument, label) {
+  let timer;
+  let timedOut = false;
+  const startedAt = Date.now();
+  console.log(`[fact-state-ab] ${label}: started`);
+  try {
+    const result = await Promise.race([
+      page.evaluate(callback, argument),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          reject(new Error(`[fact-state-ab] ${label} exceeded ${PAGE_EVALUATION_TIMEOUT_MS}ms`));
+        }, PAGE_EVALUATION_TIMEOUT_MS);
+      })
+    ]);
+    console.log(`[fact-state-ab] ${label}: completed in ${Date.now() - startedAt}ms`);
+    return result;
+  } catch (error) {
+    if (timedOut) await page.close().catch(() => {});
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const cases = [
   {
@@ -50,20 +77,33 @@ async function waitForAgent(page) {
   await page.waitForFunction(
     () => Boolean(window.Octopus && window.Octopus._booted),
     null,
-    { timeout: 180000 }
+    { timeout: 120000 }
   );
 }
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(180000);
+  page.setDefaultTimeout(30000);
   const pageErrors = [];
   page.on("pageerror", error => pageErrors.push(error.message));
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const beforeReload = await page.evaluate(async cases => {
+  const beforeReload = await evaluateWithDeadline(page, async ({ cases, handleUserTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withDeadline = async (promise, label, timeoutMs = handleUserTimeoutMs) => {
+      let timer;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`[fact-state-ab] ${label} exceeded ${timeoutMs}ms`)), timeoutMs);
+          })
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     const agent = window.Octopus;
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
@@ -101,7 +141,7 @@ async function probeBuild(browser, build, url) {
       for (const testCase of cases) {
         const initialSpeechAct = agent.dialogue.classifySpeechAct(testCase.initial);
         const initialParse = classifier?.classifySentence?.(testCase.initial) || null;
-        await agent.handleUser(testCase.initial);
+        await withDeadline(agent.handleUser(testCase.initial), `${testCase.id}: initial handleUser`);
         const stateAfterInitial = readState(testCase);
 
         const queryAfterInitial = agent.knowledge.answerQuestionFromMemory(testCase.question);
@@ -114,8 +154,11 @@ async function probeBuild(browser, build, url) {
           return originalStructuredIngest(...args);
         };
 
-        await agent.handleUser(testCase.update);
-        agent.knowledge.ingestStructuredAssertion = originalStructuredIngest;
+        try {
+          await withDeadline(agent.handleUser(testCase.update), `${testCase.id}: correction/retraction handleUser`);
+        } finally {
+          agent.knowledge.ingestStructuredAssertion = originalStructuredIngest;
+        }
 
         const stateAfterUpdate = readState(testCase);
         const queryAfterUpdate = agent.knowledge.answerQuestionFromMemory(testCase.question);
@@ -165,7 +208,7 @@ async function probeBuild(browser, build, url) {
     if (dirtySet && requiredIds.size) {
       dirtySet.clear();
       for (const id of requiredIds) dirtySet.add(id);
-      await agent.persistence.saveDirty();
+      await withDeadline(agent.persistence.saveDirty(), "persistence saveDirty", 30000);
       for (const id of deferredDirtyIds) dirtySet.add(id);
     }
     const unsavedRequiredIds = dirtySet
@@ -180,13 +223,26 @@ async function probeBuild(browser, build, url) {
       unsavedRequiredIds,
       deferredDirtyCount: deferredDirtyIds.length
     };
-  }, cases);
+  }, { cases, handleUserTimeoutMs: HANDLE_USER_TIMEOUT_MS }, `${build}: before-reload state transition`);
 
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const afterReload = await page.evaluate(async cases => {
+  const afterReload = await evaluateWithDeadline(page, async ({ cases, handleUserTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withDeadline = async (promise, label) => {
+      let timer;
+      try {
+        return await Promise.race([
+          promise,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`[fact-state-ab] ${label} exceeded ${handleUserTimeoutMs}ms`)), handleUserTimeoutMs);
+          })
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
     const agent = window.Octopus;
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
@@ -214,7 +270,7 @@ async function probeBuild(browser, build, url) {
             });
           }
         }
-        const reply = await agent.handleUser(testCase.question);
+        const reply = await withDeadline(agent.handleUser(testCase.question), `${testCase.id}: retrieval handleUser`);
         reads.push({
           id: testCase.id,
           subjectNodeFound: !!subjectNode,
@@ -231,7 +287,7 @@ async function probeBuild(browser, build, url) {
     }
 
     return { reads, reasoningCalls };
-  }, cases);
+  }, { cases, handleUserTimeoutMs: HANDLE_USER_TIMEOUT_MS }, `${build}: after-reload retrieval`);
 
   await page.close();
   return { build, beforeReload, afterReload, pageErrors };
