@@ -21,7 +21,7 @@ Only the first question belongs in this contract. The other two stay `UNASSESSED
 `classifyToolExecution({ response, thrown, timedOut })` returns a frozen record:
 
 - `executionDisposition`: `RETURNED`, `RETURNED_EMPTY`, `FAILED`, `THREW`, `TIMED_OUT`, `CONFLICTED`, or `AMBIGUOUS`.
-- `executionCompleted`: true only when the invocation returned, including an empty return. It does not mean the requested operation succeeded.
+- `invocationReturned`: true only when the invocation returned, including an empty return. It does not mean the requested operation succeeded.
 - `resultPresent`: whether a non-empty result payload was observed.
 - `reasonCode`: the narrow reason for the classification.
 - `goalProgressStatus`: always `UNASSESSED`.
