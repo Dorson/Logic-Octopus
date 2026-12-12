@@ -24,7 +24,7 @@ const VALIDATED_OUTCOME_STATUSES = new Set([
  */
 export class AutonomousThoughtSelector {
   #candidateProvenance = new WeakMap();
-  #candidateBatchSequence = 0;
+  #candidateBatchSequence = 0n;
 
   /**
    * Return trusted generator metadata for a candidate object produced by this selector.
@@ -333,10 +333,8 @@ export class AutonomousThoughtSelector {
   gatherCandidateInquiries(previousOutputParams = null) {
     const candidates = [];
     const seenSeeds = new Set();
-    this.#candidateBatchSequence = this.#candidateBatchSequence >= Number.MAX_SAFE_INTEGER
-      ? 1
-      : this.#candidateBatchSequence + 1;
-    const batchId = `selector:${this.#candidateBatchSequence}`;
+    this.#candidateBatchSequence += 1n;
+    const batchId = `selector:${this.#candidateBatchSequence.toString(36)}`;
 
     // Provenance is stored out-of-band in a WeakMap. Candidate properties supplied
     // by thought output, graph nodes, or peer content cannot impersonate a source
