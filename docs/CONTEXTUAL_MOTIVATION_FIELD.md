@@ -316,29 +316,29 @@ Run both current selector and CMF against identical scenario fixtures in Chromiu
 
 The branch now contains:
 - `experiments/contextual_motivation_field_harness.html` — Chromium selector-source A/B and adversarial browser fixtures;
-- `experiments/contextual_motivation_field_browser_ab.mjs` — local Chromium/Vite runner;
-- `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free scenario and fuzz benchmark;
+- `experiments/contextual_motivation_field_browser_ab.mjs` — local Playwright Chromium/Vite runner, with a JSON report;
+- `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free scenario and fuzz benchmark, with a JSON report;
 - `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free Node logic benchmark that replays the same scenario fixtures and deterministic generated clouds.
 
 The harness uses a separate fixture policy resolver to populate `candidatePolicyById`, mirroring the production requirement that policy metadata arrive independently from untrusted candidate proposals.
 
-Run the pure logic benchmark from the repository root:
+Run both experiments from the repository root. The browser runner uses Playwright, matching the CI environment:
 
 ```bash
+npm ci
+npm install --no-save --package-lock=false playwright@1.65.1
+npx playwright install chromium
 npm run test:motivation-field:logic
+npm run test:motivation-field
 ```
 
-After installing the project's dependencies and ensuring Chromium is installed, run the browser selector A/B:
-
-```bash
-CHROMIUM_BIN=/usr/bin/chromium npm run test:motivation-field
-```
+Both commands persist JSON reports under `artifacts/contextual-motivation/`. The GitHub Actions selector workflow runs these same two commands after its Chromium installation and uploads the reports with the other selector evidence artifacts.
 
 The harness imports the current production `AutonomousThoughtSelector.evaluateCandidateInquiries()` directly and compares its actual score/ranking output with the isolated CMF on identical fixtures. It includes task-preemption, policy-gate, safety-interrupt, stale-task, provenance, dynamic-dimension, Pareto-dominance, high-stakes defer, fairness, consent, missing-signal, resource-budget, overflow, context-integrity, confidence-invariance, and near-epsilon comparator cases.
 
 **Executed decision-logic validation:** the exact experimental module and current harness scenario fixtures were executed in an isolated V8 test pass. All 32 scenarios passed seven replays (224/224). A further 500 deterministic candidate clouds passed reversal-invariance checks, and 500/500 were unchanged when unused curiosity, novelty, free-energy, and reward metadata was perturbed. All six permutations of the near-epsilon three-candidate case retained the same winner while all three candidates remained on the Pareto front. The suite verifies that confidence alone does not affect routine ranking unless the task explicitly activates confidence, and that no objective is activated unless the trusted context supplies a schema. A novelty-only task also ignores all inactive common dimensions. The same candidate set selected differently under two trusted tie-break policies, while missing tie-break context deferred. The reproducible local command is `npm run test:motivation-field:logic`.
 
-This is a **decision-module logic pass**, not a browser result or a selector-source arbitration result. The Chromium harness has not yet been executed. Neither this logic pass nor the selector A/B can establish general reasoning quality, consciousness, or superhuman wisdom. The full AgentCore/scheduler/action-execution comparison remains outstanding.
+This is a **decision-module logic pass**, not a browser result or a selector-source arbitration result. The latest logic pass has been run from exact GitHub source in an isolated V8 test pass. The Playwright Chromium harness is now wired into the selector-focused GitHub Actions workflow, but no successful CI report for this dedicated CMF browser comparison has yet been captured. Neither the logic pass nor selector-level browser A/B can establish general reasoning quality, consciousness, or superhuman wisdom. The full AgentCore/scheduler/action-execution comparison remains outstanding.
 
 ### Phase 3 — Adversarial scenario mutation
 
