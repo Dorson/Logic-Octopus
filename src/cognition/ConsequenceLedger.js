@@ -45,19 +45,28 @@ const isUnit = (value) => typeof value === "number" && Number.isFinite(value) &&
 const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
 const isHorizon = (value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_HORIZON_MS;
 
-function hasOnlyDataFields(value, allowedFields) {
+function copyDataFields(value, allowedFields) {
   try {
-    if (!isRecord(value)) return false;
+    if (!isRecord(value)) return null;
     const allowed = new Set(allowedFields);
+    const copy = Object.create(null);
     for (const key of Reflect.ownKeys(value)) {
-      if (typeof key !== "string" || !allowed.has(key)) return false;
+      if (typeof key !== "string" || !allowed.has(key)) return null;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (!descriptor || !Object.hasOwn(descriptor, "value")) return false;
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) return null;
+      // Read the descriptor's data value once. Never use value[key] on caller
+      // objects: a Proxy get trap can lie after a verifier checked the payload.
+      Object.defineProperty(copy, key, {
+        value: descriptor.value,
+        enumerable: true,
+        writable: false,
+        configurable: false,
+      });
     }
-    return true;
+    return copy;
   } catch {
     // Hostile Proxy traps and exotic reflective objects are invalid input.
-    return false;
+    return null;
   }
 }
 
@@ -96,26 +105,28 @@ function validateReceipt(
   boundPredictionId = null,
   boundOutcomeId = null,
 ) {
-  if (!hasOnlyDataFields(receipt, allowedFields)) return null;
+  const data = copyDataFields(receipt, allowedFields);
+  if (!data) return null;
   if (
-    !isId(receipt.receiptId) || !isId(receipt.issuerId) ||
-    receipt.verified !== true || receipt.scope !== scope ||
-    !isId(receipt.predictionId) || !isId(receipt.cohortId) ||
-    !isTime(receipt.verifiedAt) || !trustedIssuers.has(receipt.issuerId) ||
-    (boundPredictionId !== null && receipt.predictionId !== boundPredictionId) ||
-    (boundOutcomeId !== null && receipt.outcomeId !== boundOutcomeId) ||
+    !isId(data.receiptId) || !isId(data.issuerId) ||
+    data.verified !== true || data.scope !== scope ||
+    !isId(data.predictionId) || !isId(data.cohortId) ||
+    !isTime(data.verifiedAt) || !trustedIssuers.has(data.issuerId) ||
+    (boundPredictionId !== null && data.predictionId !== boundPredictionId) ||
+    (boundOutcomeId !== null && data.outcomeId !== boundOutcomeId) ||
     (scope === "PREDICTION_WRITE" &&
-      (!Number.isSafeInteger(receipt.observationToleranceMs) ||
-       receipt.observationToleranceMs < 0 || receipt.observationToleranceMs > MAX_OBSERVATION_DELAY_MS))
+      (!Number.isSafeInteger(data.observationToleranceMs) ||
+       data.observationToleranceMs < 0 || data.observationToleranceMs > MAX_OBSERVATION_DELAY_MS))
   ) return null;
   return {
-    receiptId: receipt.receiptId,
-    issuerId: receipt.issuerId,
-    predictionId: receipt.predictionId,
-    cohortId: receipt.cohortId,
-    verifiedAt: receipt.verifiedAt,
-    outcomeId: scope === "OUTCOME_WRITE" ? receipt.outcomeId : null,
-    observationToleranceMs: scope === "PREDICTION_WRITE" ? receipt.observationToleranceMs : null,
+    receiptId: data.receiptId,
+    issuerId: data.issuerId,
+    predictionId: data.predictionId,
+    cohortId: data.cohortId,
+    verifiedAt: data.verifiedAt,
+    outcomeId: scope === "OUTCOME_WRITE" ? data.outcomeId : null,
+    observationToleranceMs: scope === "PREDICTION_WRITE" ? data.observationToleranceMs : null,
+    payload: data,
   };
 }
 
@@ -177,7 +188,8 @@ class ConsequenceLedger {
 
   recordPrediction(input, receipt) {
     this.#counters.predictionAttempts += 1;
-    if (!hasOnlyDataFields(input, PREDICTION_FIELDS)) return this.#rejectPrediction("INVALID_PREDICTION_SCHEMA");
+    input = copyDataFields(input, PREDICTION_FIELDS);
+    if (!input) return this.#rejectPrediction("INVALID_PREDICTION_SCHEMA");
     if (!isId(input.id) || !isId(input.dimension) || !isHorizon(input.horizonMs) ||
         !isTime(input.issuedAt) || !OUTCOME_TYPES.includes(input.outcomeType) || !isUnit(input.estimate)) {
       return this.#rejectPrediction("INVALID_PREDICTION_VALUES");
@@ -190,16 +202,17 @@ class ConsequenceLedger {
       "PREDICTION_WRITE",
       input.id,
     );
+    const signedPrediction = authorization?.payload;
     const receiptMatchesPrediction = authorization &&
-      receipt.dimension === input.dimension &&
-      receipt.horizonMs === input.horizonMs &&
-      receipt.issuedAt === input.issuedAt &&
-      receipt.outcomeType === input.outcomeType &&
-      receipt.estimate === input.estimate &&
-      Object.hasOwn(receipt, "lower") === Object.hasOwn(input, "lower") &&
-      Object.hasOwn(receipt, "upper") === Object.hasOwn(input, "upper") &&
-      (!Object.hasOwn(input, "lower") || receipt.lower === input.lower) &&
-      (!Object.hasOwn(input, "upper") || receipt.upper === input.upper);
+      signedPrediction.dimension === input.dimension &&
+      signedPrediction.horizonMs === input.horizonMs &&
+      signedPrediction.issuedAt === input.issuedAt &&
+      signedPrediction.outcomeType === input.outcomeType &&
+      signedPrediction.estimate === input.estimate &&
+      Object.hasOwn(signedPrediction, "lower") === Object.hasOwn(input, "lower") &&
+      Object.hasOwn(signedPrediction, "upper") === Object.hasOwn(input, "upper") &&
+      (!Object.hasOwn(input, "lower") || signedPrediction.lower === input.lower) &&
+      (!Object.hasOwn(input, "upper") || signedPrediction.upper === input.upper);
     if (!authorization || authorization.verifiedAt < input.issuedAt || !receiptMatchesPrediction) {
       return this.#rejectPrediction("UNTRUSTED_PREDICTION_RECEIPT");
     }
@@ -263,7 +276,8 @@ class ConsequenceLedger {
 
   recordOutcome(input, receipt) {
     this.#counters.outcomeAttempts += 1;
-    if (!hasOnlyDataFields(input, OUTCOME_FIELDS)) return this.#rejectOutcome("INVALID_OUTCOME_SCHEMA");
+    input = copyDataFields(input, OUTCOME_FIELDS);
+    if (!input) return this.#rejectOutcome("INVALID_OUTCOME_SCHEMA");
     if (!isId(input.id) || !isId(input.predictionId) || !isUnit(input.value) ||
         !isTime(input.measuredAt) || !isId(input.evidenceRef)) {
       return this.#rejectOutcome("INVALID_OUTCOME_VALUES");
@@ -279,10 +293,11 @@ class ConsequenceLedger {
       input.predictionId,
       input.id,
     );
+    const signedOutcome = authorization?.payload;
     const receiptMatchesOutcome = authorization &&
-      receipt.value === input.value &&
-      receipt.measuredAt === input.measuredAt &&
-      receipt.evidenceRef === input.evidenceRef;
+      signedOutcome.value === input.value &&
+      signedOutcome.measuredAt === input.measuredAt &&
+      signedOutcome.evidenceRef === input.evidenceRef;
     if (!authorization || authorization.cohortId !== prediction.cohortId ||
         authorization.verifiedAt < input.measuredAt || !receiptMatchesOutcome) {
       return this.#rejectOutcome("UNTRUSTED_OUTCOME_RECEIPT");
@@ -332,7 +347,8 @@ class ConsequenceLedger {
 
   summarize(query = {}) {
     const allowed = ["cohortId", "dimension", "horizonMs", "outcomeType", "minimumSampleSize"];
-    if (!hasOnlyDataFields(query, allowed) || !isId(query.cohortId) || !isId(query.dimension) ||
+    query = copyDataFields(query, allowed);
+    if (!query || !isId(query.cohortId) || !isId(query.dimension) ||
         !isHorizon(query.horizonMs) || !OUTCOME_TYPES.includes(query.outcomeType)) {
       return { status: "INVALID_QUERY", metrics: null };
     }
