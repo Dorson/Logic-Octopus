@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Goal Completion Proof Gate Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>Goal Completion Proof Gate browser regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    const failures = [];
+    const completed = [];
+    const browserErrors = [];
+    let assertions = 0;
+    window.addEventListener("error", event => browserErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event => browserErrors.push(String(event.reason?.message || event.reason || "unhandled rejection")));
+
+    function test(name, fn) {
+      try { fn(); completed.push(name); assertions += 1; }
+      catch (error) { failures.push({ name, message: error?.message || String(error) }); }
+    }
+    const assert = (condition, message) => { if (!condition) throw new Error(message || "assertion failed"); };
+    const equal = (actual, expected, message) => {
+      assert(Object.is(actual, expected), message || `expected ${String(expected)}, received ${String(actual)}`);
+    };
+    const BASE = 1_800_000_000_000;
+    const A = "browser.verifier.a";
+    const B = "browser.verifier.b";
+    const SPEC = "browser.spec.issuer";
+    const condition = (id, patch = {}) => ({
+      conditionId: id,
+      description: `Postcondition ${id}`,
+      kind: "STATE_ASSERTION",
+      verifierIds: [A],
+      minimumVerifierCount: 1,
+      maxAgeMs: 60_000,
+      ...patch,
+    });
+    const spec = (goalId, conditions) => ({
+      goalId, revision: 1, registeredAt: BASE, conditions,
+    });
+    const normal = conditions => conditions.map(item => ({
+      ...item, description: item.description.trim(),
+      verifierIds: [...item.verifierIds].sort(),
+      minimumVerifierCount: item.minimumVerifierCount ?? 1,
+    }));
+    const specReceipt = input => ({
+      receiptId: `spec:${input.goalId}`, issuerId: SPEC,
+      verified: true, scope: "GOAL_SPEC_WRITE",
+      goalId: input.goalId, revision: input.revision,
+      registeredAt: input.registeredAt,
+      conditions: normal(input.conditions),
+      verifiedAt: input.registeredAt,
+    });
+    const proof = (goalId, conditionId, verdict = "SATISFIED", issuer = A, suffix = issuer, observedAt = BASE + 1_000) => ({
+      proofId: `proof:${goalId}:${conditionId}:${suffix}`,
+      goalId, goalRevision: 1, conditionId, verdict, observedAt,
+      evidenceRef: `evidence:${goalId}:${conditionId}:${suffix}`,
+    });
+    const proofReceipt = (input, issuer = A) => ({
+      receiptId: `receipt:${input.proofId}`, issuerId: issuer,
+      verified: true, scope: "GOAL_POSTCONDITION",
+      proofId: input.proofId, goalId: input.goalId,
+      goalRevision: input.goalRevision, conditionId: input.conditionId,
+      verdict: input.verdict, observedAt: input.observedAt,
+      evidenceRef: input.evidenceRef, verifiedAt: input.observedAt + 1,
+    });
+    const report = {
+      status: "FAIL",
+      browser: navigator.userAgent,
+      testType: "real Chromium module import and goal proof gate regression",
+    };
+
+    try {
+      const { GoalCompletionProofGate } = await import("/src/cognition/GoalCompletionProofGate.js");
+      const createGate = () => new GoalCompletionProofGate({
+        trustedSpecIssuers: [SPEC],
+        trustedProofIssuers: [A, B],
+      });
+      const register = (gate, input) =>
+        gate.registerGoal(input, specReceipt(input), BASE + 10_000);
+      const add = (gate, event, issuer = A) =>
+        gate.recordProof(event, proofReceipt(event, issuer), BASE + 10_000);
+      const goalStatusAt = (gate, goalId, now = BASE + 10_000) =>
+        gate.getGoalStatus(goalId, now);
+
+      test("ES module loads in Chromium", () => equal(typeof GoalCompletionProofGate, "function"));
+
+      test("goal specification and proof issuer roles are disjoint", () => {
+        let rejected = false;
+        try {
+          new GoalCompletionProofGate({
+            trustedSpecIssuers: [SPEC],
+            trustedProofIssuers: [SPEC],
+          });
+        } catch (error) {
+          rejected = /must be disjoint/.test(String(error?.message || error));
+        }
+        assert(rejected, "one issuer key must not hold both trust roles");
+      });
+
+      test("goal condition cannot name an issuer outside the trusted proof allowlist", () => {
+        const gate = createGate();
+        const input = spec("browser-untrusted-condition-verifier", [
+          condition("a", { verifierIds: [SPEC] }),
+        ]);
+        equal(register(gate, input).reason, "UNTRUSTED_CONDITION_VERIFIER");
+        equal(goalStatusAt(gate, input.goalId).status, "UNKNOWN");
+      });
+
+      test("goal without required postconditions is rejected", () => {
+        const gate = createGate();
+        const input = spec("browser-empty", []);
+        equal(register(gate, input).reason, "INVALID_REQUIRED_CONDITIONS");
+        equal(goalStatusAt(gate,input.goalId).status, "UNKNOWN");
+      });
+
+      test("registered goal starts pending", () => {
+        const gate = createGate();
+        const input = spec("browser-pending", [condition("a")]);
+        equal(register(gate, input).status, "RECORDED");
+        equal(goalStatusAt(gate,input.goalId).status, "PENDING");
+      });
+
+      test("one verified condition cannot satisfy a second required condition", () => {
+        const gate = createGate();
+        const input = spec("browser-partial", [condition("a"), condition("b")]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a"));
+        equal(goalStatusAt(gate,input.goalId).status, "PARTIALLY_VERIFIED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
+      });
+
+      test("all required conditions must be freshly verified", () => {
+        const gate = createGate();
+        const input = spec("browser-all", [condition("a"), condition("b")]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a"));
+        add(gate, proof(input.goalId, "b"));
+        const status = goalStatusAt(gate,input.goalId);
+        equal(status.status, "VERIFIED");
+        equal(status.completionAllowed, true);
+        equal(status.verifiedConditionCount, 2);
+      });
+
+      test("contradicted postcondition blocks completion", () => {
+        const gate = createGate();
+        const input = spec("browser-contradicted", [condition("a")]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a", "CONTRADICTED"));
+        equal(goalStatusAt(gate,input.goalId).status, "CONTRADICTED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
+      });
+
+      test("conflicting verifiers block completion", () => {
+        const gate = createGate();
+        const input = spec("browser-conflict", [condition("a", { verifierIds: [A, B] })]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a", "SATISFIED", A, "a"), A);
+        add(gate, proof(input.goalId, "a", "CONTRADICTED", B, "b"), B);
+        equal(goalStatusAt(gate,input.goalId).status, "CONFLICTED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
+      });
+
+      test("independent verifier quorum is required when configured", () => {
+        const gate = createGate();
+        const input = spec("browser-quorum", [condition("a", { verifierIds: [A, B], minimumVerifierCount: 2 })]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a", "SATISFIED", A, "a"), A);
+        equal(goalStatusAt(gate,input.goalId).status, "PARTIALLY_VERIFIED");
+        add(gate, proof(input.goalId, "a", "SATISFIED", B, "b"), B);
+        equal(goalStatusAt(gate,input.goalId).status, "VERIFIED");
+      });
+
+      test("unapproved verifier is rejected", () => {
+        const gate = createGate();
+        const input = spec("browser-unauthorized", [condition("a")]);
+        register(gate, input);
+        const event = proof(input.goalId, "a");
+        equal(gate.recordProof(event, proofReceipt(event, B), BASE + 10_000).reason, "UNTRUSTED_PROOF_RECEIPT");
+      });
+
+      test("proof cannot claim future observation", () => {
+        const gate = createGate();
+        const input = spec("browser-future", [condition("a")]);
+        register(gate, input);
+        const event = proof(input.goalId, "a", "SATISFIED", A, "f", BASE + 50_000);
+        equal(add(gate, event).reason, "INVALID_PROOF");
+      });
+
+      test("invalid verifier clock cannot bypass future-time checks", () => {
+        const gate = createGate();
+        const input = spec("browser-invalid-now", [condition("a")]);
+        equal(gate.registerGoal(input, specReceipt(input), Number.NaN).reason, "INVALID_EVALUATION_TIME");
+      });
+
+      test("expired evidence is stale, never completion", () => {
+        const gate = createGate();
+        const input = spec("browser-stale", [condition("a", { maxAgeMs: 100 })]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a"));
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_101).status, "STALE");
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_101).completionAllowed, false);
+      });
+
+      test("later fresh proof refreshes a stale condition", () => {
+        const gate = createGate();
+        const input = spec("browser-refresh", [condition("a", { maxAgeMs: 100 })]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a", "SATISFIED", A, "old", BASE + 1_000));
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_200).status, "STALE");
+        const newer = proof(input.goalId, "a", "SATISFIED", A, "new", BASE + 1_250);
+        equal(gate.recordProof(newer, proofReceipt(newer), BASE + 1_300).status, "RECORDED");
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_300).status, "VERIFIED");
+      });
+
+      test("late older proof cannot overwrite a newer observation", () => {
+        const gate = createGate();
+        const input = spec("browser-order", [condition("a")]);
+        register(gate, input);
+        const fresh = proof(input.goalId, "a", "SATISFIED", A, "new", BASE + 2_000);
+        gate.recordProof(fresh, proofReceipt(fresh), BASE + 10_000);
+        const old = proof(input.goalId, "a", "CONTRADICTED", A, "old", BASE + 1_000);
+        equal(gate.recordProof(old, proofReceipt(old), BASE + 10_000).reason, "OUT_OF_ORDER_OBSERVATION");
+        equal(goalStatusAt(gate,input.goalId).status, "VERIFIED");
+      });
+
+      test("duplicate goal registration is idempotent", () => {
+        const gate = createGate();
+        const input = spec("browser-idempotent", [condition("a")]);
+        equal(register(gate, input).status, "RECORDED");
+        equal(register(gate, input).status, "DUPLICATE");
+      });
+
+      test("accessor proof payload is rejected without invoking getter", () => {
+        const gate = createGate();
+        const input = spec("browser-accessor", [condition("a")]);
+        register(gate, input);
+        const event = proof(input.goalId, "a");
+        const auth = proofReceipt(event);
+        let calls = 0;
+        Object.defineProperty(event, "verdict", {
+          enumerable: true,
+          get() { calls += 1; return "SATISFIED"; },
+        });
+        equal(gate.recordProof(event, auth, BASE + 10_000).reason, "INVALID_PROOF");
+        equal(calls, 0);
+      });
+
+      test("oversized goal condition arrays are rejected", () => {
+        const gate = createGate();
+        const input = spec(
+          "browser-oversized",
+          Array.from({ length: 65 }, (_, index) => condition(`c${index}`))
+        );
+        equal(register(gate, input).reason, "INVALID_GOAL_SPEC");
+        equal(goalStatusAt(gate, input.goalId).status, "UNKNOWN");
+      });
+
+      test("proof receipt cannot change verdict or evidence reference", () => {
+        const gate = createGate();
+        const input = spec("browser-payload", [condition("a")]);
+        register(gate, input);
+        const event = proof(input.goalId, "a");
+        const auth = proofReceipt(event);
+        auth.evidenceRef = "evidence:tampered";
+        equal(gate.recordProof(event, auth, BASE + 10_000).reason, "UNTRUSTED_PROOF_RECEIPT");
+      });
+
+      test("same receipt cannot be replayed", () => {
+        const gate = createGate();
+        const input = spec("browser-replay", [condition("a"), condition("b")]);
+        register(gate, input);
+        const eventA = proof(input.goalId, "a");
+        add(gate, eventA);
+        const eventB = proof(input.goalId, "b", "SATISFIED", A, "other");
+        const authB = proofReceipt(eventB);
+        authB.receiptId = proofReceipt(eventA).receiptId;
+        equal(gate.recordProof(eventB, authB, BASE + 10_000).reason, "RECEIPT_REPLAY");
+      });
+
+      test("gate cannot complete goals or award agent state", () => {
+        const gate = createGate();
+        const input = spec("browser-no-side-effect", [condition("a")]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a"));
+        equal(typeof gate.completeGoal, "undefined");
+        equal(typeof gate.awardReward, "undefined");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, true);
+      });
+
+      test("status snapshots are immutable", () => {
+        const gate = createGate();
+        const input = spec("browser-immutable", [condition("a")]);
+        register(gate, input);
+        add(gate, proof(input.goalId, "a"));
+        const status = goalStatusAt(gate,input.goalId);
+        assert(Object.isFrozen(status), "status must be immutable");
+        assert(Object.isFrozen(status.conditionStatuses), "condition statuses must be immutable");
+      });
+    } catch (error) {
+      failures.push({ name: "browser harness execution", message: error?.stack || error?.message || String(error) });
+    }
+
+    report.status = failures.length === 0 && browserErrors.length === 0 ? "PASS" : "FAIL";
+    report.assertions = assertions;
+    report.completed = completed;
+    report.failures = failures;
+    report.browserErrors = browserErrors;
+    report.generatedAt = new Date().toISOString();
+    document.querySelector("#status").textContent = `${report.status}: ${assertions} browser tests`;
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(JSON.stringify(report));
+  </script>
+</body>
+</html>

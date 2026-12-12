@@ -1,0 +1,44 @@
+name: Goal completion proof gate regression
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  goal-completion-proof-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+      - name: Install repository dependencies
+        run: npm install --no-audit --no-fund
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/cognition/GoalCompletionProofGate.js
+          node --check experiments/goal_completion_proof_gate_logic_bench.mjs
+          node --check experiments/goal_completion_proof_gate_browser.mjs
+      - name: Run deterministic adversarial goal proof benchmark
+        run: npm run test:goal-proof:logic
+      - name: Run real Chromium goal proof regression
+        run: npm run test:goal-proof:browser
+      - name: Type-check candidate
+        run: npm run lint
+      - name: Production build candidate
+        run: npm run build
+      - name: Upload goal proof evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: goal-completion-proof-evidence
+          path: artifacts/goal-completion-proof-gate/*.json
+          if-no-files-found: warn
