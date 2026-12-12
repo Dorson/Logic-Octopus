@@ -35,6 +35,7 @@ These metrics must not be added to the motivation field as universal bonuses or 
 - **No fabricated counterfactuals:** outcomes for unchosen actions are not inferred. Only directly observed outcomes enter this prototype; counterfactual methods would need their own evidence and bias controls.
 - **No hidden cross-task averaging:** a summary must name its exact cohort, dimension, horizon, and outcome type.
 - **No public mutable internal state:** private fields prevent callers from adding fake trusted issuers, rewriting maps, or increasing capacity after construction.
+- **No getter/Proxy read substitution:** caller inputs and receipts are copied from own data descriptors into null-prototype records before receipt comparison and storage; accessor properties and throwing reflection traps fail closed. The trust service must still authenticate the actual signed payload and issue a trusted immutable record—the ledger does not replace cryptographic verification.
 - **No unbounded memory:** prediction and outcome counts have hard limits. This prototype is in-memory and not durable storage.
 
 ## API sketch
