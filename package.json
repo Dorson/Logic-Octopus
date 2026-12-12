@@ -11,7 +11,9 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "audit:pages": "node experiments/audit_github_pages_static.mjs",
-    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs"
+    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs",
+    "test:motivation-field": "node experiments/contextual_motivation_field_browser_ab.mjs",
+    "test:motivation-field:logic": "node experiments/contextual_motivation_field_logic_bench.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
