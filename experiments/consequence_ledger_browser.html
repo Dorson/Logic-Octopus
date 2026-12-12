@@ -180,8 +180,8 @@
         equal(bad.status, "READY");
         assert(Math.abs(good.metrics.brierScore - 0.01) < 1e-12, "good cohort Brier mismatch");
         assert(Math.abs(bad.metrics.brierScore - 0.01) < 1e-12, "bad cohort Brier mismatch");
-        equal(good.metrics.meanPredicted, 0.9);
-        equal(bad.metrics.meanPredicted, 0.1);
+        assert(Math.abs(good.metrics.meanPredicted - 0.9) < 1e-12, "good cohort mean forecast mismatch");
+        assert(Math.abs(bad.metrics.meanPredicted - 0.1) < 1e-12, "bad cohort mean forecast mismatch");
         assert(good.metrics.logLoss > 0 && bad.metrics.logLoss > 0, "log loss missing");
       });
       test("continuous prediction intervals measure coverage and width", () => {
