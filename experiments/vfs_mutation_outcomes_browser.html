@@ -61,8 +61,10 @@
     let deleteCalls = 0;
     let writeResult = false;
     let appendResult = false;
-    let readImpl = async () => null;
+    const virtualFiles = new Map();
+    let readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
     let listImpl = () => [];
+    let deleteSawSummary = false;
     const dailyLogPaths = [
       "/memory/logs_2026-12-07.txt",
       "/memory/logs_2026-12-08.txt",
@@ -89,9 +91,24 @@
       FileExplorer.renderTree = () => {};
       VFS.read = (...args) => readImpl(...args);
       VFS.list = (...args) => listImpl(...args);
-      VFS.write = async (...args) => { writeCalls += 1; return writeResult; };
-      VFS.append = async (...args) => { appendCalls += 1; return appendResult; };
-      VFS.delete = async (...args) => { deleteCalls += 1; return true; };
+      VFS.write = async (path, content) => {
+        writeCalls += 1;
+        if (writeResult === true) virtualFiles.set(path, content);
+        return writeResult;
+      };
+      VFS.append = async (path, content) => {
+        appendCalls += 1;
+        if (appendResult === true) {
+          const previous = virtualFiles.has(path) ? virtualFiles.get(path) : "";
+          virtualFiles.set(path, previous + content);
+        }
+        return appendResult;
+      };
+      VFS.delete = async path => {
+        deleteCalls += 1;
+        deleteSawSummary = deleteSawSummary || virtualFiles.has("/memory/week_2026-W50.txt");
+        return virtualFiles.delete(path);
+      };
       MemoryCondenser.scoreSentence = () => 1;
       MemoryCondenser.generateSummaryFromScored = () => "synthetic deterministic summary";
 
@@ -102,7 +119,8 @@
       });
 
       await test("quota-rejected fs_write is reported as an execution failure", async () => {
-        readImpl = async () => null;
+        virtualFiles.clear();
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         writeResult = false;
         writeCalls = 0;
         const outcome = await ToolForge.use("fs_write", "/quota/write.txt|payload", { transactional: true });
@@ -112,7 +130,8 @@
       });
 
       await test("quota-rejected fs_append is reported as an execution failure", async () => {
-        readImpl = async () => null;
+        virtualFiles.clear();
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         appendResult = false;
         appendCalls = 0;
         const outcome = await ToolForge.use("fs_append", "/quota/append.txt|payload", { transactional: true });
@@ -121,16 +140,19 @@
         equal(appendCalls, 1);
       });
 
-      await test("quota-rejected memory_record does not report successful recording", async () => {
-        readImpl = async () => null;
+      await test("quota-rejected memory_record reaches ToolForge as one execution failure", async () => {
+        virtualFiles.clear();
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         appendResult = false;
         const outcome = await ToolForge.use("memory_record", "important memory", { transactional: true });
         equal(outcome.error, true);
-        assert(String(outcome.result).startsWith("Fault: Memory record failed: VFS_APPEND_REJECTED"));
+        assert(String(outcome.result).startsWith("Fault: VFS_APPEND_REJECTED"));
+        equal(virtualFiles.size, 0, "rejected memory append must not create a file");
       });
 
       await test("successful fs_write preserves the transactional result contract", async () => {
-        readImpl = async () => null;
+        virtualFiles.clear();
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         writeResult = true;
         const raw = await ToolForge.registry.get("fs_write").fn("/ok/write.txt|payload");
         assert(raw && raw.__transactional === true);
@@ -139,7 +161,8 @@
       });
 
       await test("successful fs_append preserves the transactional result contract", async () => {
-        readImpl = async () => null;
+        virtualFiles.clear();
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         appendResult = true;
         const raw = await ToolForge.registry.get("fs_append").fn("/ok/append.txt|payload");
         assert(raw && raw.__transactional === true);
@@ -148,7 +171,11 @@
       });
 
       await test("weekly condensation never deletes daily logs when summary write is rejected", async () => {
-        readImpl = async () => "A sufficiently useful daily log sentence records an actual observation. Another daily log sentence records a different useful observation.";
+        virtualFiles.clear();
+        for (const path of dailyLogPaths) {
+          virtualFiles.set(path, "A sufficiently useful daily log sentence records an actual observation. Another daily log sentence records a different useful observation.");
+        }
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         listImpl = () => [...dailyLogPaths];
         writeResult = false;
         writeCalls = 0;
@@ -158,22 +185,48 @@
         assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
         equal(writeCalls, 1);
         equal(deleteCalls, 0, "daily source logs must remain when replacement summary storage fails");
+        for (const path of dailyLogPaths) assert(virtualFiles.has(path), "source log was lost: " + path);
         equal(MemoryCondenser._isCondensing, false, "condensation lock must be released");
       });
 
+      await test("weekly condensation deletes source logs only after the replacement summary is committed", async () => {
+        virtualFiles.clear();
+        for (const path of dailyLogPaths) {
+          virtualFiles.set(path, "A sufficiently useful daily log sentence records an actual observation. Another daily log sentence records a different useful observation.");
+        }
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
+        listImpl = () => [...dailyLogPaths];
+        writeResult = true;
+        writeCalls = 0;
+        deleteCalls = 0;
+        deleteSawSummary = false;
+        const outcome = await ToolForge.use("fs_summarize", "", { transactional: true });
+        equal(outcome.error, undefined);
+        assert(String(outcome.result).includes("Condensed"));
+        assert(virtualFiles.has("/memory/week_2026-W50.txt"), "weekly summary was not stored");
+        equal(deleteCalls, dailyLogPaths.length);
+        equal(deleteSawSummary, true, "source deletion happened before summary storage");
+        for (const path of dailyLogPaths) equal(virtualFiles.has(path), false);
+      });
+
       await test("scratchpad is not rewritten when long-term append is rejected", async () => {
-        readImpl = async path => path === "/memory/scratchpad.txt" ? scratchpad : null;
+        virtualFiles.clear();
+        virtualFiles.set("/memory/scratchpad.txt", scratchpad);
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         appendResult = false;
         writeCalls = 0;
         const outcome = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
         equal(outcome.error, true);
         assert(String(outcome.result).startsWith("Fault: VFS_APPEND_REJECTED"));
         equal(writeCalls, 0, "scratchpad replacement must not run after failed long-term append");
+        equal(virtualFiles.get("/memory/scratchpad.txt"), scratchpad, "original scratchpad must remain intact");
         equal(MemoryCondenser._isCompacting, false, "compaction lock must be released");
       });
 
       await test("scratchpad remains intact when compacted replacement write is rejected", async () => {
-        readImpl = async path => path === "/memory/scratchpad.txt" ? scratchpad : null;
+        virtualFiles.clear();
+        virtualFiles.set("/memory/scratchpad.txt", scratchpad);
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
         appendResult = true;
         writeResult = false;
         writeCalls = 0;
@@ -181,7 +234,22 @@
         equal(outcome.error, true);
         assert(String(outcome.result).startsWith("Fault: VFS_WRITE_REJECTED"));
         equal(writeCalls, 1);
-        equal(await VFS.read("/memory/scratchpad.txt"), scratchpad);
+        equal(await VFS.read("/memory/scratchpad.txt"), scratchpad, "original scratchpad must not be overwritten");
+        assert(virtualFiles.get("/memory/long_term.txt").includes("synthetic deterministic summary"),
+          "summary append should be visible for the retry/idempotency case");
+      });
+
+      await test("scratchpad compaction succeeds only when both append and replacement write commit", async () => {
+        virtualFiles.clear();
+        virtualFiles.set("/memory/scratchpad.txt", scratchpad);
+        readImpl = async path => virtualFiles.has(path) ? virtualFiles.get(path) : null;
+        appendResult = true;
+        writeResult = true;
+        const outcome = await ToolForge.use("fs_compact_scratchpad", "", { transactional: true });
+        equal(outcome.error, undefined);
+        assert(String(outcome.result).includes("Compacted scratchpad"));
+        assert(virtualFiles.get("/memory/long_term.txt").includes("synthetic deterministic summary"));
+        assert(virtualFiles.get("/memory/scratchpad.txt").startsWith("[Context Preserved]:"));
       });
 
     } catch (error) {
