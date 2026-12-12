@@ -1,6 +1,7 @@
 import { FileExplorer as VFSUI } from "../FileExplorer.js";
 import { VFS } from "../vfs.js";
 import { MemoryCondenser } from "../cognition/MemoryCondenser.js";
+import { requireVfsMutationSucceeded } from "./VfsMutationContract.js";
 
 export function registerFSTools(forge) {
   const normalizePath = (p) => {
@@ -44,11 +45,15 @@ export function registerFSTools(forge) {
 
       const prevContent = await VFS.read(path);
 
-      await VFS.write(path, content, {
-        origin: "self",
-        generatedBySelf: true,
-        isScratchpad: path.includes("scratch") || path.includes("tmp"),
-      });
+      requireVfsMutationSucceeded(
+        await VFS.write(path, content, {
+          origin: "self",
+          generatedBySelf: true,
+          isScratchpad: path.includes("scratch") || path.includes("tmp"),
+        }),
+        "write",
+        path,
+      );
       if (VFSUI) VFSUI.renderTree();
 
       return {
@@ -84,11 +89,15 @@ export function registerFSTools(forge) {
 
       const prevContent = await VFS.read(path);
 
-      await VFS.append(path, content + "\n", {
-        origin: "self",
-        generatedBySelf: true,
-        isScratchpad: path.includes("scratch") || path.includes("tmp"),
-      });
+      requireVfsMutationSucceeded(
+        await VFS.append(path, content + "\n", {
+          origin: "self",
+          generatedBySelf: true,
+          isScratchpad: path.includes("scratch") || path.includes("tmp"),
+        }),
+        "append",
+        path,
+      );
       if (VFSUI) VFSUI.renderTree();
 
       return {
@@ -268,11 +277,15 @@ export function registerFSTools(forge) {
 
         const prevContent = await VFS.read(path);
 
-        await VFS.append(path, entry, {
-          origin: "self",
-          generatedBySelf: true,
-          isScratchpad: false,
-        });
+        requireVfsMutationSucceeded(
+          await VFS.append(path, entry, {
+            origin: "self",
+            generatedBySelf: true,
+            isScratchpad: false,
+          }),
+          "append",
+          path,
+        );
         if (VFSUI) VFSUI.renderTree();
 
         return {
@@ -288,7 +301,7 @@ export function registerFSTools(forge) {
           },
         };
       } catch (err) {
-        return `Memory Record Error: ${err.message}`;
+        return `Fault: Memory record failed: ${err.message}`;
       }
     },
     "Explicitly records a new natural language memory or insight into the episodic memory log.",
