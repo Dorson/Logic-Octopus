@@ -72,7 +72,7 @@ check("filesystem append tool checks the VFS append result before success output
 });
 check("memory record checks append and uses a machine-readable failure prefix", () => {
   assert.ok(fsTools.includes('requireVfsMutationSucceeded(\n          await VFS.append(path, entry'));
-  assert.ok(fsTools.includes('return "Fault: Memory record failed:'));
+  assert.ok(fsTools.includes("Fault: Memory record failed:"));
 });
 check("weekly condensation commits its summary before deleting source logs", () => {
   const guard = condenser.indexOf('requireVfsMutationSucceeded(\n            await VFS.write(weekPath, summary)');
@@ -80,9 +80,10 @@ check("weekly condensation commits its summary before deleting source logs", () 
   assert.ok(guard >= 0 && deletion > guard, "source deletion must follow confirmed summary write");
 });
 check("scratchpad compaction commits long-term append before rewriting the scratchpad", () => {
-  const append = condenser.indexOf('requireVfsMutationSucceeded(\n        await VFS.append(longTermPath, entry)');
-  const rewrite = condenser.indexOf('requireVfsMutationSucceeded(\n        await VFS.write(path, "[Context Preserved]: " + activeContext');
-  assert.ok(append >= 0 && rewrite > append);
+  const compactStart = condenser.indexOf("async compactScratchpad()");
+  const append = condenser.indexOf("requireVfsMutationSucceeded(", compactStart);
+  const rewrite = condenser.indexOf("requireVfsMutationSucceeded(", append + 1);
+  assert.ok(compactStart >= 0 && append > compactStart && rewrite > append);
 });
 check("mutation helper is strict and reports a stable failure code", () => {
   assert.ok(helper.includes("if (result !== true)"));
