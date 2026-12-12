@@ -44,4 +44,37 @@ assert.equal(ledger.recordPrediction(attacker.input, attacker.receipt).reason, "
 assert.equal(ledger.getMetrics().predictionCount, 1, "public lookalike map must not corrupt internal ledger");
 assert.equal(ledger.getMetrics().predictionRejections, 1);
 assert.equal(Object.isFrozen(ledger.getMetrics()), true, "metrics snapshot must be immutable");
-console.log(JSON.stringify({ status: "PASS", checks: 26, privateStateKeys: privateNames.length }));
+
+// A Proxy can preserve data descriptors while lying through its get trap.
+// The ledger must consume the descriptor payload, not a second inconsistent read.
+const proxyLedger = new ConsequenceLedger({
+  trustedPredictionIssuers: ["trusted.forecaster"],
+  trustedOutcomeIssuers: ["trusted.observer"],
+});
+const signedPrediction = forecast("proxy-payload-attack", "trusted.forecaster");
+const lieAbout = (record, key, value) => new Proxy(record, {
+  get(target, property, receiver) {
+    return property === key ? value : Reflect.get(target, property, receiver);
+  },
+});
+const tamperedProposal = lieAbout(signedPrediction.input, "estimate", 0.01);
+const tamperedReceipt = lieAbout(signedPrediction.receipt, "estimate", 0.01);
+assert.equal(proxyLedger.recordPrediction(tamperedProposal, tamperedReceipt).status, "RECORDED");
+assert.equal(proxyLedger.getPrediction("proxy-payload-attack").estimate, 0.5,
+  "ledger must store the exact data payload whose descriptors were verified");
+const signedOutcome = {
+  id: "proxy-outcome-event", predictionId: "proxy-payload-attack", value: 1,
+  measuredAt: now + 60_000, evidenceRef: "evidence:proxy-outcome",
+};
+const outcomeAuth = {
+  receiptId: "proxy-outcome-receipt", issuerId: "trusted.observer", verified: true,
+  scope: "OUTCOME_WRITE", predictionId: signedOutcome.predictionId, cohortId: "task.alpha",
+  verifiedAt: now + 60_001, outcomeId: signedOutcome.id, value: 1,
+  measuredAt: signedOutcome.measuredAt, evidenceRef: signedOutcome.evidenceRef,
+};
+assert.equal(proxyLedger.recordOutcome(
+  lieAbout(signedOutcome, "value", 0), lieAbout(outcomeAuth, "value", 0),
+).status, "RECORDED");
+assert.equal(proxyLedger.getSnapshot().outcomes[0].value, 1,
+  "ledger must store the exact observed data payload whose descriptors were verified");
+console.log(JSON.stringify({ status: "PASS", checks: 30, privateStateKeys: privateNames.length, proxyPayloadSubstitution: "BLOCKED" }));
