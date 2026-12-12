@@ -317,8 +317,7 @@ Run both current selector and CMF against identical scenario fixtures in Chromiu
 The branch now contains:
 - `experiments/contextual_motivation_field_harness.html` — Chromium selector-source A/B and adversarial browser fixtures;
 - `experiments/contextual_motivation_field_browser_ab.mjs` — local Playwright Chromium/Vite runner, with a JSON report;
-- `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free scenario and fuzz benchmark, with a JSON report;
-- `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free Node logic benchmark that replays the same scenario fixtures and deterministic generated clouds.
+- `experiments/contextual_motivation_field_logic_bench.mjs` — dependency-free Node scenario and deterministic generated-cloud benchmark.
 
 The harness uses a separate fixture policy resolver to populate `candidatePolicyById`, mirroring the production requirement that policy metadata arrive independently from untrusted candidate proposals.
 
@@ -336,21 +335,13 @@ Both commands persist JSON reports under `artifacts/contextual-motivation/`. The
 
 The harness imports the current production `AutonomousThoughtSelector.evaluateCandidateInquiries()` directly and compares its actual score/ranking output with the isolated CMF on identical fixtures. It includes task-preemption, policy-gate, safety-interrupt, stale-task, provenance, dynamic-dimension, Pareto-dominance, high-stakes defer, fairness, consent, missing-signal, resource-budget, overflow, context-integrity, confidence-invariance, and near-epsilon comparator cases.
 
-**Executed decision-logic validation:** the exact experimental module and current harness scenario fixtures were executed in an isolated V8 test pass. All 32 scenarios passed seven replays (224/224). A further 500 deterministic candidate clouds passed reversal-invariance checks, and 500/500 were unchanged when unused curiosity, novelty, free-energy, and reward metadata was perturbed. All six permutations of the near-epsilon three-candidate case retained the same winner while all three candidates remained on the Pareto front. The suite verifies that confidence alone does not affect routine ranking unless the task explicitly activates confidence, and that no objective is activated unless the trusted context supplies a schema. A novelty-only task also ignores all inactive common dimensions. Canonical dimension directions are enforced while distinct measures such as `riskReduction` remain available when explicitly selected. Exported source and dimension metadata is deeply frozen so downstream consumers cannot weaken the schema at runtime. The same candidate set selected differently under two trusted tie-break policies, while missing tie-break context deferred. The reproducible local command is `npm run test:motivation-field:logic`.
+**Executed deterministic decision-logic validation:** the exact experimental module passed all 32 scenarios across seven replays (224/224), plus 500 generated candidate clouds with zero failures. The tests also perturb unused curiosity, novelty, free-energy, and reward metadata; exercise input-order and near-epsilon permutation invariance; verify confidence remains inactive unless the trusted task activates it; and require an explicit dimension schema and tie-break policy.
 
-This is a **decision-module logic pass**, not a browser result or a selector-source arbitration result. The latest logic pass has been run from exact GitHub source in an isolated V8 test pass. The Playwright Chromium harness is now wired into the selector-focused GitHub Actions workflow, but no successful CI report for this dedicated CMF browser comparison has yet been captured. Neither the logic pass nor selector-level browser A/B can establish general reasoning quality, consciousness, or superhuman wisdom. The full AgentCore/scheduler/action-execution comparison remains outstanding.
+**Executed selector-source Chromium A/B (GitHub Actions, head `5e942f484cf035a2574c00c90c71598fcd695257`):** the dedicated workflow completed successfully. It compared the current production `AutonomousThoughtSelector.evaluateCandidateInquiries()` against the isolated CMF using seven alternating-order browser samples and identical scenario fixtures. Results: 32 scenarios, 224/224 scenario gates, 15 additional adversarial checks, 250 generated-cloud fuzz trials, 250 permutation checks, one baseline-retention counterexample, and zero browser errors. In the explicit-task fixture, the baseline selected autonomous novelty while CMF selected the active user task; in the prohibited-novelty fixture, the baseline selected the prohibited proposal while CMF selected permitted work; high-stakes incomparable options were deferred; and an authorized safety interrupt could preempt the task.
 
-### Phase 3 — Adversarial scenario mutation
+The measured arbitration averages were 0.0297 ms for the baseline and 0.0637 ms for CMF. That is roughly 2.1× the baseline time for this isolated step, but only about 0.034 ms of additional time per decision in this fixture set. This is not a full cognition-cycle latency measurement and must not be extrapolated to AgentCore or scheduler-scale loads.
 
-Mutate candidate ordering, labels, confidence, context age, task state, duplicated sources, and metric values. Test proxy exploitation, front-size growth, indefinite deferral, repeated interruptions, resource depletion, and sudden goal changes. Include counterexamples where the old selector should win.
-
-### Phase 4 — Shadow mode
-
-Only after pure/browser tests pass, feed the CMF a copy of live candidate/context data while the current selector remains authoritative. Compare decisions, front sizes, defer rates, skipped obligations, wall time, memory, and scheduler effects. Do not execute candidate-selected actions.
-
-### Phase 5 — Promotion decision
-
-Promote only if the candidate is demonstrably better on predeclared task-relevance, safety, calibration, fairness, liveness, and resource metrics; has no hard-gate regressions; and survives exact-source integration tests and a rollback drill. A better conceptual story is not evidence.
+These results establish a selector-source browser comparison, not improved general reasoning, consciousness, or guaranteed wisdom. The full AgentCore/scheduler/action-execution comparison remains outstanding, as do live signal generation, verified provenance, calibrated consequences, and shadow-mode measurements. The candidate still has no production caller.
 
 ## 9. Prototype contract and known limitations
 
