@@ -48,12 +48,16 @@ async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(30000);
   const pageErrors = [];
+  let phase = "page.goto";
   page.on("pageerror", error => pageErrors.push(error.message));
 
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    phase = "agent boot";
+    await waitForAgent(page);
 
-  const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
+    phase = "fact ingestion and persistence";
+    const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
       let timer;
@@ -169,12 +173,14 @@ async function probeBuild(browser, build, url) {
   "fact ingestion and persistence",
   callTimeoutMs * (assertions.length + 2) + 15000);
 
-  // A new document must restore the typed relations from IndexedDB before
-  // normal chat can answer. This guards against a session-only memory fix.
-  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+    // A new document must restore the typed relations from IndexedDB before
+    // normal chat can answer. This guards against a session-only memory fix.
+    phase = "reload and agent boot";
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await waitForAgent(page);
 
-  const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
+    phase = "post-reload fact retrieval";
+    const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
       let timer;
