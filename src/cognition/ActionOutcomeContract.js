@@ -111,10 +111,14 @@ function classifyToolExecution({ response, thrown = null, timedOut = false } = {
     }
   }
 
+  const resultHasFailurePrefix = result.present &&
+    typeof result.value === "string" &&
+    /^(?:Error|Fault):/i.test(result.value.trimStart());
   const hasFailureSignal =
     error.value === true ||
     success.value === false ||
-    (normalizedStatus !== null && FAILURE_STATUSES.has(normalizedStatus));
+    (normalizedStatus !== null && FAILURE_STATUSES.has(normalizedStatus)) ||
+    resultHasFailurePrefix;
   const hasSuccessSignal =
     success.value === true ||
     (normalizedStatus !== null && SUCCESS_STATUSES.has(normalizedStatus));
@@ -127,7 +131,11 @@ function classifyToolExecution({ response, thrown = null, timedOut = false } = {
       ? "EXPLICIT_ERROR_FLAG"
       : success.value === false
         ? "EXPLICIT_SUCCESS_FALSE"
-        : "FAILURE_STATUS";
+        : normalizedStatus !== null && FAILURE_STATUSES.has(normalizedStatus)
+          ? "FAILURE_STATUS"
+          : /^Fault:/i.test(result.value.trimStart())
+            ? "FAULT_PREFIX"
+            : "ERROR_PREFIX";
     return resultRecord("FAILED", reasonCode, result.present && result.value != null);
   }
 
