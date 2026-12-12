@@ -41,24 +41,51 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Install baseline dependencies
-        working-directory: baseline
-        run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
-        run: npm install --no-audit --no-fund
-      - name: Install fact-memory baseline dependencies
-        working-directory: fact-baseline
-        run: npm install --no-audit --no-fund
-      - name: Install state-transition baseline dependencies
-        working-directory: state-baseline
-        run: npm install --no-audit --no-fund
-      - name: Install negative-fact baseline dependencies
-        working-directory: negative-baseline
-        run: npm install --no-audit --no-fund
+        timeout-minutes: 5
+        run: npm install --no-save --package-lock=false --no-audit --no-fund
       - name: Install Playwright test runner
         working-directory: candidate
+        timeout-minutes: 5
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Verify pinned dependency parity and share candidate node_modules
+        timeout-minutes: 2
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+
+          const roots = ["candidate", "baseline", "fact-baseline", "state-baseline", "negative-baseline"];
+          const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+          const dependencyShape = (root) => {
+            const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
+            const devDependencies = { ...(pkg.devDependencies || {}) };
+            delete devDependencies.playwright;
+            return JSON.stringify({
+              dependencies: pkg.dependencies || {},
+              devDependencies,
+              optionalDependencies: pkg.optionalDependencies || {},
+              peerDependencies: pkg.peerDependencies || {}
+            });
+          };
+
+          const candidateLock = sha256("candidate/package-lock.json");
+          const candidateShape = dependencyShape("candidate");
+          for (const root of roots.slice(1)) {
+            if (sha256(`${root}/package-lock.json`) !== candidateLock) {
+              throw new Error(`Pinned dependency lock differs: ${root}`);
+            }
+            if (dependencyShape(root) !== candidateShape) {
+              throw new Error(`Pinned dependency manifest differs: ${root}`);
+            }
+          }
+          console.log(`Dependency parity verified for ${roots.length} checkouts; lock sha256=${candidateLock}`);
+          NODE
+          for baseline in baseline fact-baseline state-baseline negative-baseline; do
+            ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
+          done
 
       - name: Install Chromium
         working-directory: candidate
