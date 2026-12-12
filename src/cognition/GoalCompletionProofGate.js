@@ -13,6 +13,7 @@ const MAX_GOALS = 256;
 const MAX_CONDITIONS_PER_GOAL = 32;
 const MAX_PROOFS = 16_384;
 const MAX_VERIFIERS_PER_CONDITION = 16;
+const MAX_DESCRIPTION_CHARS = 512;
 const MAX_QUORUM = 8;
 const MAX_PROOF_AGE_MS = 365 * 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
@@ -124,6 +125,7 @@ function normalizeConditions(value) {
     if (!condition ||
         !isId(condition.conditionId) ||
         typeof condition.description !== "string" || condition.description.trim().length < 3 ||
+        condition.description.length > MAX_DESCRIPTION_CHARS ||
         !isId(condition.kind) ||
         !isDuration(condition.maxAgeMs)) return null;
     const verifierIds = normalizeVerifierIds(condition.verifierIds);
