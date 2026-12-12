@@ -232,9 +232,17 @@ check("ToolForge's default path returns normalized text", () => {
     toolForgeSource.includes("return finalResult;"),
     "ToolForge default response contract changed; refresh the benchmark before comparing");
 });
-check("benchmark baseline matches the live ActionStream string heuristic", () => {
-  assert.ok(actionStreamSource.includes('const isError = resStr.includes("Error:") ||'),
-    "current baseline error-string heuristic changed; refresh the benchmark before comparing");
+check("benchmark baseline matches all live ActionStream string markers", () => {
+  for (const marker of [
+    'resStr.includes("Error:")',
+    'resStr.includes("Failed to")',
+    'resStr.includes("Fault:")',
+    'resStr.includes("File not found")',
+    'resStr.includes("unknown")',
+  ]) {
+    assert.ok(actionStreamSource.includes(marker),
+      `current baseline marker ${marker} changed; refresh the benchmark before comparing`);
+  }
 });
 check("baseline still applies a fixed progress increment after a returned tool result", () => {
   assert.ok(actionStreamSource.includes("progressDelta = 0.35;"),
