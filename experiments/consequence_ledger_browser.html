@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Consequence Ledger Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>Consequence Ledger browser regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    const failures = [];
+    const completed = [];
+    const browserErrors = [];
+    let assertions = 0;
+
+    window.addEventListener("error", (event) => {
+      browserErrors.push(String(event.message || "window error"));
+    });
+    window.addEventListener("unhandledrejection", (event) => {
+      browserErrors.push(String(event.reason?.message || event.reason || "unhandled rejection"));
+    });
+    const originalConsoleError = console.error.bind(console);
+    console.error = (...args) => {
+      browserErrors.push(args.map((arg) => String(arg)).join(" "));
+      originalConsoleError(...args);
+    };
+
+    function test(name, fn) {
+      try {
+        fn();
+        completed.push(name);
+        assertions += 1;
+      } catch (error) {
+        failures.push({ name, message: error?.message || String(error) });
+      }
+    }
+
+    const assert = (condition, message) => {
+      if (!condition) throw new Error(message || "assertion failed");
+    };
+    const equal = (actual, expected, message) => {
+      assert(Object.is(actual, expected), message || `expected ${String(expected)}, received ${String(actual)}`);
+    };
+    const BASE = 1_800_000_000_000;
+    const prediction = (id, patch = {}) => ({
+      id,
+      dimension: "task.progress",
+      horizonMs: 60_000,
+      issuedAt: BASE,
+      outcomeType: "BINARY",
+      estimate: 0.5,
+      ...patch,
+    });
+    const predictionReceipt = (input, patch = {}) => ({
+      receiptId: `prediction-receipt:${input.id}`,
+      issuerId: "runtime.forecaster",
+      verified: true,
+      scope: "PREDICTION_WRITE",
+      predictionId: input.id,
+      cohortId: "browser.context.alpha",
+      verifiedAt: input.issuedAt,
+      observationToleranceMs: 1_000,
+      dimension: input.dimension,
+      horizonMs: input.horizonMs,
+      issuedAt: input.issuedAt,
+      outcomeType: input.outcomeType,
+      estimate: input.estimate,
+      ...(Object.hasOwn(input, "lower") ? { lower: input.lower } : {}),
+      ...(Object.hasOwn(input, "upper") ? { upper: input.upper } : {}),
+      ...patch,
+    });
+    const outcome = (input, value = 1, patch = {}) => ({
+      id: `outcome:${input.id}`,
+      predictionId: input.id,
+      value,
+      measuredAt: input.issuedAt + input.horizonMs,
+      evidenceRef: `evidence:${input.id}`,
+      ...patch,
+    });
+    const outcomeReceipt = (input, patch = {}) => ({
+      receiptId: `outcome-receipt:${input.id}`,
+      issuerId: "independent.observer",
+      verified: true,
+      scope: "OUTCOME_WRITE",
+      predictionId: input.predictionId,
+      cohortId: "browser.context.alpha",
+      verifiedAt: input.measuredAt + 1,
+      outcomeId: input.id,
+      value: input.value,
+      measuredAt: input.measuredAt,
+      evidenceRef: input.evidenceRef,
+      ...patch,
+    });
+
+    const report = {
+      status: "FAIL",
+      browser: navigator.userAgent,
+      testType: "real Chromium browser import and consequence-ledger regression",
+      assertions: 0,
+      completed: [],
+      failures,
+      browserErrors,
+    };
+
+    try {
+      const { ConsequenceLedger } = await import("/src/cognition/ConsequenceLedger.js");
+      const ledger = new ConsequenceLedger({
+        trustedPredictionIssuers: ["runtime.forecaster"],
+        trustedOutcomeIssuers: ["independent.observer"],
+      });
+
+      test("ES module loads in Chromium", () => equal(typeof ConsequenceLedger, "function"));
+      test("prediction receipt binds the entire forecast payload", () => {
+        const p = prediction("browser-tamper", { estimate: 0.2 });
+        const receipt = predictionReceipt(p, { estimate: 0.8 });
+        equal(ledger.recordPrediction(p, receipt).reason, "UNTRUSTED_PREDICTION_RECEIPT");
+      });
+      test("forecast and exact-horizon outcome append successfully", () => {
+        const p = prediction("browser-valid", { estimate: 0.9 });
+        equal(ledger.recordPrediction(p, predictionReceipt(p)).status, "RECORDED");
+        const o = outcome(p, 1);
+        equal(ledger.recordOutcome(o, outcomeReceipt(o)).status, "RECORDED");
+      });
+      test("early measurement is rejected", () => {
+        const p = prediction("browser-early");
+        ledger.recordPrediction(p, predictionReceipt(p));
+        const o = outcome(p, 1, { measuredAt: p.issuedAt + p.horizonMs - 1 });
+        equal(ledger.recordOutcome(o, outcomeReceipt(o)).reason, "HORIZON_NOT_MATURED");
+      });
+      test("late measurement is rejected outside context tolerance", () => {
+        const p = prediction("browser-late");
+        ledger.recordPrediction(p, predictionReceipt(p));
+        const o = outcome(p, 1, { measuredAt: p.issuedAt + p.horizonMs + 1_001 });
+        equal(ledger.recordOutcome(o, outcomeReceipt(o)).reason, "OUTCOME_OBSERVATION_WINDOW_EXPIRED");
+      });
+      test("candidate cannot self-assign a context cohort", () => {
+        const p = { ...prediction("browser-self-cohort"), cohortId: "attacker.cohort" };
+        equal(ledger.recordPrediction(p, predictionReceipt(p)).reason, "INVALID_PREDICTION_SCHEMA");
+      });
+      test("trusted outcome receipt is bound to the exact measurement", () => {
+        const p = prediction("browser-outcome-binding");
+        ledger.recordPrediction(p, predictionReceipt(p));
+        const o = outcome(p, 1);
+        equal(ledger.recordOutcome(o, outcomeReceipt(o, { value: 0 })).reason, "UNTRUSTED_OUTCOME_RECEIPT");
+      });
+      test("duplicate submissions are idempotent and do not inflate counts", () => {
+        const p = prediction("browser-idempotent");
+        const pr = predictionReceipt(p);
+        equal(ledger.recordPrediction(p, pr).status, "RECORDED");
+        equal(ledger.recordPrediction(p, pr).status, "DUPLICATE");
+        const o = outcome(p, 1);
+        const or = outcomeReceipt(o);
+        equal(ledger.recordOutcome(o, or).status, "RECORDED");
+        equal(ledger.recordOutcome(o, or).status, "DUPLICATE");
+      });
+      test("independent context cohorts do not contaminate one another", () => {
+        const local = new ConsequenceLedger({
+          trustedPredictionIssuers: ["runtime.forecaster"],
+          trustedOutcomeIssuers: ["independent.observer"],
+        });
+        for (const [cohortId, estimate, observed] of [
+          ["browser.good", 0.9, 1],
+          ["browser.bad", 0.1, 0],
+        ]) {
+          for (let index = 0; index < 20; index += 1) {
+            const p = prediction(`${cohortId.replace(".", "-")}-${index}`, {
+              estimate,
+              issuedAt: BASE + index * 10_000,
+            });
+            const pr = predictionReceipt(p, { cohortId });
+            equal(local.recordPrediction(p, pr).status, "RECORDED");
+            const o = outcome(p, observed);
+            equal(local.recordOutcome(o, outcomeReceipt(o, { cohortId })).status, "RECORDED");
+          }
+        }
+        const good = local.summarize({ cohortId: "browser.good", dimension: "task.progress", horizonMs: 60_000, outcomeType: "BINARY" });
+        const bad = local.summarize({ cohortId: "browser.bad", dimension: "task.progress", horizonMs: 60_000, outcomeType: "BINARY" });
+        equal(good.status, "READY");
+        equal(bad.status, "READY");
+        assert(Math.abs(good.metrics.brierScore - 0.01) < 1e-12, "good cohort Brier mismatch");
+        assert(Math.abs(bad.metrics.brierScore - 0.01) < 1e-12, "bad cohort Brier mismatch");
+        assert(Math.abs(good.metrics.meanPredicted - 0.9) < 1e-12, "good cohort mean forecast mismatch");
+        assert(Math.abs(bad.metrics.meanPredicted - 0.1) < 1e-12, "bad cohort mean forecast mismatch");
+        assert(good.metrics.logLoss > 0 && bad.metrics.logLoss > 0, "log loss missing");
+      });
+      test("continuous prediction intervals measure coverage and width", () => {
+        const local = new ConsequenceLedger({
+          trustedPredictionIssuers: ["runtime.forecaster"],
+          trustedOutcomeIssuers: ["independent.observer"],
+        });
+        const samples = [[0.4, 0.5], [0.8, 0.5], [0.6, 0.5]];
+        for (let index = 0; index < samples.length; index += 1) {
+          const [actual, estimate] = samples[index];
+          const p = prediction(`browser-continuous-${index}`, {
+            dimension: "latency.normalized",
+            outcomeType: "CONTINUOUS",
+            estimate,
+            lower: 0.3,
+            upper: 0.7,
+          });
+          local.recordPrediction(p, predictionReceipt(p));
+          const o = outcome(p, actual);
+          local.recordOutcome(o, outcomeReceipt(o));
+        }
+        const result = local.summarize({
+          cohortId: "browser.context.alpha",
+          dimension: "latency.normalized",
+          horizonMs: 60_000,
+          outcomeType: "CONTINUOUS",
+          minimumSampleSize: 3,
+        });
+        equal(result.status, "READY");
+        assert(Math.abs(result.metrics.intervalCoverage - 2 / 3) < 1e-12, "coverage mismatch");
+        assert(Math.abs(result.metrics.meanIntervalWidth - 0.4) < 1e-12, "interval width mismatch");
+      });
+      test("under-sampled cohorts expose no metrics", () => {
+        const local = new ConsequenceLedger({
+          trustedPredictionIssuers: ["runtime.forecaster"],
+          trustedOutcomeIssuers: ["independent.observer"],
+        });
+        const p = prediction("browser-under-sampled");
+        local.recordPrediction(p, predictionReceipt(p));
+        const o = outcome(p, 1);
+        local.recordOutcome(o, outcomeReceipt(o));
+        const result = local.summarize({ cohortId: "browser.context.alpha", dimension: "task.progress", horizonMs: 60_000, outcomeType: "BINARY" });
+        equal(result.status, "INSUFFICIENT_SAMPLE");
+        equal(result.metrics, null);
+        equal(result.pendingCount, 0);
+      });
+      test("snapshots are immutable copies", () => {
+        const snapshot = ledger.getSnapshot();
+        assert(Object.isFrozen(snapshot), "snapshot not frozen");
+        assert(Object.isFrozen(snapshot.predictions), "predictions array not frozen");
+        assert(Object.isFrozen(snapshot.predictions[0]), "prediction record not frozen");
+      });
+      test("malicious Proxy input fails closed", () => {
+        const hostile = new Proxy({}, { getPrototypeOf() { throw new Error("hostile proxy trap"); } });
+        equal(ledger.recordPrediction(hostile, {}).reason, "INVALID_PREDICTION_SCHEMA");
+      });
+    } catch (error) {
+      failures.push({ name: "browser harness execution", message: error?.stack || error?.message || String(error) });
+    }
+
+    report.status = failures.length === 0 && browserErrors.length === 0 ? "PASS" : "FAIL";
+    report.assertions = assertions;
+    report.completed = completed;
+    report.failures = failures;
+    report.browserErrors = browserErrors;
+    report.generatedAt = new Date().toISOString();
+    document.querySelector("#status").textContent = `${report.status}: ${assertions} browser tests`;
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(JSON.stringify(report));
+  </script>
+</body>
+</html>

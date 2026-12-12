@@ -12,6 +12,8 @@
     "lint": "tsc --noEmit",
     "audit:pages": "node experiments/audit_github_pages_static.mjs",
     "smoke:pages": "node experiments/smoke_github_pages_browser.mjs",
+    "test:consequence-ledger:logic": "node experiments/consequence_ledger_logic_bench.mjs && node experiments/consequence_ledger_encapsulation_test.mjs",
+    "test:consequence-ledger:browser": "node experiments/consequence_ledger_browser.mjs",
     "test:motivation-field": "node experiments/contextual_motivation_field_browser_ab.mjs",
     "test:motivation-field:logic": "node experiments/contextual_motivation_field_logic_bench.mjs"
   },
