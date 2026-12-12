@@ -55,16 +55,18 @@ function copyData(value, allowedFields = null) {
     if (Array.isArray(value)) {
       const descriptors = Object.getOwnPropertyDescriptors(value);
       const ownKeys = Reflect.ownKeys(value);
+      const arrayLength = descriptors.length?.value;
+      if (!Number.isSafeInteger(arrayLength) || arrayLength < 0) return null;
       const output = [];
-      for (let index = 0; index < value.length; index += 1) {
+      for (let index = 0; index < arrayLength; index += 1) {
         const key = String(index);
         const descriptor = descriptors[key];
         if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) return null;
         output.push(copyData(descriptor.value));
         if (output[output.length - 1] === null && descriptor.value !== null) return null;
       }
-      if (ownKeys.some((key) => key !== "length" && (typeof key !== "string" || !/^\\d+$/.test(key)))) return null;
-      if (ownKeys.length !== value.length + 1) return null;
+      if (ownKeys.some((key) => key !== "length" && (typeof key !== "string" || !/^\d+$/.test(key)))) return null;
+      if (ownKeys.length !== arrayLength + 1) return null;
       structuredClone(value); // Reject Proxies, including nested Proxies with forged descriptors.
       return output;
     }
