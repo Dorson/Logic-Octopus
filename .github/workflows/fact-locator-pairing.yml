@@ -2,6 +2,10 @@ name: Fact locator pairing browser A/B
 on:
   pull_request:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -100,6 +104,7 @@ jobs:
           npx vite --host 127.0.0.1 --port 4179 --strictPort > /tmp/missing-locator-baseline.log 2>&1 &
           echo $! > /tmp/missing-locator-baseline.pid
       - name: Wait for both servers
+        timeout-minutes: 3
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && curl -fsS http://127.0.0.1:4179/ >/dev/null; then
@@ -117,6 +122,7 @@ jobs:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           SENSORY_SWEEP_SAMPLES: 7
           SENSORY_SWEEP_FILES: 8000
+        timeout-minutes: 8
         run: node experiments/sensory_sweep_bounded_browser_ab.mjs
       - name: Run temporary SDR ownership source-module Chromium A/B
         working-directory: candidate
@@ -125,6 +131,7 @@ jobs:
           BASELINE_SHA: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
           TEMP_INQUIRY_SDR_SAMPLES: 7
           TEMP_INQUIRY_SDR_ITERATIONS: 2100
+        timeout-minutes: 6
         run: node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
       - name: Run graph scan fairness source-module Chromium A/B
         working-directory: candidate
@@ -132,6 +139,7 @@ jobs:
           BASELINE_ROOT: ../graph-baseline
           BASELINE_SHA: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
           GRAPH_SCAN_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/selector_graph_scan_fairness_browser_ab.mjs
       - name: Run selector validation-yield source-module Chromium A/B
         working-directory: candidate
@@ -140,6 +148,7 @@ jobs:
           BASELINE_SHA: a74140dcd0aa447bf69e7ecdb110693381b85e5b
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           SELECTOR_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_yield_browser_ab.mjs
       - name: Run rumination signature source-module Chromium A/B
         working-directory: candidate
@@ -148,6 +157,7 @@ jobs:
           BASELINE_SHA: 25dd6a578da6d51241be96123b033d65034b271a
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           RUMINATION_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/rumination_signature_contract_browser_ab.mjs
       - name: Run selector curiosity-drive source-module Chromium A/B
         working-directory: candidate
@@ -156,30 +166,36 @@ jobs:
           BASELINE_SHA: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           CURIOSITY_DRIVE_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4177
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/fact_locator_pairing_browser_ab.mjs
       - name: Run missing-locator Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4179
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/missing_locator_browser_ab.mjs
       - name: Run polarity conflict and state-transition Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4179
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/polarity_conflict_transitions_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run lint
       - name: Production build candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run build
       - name: Upload locator-pairing evidence
         if: always()
