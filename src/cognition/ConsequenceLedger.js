@@ -134,26 +134,36 @@ function cohortMatches(prediction, query) {
  * create a fresh ledger instance rather than deleting history in place.
  */
 class ConsequenceLedger {
+  #trustedPredictionIssuers;
+  #trustedOutcomeIssuers;
+  #maxPredictions;
+  #maxOutcomes;
+  #predictions;
+  #predictionReceiptIds;
+  #outcomesByPrediction;
+  #outcomeIds;
+  #outcomeReceiptIds;
+  #counters;
   constructor({
     trustedPredictionIssuers,
     trustedOutcomeIssuers,
     maxPredictions = DEFAULT_CAPACITY,
     maxOutcomes = DEFAULT_CAPACITY,
   } = {}) {
-    this.trustedPredictionIssuers = new Set(
+    this.#trustedPredictionIssuers = new Set(
       normalizeIssuerList(trustedPredictionIssuers, "trustedPredictionIssuers"),
     );
-    this.trustedOutcomeIssuers = new Set(
+    this.#trustedOutcomeIssuers = new Set(
       normalizeIssuerList(trustedOutcomeIssuers, "trustedOutcomeIssuers"),
     );
-    this.maxPredictions = validateCapacity(maxPredictions, "maxPredictions");
-    this.maxOutcomes = validateCapacity(maxOutcomes, "maxOutcomes");
-    this.predictions = new Map();
-    this.predictionReceiptIds = new Map();
-    this.outcomesByPrediction = new Map();
-    this.outcomeIds = new Map();
-    this.outcomeReceiptIds = new Map();
-    this.counters = {
+    this.#maxPredictions = validateCapacity(maxPredictions, "maxPredictions");
+    this.#maxOutcomes = validateCapacity(maxOutcomes, "maxOutcomes");
+    this.#predictions = new Map();
+    this.#predictionReceiptIds = new Map();
+    this.#outcomesByPrediction = new Map();
+    this.#outcomeIds = new Map();
+    this.#outcomeReceiptIds = new Map();
+    this.#counters = {
       predictionAttempts: 0,
       predictionsRecorded: 0,
       predictionDuplicates: 0,
@@ -166,7 +176,7 @@ class ConsequenceLedger {
   }
 
   recordPrediction(input, receipt) {
-    this.counters.predictionAttempts += 1;
+    this.#counters.predictionAttempts += 1;
     if (!hasOnlyDataFields(input, PREDICTION_FIELDS)) return this.#rejectPrediction("INVALID_PREDICTION_SCHEMA");
     if (!isId(input.id) || !isId(input.dimension) || !isHorizon(input.horizonMs) ||
         !isTime(input.issuedAt) || !OUTCOME_TYPES.includes(input.outcomeType) || !isUnit(input.estimate)) {
@@ -176,7 +186,7 @@ class ConsequenceLedger {
     const authorization = validateReceipt(
       receipt,
       PREDICTION_RECEIPT_FIELDS,
-      this.trustedPredictionIssuers,
+      this.#trustedPredictionIssuers,
       "PREDICTION_WRITE",
       input.id,
     );
@@ -232,39 +242,39 @@ class ConsequenceLedger {
       issuerId: authorization.issuerId,
     });
 
-    const existing = this.predictions.get(record.id);
+    const existing = this.#predictions.get(record.id);
     if (existing) {
       if (sameRecord(existing, record)) {
-        this.counters.predictionDuplicates += 1;
+        this.#counters.predictionDuplicates += 1;
         return { status: "DUPLICATE", predictionId: record.id };
       }
       return this.#rejectPrediction("PREDICTION_ID_COLLISION");
     }
-    if (this.predictionReceiptIds.has(record.receiptId) || this.outcomeReceiptIds.has(record.receiptId)) {
+    if (this.#predictionReceiptIds.has(record.receiptId) || this.#outcomeReceiptIds.has(record.receiptId)) {
       return this.#rejectPrediction("PREDICTION_RECEIPT_REPLAY");
     }
-    if (this.predictions.size >= this.maxPredictions) return this.#rejectPrediction("PREDICTION_CAPACITY_REACHED");
+    if (this.#predictions.size >= this.#maxPredictions) return this.#rejectPrediction("PREDICTION_CAPACITY_REACHED");
 
-    this.predictions.set(record.id, record);
-    this.predictionReceiptIds.set(record.receiptId, record.id);
-    this.counters.predictionsRecorded += 1;
+    this.#predictions.set(record.id, record);
+    this.#predictionReceiptIds.set(record.receiptId, record.id);
+    this.#counters.predictionsRecorded += 1;
     return { status: "RECORDED", predictionId: record.id, targetAt };
   }
 
   recordOutcome(input, receipt) {
-    this.counters.outcomeAttempts += 1;
+    this.#counters.outcomeAttempts += 1;
     if (!hasOnlyDataFields(input, OUTCOME_FIELDS)) return this.#rejectOutcome("INVALID_OUTCOME_SCHEMA");
     if (!isId(input.id) || !isId(input.predictionId) || !isUnit(input.value) ||
         !isTime(input.measuredAt) || !isId(input.evidenceRef)) {
       return this.#rejectOutcome("INVALID_OUTCOME_VALUES");
     }
 
-    const prediction = this.predictions.get(input.predictionId);
+    const prediction = this.#predictions.get(input.predictionId);
     if (!prediction) return this.#rejectOutcome("UNKNOWN_PREDICTION");
     const authorization = validateReceipt(
       receipt,
       OUTCOME_RECEIPT_FIELDS,
-      this.trustedOutcomeIssuers,
+      this.#trustedOutcomeIssuers,
       "OUTCOME_WRITE",
       input.predictionId,
       input.id,
@@ -297,26 +307,26 @@ class ConsequenceLedger {
       issuerId: authorization.issuerId,
     });
 
-    const priorEvent = this.outcomeIds.get(record.id);
+    const priorEvent = this.#outcomeIds.get(record.id);
     if (priorEvent) {
       if (sameRecord(priorEvent, record)) {
-        this.counters.outcomeDuplicates += 1;
+        this.#counters.outcomeDuplicates += 1;
         return { status: "DUPLICATE", predictionId: record.predictionId, outcomeId: record.id };
       }
       return this.#rejectOutcome("OUTCOME_ID_COLLISION");
     }
-    if (this.outcomeReceiptIds.has(record.receiptId) || this.predictionReceiptIds.has(record.receiptId)) {
+    if (this.#outcomeReceiptIds.has(record.receiptId) || this.#predictionReceiptIds.has(record.receiptId)) {
       return this.#rejectOutcome("OUTCOME_RECEIPT_REPLAY");
     }
-    if (this.outcomesByPrediction.has(record.predictionId)) {
+    if (this.#outcomesByPrediction.has(record.predictionId)) {
       return this.#rejectOutcome("PREDICTION_ALREADY_HAS_OUTCOME");
     }
-    if (this.outcomeIds.size >= this.maxOutcomes) return this.#rejectOutcome("OUTCOME_CAPACITY_REACHED");
+    if (this.#outcomeIds.size >= this.#maxOutcomes) return this.#rejectOutcome("OUTCOME_CAPACITY_REACHED");
 
-    this.outcomeIds.set(record.id, record);
-    this.outcomesByPrediction.set(record.predictionId, record);
-    this.outcomeReceiptIds.set(record.receiptId, record.id);
-    this.counters.outcomesRecorded += 1;
+    this.#outcomeIds.set(record.id, record);
+    this.#outcomesByPrediction.set(record.predictionId, record);
+    this.#outcomeReceiptIds.set(record.receiptId, record.id);
+    this.#counters.outcomesRecorded += 1;
     return { status: "RECORDED", predictionId: record.predictionId, outcomeId: record.id };
   }
 
@@ -331,9 +341,9 @@ class ConsequenceLedger {
       return { status: "INVALID_QUERY", metrics: null };
     }
 
-    const predictions = [...this.predictions.values()].filter((item) => cohortMatches(item, query));
+    const predictions = [...this.#predictions.values()].filter((item) => cohortMatches(item, query));
     const samples = predictions
-      .map((prediction) => ({ prediction, outcome: this.outcomesByPrediction.get(prediction.id) }))
+      .map((prediction) => ({ prediction, outcome: this.#outcomesByPrediction.get(prediction.id) }))
       .filter((pair) => pair.outcome)
       .sort((a, b) => a.outcome.measuredAt - b.outcome.measuredAt || a.prediction.id.localeCompare(b.prediction.id));
 
@@ -411,37 +421,37 @@ class ConsequenceLedger {
   }
 
   getPrediction(predictionId) {
-    const record = this.predictions.get(predictionId);
+    const record = this.#predictions.get(predictionId);
     return record ? immutableCopy(record) : null;
   }
 
   getSnapshot() {
     return Object.freeze({
-      predictions: Object.freeze([...this.predictions.values()].sort((a, b) => a.id.localeCompare(b.id)).map(immutableCopy)),
-      outcomes: Object.freeze([...this.outcomeIds.values()].sort((a, b) => a.id.localeCompare(b.id)).map(immutableCopy)),
+      predictions: Object.freeze([...this.#predictions.values()].sort((a, b) => a.id.localeCompare(b.id)).map(immutableCopy)),
+      outcomes: Object.freeze([...this.#outcomeIds.values()].sort((a, b) => a.id.localeCompare(b.id)).map(immutableCopy)),
     });
   }
 
   getMetrics() {
     return Object.freeze({
-      ...this.counters,
-      predictionCount: this.predictions.size,
-      predictionReceiptCount: this.predictionReceiptIds.size,
-      outcomeCount: this.outcomeIds.size,
-      outcomeReceiptCount: this.outcomeReceiptIds.size,
-      pendingCount: this.predictions.size - this.outcomeIds.size,
-      maxPredictions: this.maxPredictions,
-      maxOutcomes: this.maxOutcomes,
+      ...this.#counters,
+      predictionCount: this.#predictions.size,
+      predictionReceiptCount: this.#predictionReceiptIds.size,
+      outcomeCount: this.#outcomeIds.size,
+      outcomeReceiptCount: this.#outcomeReceiptIds.size,
+      pendingCount: this.#predictions.size - this.#outcomeIds.size,
+      maxPredictions: this.#maxPredictions,
+      maxOutcomes: this.#maxOutcomes,
     });
   }
 
   #rejectPrediction(reason) {
-    this.counters.predictionRejections += 1;
+    this.#counters.predictionRejections += 1;
     return { status: "REJECTED", reason };
   }
 
   #rejectOutcome(reason) {
-    this.counters.outcomeRejections += 1;
+    this.#counters.outcomeRejections += 1;
     return { status: "REJECTED", reason };
   }
 }
