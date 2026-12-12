@@ -201,6 +201,7 @@ class GoalCompletionProofGate {
   }
 
   registerGoal(input, receipt, now = Date.now()) {
+    if (!isTime(now)) return { status: "REJECTED", reason: "INVALID_EVALUATION_TIME" };
     const spec = copyData(input, SPEC_FIELDS);
     if (!spec || !isId(spec.goalId) || !isRevision(spec.revision) ||
         !isTime(spec.registeredAt) || spec.registeredAt > now) {
@@ -236,6 +237,7 @@ class GoalCompletionProofGate {
   }
 
   recordProof(input, receipt, now = Date.now()) {
+    if (!isTime(now)) return { status: "REJECTED", reason: "INVALID_EVALUATION_TIME" };
     const proof = copyData(input, PROOF_FIELDS);
     if (!proof || !isId(proof.proofId) || !isId(proof.goalId) ||
         !isRevision(proof.goalRevision) || !isId(proof.conditionId) ||
