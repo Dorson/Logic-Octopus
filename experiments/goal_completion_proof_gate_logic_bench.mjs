@@ -134,6 +134,10 @@ test("constructor requires independent trusted issuer allowlists", () => {
   assert.throws(() => new GoalCompletionProofGate({ trustedSpecIssuers: [SPEC_ISSUER] }), /trustedProofIssuers/);
   assert.throws(() => gate({ maxGoals: 0 }), /maxGoals/);
   assert.throws(() => gate({ maxProofs: GOAL_PROOF_MAX_PROOFS + 1 }), /maxProofs/);
+  assert.throws(() => new GoalCompletionProofGate({
+    trustedSpecIssuers: [SPEC_ISSUER],
+    trustedProofIssuers: [SPEC_ISSUER],
+  }), /must be disjoint/);
 });
 
 test("global size ceilings are finite and explicit", () => {
@@ -176,6 +180,15 @@ test("untrusted goal planner cannot register a completion schema", () => {
   const instance = gate();
   const input = spec("goal.untrusted-spec");
   assert.equal(register(instance, input, specReceipt(input, { issuerId: "candidate.agent" })).reason, "UNTRUSTED_GOAL_SPEC_RECEIPT");
+});
+
+test("goal specification cannot name a verifier outside the trusted proof allowlist", () => {
+  const instance = gate();
+  const input = spec("goal.untrusted-condition-verifier", [
+    condition("x", { verifierIds: [SPEC_ISSUER] }),
+  ]);
+  assert.equal(register(instance, input).reason, "UNTRUSTED_CONDITION_VERIFIER");
+  assert.equal(goalStatusAt(instance, input.goalId).status, "UNKNOWN");
 });
 
 test("goal spec receipt binds the entire postcondition list", () => {

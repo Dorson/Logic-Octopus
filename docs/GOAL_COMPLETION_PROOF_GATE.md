@@ -19,7 +19,7 @@ The gate accepts a trusted goal specification with one or more explicit required
 - A required independent-verifier quorum.
 - A maximum evidence age.
 
-An external trusted spec authority must approve the goal's complete postcondition list before registration. A separate set of trusted verifiers issues proof receipts for individual conditions. The receipt binds the exact goal ID/revision, condition ID, verdict, observation time, evidence reference, and verifier issuer.
+An external trusted spec authority must approve the goal's complete postcondition list before registration. A separate set of trusted verifiers issues proof receipts for individual conditions. The spec-issuer and proof-issuer allowlists must be disjoint, and every condition's verifier list must be a subset of the configured proof-issuer allowlist. The receipt binds the exact goal ID/revision, condition ID, verdict, observation time, evidence reference, and verifier issuer.
 
 The gate reports one of these states:
 - `PENDING`: there is no evidence for at least one required condition.
@@ -35,7 +35,8 @@ No percentage threshold exists. All registered conditions are conjunctive: 9 out
 ## Temporal and provenance rules
 
 - Every goal must have at least one registered required postcondition; empty specs fail closed.
-- Spec and proof receipts have distinct scopes and trusted issuer allowlists.
+- Spec and proof receipts have distinct scopes and disjoint trusted issuer allowlists; a spec-authority key cannot certify postcondition results.
+- Every condition's verifier IDs must belong to the configured global trusted proof-issuer allowlist.
 - Every proof must match the exact goal revision and condition and be measured no earlier than goal registration.
 - Verifier receipts must post-date the observation and cannot be future-dated relative to the caller's evaluation time.
 - The configured condition verifier allowlist is checked in addition to the global trusted issuer list.
@@ -50,7 +51,9 @@ The proof gate returns `completionAllowed: true` only when status is `VERIFIED`.
 
 ## Trust boundary
 
-This module validates receipt shape, scope, issuer allowlists, payload bindings, and time constraints. It does **not** implement cryptographic signature verification. The surrounding trust service must authenticate signatures and issue trusted immutable DTOs before calling the gate. Synthetic tests model that already-authenticated caller; they do not prove external truth.
+This module validates receipt shape, scope, issuer allowlists, payload bindings, and time constraints. It enforces disjoint spec-authority and proof-authority key sets, and rejects condition verifier IDs that are not in the proof-authority allowlist. It does **not** implement cryptographic signature verification. The surrounding trust service must authenticate signatures and issue trusted immutable DTOs before calling the gate. Synthetic tests model that already-authenticated caller; they do not prove external truth.
+
+Disjoint key IDs do not, by themselves, prove genuine independence. The trusted issuer registry must bind proof issuer IDs to independent actors or control domains and prevent one actor from creating multiple Sybil identities to satisfy a quorum. This gate counts distinct configured IDs; it cannot establish organisational independence.
 
 The DTO boundary also matters: the gate expects bounded, plain JSON-like records emitted by the trusted adapter. JavaScript has no standard, trap-free way to identify an arbitrary Proxy; inspecting a Proxy can execute its traps. A Proxy that changes a signed proof field is rejected when the copied value no longer matches the separately authenticated receipt, but callers must not pass arbitrary application objects or Proxy wrappers across this boundary.
 
@@ -67,7 +70,7 @@ npm run test:goal-proof:browser
 
 The deterministic logic suite covers:
 - Empty, duplicate, malformed, tampered, and untrusted goal specs.
-- Unauthorized verifier, receipt replay, payload substitution, wrong goal revision, unknown conditions, and invalid timestamps.
+- Unauthorized verifier, disjoint issuer-role enforcement, untrusted condition-verifier rejection, receipt replay, payload substitution, wrong goal revision, unknown conditions, and invalid timestamps.
 - Single and multi-condition conjunctive proof requirements.
 - Quorum across independent verifier IDs; duplicate same-issuer observations do not inflate quorum.
 - Satisfied, contradicted, stale, refreshed, conflicting, partially verified, and out-of-order states.
@@ -76,7 +79,7 @@ The deterministic logic suite covers:
 
 The browser harness imports the committed module over HTTP in headless Chromium and tests the essential proof-state transitions. CI additionally runs TypeScript validation, the production build/structural audit, and uploads machine-readable evidence.
 
-These are synthetic mechanism tests. They do not prove that a live task's postcondition is correctly specified, that a verifier is genuinely independent, that a real-world claim is true, or that end-to-end agent behavior improves.
+These are synthetic mechanism tests. They do not prove that a live task's postcondition is correctly specified, that configured verifier IDs belong to genuinely independent actors, that a real-world claim is true, or that end-to-end agent behavior improves.
 
 ## Required next integration phase
 

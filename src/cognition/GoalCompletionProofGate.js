@@ -209,6 +209,9 @@ class GoalCompletionProofGate {
     const proofs = normalizeVerifierIds(trustedProofIssuers);
     if (!specs) throw new TypeError("trustedSpecIssuers must be a non-empty allowlist");
     if (!proofs) throw new TypeError("trustedProofIssuers must be a non-empty allowlist");
+    if (specs.some((issuerId) => proofs.includes(issuerId))) {
+      throw new TypeError("trustedSpecIssuers and trustedProofIssuers must be disjoint");
+    }
     if (!Number.isSafeInteger(maxGoals) || maxGoals < 1 || maxGoals > MAX_GOALS) throw new RangeError("maxGoals out of range");
     if (!Number.isSafeInteger(maxProofs) || maxProofs < 1 || maxProofs > MAX_PROOFS) throw new RangeError("maxProofs out of range");
     this.#trustedSpecIssuers = new Set(specs);
@@ -230,6 +233,10 @@ class GoalCompletionProofGate {
     }
     const conditions = normalizeConditions(spec.conditions);
     if (!conditions) return { status: "REJECTED", reason: "INVALID_REQUIRED_CONDITIONS" };
+    if (conditions.some((condition) =>
+      condition.verifierIds.some((issuerId) => !this.#trustedProofIssuers.has(issuerId)))) {
+      return { status: "REJECTED", reason: "UNTRUSTED_CONDITION_VERIFIER" };
+    }
     const normalizedSpec = { ...spec, conditions };
     const authorization = receiptForSpec(receipt, this.#trustedSpecIssuers, normalizedSpec, now);
     if (!authorization) return { status: "REJECTED", reason: "UNTRUSTED_GOAL_SPEC_RECEIPT" };

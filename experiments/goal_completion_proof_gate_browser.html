@@ -87,6 +87,28 @@
 
       test("ES module loads in Chromium", () => equal(typeof GoalCompletionProofGate, "function"));
 
+      test("goal specification and proof issuer roles are disjoint", () => {
+        let rejected = false;
+        try {
+          new GoalCompletionProofGate({
+            trustedSpecIssuers: [SPEC],
+            trustedProofIssuers: [SPEC],
+          });
+        } catch (error) {
+          rejected = /must be disjoint/.test(String(error?.message || error));
+        }
+        assert(rejected, "one issuer key must not hold both trust roles");
+      });
+
+      test("goal condition cannot name an issuer outside the trusted proof allowlist", () => {
+        const gate = createGate();
+        const input = spec("browser-untrusted-condition-verifier", [
+          condition("a", { verifierIds: [SPEC] }),
+        ]);
+        equal(register(gate, input).reason, "UNTRUSTED_CONDITION_VERIFIER");
+        equal(goalStatusAt(gate, input.goalId).status, "UNKNOWN");
+      });
+
       test("goal without required postconditions is rejected", () => {
         const gate = createGate();
         const input = spec("browser-empty", []);
