@@ -2,6 +2,10 @@ name: Fact locator pairing browser A/B
 on:
   pull_request:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -53,6 +57,44 @@ jobs:
         with:
           ref: 5d0752ca2271a31639e8622f1eec6321703e82fd
           path: sensory-baseline
+      - name: Validate core and locator workflow YAML for duplicate keys
+        working-directory: candidate
+        timeout-minutes: 1
+        run: |
+          ruby <<'RUBY'
+          require "psych"
+
+          def validate_node(node, path, location = "$")
+            return unless node
+            if node.is_a?(Psych::Nodes::Mapping)
+              seen = {}
+              node.children.each_slice(2).with_index do |(key, value), index|
+                key_value = key.is_a?(Psych::Nodes::Scalar) ? key.value : nil
+                if key_value && seen.key?(key_value)
+                  abort "#{path}: duplicate YAML key #{key_value.inspect} at #{location}"
+                end
+                seen[key_value] = true if key_value
+                validate_node(key, path, "#{location}.key[#{index}]")
+                validate_node(value, path, "#{location}.#{key_value || index}")
+              end
+            elsif node.is_a?(Psych::Nodes::Sequence)
+              node.children.each_with_index do |child, index|
+                validate_node(child, path, "#{location}[#{index}]")
+              end
+            end
+          end
+
+          paths = [
+            ".github/workflows/epistemic-grounding-regression.yml",
+            ".github/workflows/fact-locator-pairing.yml"
+          ]
+          paths.each do |path|
+            document = Psych.parse_file(path)
+            abort "#{path}: empty YAML document" unless document&.root
+            validate_node(document.root, path)
+            puts "#{path}: YAML parsed with no duplicate mapping keys"
+          end
+          RUBY
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -61,19 +103,41 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
-        run: npm install --no-audit --no-fund
-      - name: Share locked dependencies with pinned SDR baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
-      - name: Share locked dependencies with pinned graph baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/graph-baseline/node_modules"
-      - name: Share locked dependencies with validation-yield baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
-      - name: Share locked dependencies with rumination baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/rumination-baseline/node_modules"
-      - name: Share locked dependencies with curiosity baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/curiosity-baseline/node_modules"
-      - name: Share locked dependencies with sensory-sweep baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/sensory-baseline/node_modules"
+        timeout-minutes: 5
+        run: npm install --no-save --package-lock=false --no-audit --no-fund
+      - name: Verify identical dependency manifests and share candidate node_modules
+        timeout-minutes: 2
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+
+          const roots = [
+            "candidate",
+            "selector-baseline",
+            "graph-baseline",
+            "validation-yield-baseline",
+            "rumination-baseline",
+            "curiosity-baseline",
+            "sensory-baseline"
+          ];
+          const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+          const candidatePackage = sha256("candidate/package.json");
+          const candidateLock = sha256("candidate/package-lock.json");
+          for (const root of roots.slice(1)) {
+            if (sha256(`${root}/package.json`) !== candidatePackage) {
+              throw new Error(`Pinned package.json differs: ${root}`);
+            }
+            if (sha256(`${root}/package-lock.json`) !== candidateLock) {
+              throw new Error(`Pinned package-lock.json differs: ${root}`);
+            }
+          }
+          console.log(`Exact package.json and package-lock parity verified across ${roots.length} checkouts`);
+          NODE
+          for baseline in selector-baseline graph-baseline validation-yield-baseline rumination-baseline curiosity-baseline sensory-baseline; do
+            ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
+          done
+
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
@@ -100,6 +164,7 @@ jobs:
           npx vite --host 127.0.0.1 --port 4179 --strictPort > /tmp/missing-locator-baseline.log 2>&1 &
           echo $! > /tmp/missing-locator-baseline.pid
       - name: Wait for both servers
+        timeout-minutes: 3
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4177/ >/dev/null && curl -fsS http://127.0.0.1:4178/ >/dev/null && curl -fsS http://127.0.0.1:4179/ >/dev/null; then
@@ -117,6 +182,7 @@ jobs:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           SENSORY_SWEEP_SAMPLES: 7
           SENSORY_SWEEP_FILES: 8000
+        timeout-minutes: 8
         run: node experiments/sensory_sweep_bounded_browser_ab.mjs
       - name: Run temporary SDR ownership source-module Chromium A/B
         working-directory: candidate
@@ -125,6 +191,7 @@ jobs:
           BASELINE_SHA: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
           TEMP_INQUIRY_SDR_SAMPLES: 7
           TEMP_INQUIRY_SDR_ITERATIONS: 2100
+        timeout-minutes: 6
         run: node experiments/temporary_inquiry_sdr_ownership_browser_ab.mjs
       - name: Run graph scan fairness source-module Chromium A/B
         working-directory: candidate
@@ -132,6 +199,7 @@ jobs:
           BASELINE_ROOT: ../graph-baseline
           BASELINE_SHA: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
           GRAPH_SCAN_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/selector_graph_scan_fairness_browser_ab.mjs
       - name: Run selector validation-yield source-module Chromium A/B
         working-directory: candidate
@@ -140,6 +208,7 @@ jobs:
           BASELINE_SHA: a74140dcd0aa447bf69e7ecdb110693381b85e5b
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           SELECTOR_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_yield_browser_ab.mjs
       - name: Run rumination signature source-module Chromium A/B
         working-directory: candidate
@@ -148,6 +217,7 @@ jobs:
           BASELINE_SHA: 25dd6a578da6d51241be96123b033d65034b271a
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           RUMINATION_AB_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/rumination_signature_contract_browser_ab.mjs
       - name: Run selector curiosity-drive source-module Chromium A/B
         working-directory: candidate
@@ -156,30 +226,36 @@ jobs:
           BASELINE_SHA: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
           CURIOSITY_DRIVE_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4177
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/fact_locator_pairing_browser_ab.mjs
       - name: Run missing-locator Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4179
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/missing_locator_browser_ab.mjs
       - name: Run polarity conflict and state-transition Chromium A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4179
           CANDIDATE_URL: http://127.0.0.1:4178
+        timeout-minutes: 5
         run: node experiments/polarity_conflict_transitions_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run lint
       - name: Production build candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run build
       - name: Upload locator-pairing evidence
         if: always()

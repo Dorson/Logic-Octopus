@@ -2,6 +2,10 @@ name: Core interaction browser A/B regressions
 on:
   pull_request:
     branches: [main]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 jobs:
@@ -37,24 +41,51 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-      - name: Install baseline dependencies
-        working-directory: baseline
-        run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
-        run: npm install --no-audit --no-fund
-      - name: Install fact-memory baseline dependencies
-        working-directory: fact-baseline
-        run: npm install --no-audit --no-fund
-      - name: Install state-transition baseline dependencies
-        working-directory: state-baseline
-        run: npm install --no-audit --no-fund
-      - name: Install negative-fact baseline dependencies
-        working-directory: negative-baseline
-        run: npm install --no-audit --no-fund
+        timeout-minutes: 5
+        run: npm install --no-save --package-lock=false --no-audit --no-fund
       - name: Install Playwright test runner
         working-directory: candidate
+        timeout-minutes: 5
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Verify pinned dependency parity and share candidate node_modules
+        timeout-minutes: 2
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+
+          const roots = ["candidate", "baseline", "fact-baseline", "state-baseline", "negative-baseline"];
+          const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+          const dependencyShape = (root) => {
+            const pkg = JSON.parse(readFileSync(`${root}/package.json`, "utf8"));
+            const devDependencies = { ...(pkg.devDependencies || {}) };
+            delete devDependencies.playwright;
+            return JSON.stringify({
+              dependencies: pkg.dependencies || {},
+              devDependencies,
+              optionalDependencies: pkg.optionalDependencies || {},
+              peerDependencies: pkg.peerDependencies || {}
+            });
+          };
+
+          const candidateLock = sha256("candidate/package-lock.json");
+          const candidateShape = dependencyShape("candidate");
+          for (const root of roots.slice(1)) {
+            if (sha256(`${root}/package-lock.json`) !== candidateLock) {
+              throw new Error(`Pinned dependency lock differs: ${root}`);
+            }
+            if (dependencyShape(root) !== candidateShape) {
+              throw new Error(`Pinned dependency manifest differs: ${root}`);
+            }
+          }
+          console.log(`Dependency parity verified for ${roots.length} checkouts; lock sha256=${candidateLock}`);
+          NODE
+          for baseline in baseline fact-baseline state-baseline negative-baseline; do
+            ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
+          done
 
       - name: Install Chromium
         working-directory: candidate
@@ -85,6 +116,7 @@ jobs:
           npx vite --host 127.0.0.1 --port 4181 --strictPort > /tmp/negative-baseline.log 2>&1 &
           echo $! > /tmp/negative-baseline.pid
       - name: Wait for both servers
+        timeout-minutes: 3
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null && curl -fsS http://127.0.0.1:4175/ >/dev/null && curl -fsS http://127.0.0.1:4176/ >/dev/null && curl -fsS http://127.0.0.1:4181/ >/dev/null; then
@@ -100,6 +132,7 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
           REASONING_CACHE_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/reasoning_cache_freshness_browser_ab.mjs
       - name: Run concurrent user-turn browser A/B
         working-directory: candidate
@@ -107,21 +140,25 @@ jobs:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
           USER_QUEUE_SAMPLES: 7
+        timeout-minutes: 5
         run: node experiments/concurrent_user_turns_browser_ab.mjs
       - name: Run possessive dialogue-context browser A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/dialogue_possessive_context_browser_ab.mjs
       - name: Run structured fact-memory browser diagnostic
         working-directory: candidate
         env:
           FACT_MEMORY_BASELINE_URL: http://127.0.0.1:4175
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 6
         run: node experiments/structured_fact_recall_browser_ab.mjs
       - name: Run fact correction and retraction browser A/B
         working-directory: candidate
+        timeout-minutes: 10
         env:
           FACT_STATE_BASELINE_URL: http://127.0.0.1:4176
           CANDIDATE_URL: http://127.0.0.1:4174
@@ -131,47 +168,57 @@ jobs:
         env:
           BASELINE_URL: http://127.0.0.1:4181
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/negative_fact_polarity_browser_ab.mjs
       - name: Run polarity conflict and state-transition browser A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4181
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/polarity_conflict_transitions_browser_ab.mjs
       - name: Run internal-only assumption verification tests
         working-directory: candidate
+        timeout-minutes: 5
         run: node --test --test-force-exit experiments/assumption_verifier_internal_only.test.mjs
       - name: Run web-fetch redirect and credential isolation browser regression
         working-directory: candidate
         env:
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/web_fetch_redirect_safety_browser.mjs
       - name: Run epistemic grounding and dialogue synergy unit tests
         working-directory: candidate
+        timeout-minutes: 5
         run: node --test --test-force-exit experiments/epistemic_context_grounding.test.mjs experiments/dialogue_structured_synergy.test.mjs
       - name: Run epistemic context grounding browser A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/epistemic_context_grounding_browser_ab.mjs
       - name: Run epistemic grounding dispatch browser A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4173
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/epistemic_grounding_dispatch_browser_ab.mjs
       - name: Run cross-turn fact anaphora and deictic reasoning browser A/B
         working-directory: candidate
         env:
           BASELINE_URL: http://127.0.0.1:4181
           CANDIDATE_URL: http://127.0.0.1:4174
+        timeout-minutes: 5
         run: node experiments/cross_turn_fact_anaphora_browser_ab.mjs
       - name: Type-check candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run lint
       - name: Production build candidate
         working-directory: candidate
+        timeout-minutes: 5
         run: npm run build
       - name: Upload A/B evidence
         if: always()
