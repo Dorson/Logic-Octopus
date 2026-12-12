@@ -1,0 +1,42 @@
+name: Consequence ledger logic regression
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  consequence-ledger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install repository dependencies
+        run: npm install --no-audit --no-fund
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/cognition/ConsequenceLedger.js
+          node --check experiments/consequence_ledger_logic_bench.mjs
+          node --check experiments/consequence_ledger_encapsulation_test.mjs
+          node --check experiments/consequence_ledger_browser.mjs
+      - name: Run deterministic consequence-ledger adversarial benchmark
+        run: npm run test:consequence-ledger:logic
+      - name: Run real Chromium consequence-ledger regression
+        run: npm run test:consequence-ledger:browser
+      - name: Type-check candidate
+        run: npm run lint
+      - name: Production build candidate
+        run: npm run build
+      - name: Upload benchmark and browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: consequence-ledger-evidence
+          path: artifacts/consequence-ledger/*.json
+          if-no-files-found: warn

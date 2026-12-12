@@ -11,7 +11,9 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "audit:pages": "node experiments/audit_github_pages_static.mjs",
-    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs"
+    "smoke:pages": "node experiments/smoke_github_pages_browser.mjs",
+    "test:consequence-ledger:logic": "node experiments/consequence_ledger_logic_bench.mjs && node experiments/consequence_ledger_encapsulation_test.mjs",
+    "test:consequence-ledger:browser": "node experiments/consequence_ledger_browser.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
