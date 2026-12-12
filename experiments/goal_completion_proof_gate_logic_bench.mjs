@@ -193,6 +193,16 @@ test("goal registration rejects future timestamps", () => {
   assert.equal(register(gate(), input, specReceipt(input), BASE + 10_000).reason, "INVALID_GOAL_SPEC");
 });
 
+test("invalid evaluation clocks cannot bypass future-time checks", () => {
+  const input = spec("goal.invalid-now");
+  assert.equal(gate().registerGoal(input, specReceipt(input), Number.NaN).reason, "INVALID_EVALUATION_TIME");
+  const instance = gate();
+  register(instance, input);
+  const event = proof(input.goalId, "file.exists");
+  assert.equal(instance.recordProof(event, proofReceipt(event), Number.NaN).reason, "INVALID_EVALUATION_TIME");
+  assert.equal(instance.getMetrics().proofCount, 0);
+});
+
 test("duplicate and malformed condition IDs are rejected", () => {
   const duplicate = spec("goal.duplicate-conditions", [condition("same"), condition("same")]);
   assert.equal(register(gate(), duplicate).reason, "INVALID_REQUIRED_CONDITIONS");
