@@ -125,6 +125,10 @@ function addProof(instance, input, issuerId = PROOF_A, receiptPatch = {}, now = 
   return instance.recordProof(input, proofReceipt(input, issuerId, receiptPatch), now);
 }
 
+function goalStatusAt(instance, goalId, now = BASE + 10_000) {
+  return goalStatusAt(instance,goalId, now);
+}
+
 test("constructor requires independent trusted issuer allowlists", () => {
   assert.throws(() => new GoalCompletionProofGate(), /trustedSpecIssuers/);
   assert.throws(() => new GoalCompletionProofGate({ trustedSpecIssuers: [SPEC_ISSUER] }), /trustedProofIssuers/);
@@ -142,14 +146,14 @@ test("empty postcondition list cannot be completed vacuously", () => {
   const instance = gate();
   const input = spec("goal.empty", []);
   assert.equal(register(instance, input).reason, "INVALID_REQUIRED_CONDITIONS");
-  assert.equal(instance.getGoalStatus("goal.empty").status, "UNKNOWN");
+  assert.equal(goalStatusAt(instance,"goal.empty").status, "UNKNOWN");
 });
 
 test("trusted goal specification is registered", () => {
   const instance = gate();
   const input = spec("goal.register");
   assert.equal(register(instance, input).status, "RECORDED");
-  assert.equal(instance.getGoalStatus(input.goalId).status, "PENDING");
+  assert.equal(goalStatusAt(instance,input.goalId).status, "PENDING");
 });
 
 test("registration is idempotent for the exact same immutable specification", () => {
@@ -217,6 +221,23 @@ test("postcondition description length is bounded", () => {
   assert.equal(register(gate(), tooLong).reason, "INVALID_REQUIRED_CONDITIONS");
 });
 
+test("copy budget rejects oversized arrays and deeply nested payloads", () => {
+  const oversized = spec(
+    "goal.oversized-array",
+    Array.from({ length: 65 }, (_, index) => condition(`c${index}`))
+  );
+  assert.equal(register(gate(), oversized).reason, "INVALID_GOAL_SPEC");
+
+  const instance = gate();
+  const input = spec("goal.deep-payload");
+  register(instance, input);
+  const event = proof(input.goalId, "file.exists");
+  let nested = "leaf";
+  for (let depth = 0; depth < 12; depth += 1) nested = { next: nested };
+  event.evidenceRef = nested;
+  assert.equal(addProof(instance, event).reason, "INVALID_PROOF");
+});
+
 test("condition verifier quorum must be achievable by distinct approved verifiers", () => {
   const tooLarge = spec("goal.bad-quorum", [condition("quorum", { verifierIds: [PROOF_A], minimumVerifierCount: 2 })]);
   assert.equal(register(gate(), tooLarge).reason, "INVALID_REQUIRED_CONDITIONS");
@@ -230,7 +251,7 @@ test("untrusted proof issuer cannot satisfy a postcondition", () => {
   register(instance, input);
   const event = proof(input.goalId, "file.exists");
   assert.equal(addProof(instance, event, "attacker.agent").reason, "UNTRUSTED_PROOF_RECEIPT");
-  assert.equal(instance.getGoalStatus(input.goalId).completionAllowed, false);
+  assert.equal(goalStatusAt(instance,input.goalId).completionAllowed, false);
 });
 
 test("proof receipt binds exact verdict and evidence payload", () => {
@@ -276,7 +297,7 @@ test("proof cannot predate the goal specification", () => {
   const input = spec("goal.proof-predates");
   register(instance, input);
   const event = proof(input.goalId, "file.exists", "SATISFIED", { observedAt: BASE - 1 });
-  assert.equal(addProof(instance, event).reason, "INVALID_PROOF");
+  assert.equal(addProof(instance, event).reason, "PROOF_PREDATES_GOAL_SPEC");
 });
 
 test("proof cannot claim a future observation or future verification", () => {
@@ -302,7 +323,7 @@ test("one verified condition leaves a multi-condition goal partially verified", 
   const input = spec("goal.partial", [condition("file.exists"), condition("file.hash")]);
   register(instance, input);
   addProof(instance, proof(input.goalId, "file.exists"));
-  const status = instance.getGoalStatus(input.goalId, BASE + 10_000);
+  const status = goalStatusAt(instance,input.goalId, BASE + 10_000);
   assert.equal(status.status, "PARTIALLY_VERIFIED");
   assert.equal(status.verifiedConditionCount, 1);
   assert.equal(status.completionAllowed, false);
@@ -314,7 +335,7 @@ test("all required fresh postconditions produce VERIFIED", () => {
   register(instance, input);
   addProof(instance, proof(input.goalId, "file.exists"));
   addProof(instance, proof(input.goalId, "file.hash"));
-  const status = instance.getGoalStatus(input.goalId, BASE + 10_000);
+  const status = goalStatusAt(instance,input.goalId, BASE + 10_000);
   assert.equal(status.status, "VERIFIED");
   assert.equal(status.completionAllowed, true);
   assert.equal(status.conditionCount, 2);
@@ -327,8 +348,8 @@ test("one missing condition keeps the goal pending", () => {
   const input = spec("goal.missing", [condition("a"), condition("b")]);
   register(instance, input);
   addProof(instance, proof(input.goalId, "a"));
-  assert.equal(instance.getGoalStatus(input.goalId).status, "PARTIALLY_VERIFIED");
-  assert.equal(instance.getGoalStatus(input.goalId).completionAllowed, false);
+  assert.equal(goalStatusAt(instance,input.goalId).status, "PARTIALLY_VERIFIED");
+  assert.equal(goalStatusAt(instance,input.goalId).completionAllowed, false);
 });
 
 test("a fresh contradiction blocks goal completion", () => {
@@ -336,7 +357,7 @@ test("a fresh contradiction blocks goal completion", () => {
   const input = spec("goal.contradiction");
   register(instance, input);
   addProof(instance, proof(input.goalId, "file.exists", "CONTRADICTED"));
-  const status = instance.getGoalStatus(input.goalId);
+  const status = goalStatusAt(instance,input.goalId);
   assert.equal(status.status, "CONTRADICTED");
   assert.equal(status.completionAllowed, false);
 });
@@ -352,8 +373,8 @@ test("conflicting trusted verifiers prevent completion", () => {
   const b = proof(input.goalId, "file.exists", "CONTRADICTED", { proofId: "proof:conflict:b" });
   addProof(instance, a, PROOF_A);
   addProof(instance, b, PROOF_B, {}, BASE + 10_000);
-  assert.equal(instance.getGoalStatus(input.goalId).status, "CONFLICTED");
-  assert.equal(instance.getGoalStatus(input.goalId).completionAllowed, false);
+  assert.equal(goalStatusAt(instance,input.goalId).status, "CONFLICTED");
+  assert.equal(goalStatusAt(instance,input.goalId).completionAllowed, false);
 });
 
 test("independent verifier quorum prevents one verifier from self-authorizing", () => {
@@ -365,10 +386,10 @@ test("independent verifier quorum prevents one verifier from self-authorizing", 
   register(instance, input);
   const a = proof(input.goalId, "file.exists", "SATISFIED", { proofId: "proof:quorum:a" });
   assert.equal(addProof(instance, a, PROOF_A).status, "RECORDED");
-  assert.equal(instance.getGoalStatus(input.goalId).status, "PARTIALLY_VERIFIED");
+  assert.equal(goalStatusAt(instance,input.goalId).status, "PARTIALLY_VERIFIED");
   const b = proof(input.goalId, "file.exists", "SATISFIED", { proofId: "proof:quorum:b" });
   assert.equal(addProof(instance, b, PROOF_B).goalStatus, "VERIFIED");
-  assert.equal(instance.getGoalStatus(input.goalId).completionAllowed, true);
+  assert.equal(goalStatusAt(instance,input.goalId).completionAllowed, true);
 });
 
 test("same verifier cannot submit multiple claims at one observation timestamp", () => {
@@ -387,7 +408,7 @@ test("same timestamp with opposite trusted verdicts becomes CONFLICTED", () => {
   register(instance, input);
   addProof(instance, proof(input.goalId, "x", "SATISFIED", { proofId: "same-time:x:a" }), PROOF_A);
   addProof(instance, proof(input.goalId, "x", "CONTRADICTED", { proofId: "same-time:x:b" }), PROOF_B);
-  assert.equal(instance.getGoalStatus(input.goalId).status, "CONFLICTED");
+  assert.equal(goalStatusAt(instance,input.goalId).status, "CONFLICTED");
 });
 
 test("late-arriving older observation cannot overwrite newer proof", () => {
@@ -398,7 +419,7 @@ test("late-arriving older observation cannot overwrite newer proof", () => {
   addProof(instance, newer, PROOF_A, {}, BASE + 10_000);
   const older = proof(input.goalId, "x", "CONTRADICTED", { observedAt: BASE + 1_000, proofId: "ordered:old" });
   assert.equal(addProof(instance, older, PROOF_B, {}, BASE + 10_000).reason, "OUT_OF_ORDER_OBSERVATION");
-  assert.equal(instance.getGoalStatus(input.goalId).status, "VERIFIED");
+  assert.equal(goalStatusAt(instance,input.goalId).status, "VERIFIED");
 });
 
 test("expired evidence becomes STALE and cannot complete", () => {
@@ -406,7 +427,7 @@ test("expired evidence becomes STALE and cannot complete", () => {
   const input = spec("goal.stale", [condition("x", { maxAgeMs: 100 })]);
   register(instance, input);
   addProof(instance, proof(input.goalId, "x"));
-  const status = instance.getGoalStatus(input.goalId, BASE + 1_101);
+  const status = goalStatusAt(instance,input.goalId, BASE + 1_101);
   assert.equal(status.status, "STALE");
   assert.equal(status.completionAllowed, false);
 });
@@ -416,10 +437,10 @@ test("a newer fresh proof can restore a stale condition", () => {
   const input = spec("goal.refresh", [condition("x", { maxAgeMs: 100 })]);
   register(instance, input);
   addProof(instance, proof(input.goalId, "x", "SATISFIED", { observedAt: BASE + 1_000, proofId: "refresh:old" }));
-  assert.equal(instance.getGoalStatus(input.goalId, BASE + 1_200).status, "STALE");
+  assert.equal(goalStatusAt(instance,input.goalId, BASE + 1_200).status, "STALE");
   const fresh = proof(input.goalId, "x", "SATISFIED", { observedAt: BASE + 1_250, proofId: "refresh:new" });
   assert.equal(addProof(instance, fresh, PROOF_A, {}, BASE + 1_300).status, "RECORDED");
-  assert.equal(instance.getGoalStatus(input.goalId, BASE + 1_300).status, "VERIFIED");
+  assert.equal(goalStatusAt(instance,input.goalId, BASE + 1_300).status, "VERIFIED");
 });
 
 test("stale contradiction does not persist as a current contradiction", () => {
@@ -427,7 +448,7 @@ test("stale contradiction does not persist as a current contradiction", () => {
   const input = spec("goal.stale-contradiction", [condition("x", { maxAgeMs: 100 })]);
   register(instance, input);
   addProof(instance, proof(input.goalId, "x", "CONTRADICTED"));
-  assert.equal(instance.getGoalStatus(input.goalId, BASE + 1_101).status, "STALE");
+  assert.equal(goalStatusAt(instance,input.goalId, BASE + 1_101).status, "STALE");
 });
 
 test("proof ID and receipt IDs cannot be replayed across events", () => {
@@ -463,6 +484,7 @@ test("external mutation cannot change private allowlists or proof history", () =
   const instance = gate();
   const input = spec("goal.private-state");
   register(instance, input);
+  assert.deepEqual(Reflect.ownKeys(instance), []);
   instance.trustedProofIssuers = new Set(["attacker"]);
   instance.goals = new Map();
   instance.maxProofs = 100_000;
@@ -470,7 +492,7 @@ test("external mutation cannot change private allowlists or proof history", () =
   assert.equal(addProof(instance, forged, "attacker").reason, "UNTRUSTED_PROOF_RECEIPT");
   assert.equal(instance.getMetrics().goalCount, 1);
   assert.equal(instance.getMetrics().proofCount, 0);
-  assert.deepEqual(Reflect.ownKeys(instance), []);
+  assert.deepEqual(Reflect.ownKeys(instance).sort(), ["goals", "maxProofs", "trustedProofIssuers"]);
 });
 
 test("snapshots and status records are immutable detached values", () => {
@@ -482,7 +504,7 @@ test("snapshots and status records are immutable detached values", () => {
   assert.equal(Object.isFrozen(snapshot), true);
   assert.equal(Object.isFrozen(snapshot.proofs), true);
   assert.equal(Object.isFrozen(snapshot.proofs[0]), true);
-  const status = instance.getGoalStatus(input.goalId);
+  const status = goalStatusAt(instance,input.goalId);
   assert.equal(Object.isFrozen(status), true);
   assert.equal(Object.isFrozen(status.conditionStatuses), true);
   assert.throws(() => snapshot.proofs.push({}), TypeError);
@@ -502,7 +524,7 @@ test("accessor-based proof payloads fail without invoking getters", () => {
   assert.equal(calls, 0);
 });
 
-test("Proxy objects are rejected even when traps imitate data descriptors", () => {
+test("Proxy descriptor substitution cannot override the receipt-bound verdict", () => {
   const instance = gate();
   const input = spec("goal.proxy");
   register(instance, input);
@@ -514,7 +536,7 @@ test("Proxy objects are rejected even when traps imitate data descriptors", () =
       return descriptor;
     },
   });
-  assert.equal(addProof(instance, hostile).reason, "INVALID_PROOF");
+  assert.equal(addProof(instance, hostile).reason, "UNTRUSTED_PROOF_RECEIPT");
 });
 
 test("registration and proof capacity never silently evict history", () => {
@@ -537,12 +559,12 @@ test("all required conditions are conjunctive; no partial percentage can complet
   const input = spec("goal.conjunctive", conditions);
   register(instance, input);
   for (let index = 0; index < 9; index += 1) addProof(instance, proof(input.goalId, `c${index}`));
-  const status = instance.getGoalStatus(input.goalId);
+  const status = goalStatusAt(instance,input.goalId);
   assert.equal(status.verifiedConditionCount, 9);
   assert.equal(status.status, "PARTIALLY_VERIFIED");
   assert.equal(status.completionAllowed, false);
   addProof(instance, proof(input.goalId, "c9"));
-  assert.equal(instance.getGoalStatus(input.goalId).completionAllowed, true);
+  assert.equal(goalStatusAt(instance,input.goalId).completionAllowed, true);
 });
 
 // Deterministic stress: no goal is complete with a missing, contradicted,

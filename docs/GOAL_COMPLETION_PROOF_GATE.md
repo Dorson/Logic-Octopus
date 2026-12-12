@@ -43,7 +43,7 @@ No percentage threshold exists. All registered conditions are conjunctive: 9 out
 - Conflicting trusted verifier verdicts at the same observation timestamp block completion.
 - A late-arriving older observation cannot overwrite a newer observation.
 - Proofs become stale after the condition's configured maximum age; a newer verified observation is required to refresh them.
-- Receipt/proof replay, ID collisions, malformed DTOs, accessor fields, and Proxy payloads are rejected.
+- Receipt/proof replay, ID collisions, malformed DTOs, and accessor-bearing fields are rejected. Descriptor values are copied without reading accessor getters. The input contract requires plain data-transfer objects from the trusted adapter; JavaScript cannot generically identify a Proxy without invoking its traps, so descriptor-tampering payloads are additionally checked against the separately authenticated receipt.
 - State is private, snapshots are immutable, and capacity is bounded. Full capacity rejects new records rather than silently deleting history.
 
 The proof gate returns `completionAllowed: true` only when status is `VERIFIED`. It has no `completeGoal`, reward, node-utility, fitness, drive, or coherence method. The caller must still check its existing subgoal/dependency rules and then perform completion as a separate policy-controlled step.
@@ -51,6 +51,8 @@ The proof gate returns `completionAllowed: true` only when status is `VERIFIED`.
 ## Trust boundary
 
 This module validates receipt shape, scope, issuer allowlists, payload bindings, and time constraints. It does **not** implement cryptographic signature verification. The surrounding trust service must authenticate signatures and issue trusted immutable DTOs before calling the gate. Synthetic tests model that already-authenticated caller; they do not prove external truth.
+
+The DTO boundary also matters: the gate expects bounded, plain JSON-like records emitted by the trusted adapter. JavaScript has no standard, trap-free way to identify an arbitrary Proxy; inspecting a Proxy can execute its traps. A Proxy that changes a signed proof field is rejected when the copied value no longer matches the separately authenticated receipt, but callers must not pass arbitrary application objects or Proxy wrappers across this boundary.
 
 Likewise, `kind` is a verifier-registry key, not an arbitrary predicate or code expression. A trusted registry must map the key to a safe, deterministic verifier appropriate to the domain. For a factual claim, the factual claim verifier and evidence provenance remain separate from operational tool success.
 
@@ -69,7 +71,7 @@ The deterministic logic suite covers:
 - Single and multi-condition conjunctive proof requirements.
 - Quorum across independent verifier IDs; duplicate same-issuer observations do not inflate quorum.
 - Satisfied, contradicted, stale, refreshed, conflicting, partially verified, and out-of-order states.
-- Accessor/Proxy payloads, private state, immutable snapshots, and bounded capacity.
+- Accessor-bearing payloads (without getter execution), receipt-bound rejection of descriptor-tampering Proxy payloads, private state, immutable snapshots, and bounded input/history capacity.
 - A deterministic 250-goal generated matrix with one to six postconditions per goal; completion is allowed only for goals where every condition is fresh and has its configured quorum.
 
 The browser harness imports the committed module over HTTP in headless Chromium and tests the essential proof-state transitions. CI additionally runs TypeScript validation, the production build/structural audit, and uploads machine-readable evidence.

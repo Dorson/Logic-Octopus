@@ -82,6 +82,8 @@
         gate.registerGoal(input, specReceipt(input), BASE + 10_000);
       const add = (gate, event, issuer = A) =>
         gate.recordProof(event, proofReceipt(event, issuer), BASE + 10_000);
+      const goalStatusAt = (gate, goalId, now = BASE + 10_000) =>
+        goalStatusAt(gate,goalId, now);
 
       test("ES module loads in Chromium", () => equal(typeof GoalCompletionProofGate, "function"));
 
@@ -89,14 +91,14 @@
         const gate = createGate();
         const input = spec("browser-empty", []);
         equal(register(gate, input).reason, "INVALID_REQUIRED_CONDITIONS");
-        equal(gate.getGoalStatus(input.goalId).status, "UNKNOWN");
+        equal(goalStatusAt(gate,input.goalId).status, "UNKNOWN");
       });
 
       test("registered goal starts pending", () => {
         const gate = createGate();
         const input = spec("browser-pending", [condition("a")]);
         equal(register(gate, input).status, "RECORDED");
-        equal(gate.getGoalStatus(input.goalId).status, "PENDING");
+        equal(goalStatusAt(gate,input.goalId).status, "PENDING");
       });
 
       test("one verified condition cannot satisfy a second required condition", () => {
@@ -104,8 +106,8 @@
         const input = spec("browser-partial", [condition("a"), condition("b")]);
         register(gate, input);
         add(gate, proof(input.goalId, "a"));
-        equal(gate.getGoalStatus(input.goalId).status, "PARTIALLY_VERIFIED");
-        equal(gate.getGoalStatus(input.goalId).completionAllowed, false);
+        equal(goalStatusAt(gate,input.goalId).status, "PARTIALLY_VERIFIED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
       });
 
       test("all required conditions must be freshly verified", () => {
@@ -114,7 +116,7 @@
         register(gate, input);
         add(gate, proof(input.goalId, "a"));
         add(gate, proof(input.goalId, "b"));
-        const status = gate.getGoalStatus(input.goalId);
+        const status = goalStatusAt(gate,input.goalId);
         equal(status.status, "VERIFIED");
         equal(status.completionAllowed, true);
         equal(status.verifiedConditionCount, 2);
@@ -125,8 +127,8 @@
         const input = spec("browser-contradicted", [condition("a")]);
         register(gate, input);
         add(gate, proof(input.goalId, "a", "CONTRADICTED"));
-        equal(gate.getGoalStatus(input.goalId).status, "CONTRADICTED");
-        equal(gate.getGoalStatus(input.goalId).completionAllowed, false);
+        equal(goalStatusAt(gate,input.goalId).status, "CONTRADICTED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
       });
 
       test("conflicting verifiers block completion", () => {
@@ -135,8 +137,8 @@
         register(gate, input);
         add(gate, proof(input.goalId, "a", "SATISFIED", A, "a"), A);
         add(gate, proof(input.goalId, "a", "CONTRADICTED", B, "b"), B);
-        equal(gate.getGoalStatus(input.goalId).status, "CONFLICTED");
-        equal(gate.getGoalStatus(input.goalId).completionAllowed, false);
+        equal(goalStatusAt(gate,input.goalId).status, "CONFLICTED");
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, false);
       });
 
       test("independent verifier quorum is required when configured", () => {
@@ -144,9 +146,9 @@
         const input = spec("browser-quorum", [condition("a", { verifierIds: [A, B], minimumVerifierCount: 2 })]);
         register(gate, input);
         add(gate, proof(input.goalId, "a", "SATISFIED", A, "a"), A);
-        equal(gate.getGoalStatus(input.goalId).status, "PARTIALLY_VERIFIED");
+        equal(goalStatusAt(gate,input.goalId).status, "PARTIALLY_VERIFIED");
         add(gate, proof(input.goalId, "a", "SATISFIED", B, "b"), B);
-        equal(gate.getGoalStatus(input.goalId).status, "VERIFIED");
+        equal(goalStatusAt(gate,input.goalId).status, "VERIFIED");
       });
 
       test("unapproved verifier is rejected", () => {
@@ -176,8 +178,8 @@
         const input = spec("browser-stale", [condition("a", { maxAgeMs: 100 })]);
         register(gate, input);
         add(gate, proof(input.goalId, "a"));
-        equal(gate.getGoalStatus(input.goalId, BASE + 1_101).status, "STALE");
-        equal(gate.getGoalStatus(input.goalId, BASE + 1_101).completionAllowed, false);
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_101).status, "STALE");
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_101).completionAllowed, false);
       });
 
       test("later fresh proof refreshes a stale condition", () => {
@@ -185,10 +187,10 @@
         const input = spec("browser-refresh", [condition("a", { maxAgeMs: 100 })]);
         register(gate, input);
         add(gate, proof(input.goalId, "a", "SATISFIED", A, "old", BASE + 1_000));
-        equal(gate.getGoalStatus(input.goalId, BASE + 1_200).status, "STALE");
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_200).status, "STALE");
         const newer = proof(input.goalId, "a", "SATISFIED", A, "new", BASE + 1_250);
         equal(gate.recordProof(newer, proofReceipt(newer), BASE + 1_300).status, "RECORDED");
-        equal(gate.getGoalStatus(input.goalId, BASE + 1_300).status, "VERIFIED");
+        equal(goalStatusAt(gate,input.goalId, BASE + 1_300).status, "VERIFIED");
       });
 
       test("late older proof cannot overwrite a newer observation", () => {
@@ -199,7 +201,7 @@
         gate.recordProof(fresh, proofReceipt(fresh), BASE + 10_000);
         const old = proof(input.goalId, "a", "CONTRADICTED", A, "old", BASE + 1_000);
         equal(gate.recordProof(old, proofReceipt(old), BASE + 10_000).reason, "OUT_OF_ORDER_OBSERVATION");
-        equal(gate.getGoalStatus(input.goalId).status, "VERIFIED");
+        equal(goalStatusAt(gate,input.goalId).status, "VERIFIED");
       });
 
       test("proof receipt cannot change verdict or evidence reference", () => {
@@ -231,7 +233,7 @@
         add(gate, proof(input.goalId, "a"));
         equal(typeof gate.completeGoal, "undefined");
         equal(typeof gate.awardReward, "undefined");
-        equal(gate.getGoalStatus(input.goalId).completionAllowed, true);
+        equal(goalStatusAt(gate,input.goalId).completionAllowed, true);
       });
 
       test("status snapshots are immutable", () => {
@@ -239,7 +241,7 @@
         const input = spec("browser-immutable", [condition("a")]);
         register(gate, input);
         add(gate, proof(input.goalId, "a"));
-        const status = gate.getGoalStatus(input.goalId);
+        const status = goalStatusAt(gate,input.goalId);
         assert(Object.isFrozen(status), "status must be immutable");
         assert(Object.isFrozen(status.conditionStatuses), "condition statuses must be immutable");
       });

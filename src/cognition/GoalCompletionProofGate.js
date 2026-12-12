@@ -16,6 +16,10 @@ const MAX_VERIFIERS_PER_CONDITION = 16;
 const MAX_DESCRIPTION_CHARS = 512;
 const MAX_QUORUM = 8;
 const MAX_PROOF_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+const MAX_COPY_DEPTH = 8;
+const MAX_COPY_NODES = 1_024;
+const MAX_COPY_ARRAY_LENGTH = 64;
+const MAX_COPY_OBJECT_KEYS = 16;
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const VERDICTS = Object.freeze(["SATISFIED", "CONTRADICTED"]);
 const GOAL_STATUSES = Object.freeze([
@@ -48,43 +52,58 @@ const isTime = (value) => Number.isSafeInteger(value) && value >= 0;
 const isRevision = (value) => Number.isSafeInteger(value) && value >= 1;
 const isDuration = (value) => Number.isSafeInteger(value) && value >= 1 && value <= MAX_PROOF_AGE_MS;
 
-function copyData(value, allowedFields = null) {
+function copyData(value, allowedFields = null, budget = { nodes: 0 }, depth = 0) {
   try {
+    // Bound recursive copying before inspecting nested values. Only descriptor
+    // values are read, so ordinary accessor properties are rejected without
+    // executing their getter.
+    if (depth > MAX_COPY_DEPTH || (budget.nodes += 1) > MAX_COPY_NODES) return null;
     if (value === null || typeof value === "string" || typeof value === "boolean") return value;
     if (typeof value === "number") return Number.isFinite(value) ? value : null;
     if (typeof value !== "object") return null;
+
     if (Array.isArray(value)) {
-      const descriptors = Object.getOwnPropertyDescriptors(value);
+      // Inspect length first so an oversized array is rejected before walking
+      // its entries or allocating a copied array.
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, "length");
+      const arrayLength = lengthDescriptor?.value;
+      if (!Number.isSafeInteger(arrayLength) || arrayLength < 0 ||
+          arrayLength > MAX_COPY_ARRAY_LENGTH) return null;
+
       const ownKeys = Reflect.ownKeys(value);
-      const arrayLength = descriptors.length?.value;
-      if (!Number.isSafeInteger(arrayLength) || arrayLength < 0) return null;
-      const output = [];
-      for (let index = 0; index < arrayLength; index += 1) {
-        const key = String(index);
-        const descriptor = descriptors[key];
-        if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) return null;
-        output.push(copyData(descriptor.value));
-        if (output[output.length - 1] === null && descriptor.value !== null) return null;
-      }
-      if (ownKeys.some((key) => key !== "length" && (typeof key !== "string" || !/^\d+$/.test(key)))) return null;
       if (ownKeys.length !== arrayLength + 1) return null;
-      structuredClone(value); // Reject Proxies, including nested Proxies with forged descriptors.
+      for (const key of ownKeys) {
+        if (key === "length") continue;
+        const index = Number(key);
+        if (typeof key !== "string" || !Number.isSafeInteger(index) ||
+            index < 0 || String(index) !== key || index >= arrayLength) return null;
+      }
+
+      const output = new Array(arrayLength);
+      for (let index = 0; index < arrayLength; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) return null;
+        const child = copyData(descriptor.value, null, budget, depth + 1);
+        if (child === null && descriptor.value !== null) return null;
+        output[index] = child;
+      }
       return output;
     }
+
     if (!isRecord(value)) return null;
     const keys = Reflect.ownKeys(value);
+    if (keys.length > MAX_COPY_OBJECT_KEYS) return null;
     const output = Object.create(null);
     for (const key of keys) {
       if (typeof key !== "string" || (allowedFields && !allowedFields.includes(key))) return null;
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !Object.hasOwn(descriptor, "value") || !descriptor.enumerable) return null;
-      const child = copyData(descriptor.value);
+      const child = copyData(descriptor.value, null, budget, depth + 1);
       if (child === null && descriptor.value !== null) return null;
       Object.defineProperty(output, key, {
         value: child, enumerable: true, writable: false, configurable: false,
       });
     }
-    structuredClone(value); // Data descriptors only; cloning rejects Proxy objects.
     return output;
   } catch {
     return null;
@@ -225,7 +244,7 @@ class GoalCompletionProofGate {
       registeredBy: authorization.issuerId,
     });
     if (existing) {
-      if (sameRecord(existing, record)) return { status: "DUPLICATE", goalId: spec.goalId };
+      if (sameRecord(existing.record, record)) return { status: "DUPLICATE", goalId: spec.goalId };
       return { status: "REJECTED", reason: "GOAL_ALREADY_REGISTERED" };
     }
     if (this.#receiptIds.has(authorization.receiptId)) return { status: "REJECTED", reason: "RECEIPT_REPLAY" };
