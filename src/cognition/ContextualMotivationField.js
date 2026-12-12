@@ -103,10 +103,14 @@ function contextOf(input = {}) {
     supplied.length === 0 ||
     supplied.length > MAX_CONTEXT_DIMENSIONS;
   for (const dimension of supplied.slice(0, MAX_CONTEXT_DIMENSIONS)) {
+    const canonicalKind = COMMON_DIMENSION_EXAMPLES.find(
+      (example) => example.key === dimension?.key
+    )?.kind;
     const valid =
       dimension && typeof dimension.key === "string" &&
       /^[a-z][a-zA-Z0-9_]{0,47}$/.test(dimension.key) &&
       (dimension.kind === "benefit" || dimension.kind === "cost") &&
+      (!canonicalKind || dimension.kind === canonicalKind) &&
       !activeDimensions.some((entry) => entry.key === dimension.key);
     if (!valid) {
       invalidDimensionSchema = true;
