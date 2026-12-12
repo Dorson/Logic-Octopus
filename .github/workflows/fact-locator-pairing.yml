@@ -65,19 +65,41 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Install candidate dependencies
         working-directory: candidate
-        run: npm install --no-audit --no-fund
-      - name: Share locked dependencies with pinned SDR baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/selector-baseline/node_modules"
-      - name: Share locked dependencies with pinned graph baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/graph-baseline/node_modules"
-      - name: Share locked dependencies with validation-yield baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/validation-yield-baseline/node_modules"
-      - name: Share locked dependencies with rumination baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/rumination-baseline/node_modules"
-      - name: Share locked dependencies with curiosity baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/curiosity-baseline/node_modules"
-      - name: Share locked dependencies with sensory-sweep baseline
-        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/sensory-baseline/node_modules"
+        timeout-minutes: 5
+        run: npm install --no-save --package-lock=false --no-audit --no-fund
+      - name: Verify identical dependency manifests and share candidate node_modules
+        timeout-minutes: 2
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { createHash } from "node:crypto";
+
+          const roots = [
+            "candidate",
+            "selector-baseline",
+            "graph-baseline",
+            "validation-yield-baseline",
+            "rumination-baseline",
+            "curiosity-baseline",
+            "sensory-baseline"
+          ];
+          const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+          const candidatePackage = sha256("candidate/package.json");
+          const candidateLock = sha256("candidate/package-lock.json");
+          for (const root of roots.slice(1)) {
+            if (sha256(`${root}/package.json`) !== candidatePackage) {
+              throw new Error(`Pinned package.json differs: ${root}`);
+            }
+            if (sha256(`${root}/package-lock.json`) !== candidateLock) {
+              throw new Error(`Pinned package-lock.json differs: ${root}`);
+            }
+          }
+          console.log(`Exact package.json and package-lock parity verified across ${roots.length} checkouts`);
+          NODE
+          for baseline in selector-baseline graph-baseline validation-yield-baseline rumination-baseline curiosity-baseline sensory-baseline; do
+            ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
+          done
+
       - name: Install missing-locator baseline dependencies
         working-directory: missing-baseline
         run: npm install --no-audit --no-fund
