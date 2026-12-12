@@ -177,11 +177,17 @@ export const MemoryCondenser = {
       const longTermPath = "/memory/long_term.txt";
       const timestamp = new Date().toISOString().split("T")[0];
       const entry = `\n\n--- ${timestamp} ---\n${summary}`;
-      requireVfsMutationSucceeded(
-        await VFS.append(longTermPath, entry),
-        "append",
-        longTermPath,
-      );
+
+      // A retry after a successful long-term append but a failed scratchpad
+      // replacement must not append the same compaction twice.
+      const existingLongTerm = await VFS.read(longTermPath);
+      if (typeof existingLongTerm !== "string" || !existingLongTerm.includes(entry)) {
+        requireVfsMutationSucceeded(
+          await VFS.append(longTermPath, entry),
+          "append",
+          longTermPath,
+        );
+      }
 
       // Keep the original scratchpad unless the long-term copy is stored and
       // the compacted replacement can also be committed successfully.
