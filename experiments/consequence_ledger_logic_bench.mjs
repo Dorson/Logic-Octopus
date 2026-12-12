@@ -357,6 +357,7 @@ check("continuous forecasts require a valid interval", () => {
   assert.equal(local.recordPrediction(p, predictionReceipt(p)).reason, "INVALID_CONTINUOUS_INTERVAL");
 });
 check("binary forecasts cannot smuggle an interval", () => {
+  const p = prediction("binary-interval", { lower: 0.2, upper: 0.8 });
   assert.equal(makeLedger().recordPrediction(p, predictionReceipt(p)).reason, "BINARY_FORECAST_MUST_NOT_DECLARE_INTERVAL");
 });
 
