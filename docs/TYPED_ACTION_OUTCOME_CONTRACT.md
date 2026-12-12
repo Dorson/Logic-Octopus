@@ -10,6 +10,8 @@ The live boundary does not currently receive ToolForge's optional transactional 
 
 The same boolean is then used for action statistics and the empirical transition model. In addition, the current action path adds a fixed `0.35` progress increment for any result it considers successful. Even an empty returned string is not a verified goal postcondition, so this is a direct conflation of execution return with goal progress.
 
+There is a second, downstream completion shortcut: when the progress counter reaches `0.85` or no queued tasks remain, ActionStreamEngine calls `goalManager.completeGoal(currentGoal.sdr, true)`. GoalManager can match that exact SDR object and remove the active goal after checking for active subgoals; it does not receive a verified goal-specific postcondition proof in this path. This prototype does not change that behavior. It makes the missing proof boundary explicit so a follow-on Goal Completion Proof Gate can be designed and tested before any production change.
+
 These are three different questions and must remain separate:
 
 1. **Tool execution:** Did the invocation return, explicitly fail, throw, time out, or produce an ambiguous/conflicting response?
@@ -70,7 +72,7 @@ This prototype does not modify production. Before integration:
 
 1. Decide whether ActionStream should adopt ToolForge transactional mode or an explicit typed wrapper; preserve any structured execution metadata before UI string normalization.
 2. Replace the substring heuristic with the typed execution adapter and update operational action metrics from its execution disposition.
-3. Remove the fixed progress increment. Progress should remain unchanged until a goal-specific postcondition verifier returns an authenticated assessment.
+3. Remove the fixed progress increment and the automatic completion shortcut. Progress should remain unchanged until a goal-specific postcondition verifier returns an authenticated assessment; `completeGoal(..., true)` must not be used as proof of achievement.
 4. Keep operational failure, internal reasoning support, and externally corroborated factual truth as distinct typed records with separate issuers and audit trails.
 5. A/B test existing ActionStream behavior against the candidate using both synthetic edge cases and real browser tool workflows. Measure false-positive success, false-negative failure, retry loops, goal completion accuracy, and latency.
 6. Only integrate if the candidate reduces classification errors without increasing false blocks, retry storms, or false goal completions.
