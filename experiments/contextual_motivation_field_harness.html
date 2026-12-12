@@ -8,7 +8,11 @@
   <pre id="result">RUNNING</pre>
   <script type="module">
     import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
-    import { ContextualMotivationField } from "/src/cognition/ContextualMotivationField.js";
+    import {
+      ContextualMotivationField,
+      MOTIVATION_VALID_SOURCES,
+      MOTIVATION_DIMENSION_EXAMPLES,
+    } from "/src/cognition/ContextualMotivationField.js";
 
     const errors = [];
     window.addEventListener("error", (event) => errors.push(String(event.message || "window error")));
@@ -771,6 +775,25 @@
           }
         }
 
+        if (
+          !Object.isFrozen(MOTIVATION_VALID_SOURCES) ||
+          !Object.isFrozen(MOTIVATION_DIMENSION_EXAMPLES) ||
+          !MOTIVATION_DIMENSION_EXAMPLES.every(Object.isFrozen)
+        ) {
+          throw new Error("Exported policy metadata is externally mutable.");
+        }
+        // Public metadata must not permit consumers to add sources or rewrite
+        // canonical dimensions (the mutation attempts are caught in strict mode).
+        let sourceMutationBlocked = false;
+        try { MOTIVATION_VALID_SOURCES.push("UNTRUSTED_SOURCE"); }
+        catch (_) { sourceMutationBlocked = true; }
+        let dimensionMutationBlocked = false;
+        try { MOTIVATION_DIMENSION_EXAMPLES.find(item => item.key === "risk").kind = "benefit"; }
+        catch (_) { dimensionMutationBlocked = true; }
+        if (!sourceMutationBlocked || !dimensionMutationBlocked) {
+          throw new Error("Public motivation metadata accepted mutation.");
+        }
+
         // Missing trusted risk/resource budgets, stale context, malformed bounds,
         // duplicate IDs, and invalid dynamic schemas must fail closed.
         const invalidTieBreak = evaluateCMF(field, [
@@ -916,7 +939,7 @@
           samples: 7,
           scenarioCount: scenarios.length,
           scenarioGatesPassed: scenarios.length * 7,
-          additionalAdversarialChecksPassed: 14,
+          additionalAdversarialChecksPassed: 15,
           nearEpsilonPermutationChecks: 6,
           generatedCloudFuzzTrials: 250,
           generatedCloudPermutationChecks: 250,
