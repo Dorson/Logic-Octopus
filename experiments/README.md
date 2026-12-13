@@ -2,6 +2,34 @@
 
 This folder contains isolated helpers for testing candidate changes before they are promoted to `main`.
 
+## Passive real ActionStream outcome trace
+
+`action_outcome_live_trace_browser.mjs` opens the actual application in Chromium and passively observes the autonomous scheduler and ActionStreamEngine. It sends no prompts, injects no goals, enqueues no tasks and invokes no tools itself. It records before/after scheduler and action counters, typed shadow dispositions, disagreement deltas, recent action labels, browser errors and periodic runtime snapshots.
+
+The default observation window is 90 seconds. Override with `ACTION_OUTCOME_LIVE_OBSERVE_MS` (30 seconds to 5 minutes). A run with no new action samples is reported as `INSUFFICIENT_SAMPLE`, not a pass.
+
+### Run locally
+
+Terminal 1:
+
+```bash
+git fetch origin
+git switch experiment/action-outcome-shadow-runtime-20261213
+npm ci --no-audit --no-fund
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+npm run dev
+```
+
+Terminal 2:
+
+```bash
+ACTION_OUTCOME_LIVE_OBSERVE_MS=90000 npm run trace:action-outcome:live
+```
+
+The report is written to `artifacts/action-outcome/action-outcome-live-trace.json`. Share that JSON to review actual natural tool outputs. Do not treat invocation-return disagreements as proof of goal success or failure.
+
+
 ## Swarm duplicate-message A/B benchmark
 
 `swarm_duplicate_dedupe_ab.mjs` serves the baseline and candidate source trees with Vite and runs the actual `PeerSwarm.prototype._handle()` implementation in two Chromium contexts. It imports the application's real `BloomFilter`, uses deterministic PING traces with a fake clock, alternates baseline/candidate order, and writes a JSON report.

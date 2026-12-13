@@ -6,6 +6,8 @@ import { bus } from "../bus.js";
 import { VFS } from "../vfs.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { classifyToolExecution } from "../cognition/ActionOutcomeContract.js";
+import { createActionOutcomeShadowTelemetry, recordActionOutcomeShadow, snapshotActionOutcomeShadowTelemetry } from "../cognition/ActionOutcomeShadowTelemetry.js";
 
 /**
  * ActionStreamEngine
@@ -31,6 +33,12 @@ export class ActionStreamEngine {
     this.totalPrerequisitesLearned = 0;
     this.actionStats = new Map(); // toolName -> { successes, failures, lastResult }
     this._isExecutingStream = false;
+    // Shadow-only: compare legacy result-string classification with typed invocation return.
+    this.actionOutcomeShadowTelemetry = createActionOutcomeShadowTelemetry();
+  }
+
+  getActionOutcomeShadowSnapshot() {
+    return snapshotActionOutcomeShadowTelemetry(this.actionOutcomeShadowTelemetry);
   }
 
   /**
@@ -449,22 +457,39 @@ export class ActionStreamEngine {
     let success = false;
     let progressDelta = 0;
     let nextStep = null;
+    let executionOutcome = null;
+    let outcomeShadowRecord = null;
 
     try {
       // Bound tool execution to 8000ms to prevent scheduler/watchdog stalls
       const toolTimeoutMs = 8000;
       let toolTimer = null;
+      let toolTimedOut = false;
       const timeoutPromise = new Promise((_, reject) => {
         toolTimer = setTimeout(
-          () => reject(new Error(`Tool [${task.tool}] execution timed out after ${toolTimeoutMs}ms`)),
+          () => {
+            toolTimedOut = true;
+            reject(new Error(`Tool [${task.tool}] execution timed out after ${toolTimeoutMs}ms`));
+          },
           toolTimeoutMs
         );
       });
       try {
-        res = await Promise.race([ToolForge.use(task.tool, task.args || ""), timeoutPromise]);
+        try {
+          res = await Promise.race([ToolForge.use(task.tool, task.args || ""), timeoutPromise]);
+        } catch (toolError) {
+          // The timeout flag comes from the timer boundary, never from parsing an error message.
+          executionOutcome = classifyToolExecution({
+            response: res,
+            thrown: toolTimedOut ? null : toolError,
+            timedOut: toolTimedOut,
+          });
+          throw toolError;
+        }
       } finally {
         if (toolTimer) clearTimeout(toolTimer);
       }
+      executionOutcome = classifyToolExecution({ response: res });
       const resStr = (res && typeof res === "object" && res.result !== undefined)
         ? String(res.result)
         : String(res || "");
@@ -476,6 +501,13 @@ export class ActionStreamEngine {
         resStr.includes("unknown");
 
       success = !isError;
+      // Compare only whether the invocation returned; this is not task-success or goal-proof evidence.
+      outcomeShadowRecord = recordActionOutcomeShadow(
+        this.actionOutcomeShadowTelemetry,
+        executionOutcome,
+        success,
+        task.tool
+      );
 
       // Update Tool Stats & Tool Affordance Registry
       const stat = this.actionStats.get(task.tool) || { successes: 0, failures: 0, lastResult: "" };
@@ -554,7 +586,11 @@ export class ActionStreamEngine {
         desc: task.desc,
         success,
         durationMs: Math.round(performance.now() - startTime),
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        executionDisposition: executionOutcome?.executionDisposition || "NOT_CLASSIFIED",
+        executionReasonCode: executionOutcome?.reasonCode || null,
+        invocationReturned: executionOutcome?.invocationReturned === true,
+        returnClassificationDisagreement: outcomeShadowRecord?.returnClassificationDisagreement ?? null
       });
       if (this.actionHistory.length > this.maxActionHistory) {
         this.actionHistory.shift();
@@ -566,6 +602,14 @@ export class ActionStreamEngine {
         msg: `[Action Stream] Execution error in ${task.tool}: ${err.message}`
       });
       success = false;
+      if (executionOutcome && !outcomeShadowRecord) {
+        outcomeShadowRecord = recordActionOutcomeShadow(
+          this.actionOutcomeShadowTelemetry,
+          executionOutcome,
+          false,
+          task.tool
+        );
+      }
     } finally {
       if (preStateSDR) {
         try { SDR.release(preStateSDR); } catch (e) {}

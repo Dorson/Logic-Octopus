@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import fs from "node:fs";
 
 const targetUrl = process.env.PROFILE_URL || "http://127.0.0.1:3000";
+const postPromptObservationMs = Math.max(1000, Math.min(60000, Number(process.env.PROFILE_POST_PROMPT_OBSERVE_MS || 15000) || 15000));
 const fallbackExec = "/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell";
 const executablePath = fs.existsSync(chromium.executablePath())
   ? chromium.executablePath()
@@ -24,7 +25,7 @@ try {
   // Wait 6 seconds to observe natural cognitive feed & cycles
   await page.waitForTimeout(6000);
 
-  const metrics = await page.evaluate(async () => {
+  const metrics = await page.evaluate(async (postPromptObservationMs) => {
     const o = window.Octopus;
     const feedNodes = Array.from(document.querySelectorAll("#cognitiveFeed > div, #terminal-log .t-msg"));
     const feedSample = feedNodes.slice(-20).map(n => (n.textContent || "").replace(/\s+/g, " ").trim());
@@ -92,6 +93,9 @@ try {
       openReplies.push({ q, reply: String(await o.handleUser(q) || "") });
     }
 
+    // Observe autonomous scheduling after the user prompts so the action shadow has a chance to collect real samples.
+    await new Promise(resolve => setTimeout(resolve, postPromptObservationMs));
+
     // 4. Click Card 122 controls
     const c122 = {};
     document.getElementById("btnSocmExact")?.click();
@@ -106,6 +110,15 @@ try {
     c122.speed = document.getElementById("socmBadge")?.textContent;
 
     return {
+      actionOutcomeObservationWindowMs: postPromptObservationMs,
+      actionOutcomeShadow: o.actionStream?.getActionOutcomeShadowSnapshot?.() || null,
+      recentActionOutcomes: (o.actionStream?.actionHistory || []).slice(-12).map(item => ({
+        tool: item.tool,
+        success: item.success,
+        executionDisposition: item.executionDisposition || null,
+        invocationReturned: item.invocationReturned ?? null,
+        returnClassificationDisagreement: item.returnClassificationDisagreement ?? null
+      })),
       graphSize: o.graph.nodes.size,
       socmMounted: Boolean(o.socm),
       mdlfMounted: Boolean(o.mdlf),
@@ -122,7 +135,7 @@ try {
       feedSampleCount: feedSample.length,
       feedSample: feedSample.slice(0, 8)
     };
-  });
+  }, postPromptObservationMs);
 
   console.log(JSON.stringify({ pageErrors, metrics }, null, 2));
 } finally {

@@ -1,6 +1,6 @@
 # Typed Action Outcome Contract
 
-**Status:** isolated research prototype; not wired into ActionStreamEngine, ToolForge, goal completion, reinforcement updates, or factual verification.
+**Status:** the typed classifier is connected to ActionStreamEngine in shadow-only mode. It records bounded runtime comparisons but does not govern action success, goal progress, goal completion, reinforcement updates, or factual verification.
 
 ## Problem observed in the current action path
 
@@ -19,6 +19,37 @@ These are three different questions and must remain separate:
 3. **Factual truth:** Is a factual claim independently corroborated by trusted evidence?
 
 Only the first question belongs in this contract. The other two stay `UNASSESSED`.
+
+## Shadow-only runtime observation
+
+ActionStreamEngine now classifies the raw ToolForge return (or the explicit invocation throw/timeout boundary) and stores a bounded in-memory comparison against the legacy substring heuristic. The production `success` boolean, action-stat updates, empirical transition learning, prerequisite routing, fixed progress increment, and goal-completion shortcut remain unchanged in this experiment.
+
+The comparison is deliberately narrow: it checks whether the old heuristic's success boolean agrees with `invocationReturned`. A disagreement is a classification mismatch, **not** proof that the tool operation succeeded or that a goal postcondition was achieved. `RETURNED_EMPTY` counts as an invocation return but carries no proof of task progress. The telemetry stores aggregate disposition counts and only the most recent 12 tool names/outcome labels; it does not persist arguments or result text. `getActionOutcomeShadowSnapshot()` exposes a frozen snapshot for diagnostics.
+
+The live profile helper includes this snapshot in its JSON output. A zero sample count means no ActionStream invocation was observed in that test window; it is not evidence that the classifier is correct or that the system is error-free.
+
+### Run the passive real-runtime trace
+
+Start the candidate branch in one terminal:
+
+```bash
+git fetch origin
+git switch experiment/action-outcome-shadow-runtime-20261213
+npm ci --no-audit --no-fund
+npm run dev
+```
+
+In a second terminal:
+
+```bash
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+ACTION_OUTCOME_LIVE_OBSERVE_MS=90000 npm run trace:action-outcome:live
+```
+
+Attach `artifacts/action-outcome/action-outcome-live-trace.json` for review. The passive trace is intentionally separate from the broader profile helper because it does not run synthetic contradiction fixtures or send dialogue prompts before observation. Increase the observation window to 180000 or 300000 ms only when 90 seconds records no tool executions but the scheduler is demonstrably running.
+
+For a cleaner sample, use `npm run trace:action-outcome:live`. This launches Chromium against the real application and passively observes the autonomous scheduler for 90 seconds by default (configurable up to five minutes). It does not submit prompts, inject goals, enqueue tasks, invoke tools, or fabricate outcomes. The JSON report records scheduler run/error counts, ActionStream execution totals, typed shadow samples, recent action labels, pause/visibility state, feed excerpts, browser errors and periodic runtime snapshots. It writes `artifacts/action-outcome/action-outcome-live-trace.json`. The run reports `INSUFFICIENT_SAMPLE` when no new execution is observed; that is a diagnostic result, not a passing correctness claim.
 
 ## Contract output
 
@@ -48,6 +79,8 @@ Run:
 ```bash
 npm run test:action-outcome:logic
 npm run test:action-outcome:browser
+npm run test:action-outcome:shadow
+npm run trace:action-outcome:live
 ```
 
 The logic benchmark compares the current main-branch string heuristic with the isolated contract over a fixture matrix including:
@@ -68,13 +101,12 @@ The real Chromium harness imports the committed module over HTTP and exercises t
 
 ## Promotion requirements
 
-This prototype does not modify production. Before integration:
+Shadow capture is now wired, but it does not change action behavior. The next gate is to run the live profile helper in a real browser session and inspect whether naturally occurring tool outputs produce mismatches. Before promoting any behavioral change:
 
-1. Decide whether ActionStream should adopt ToolForge transactional mode or an explicit typed wrapper; preserve any structured execution metadata before UI string normalization.
-2. Replace the substring heuristic with the typed execution adapter and update operational action metrics from its execution disposition.
-3. Remove the fixed progress increment and the automatic completion shortcut. Progress should remain unchanged until a goal-specific postcondition verifier returns an authenticated assessment; `completeGoal(..., true)` must not be used as proof of achievement.
-4. Keep operational failure, internal reasoning support, and externally corroborated factual truth as distinct typed records with separate issuers and audit trails.
-5. A/B test existing ActionStream behavior against the candidate using both synthetic edge cases and real browser tool workflows. Measure false-positive success, false-negative failure, retry loops, goal completion accuracy, and latency.
-6. Only integrate if the candidate reduces classification errors without increasing false blocks, retry storms, or false goal completions.
+1. Collect a representative trace of real ActionStream returns; distinguish natural actions from tests or direct probes, and treat zero observed actions as insufficient evidence.
+2. Decide whether ActionStream should adopt ToolForge transactional mode or an explicit typed wrapper; preserve structured execution metadata before UI string normalization.
+3. Replace the substring heuristic only after paired real-tool traces show fewer misclassifications without unacceptable false blocks, retries, or latency.
+4. Remove the fixed progress increment and automatic completion shortcut only after goal-specific postcondition verifiers and authenticated proof receipts are integrated; `completeGoal(..., true)` must not be treated as proof of achievement.
+5. Keep operational execution, goal progress, and factual truth as distinct typed records with separate policies and audit trails.
 
 The current EpistemicEvidenceLedger deliberately stores unverified source observations and has receipt issuance disabled. This action contract does not bypass that boundary and does not create factual validation receipts.
