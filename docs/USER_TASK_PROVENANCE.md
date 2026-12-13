@@ -18,7 +18,7 @@ Active tickets and owners per goal are bounded. Overflow fails closed without bl
 
 ## What this does not authorize
 
-Task ownership is attribution only. It does not imply consent, policy admissibility, high-stakes authority, safety approval, truth, priority, or permission to interrupt. CMF remains isolated from production scheduling and action execution. The browser tests exercise actual UserTaskLedger and AutonomousThoughtSelector modules; static contracts verify the AgentCore/ReasoningEngine/GoalManager wiring. They do not claim a full AgentCore end-to-end integration benchmark.
+Task ownership is attribution only. It does not imply consent, policy admissibility, high-stakes authority, safety approval, truth, priority, or permission to interrupt. CMF remains isolated from production scheduling and action execution. The browser tests exercise actual UserTaskLedger, GoalManager.addGoal, and AutonomousThoughtSelector modules. The dedicated AgentCore integration regression below additionally exercises the real AgentCore constructor/boot, queue, ReasoningEngine HTN adoption, GoalManager, task ledger, and selector path with deterministic adapters for external effects and planner output.
 
 ## Verification
 
@@ -28,3 +28,10 @@ Task ownership is attribution only. It does not imply consent, policy admissibil
     npm run test:selector-provenance:browser
     npm run lint
     npm run build
+
+
+## Full AgentCore queue-to-goal regression
+
+`npm run test:agent-task-ingress:e2e` boots a real `AgentCore` in Chromium and sends three queued turns while the first reasoning/HTN call is held open. The harness keeps production `AgentCore.handleUser`, queue draining, `ReasoningEngine.process/_processInternal`, HTN adoption, `GoalManager.addGoal`, `UserTaskLedger`, and `AutonomousThoughtSelector` methods live. Only UI replies, external side effects, conversational adapters, and HTN plan execution are deterministic test doubles.
+
+The regression checks FIFO processing, queue drainage, unique task ownership across distinct goals, ambiguous ownership for duplicate adoption, selector provenance, and inheritance into a genuine GoalManager child goal. It must pass in a real browser with no page or console errors. The test is an integration regression with controlled planner output, not a quality benchmark for natural-language planning.
