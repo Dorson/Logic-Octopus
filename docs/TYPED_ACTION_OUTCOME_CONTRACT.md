@@ -38,7 +38,7 @@ This is a defensive scheduler-recovery regression, not evidence that this path c
 
 Tool execution has an 8-second bound, but ActionStream also awaits goal-artifact persistence and goal completion after the tool returns. Those paths can reach `VFS.read()` for evicted files. The IndexedDB read adapter now handles request errors and transaction aborts and aborts/rejects a read that does not settle within 8 seconds (`VFS_INDEXEDDB_READ_TIMEOUT`). The caller's per-path lock is released through the existing `finally` path when the read rejects.
 
-The deterministic `npm run test:vfs-idb-read-watchdog` regression covers memory fallback, normal read completion, request error, transaction abort, a stalled request, transaction abort on timeout, and late completion after timeout. This bounds one specific VFS read path; it does not place a universal deadline on all IndexedDB transactions or prove that every post-tool await is bounded.
+The deterministic `npm run test:vfs-idb-read-watchdog` regression covers memory fallback, normal read completion, request error, transaction abort, a stalled request, transaction abort on timeout, late completion after timeout, release of the real VFS per-path lock after a timed-out append, and a successful retry on the same path. This bounds one specific VFS read path; it does not place a universal deadline on all IndexedDB transactions or prove that every post-tool await is bounded.
 
 ### Run the passive real-runtime trace
 
