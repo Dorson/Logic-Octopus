@@ -52,15 +52,18 @@ The codebase is structured into strictly cohesive, domain-specific subdirectorie
 
 ---
 
-## 4. Continuous Thought Chain & Infinite Cognitive Flow
-As detailed in `docs/CONTINUOUS_THOUGHT_FLOW.md`, the entity's primary cognitive mode is an **Infinite Cognitive Flow**:
-- **Sequential Focused Thinking:** Concentrates compute on deep reasoning chains rather than shallow diffuse data ingestion.
-- **Epistemic Boundaries:** Audits known vs. uncertain vs. unknown concepts before reasoning.
-- **Multi-Branch Exploration:** At decision junctions, generates three competing hypotheses (Grounded, Exploratory, Dialectic), evaluates them with specialized logic engines, and prunes weaker alternatives.
-- **Probabilistic Method Selection:** Uses Boltzmann softmax distributions to match propositions to optimal tools (Math, Fuzzy, Categorical, Causal, Analogical, Probabilistic Classifier, Temporal Logic, Epistemic Gap).
-- **Anti-Rumination Associative Drift:** Dynamically links consecutive thoughts to adjacent semantic graph concepts to ensure unbounded exploration without circular stagnation.
-- **Self-Sustaining Infinite Stream:** Every verified conclusion derives the seed for the subsequent thought cycle, maintaining an ongoing, biologically inspired stream of consciousness.
-- **Learning as a Byproduct:** Hebbian synaptic potentiation, lattice crystallization, and memory consolidation happen organically during thinking.
+## 4. Continuous Thought Chain & Cognitive Flow
+
+As detailed in `docs/CONTINUOUS_THOUGHT_FLOW.md`, the intended core is a **lineage-preserving continuous thought process**:
+- **Sequential Thought Lineage:** The output parameters of a completed thought are passed forward as inputs/candidates for the next thought. This is the central continuity invariant.
+- **Epistemic Boundaries:** The reasoning path distinguishes known, uncertain, and unknown propositions; internal support is not the same as independently verified external evidence.
+- **Multi-Branch Exploration:** At decision junctions, competing hypotheses/methods may be evaluated and pruned according to task and evidence.
+- **Probabilistic Method Selection:** Specialized tools/methods are selected according to proposition type and context.
+- **Anti-Rumination Controls:** Semantic signatures, bounded history, candidate-scan fairness, and quiescence mechanisms attempt to detect repetition and avoid unproductive loops. They do not prove that stagnation is impossible.
+- **Bounded Scheduler Execution:** Thought steps are finite operations scheduled by the runtime. Continuous cognition means the system can resume a thought lineage across ticks; it does not mean unbounded CPU execution or a guaranteed infinite stream.
+- **Learning and Consolidation:** Reasoning outcomes may update memory/model structures subject to evidence provenance and validation boundaries.
+
+The architecture does not establish consciousness or human-like subjective experience. “Infinite” describes the intended continuity of the thought process, not a proven infinite computation or a claim that every cycle makes progress. Liveness, meaningful progress, repeated semantic states, resource consumption, and recovery must be measured independently.
 
 ---
 
@@ -108,7 +111,34 @@ To preserve CPU resources for reasoning:
 
 ---
 
-## 11. Safety & Compassion Core
-An autonomous entity can only be safe if the semantic meaning of **COMPASSION** is hard-coded into its foundational knowledge space from inception:
-- Foundational concepts of compassion, empathy, and ethical awareness are immutable anchors in the Knowledge Graph.
-- As the AI's cognitive capabilities and wisdom expand, its ethical alignment strengthens. Higher intelligence guided by universal compassion yields deeper respect for life, self, and others.
+## 11. Safety, Care & Policy Boundaries
+
+Safety and care must not be implemented as a motivational reward that the system can trade away for novelty, speed, information gain, or another proxy. They require explicit policy boundaries and consequence evaluation:
+- **Non-negotiable constraints:** applicable safety, consent, authorization, privacy, honesty, and tool-permission rules are checked before action preference.
+- **Context-sensitive impact:** consequences for affected people/systems are represented when relevant to the task. This is not a universal “compassion score” to maximize.
+- **Evidence and accountability:** policy decisions and outcome claims retain provenance; internal agreement or progress telemetry does not become independent verification.
+- **Reviewability:** boundaries and their scope are documented, versioned, and tested adversarially. Cognitive learning may improve estimates and calibration but must not silently rewrite the policy boundary.
+
+Compassion can inspire the system to consider harm, dignity, and the needs of affected parties. It should not be reduced to a fixed drive or be used to override actual consent and context.
+
+
+---
+
+## 12. Contextual Motivation & Action Arbitration (Experimental)
+
+The current autonomous inquiry selector combines expected evidence gain, historical verification yield, goal alignment, circularity damping, complexity cost, and a curiosity-drive term. Related agenda inputs also come from goal management, active-curiosity scheduling, drive/homeostasis logic, and thought-chain continuation. Their interaction—not any one coefficient alone—can create motivational attractors or cause one agenda source to repeatedly displace another.
+
+The experimental **Contextual Motivation Field (CMF)** explores an alternative:
+1. evaluate trusted admissibility, consent, authorization, and active-task ownership before preferences;
+2. create a timestamped context snapshot including task lineage, short/long-term context, evidence, uncertainty, temporal consequences, and resource state;
+3. compare candidate actions across the dimensions relevant to this task, with no universal reward weights;
+4. remove Pareto-dominated candidates while preserving genuine trade-offs;
+5. defer high-stakes incomparable options for discriminating evidence or clarification;
+6. require task-specific tie-break policy for routine incomparable options instead of hard-coding risk aversion;
+7. use explicit quiescence and wake events rather than busy-looping when no admissible work exists.
+
+No Pareto objective is activated by default: the trusted context resolver must explicitly supply a non-empty dimension schema for each decision. Task-relevant dimensions (for example knowledge seeking, creativity, social coordination, play, beauty, restoration, free-energy estimates, or novelty) are selected for the present context, not permanently optimized by every task. Candidate admissibility, consent requirements, task ownership, and emergency interrupts come from separate trusted policy context; proposals cannot grant themselves permission. When options remain incomparable, the task supplies a lexicographic policy or the field asks for more context—there is no universal risk-first fallback. Non-negotiable safety and consent boundaries remain outside the trade-off score.
+
+Design rationale, failure analysis, prototype contract, and the adversarial experiment plan are documented in [CONTEXTUAL_MOTIVATION_FIELD.md](CONTEXTUAL_MOTIVATION_FIELD.md).
+
+**Status:** isolated research prototype on `experiment/contextual-motivation-cloud-ab`; not connected to AgentCore, the live selector, or the scheduler. The dependency-free logic benchmark checks the isolated decision module against shared scenarios and generated candidate clouds. The Playwright Chromium A/B harness imports the current production selector's scoring method directly and is now run by the selector-focused GitHub Actions workflow. Logic-level success is not proof of selector superiority: a passing Chromium selector A/B would still need full runtime shadow-mode testing before any production change.

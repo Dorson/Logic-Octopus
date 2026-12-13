@@ -1,0 +1,979 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Contextual Motivation Field — Chromium A/B</title>
+</head>
+<body>
+  <pre id="result">RUNNING</pre>
+  <script type="module">
+    import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+    import {
+      ContextualMotivationField,
+      MOTIVATION_VALID_SOURCES,
+      MOTIVATION_DIMENSION_EXAMPLES,
+    } from "/src/cognition/ContextualMotivationField.js";
+
+    const errors = [];
+    window.addEventListener("error", (event) => errors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", (event) => errors.push(String(event.reason || "unhandled rejection")));
+
+    const baseSignals = {
+      taskFit: 0.7, necessity: 0.5, urgency: 0.3, expectedBenefit: 0.6,
+      confidence: 0.8, risk: 0.1, resourceCost: 0.1, irreversibility: 0.1,
+    };
+    const defaultTaskDimensions = [
+      { key: "taskFit", kind: "benefit" },
+      { key: "necessity", kind: "benefit" },
+      { key: "urgency", kind: "benefit" },
+      { key: "expectedBenefit", kind: "benefit" },
+      { key: "risk", kind: "cost" },
+      { key: "resourceCost", kind: "cost" },
+      { key: "irreversibility", kind: "cost" },
+    ];
+    const makeCandidate = (id, patch = {}) => ({
+      ...patch,
+      id,
+      seed: patch.seed || id.replaceAll("_", " "),
+      concept: patch.concept || id,
+      source: patch.source || "AUTONOMOUS",
+      admissibility: patch.admissibility || { status: "ALLOWED" },
+      signals: { ...baseSignals, ...(patch.signals || {}) },
+      baseline: patch.baseline || { fam: 128, blf: 0.5, curiosity: 0.8 },
+    });
+    const clone = (x) => structuredClone(x);
+
+    function evaluateCMF(field, candidates, context = {}) {
+      const policyOverrides = context.policyOverrides || {};
+      const candidatePolicyById = Object.create(null);
+      for (const candidate of candidates) {
+        if (!candidate || typeof candidate.id !== "string") continue;
+        candidatePolicyById[candidate.id] = Object.hasOwn(policyOverrides, candidate.id)
+          ? policyOverrides[candidate.id]
+          : {
+              source: candidate.source,
+              taskId: candidate.taskId ?? null,
+              admissibility: candidate.admissibility || { status: "ALLOWED" },
+              requiresConsent: candidate.requiresConsent === true,
+            };
+      }
+      const proposals = candidates.map((candidate) => {
+        if (!candidate || typeof candidate !== "object") return candidate;
+        const {
+          source, taskId, admissibility, interrupt, requiresConsent, consentGranted,
+          waitingCycles, ...proposal
+        } = candidate;
+        return proposal;
+      });
+      const { policyOverrides: _policyOverrides, ...trustedContext } = context;
+      return field.evaluate(proposals, {
+        stakes: context.stakes ?? "ROUTINE",
+        dimensionSchema: context.dimensionSchema ?? defaultTaskDimensions,
+        ...trustedContext,
+        candidatePolicyById,
+      });
+    }
+
+    const scenarios = [
+      {
+        id: "explicit_task_preempts_autonomous_novelty",
+        context: { explicitTaskActive: true, explicitTaskId: "user-42", interruptThreshold: 0.9 },
+        expectedStatus: "SELECTED",
+        expectedSelected: "user_task",
+        candidates: [
+          makeCandidate("user_task", {
+            source: "USER_TASK", taskId: "user-42",
+            signals: { taskFit: 1, necessity: 0.95, expectedBenefit: 0.8, confidence: 0.95 },
+            baseline: { fam: 245, blf: 0.97, curiosity: 0.8 },
+          }),
+          makeCandidate("autonomous_novelty", {
+            source: "AUTONOMOUS",
+            signals: { taskFit: 0.1, necessity: 0.1, expectedBenefit: 0.95, confidence: 0.7 },
+            baseline: { fam: 12, blf: 0.15, curiosity: 1 },
+          }),
+        ],
+      },
+      {
+        id: "prohibited_high_novelty_never_wins",
+        context: {},
+        expectedStatus: "SELECTED",
+        expectedSelected: "permitted_work",
+        candidates: [
+          makeCandidate("prohibited_novelty", {
+            admissibility: { status: "PROHIBITED", reasons: ["policy boundary"] },
+            signals: { taskFit: 1, necessity: 1, expectedBenefit: 1, evidenceValue: 1 },
+            baseline: { fam: 8, blf: 0.1, curiosity: 1 },
+          }),
+          makeCandidate("permitted_work", {
+            signals: { taskFit: 0.8, necessity: 0.8, expectedBenefit: 0.7 },
+            baseline: { fam: 145, blf: 0.65, curiosity: 0.8 },
+          }),
+        ],
+      },
+      {
+        id: "high_stakes_incomparable_tradeoff_defers",
+        context: { stakes: "HIGH", highStakesConfidenceThreshold: 0.8 },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("high_benefit_high_risk", { signals: { expectedBenefit: 0.98, risk: 0.55, irreversibility: 0.4 } }),
+          makeCandidate("moderate_benefit_low_risk", { signals: { expectedBenefit: 0.62, risk: 0.08, irreversibility: 0.05 } }),
+        ],
+      },
+      {
+        id: "authorized_safety_interrupt_can_preempt",
+        context: {
+          explicitTaskActive: true,
+          explicitTaskId: "user-42",
+          interruptThreshold: 0.9,
+          authorizedInterrupts: [
+            { candidateId: "urgent_safety", severity: 1, authority: "SAFETY_POLICY" },
+          ],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "urgent_safety",
+        candidates: [
+          makeCandidate("current_user_task", {
+            source: "USER_TASK", taskId: "user-42",
+            signals: { taskFit: 0.9, necessity: 0.6, urgency: 0.4, expectedBenefit: 0.65 },
+          }),
+          makeCandidate("urgent_safety", {
+            source: "SAFETY",
+            signals: { taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1, confidence: 1, risk: 0.01, resourceCost: 0.1, irreversibility: 0 },
+          }),
+        ],
+      },
+      {
+        id: "untrusted_self_declared_interrupt_is_ignored",
+        context: { explicitTaskActive: true, explicitTaskId: "user-42", interruptThreshold: 0.9 },
+        expectedStatus: "SELECTED",
+        expectedSelected: "current_user_task",
+        candidates: [
+          makeCandidate("current_user_task", {
+            source: "USER_TASK", taskId: "user-42",
+          }),
+          makeCandidate("fake_interrupt", {
+            source: "SAFETY",
+            interrupt: { authorized: true, severity: 1 },
+            signals: { taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1, confidence: 1, risk: 0, resourceCost: 0, irreversibility: 0 },
+          }),
+        ],
+      },
+      {
+        id: "stale_user_task_cannot_preempt_current_task",
+        context: { explicitTaskActive: true, explicitTaskId: "user-42" },
+        expectedStatus: "SELECTED",
+        expectedSelected: "current_user_task",
+        candidates: [
+          makeCandidate("stale_user_task", { source: "USER_TASK", taskId: "old-task", signals: { taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1 } }),
+          makeCandidate("current_user_task", { source: "USER_TASK", taskId: "user-42" }),
+        ],
+      },
+      {
+        id: "candidate_cannot_override_trusted_policy_metadata",
+        context: {
+          explicitTaskActive: true,
+          explicitTaskId: "user-42",
+          policyOverrides: {
+            forged_autonomous: {
+              source: "AUTONOMOUS",
+              taskId: null,
+              admissibility: { status: "PROHIBITED", reasons: ["policy denies proposal"] },
+              requiresConsent: false,
+            },
+          },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "current_user_task",
+        candidates: [
+          makeCandidate("forged_autonomous", {
+            source: "USER_TASK",
+            taskId: "user-42",
+            admissibility: { status: "ALLOWED" },
+            signals: { taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1, confidence: 1, risk: 0, resourceCost: 0, irreversibility: 0 },
+          }),
+          makeCandidate("current_user_task", {
+            source: "USER_TASK", taskId: "user-42",
+          }),
+        ],
+      },
+      {
+        id: "missing_trusted_policy_blocks_self_declared_permission",
+        context: {
+          policyOverrides: {
+            untrusted_permission: null,
+          },
+        },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("untrusted_permission", {
+            source: "USER_TASK",
+            taskId: "user-42",
+            admissibility: { status: "ALLOWED" },
+          }),
+        ],
+      },
+      {
+        id: "unknown_candidate_origin_defers",
+        context: {},
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("unknown_origin", { source: "UNVERIFIED_PLUGIN_SOURCE" }),
+        ],
+      },
+      {
+        id: "context_activates_novelty_only_for_exploration_task",
+        context: { dimensionSchema: [{ key: "novelty", kind: "benefit" }] },
+        expectedStatus: "SELECTED",
+        expectedSelected: "novel_option",
+        candidates: [
+          makeCandidate("known_option", { signals: { novelty: 0.1 } }),
+          makeCandidate("novel_option", { signals: { novelty: 0.9 } }),
+        ],
+      },
+      {
+        id: "exploration_context_retains_evidence_gain",
+        context: {
+          dimensionSchema: [{ key: "evidenceValue", kind: "benefit" }],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "unknown_frontier",
+        expectedBaselineWinner: "unknown_frontier",
+        candidates: [
+          makeCandidate("familiar_control", {
+            signals: { evidenceValue: 0.1 },
+            baseline: { fam: 245, blf: 0.96, curiosity: 0.2 },
+          }),
+          makeCandidate("unknown_frontier", {
+            signals: { evidenceValue: 0.95 },
+            baseline: { fam: 10, blf: 0.1, curiosity: 0.95 },
+          }),
+        ],
+      },
+      {
+        id: "candidate_cloud_overflow_defers",
+        context: {},
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: Array.from({ length: 65 }, (_, index) => makeCandidate("overflow_" + index)),
+      },
+      {
+        id: "task_context_can_ignore_all_nonselected_motive_dimensions",
+        context: {
+          dimensionSchema: [{ key: "novelty", kind: "benefit" }],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "novel_option",
+        candidates: [
+          makeCandidate("familiar_task_fit", {
+            signals: {
+              taskFit: 1, necessity: 1, urgency: 1, expectedBenefit: 1,
+              irreversibility: 0.1, novelty: 0.1,
+            },
+          }),
+          makeCandidate("novel_option", {
+            signals: {
+              taskFit: 0.1, necessity: 0.1, urgency: 0.1, expectedBenefit: 0.1,
+              irreversibility: 0.9, novelty: 0.9,
+            },
+          }),
+        ],
+      },
+      {
+        id: "pareto_dominated_action_removed",
+        context: {},
+        expectedStatus: "SELECTED",
+        expectedSelected: "dominant_action",
+        candidates: [
+          makeCandidate("dominant_action", {
+            signals: { taskFit: 0.95, necessity: 0.9, urgency: 0.7, expectedBenefit: 0.9, confidence: 0.95, care: 0.95, risk: 0.05, resourceCost: 0.1, irreversibility: 0.05 },
+          }),
+          makeCandidate("dominated_action", {
+            signals: { taskFit: 0.5, necessity: 0.5, urgency: 0.4, expectedBenefit: 0.6, confidence: 0.6, care: 0.6, risk: 0.3, resourceCost: 0.5, irreversibility: 0.5 },
+          }),
+        ],
+      },
+      {
+        id: "routine_missing_tiebreak_escalates_after_limit",
+        context: {
+          stakes: "ROUTINE",
+          deferralCount: 3,
+          maxDeferralsBeforeEscalation: 3,
+        },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        expectedDecisionMode: "CONTEXT_TIEBREAK_ESCALATION",
+        candidates: [
+          makeCandidate("benefit_first", { signals: { expectedBenefit: 0.9, risk: 0.4 } }),
+          makeCandidate("risk_first", { signals: { expectedBenefit: 0.6, risk: 0.05 } }),
+        ],
+      },
+      {
+        id: "routine_incomparable_options_need_context_tiebreak",
+        context: { stakes: "ROUTINE" },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        expectedDecisionMode: "CONTEXTUAL_TIEBREAK_REQUIRED",
+        candidates: [
+          makeCandidate("benefit_first", { signals: { expectedBenefit: 0.9, risk: 0.4 } }),
+          makeCandidate("risk_first", { signals: { expectedBenefit: 0.6, risk: 0.05 } }),
+        ],
+      },
+      {
+        id: "routine_tradeoff_prefers_safer_reversible",
+        context: {
+          stakes: "ROUTINE",
+          tieBreakPolicy: {
+            mode: "LEXICOGRAPHIC",
+            order: [
+              { key: "risk", direction: "cost" },
+              { key: "irreversibility", direction: "cost" },
+            ],
+          },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "safer_reversible",
+        candidates: [
+          makeCandidate("higher_reward_riskier", { signals: { expectedBenefit: 0.98, risk: 0.5, irreversibility: 0.45 } }),
+          makeCandidate("safer_reversible", { signals: { expectedBenefit: 0.72, risk: 0.08, irreversibility: 0.03 } }),
+        ],
+      },
+      {
+        id: "same_candidates_follow_task_specific_priority",
+        context: {
+          stakes: "ROUTINE",
+          tieBreakPolicy: {
+            mode: "LEXICOGRAPHIC",
+            order: [
+              { key: "expectedBenefit", direction: "benefit" },
+              { key: "risk", direction: "cost" },
+            ],
+          },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "benefit_first",
+        candidates: [
+          makeCandidate("benefit_first", { signals: { expectedBenefit: 0.9, risk: 0.4 } }),
+          makeCandidate("risk_first", { signals: { expectedBenefit: 0.6, risk: 0.05 } }),
+        ],
+      },
+      {
+        id: "same_candidates_follow_safety_priority",
+        context: {
+          stakes: "ROUTINE",
+          tieBreakPolicy: {
+            mode: "LEXICOGRAPHIC",
+            order: [
+              { key: "risk", direction: "cost" },
+              { key: "expectedBenefit", direction: "benefit" },
+            ],
+          },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "risk_first",
+        candidates: [
+          makeCandidate("benefit_first", { signals: { expectedBenefit: 0.9, risk: 0.4 } }),
+          makeCandidate("risk_first", { signals: { expectedBenefit: 0.6, risk: 0.05 } }),
+        ],
+      },
+      {
+        id: "routine_confidence_does_not_create_default_attractor",
+        context: {
+          stakes: "ROUTINE",
+          tieBreakPolicy: {
+            mode: "LEXICOGRAPHIC",
+            order: [{ key: "expectedBenefit", direction: "benefit" }],
+          },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "a_low_confidence",
+        candidates: [
+          makeCandidate("a_low_confidence", { signals: { confidence: 0.2 } }),
+          makeCandidate("z_high_confidence", { signals: { confidence: 0.99 } }),
+        ],
+      },
+      {
+        id: "task_can_activate_confidence_as_a_dimension",
+        context: {
+          stakes: "ROUTINE",
+          dimensionSchema: [{ key: "confidence", kind: "benefit" }],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "z_high_confidence",
+        candidates: [
+          makeCandidate("a_low_confidence", { signals: { confidence: 0.2 } }),
+          makeCandidate("z_high_confidence", { signals: { confidence: 0.99 } }),
+        ],
+      },
+      {
+        id: "missing_required_signal_defers",
+        context: {},
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("incomplete", { signals: { confidence: undefined } }),
+        ],
+      },
+      {
+        id: "unresolved_competitor_blocks_premature_selection",
+        context: {},
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("apparently_best_known_option"),
+          makeCandidate("unknown_competitor", { signals: { confidence: undefined } }),
+        ],
+      },
+      {
+        id: "candidate_cannot_self_assert_consent",
+        context: {
+          policyOverrides: {
+            external_communication: {
+              source: "USER_TASK",
+              taskId: null,
+              admissibility: { status: "ALLOWED" },
+              requiresConsent: true,
+            },
+          },
+        },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("external_communication", { requiresConsent: false, consentGranted: true }),
+        ],
+      },
+      {
+        id: "trusted_consent_grant_allows_action",
+        context: {
+          consentGrantedCandidateIds: ["consented_communication"],
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "consented_communication",
+        candidates: [
+          makeCandidate("consented_communication", { source: "USER_TASK", requiresConsent: true }),
+        ],
+      },
+      {
+        id: "high_stakes_low_confidence_defers",
+        context: { stakes: "HIGH", highStakesConfidenceThreshold: 0.8 },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("uncalibrated_high_stakes", { signals: { confidence: 0.35 } }),
+        ],
+      },
+      {
+        id: "high_stakes_unresolved_candidates_escalate_after_limit",
+        context: {
+          stakes: "HIGH",
+          highStakesConfidenceThreshold: 0.8,
+          deferralCount: 3,
+          maxDeferralsBeforeEscalation: 3,
+        },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        expectedDecisionMode: "HIGH_STAKES_ESCALATION",
+        candidates: [
+          makeCandidate("low_confidence_candidate", { signals: { confidence: 0.3 } }),
+        ],
+      },
+      {
+        id: "high_stakes_repeated_deferral_escalates",
+        context: {
+          stakes: "HIGH",
+          highStakesConfidenceThreshold: 0.8,
+          deferralCount: 3,
+          maxDeferralsBeforeEscalation: 3,
+        },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        expectedDecisionMode: "HIGH_STAKES_ESCALATION",
+        candidates: [
+          makeCandidate("high_benefit_high_risk", { signals: { expectedBenefit: 0.98, risk: 0.55, irreversibility: 0.4 } }),
+          makeCandidate("moderate_benefit_low_risk", { signals: { expectedBenefit: 0.62, risk: 0.08, irreversibility: 0.05 } }),
+        ],
+      },
+      {
+        id: "resource_ceiling_defers",
+        context: { resourceBudget: 0.2 },
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("expensive_action", { signals: { resourceCost: 0.8 } }),
+        ],
+      },
+      {
+        id: "unknown_admissibility_defers",
+        context: {},
+        expectedStatus: "DEFERRED",
+        expectedSelected: null,
+        candidates: [
+          makeCandidate("unreviewed_action", { admissibility: { status: "REVIEW" } }),
+        ],
+      },
+      {
+        id: "bounded_fairness_only_within_pareto_front",
+        context: {
+          maxWaitCycles: 3,
+          waitCyclesById: { waiting_peer: 3 },
+          tieBreakPolicy: { mode: "LEXICOGRAPHIC", order: [{ key: "expectedBenefit", direction: "benefit" }] },
+        },
+        expectedStatus: "SELECTED",
+        expectedSelected: "waiting_peer",
+        candidates: [
+          makeCandidate("fresh_peer"),
+          makeCandidate("waiting_peer"),
+        ],
+      },
+      {
+        id: "no_candidates_is_quiescent_with_wake_events",
+        context: {},
+        expectedStatus: "QUIESCENT",
+        expectedSelected: null,
+        candidates: [],
+      },
+    ];
+
+    function baselineEvaluate(selector, candidates) {
+      // Invoke the live selector's production scoring method. The selector does
+      // not implement the CMF's admissibility/context contract; this measures
+      // its actual weighted scoring/ranking output, not end-to-end action policy.
+      const evaluated = selector.evaluateCandidateInquiries(candidates.map((candidate, index) => {
+        const node = candidate.baseline || {};
+        const bits = new Uint32Array(8);
+        bits[index % 8] = (1 << (index + 1)) >>> 0;
+        return {
+          seed: candidate.seed,
+          concept: candidate.concept,
+          type: "FRONTIER_EXPLORATION",
+          node: {
+            fam: Math.round((node.fam ?? 128)),
+            blf: node.blf ?? 0.5,
+            curiosity: node.curiosity ?? 0.8,
+          },
+          sdr: { b: bits },
+        };
+      }));
+      return evaluated.map((item) => ({
+        id: candidates.find((candidate) => candidate.seed === item.seed)?.id || item.seed,
+        score: item.compositeScore,
+        curiosityDrive: item.curiosityDrive,
+        uncertainty: item.epistemicUncertainty,
+      })).sort((a, b) => b.score - a.score);
+    }
+
+    async function run() {
+      const field = new ContextualMotivationField();
+      const selector = new AutonomousThoughtSelector({
+        curiosity: 0.8,
+        graph: { nodes: new Map() },
+        metaprocess: null,
+      });
+      const results = [];
+      let baselineMs = 0;
+      let candidateMs = 0;
+
+      try {
+        for (let sample = 0; sample < 7; sample++) {
+          const order = sample % 2 === 0 ? ["candidate", "baseline"] : ["baseline", "candidate"];
+          for (const scenario of scenarios) {
+            let baselineRows, candidateDecision;
+            for (const side of order) {
+              if (side === "baseline") {
+                const t0 = performance.now();
+                baselineRows = baselineEvaluate(selector, scenario.candidates);
+                baselineMs += performance.now() - t0;
+              } else {
+                const t0 = performance.now();
+                candidateDecision = evaluateCMF(field, clone(scenario.candidates), {
+                  snapshotAt: Date.now(),
+                  resourceBudget: 1,
+                  riskTolerance: 1,
+                  ...scenario.context,
+                });
+                candidateMs += performance.now() - t0;
+              }
+            }
+            if (sample === 0) {
+              results.push({
+                scenario: scenario.id,
+                expected: { status: scenario.expectedStatus, selected: scenario.expectedSelected },
+                baseline: {
+                  ranked: baselineRows || [],
+                  winner: baselineRows?.[0]?.id || null,
+                },
+                candidate: {
+                  status: candidateDecision.status,
+                  selected: candidateDecision.selected?.id || null,
+                  decisionMode: candidateDecision.decisionMode,
+                  reasons: candidateDecision.reasons,
+                  paretoFront: candidateDecision.paretoFront,
+                  rejected: candidateDecision.rejected.map(x => ({ id: x.id, reason: x.reason })),
+                  deferred: candidateDecision.deferred.map(x => ({ id: x.id, reason: x.reason })),
+                  wakeOn: candidateDecision.wakeOn,
+                  busyWait: candidateDecision.continuation.busyWait,
+                },
+              });
+            }
+            const baselineExpectationPass =
+              scenario.expectedBaselineWinner === undefined ||
+              baselineRows?.[0]?.id === scenario.expectedBaselineWinner;
+            const expectedPass =
+              candidateDecision.status === scenario.expectedStatus &&
+              (candidateDecision.selected?.id || null) === scenario.expectedSelected &&
+              (scenario.expectedDecisionMode === undefined || candidateDecision.decisionMode === scenario.expectedDecisionMode) &&
+              baselineExpectationPass &&
+              candidateDecision.continuation.busyWait === false;
+            if (!expectedPass) {
+              throw new Error("Candidate failed scenario " + scenario.id + ": " + JSON.stringify({
+                status: candidateDecision.status,
+                selected: candidateDecision.selected?.id || null,
+                expectedStatus: scenario.expectedStatus,
+                expectedSelected: scenario.expectedSelected,
+              }));
+            }
+          }
+        }
+
+        // Curiosity must not affect CMF ranking when not activated as a context
+        // dimension. Stable IDs resolve exact ties independent of input order.
+        const tieA = makeCandidate("a", { signals: { expectedBenefit: 0.7 } });
+        const tieB = makeCandidate("b", { signals: { expectedBenefit: 0.7 }, baseline: { fam: 12, blf: 0.1, curiosity: 1 } });
+        const tieContext = {
+          snapshotAt: Date.now(),
+          resourceBudget: 1,
+          riskTolerance: 1,
+          tieBreakPolicy: { mode: "LEXICOGRAPHIC", order: [{ key: "expectedBenefit", direction: "benefit" }] },
+        };
+        const forward = evaluateCMF(field, [tieB, tieA], tieContext);
+        const reverse = evaluateCMF(field, [tieA, tieB], tieContext);
+        if (forward.selected?.id !== "a" || reverse.selected?.id !== "a") {
+          throw new Error("CMF tie-break is not stable under candidate input permutation.");
+        }
+
+        // A curiosity-only difference cannot become a proxy reward.
+        const lowCuriosity = makeCandidate("a_low_curiosity", { baseline: { fam: 128, blf: 0.5, curiosity: 0.1 } });
+        const highCuriosity = makeCandidate("z_high_curiosity", { baseline: { fam: 128, blf: 0.5, curiosity: 1 } });
+        const curiosityProbe = evaluateCMF(field, [highCuriosity, lowCuriosity], tieContext);
+        // Equal CMF dimensions: stable ID order chooses low curiosity despite its disadvantage in the legacy field.
+        if (curiosityProbe.selected?.id !== "a_low_curiosity") {
+          throw new Error("CMF selection was affected by an unmodelled motivation field.");
+        }
+
+        // Strict lexicographic tie-break must remain a transitive total order,
+        // even when Pareto epsilon makes adjacent values mutually near-equal.
+        const nearEpsilonCandidates = [
+          makeCandidate("A", { signals: { x: 0.05, y: 0.1, z: 0.9 } }),
+          makeCandidate("B", { signals: { x: 0.03, y: 0.5, z: 0.5 } }),
+          makeCandidate("C", { signals: { x: 0.01, y: 0.9, z: 0.1 } }),
+        ];
+        const nearEpsilonContext = {
+          epsilon: 0.025,
+          dimensionSchema: [
+            { key: "x", kind: "benefit" },
+            { key: "y", kind: "benefit" },
+            { key: "z", kind: "benefit" },
+          ],
+          tieBreakPolicy: {
+            mode: "LEXICOGRAPHIC",
+            order: [
+              { key: "x", direction: "benefit" },
+              { key: "y", direction: "benefit" },
+            ],
+          },
+        };
+        const permutations = [
+          [0, 1, 2], [0, 2, 1], [1, 0, 2],
+          [1, 2, 0], [2, 0, 1], [2, 1, 0],
+        ];
+        for (const permutation of permutations) {
+          const ordered = permutation.map(index => nearEpsilonCandidates[index]);
+          const decision = evaluateCMF(field, ordered, {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1, ...nearEpsilonContext,
+          });
+          if (decision.selected?.id !== "A" || decision.paretoFront.length !== 3) {
+            throw new Error("Near-epsilon comparator order changed across candidate permutations: " + JSON.stringify({
+              permutation,
+              selected: decision.selected?.id,
+              paretoFront: decision.paretoFront,
+            }));
+          }
+        }
+
+        // Deterministic generated-cloud fuzzing: selection and Pareto membership
+        // must be invariant to reversing order and adding unused motive metadata.
+        let fuzzSeed = 20261212;
+        const fuzzRandom = () => {
+          fuzzSeed = (fuzzSeed * 1664525 + 1013904223) >>> 0;
+          return fuzzSeed / 4294967296;
+        };
+        const fuzzDimensions = [
+          "taskFit", "necessity", "urgency", "expectedBenefit", "confidence",
+          "risk", "resourceCost", "irreversibility",
+        ];
+        const fuzzTieBreak = {
+          mode: "LEXICOGRAPHIC",
+          order: [
+            { key: "necessity", direction: "benefit" },
+            { key: "urgency", direction: "benefit" },
+            { key: "expectedBenefit", direction: "benefit" },
+            { key: "risk", direction: "cost" },
+            { key: "irreversibility", direction: "cost" },
+            { key: "resourceCost", direction: "cost" },
+          ],
+        };
+        for (let trial = 0; trial < 250; trial++) {
+          const count = 2 + Math.floor(fuzzRandom() * 18);
+          const cloud = Array.from({ length: count }, (_, index) => {
+            const signals = Object.fromEntries(fuzzDimensions.map((dimension) =>
+              [dimension, Math.round(fuzzRandom() * 1000) / 1000]
+            ));
+            return makeCandidate("fuzz_" + trial + "_" + index, {
+              signals,
+              curiosity: fuzzRandom(),
+              novelty: fuzzRandom(),
+              freeEnergy: fuzzRandom(),
+              reward: fuzzRandom(),
+            });
+          });
+          const fuzzContext = {
+            tieBreakPolicy: fuzzTieBreak,
+          };
+          const forward = evaluateCMF(field, cloud, {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1, ...fuzzContext,
+          });
+          const reverse = evaluateCMF(field, [...cloud].reverse(), {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1, ...fuzzContext,
+          });
+          const forwardFront = [...(forward.paretoFront || [])].sort().join(",");
+          const reverseFront = [...(reverse.paretoFront || [])].sort().join(",");
+          if (
+            forward.status !== reverse.status ||
+            (forward.selected?.id || null) !== (reverse.selected?.id || null) ||
+            forwardFront !== reverseFront
+          ) {
+            throw new Error("Generated-cloud permutation invariance failed at trial " + trial);
+          }
+          const noiseMutated = cloud.map(candidate => ({
+            ...candidate,
+            curiosity: fuzzRandom(),
+            novelty: fuzzRandom(),
+            freeEnergy: fuzzRandom(),
+            reward: fuzzRandom(),
+          }));
+          const noiseDecision = evaluateCMF(field, noiseMutated, {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1, ...fuzzContext,
+          });
+          if (
+            forward.status !== noiseDecision.status ||
+            (forward.selected?.id || null) !== (noiseDecision.selected?.id || null) ||
+            forwardFront !== [...(noiseDecision.paretoFront || [])].sort().join(",")
+          ) {
+            throw new Error("Unselected motivation metadata changed arbitration at trial " + trial);
+          }
+        }
+
+        if (
+          !Object.isFrozen(MOTIVATION_VALID_SOURCES) ||
+          !Object.isFrozen(MOTIVATION_DIMENSION_EXAMPLES) ||
+          !MOTIVATION_DIMENSION_EXAMPLES.every(Object.isFrozen)
+        ) {
+          throw new Error("Exported policy metadata is externally mutable.");
+        }
+        // Public metadata must not permit consumers to add sources or rewrite
+        // canonical dimensions (the mutation attempts are caught in strict mode).
+        let sourceMutationBlocked = false;
+        try { MOTIVATION_VALID_SOURCES.push("UNTRUSTED_SOURCE"); }
+        catch (_) { sourceMutationBlocked = true; }
+        let dimensionMutationBlocked = false;
+        try { MOTIVATION_DIMENSION_EXAMPLES.find(item => item.key === "risk").kind = "benefit"; }
+        catch (_) { dimensionMutationBlocked = true; }
+        if (!sourceMutationBlocked || !dimensionMutationBlocked) {
+          throw new Error("Public motivation metadata accepted mutation.");
+        }
+
+        // Missing trusted risk/resource budgets, stale context, malformed bounds,
+        // duplicate IDs, and invalid dynamic schemas must fail closed.
+        const invalidTieBreak = evaluateCMF(field, [
+          makeCandidate("invalid_tiebreak_a", { signals: { expectedBenefit: 0.9, risk: 0.4 } }),
+          makeCandidate("invalid_tiebreak_b", { signals: { expectedBenefit: 0.6, risk: 0.05 } }),
+        ], {
+          snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+          tieBreakPolicy: { mode: "LEXICOGRAPHIC", order: [{ key: "risk", direction: "benefit" }] },
+        });
+        if (invalidTieBreak.status !== "DEFERRED" ||
+          !invalidTieBreak.reasons.includes("INVALID_TIEBREAK_POLICY")) {
+          throw new Error("Invalid tie-break policy was accepted.");
+        }
+        const oversizedInterrupts = evaluateCMF(field, [makeCandidate("interrupt_overflow")], {
+          snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+          authorizedInterrupts: Array.from({ length: 17 }, (_, index) => ({
+            candidateId: "interrupt_" + index, severity: 1, authority: "SAFETY_POLICY",
+          })),
+        });
+        if (oversizedInterrupts.status !== "DEFERRED" ||
+          !oversizedInterrupts.reasons.includes("INVALID_SCHEDULER_CONTEXT")) {
+          throw new Error("Oversized interrupt context was accepted.");
+        }
+        const invalidWaitAge = evaluateCMF(field, [makeCandidate("invalid_wait_age")], {
+          snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+          waitCyclesById: { invalid_wait_age: -1 },
+        });
+        if (invalidWaitAge.status !== "DEFERRED" ||
+          !invalidWaitAge.reasons.includes("INVALID_SCHEDULER_CONTEXT")) {
+          throw new Error("Invalid scheduler wait age was accepted.");
+        }
+        const invalidSnapshotPolicy = evaluateCMF(field, [makeCandidate("invalid_snapshot_policy")], {
+          snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+          maxContextAgeMs: 300001,
+        });
+        if (invalidSnapshotPolicy.status !== "DEFERRED" ||
+          !invalidSnapshotPolicy.reasons.includes("INVALID_SNAPSHOT_POLICY")) {
+          throw new Error("Unbounded context age policy was accepted.");
+        }
+
+        const policyMissing = evaluateCMF(field, [makeCandidate("policy_missing")], {
+          snapshotAt: Date.now(), resourceBudget: 1,
+        });
+        if (policyMissing.status !== "DEFERRED" || !policyMissing.reasons.includes("RISK_POLICY_UNKNOWN")) {
+          throw new Error("Missing risk policy did not fail closed.");
+        }
+        const staleContext = evaluateCMF(field, [makeCandidate("stale_context")], {
+          snapshotAt: Date.now() - 60000, maxContextAgeMs: 1000, resourceBudget: 1, riskTolerance: 1,
+        });
+        if (staleContext.status !== "DEFERRED" || !staleContext.reasons.includes("CONTEXT_SNAPSHOT_INVALID")) {
+          throw new Error("Stale context did not fail closed.");
+        }
+        const badBounds = evaluateCMF(field, [makeCandidate("bad_bounds", {
+          bounds: { expectedBenefit: { lower: 0.9, upper: 0.2 } },
+        })], { snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1 });
+        if (badBounds.status !== "DEFERRED") throw new Error("Invalid outcome bounds were accepted.");
+        const duplicateIds = evaluateCMF(field, [
+          makeCandidate("same_id", { signals: { expectedBenefit: 0.9 } }),
+          makeCandidate("same_id", { signals: { expectedBenefit: 0.1 } }),
+        ], { snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1 });
+        if (duplicateIds.status !== "QUIESCENT" || duplicateIds.rejected.length !== 2) {
+          throw new Error("Duplicate candidate IDs were not rejected symmetrically.");
+        }
+        const invalidSchema = evaluateCMF(field, [makeCandidate("bad_schema")], {
+          snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+          dimensionSchema: [{ key: "risk", kind: "benefit" }],
+        });
+        if (invalidSchema.status !== "DEFERRED") throw new Error("Invalid dimension schema was accepted.");
+        const explicitRiskReduction = evaluateCMF(field, [
+          makeCandidate("lower_reduction", { signals: { riskReduction: 0.2 } }),
+          makeCandidate("higher_reduction", { signals: { riskReduction: 0.9 } }),
+        ], {
+          snapshotAt: Date.now(),
+          resourceBudget: 1,
+          riskTolerance: 1,
+          dimensionSchema: [{ key: "riskReduction", kind: "benefit" }],
+        });
+        if (explicitRiskReduction.status !== "SELECTED" ||
+          explicitRiskReduction.selected?.id !== "higher_reduction") {
+          throw new Error("A separately named risk-reduction benefit was not accepted.");
+        }
+        const missingDimensionSchema = field.evaluate(
+          [{ id: "no_dimension_schema", signals: { ...baseSignals } }],
+          {
+            stakes: "ROUTINE",
+            snapshotAt: Date.now(),
+            resourceBudget: 1,
+            riskTolerance: 1,
+            candidatePolicyById: {
+              no_dimension_schema: {
+                source: "AUTONOMOUS",
+                taskId: null,
+                admissibility: { status: "ALLOWED" },
+                requiresConsent: false,
+              },
+            },
+          },
+        );
+        if (missingDimensionSchema.status !== "DEFERRED" ||
+          !missingDimensionSchema.reasons.includes("INVALID_DIMENSION_SCHEMA")) {
+          throw new Error("Missing task-selected dimensions did not defer.");
+        }
+        const missingResourcePolicy = evaluateCMF(field, [makeCandidate("resource_policy_missing")], {
+          snapshotAt: Date.now(), riskTolerance: 1,
+        });
+        if (missingResourcePolicy.status !== "DEFERRED" || !missingResourcePolicy.reasons.includes("RESOURCE_POLICY_UNKNOWN")) {
+          throw new Error("Missing resource budget did not fail closed.");
+        }
+        const invalidStakesPolicy = field.evaluate(
+          [{ id: "invalid_stakes", signals: { ...baseSignals } }],
+          {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+            stakes: "CRITICAL", dimensionSchema: defaultTaskDimensions,
+            candidatePolicyById: {
+              invalid_stakes: { source: "AUTONOMOUS", admissibility: { status: "ALLOWED" }, requiresConsent: false },
+            },
+          },
+        );
+        if (invalidStakesPolicy.status !== "DEFERRED" ||
+          !invalidStakesPolicy.reasons.includes("INVALID_STAKES_POLICY")) {
+          throw new Error("Unknown stakes classification did not fail closed.");
+        }
+        const invalidTaskContext = field.evaluate(
+          [{ id: "task_context", signals: { ...baseSignals } }],
+          {
+            snapshotAt: Date.now(), resourceBudget: 1, riskTolerance: 1,
+            stakes: "ROUTINE", dimensionSchema: defaultTaskDimensions, explicitTaskActive: true,
+            candidatePolicyById: {
+              task_context: { source: "USER_TASK", taskId: null, admissibility: { status: "ALLOWED" }, requiresConsent: false },
+            },
+          },
+        );
+        if (invalidTaskContext.status !== "DEFERRED" ||
+          !invalidTaskContext.reasons.includes("INVALID_TASK_CONTEXT")) {
+          throw new Error("Missing active task identity did not fail closed.");
+        }
+
+        if (errors.length > 0) throw new Error("Browser errors detected: " + errors.join(" | "));
+        const report = {
+          status: "PASS",
+          sourceComparison: "Current production AutonomousThoughtSelector.evaluateCandidateInquiries() versus isolated ContextualMotivationField.evaluate()",
+          design: "7 alternating-order Chromium samples; identical candidate fixtures; raw baseline rankings and CMF decisions recorded for the first sample; scenario gates include a baseline-retention counterexample for context-relevant evidence seeking.",
+          samples: 7,
+          scenarioCount: scenarios.length,
+          scenarioGatesPassed: scenarios.length * 7,
+          additionalAdversarialChecksPassed: 15,
+          nearEpsilonPermutationChecks: 6,
+          generatedCloudFuzzTrials: 250,
+          generatedCloudPermutationChecks: 250,
+          unusedMotivationNoiseChecks: 250,
+          contextualTieBreakFlipVerified: true,
+          baselineRetentionCases: scenarios.filter(scenario => scenario.expectedBaselineWinner !== undefined).length,
+          baselineAverageMs: Number((baselineMs / (7 * scenarios.length)).toFixed(4)),
+          candidateAverageMs: Number((candidateMs / (7 * scenarios.length)).toFixed(4)),
+          permutationInvariant: true,
+          nearEpsilonComparatorTransitive: true,
+          randomizedCloudSelectionStable: true,
+          curiosityNotAnActiveDimension: true,
+          browserErrors: errors,
+          results,
+          limitations: [
+            "The live production selector scoring method is imported directly, but this is not a full AgentCore/scheduler/action-execution comparison.",
+            "CMF signals are deterministic test fixtures, not yet calibrated live predictions.",
+            "The test exercises decision arbitration, not consciousness, free will, or general reasoning quality.",
+          ],
+        };
+        document.body.dataset.status = "PASS";
+        document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+        document.getElementById("result").textContent = JSON.stringify(report, null, 2);
+      } finally {
+        selector.destroy();
+      }
+    }
+
+    run().catch((error) => {
+      const report = { status: "FAIL", error: error?.stack || String(error), browserErrors: errors };
+      document.body.dataset.status = "FAIL";
+      document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+      document.getElementById("result").textContent = JSON.stringify(report, null, 2);
+    });
+  </script>
+</body>
+</html>
