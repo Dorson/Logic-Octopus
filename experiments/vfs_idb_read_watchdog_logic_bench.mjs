@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { VFS_IDB } from "../src/vfs_idb.js";
+import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import ts from "typescript";
 
 // Deterministic fake IndexedDB timers: the test explicitly advances the watchdog,
 // so the timeout path is covered without sleeping or browser APIs.
@@ -86,9 +89,67 @@ try {
   stalledDb.request.result = { path: "/stalled.txt", content: "late" };
   stalledDb.request.onsuccess();
 
+  // 6. Exercise the real VFS lock/read/append methods around a timed-out IDB read.
+  const vfsSource = await readFile(new URL("../src/vfs.js", import.meta.url), "utf8");
+  const vfsAst = ts.createSourceFile("vfs.js", vfsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const vfsDeclaration = vfsAst.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((statement) => Array.from(statement.declarationList.declarations))
+    .find((declaration) => declaration.name?.getText(vfsAst) === "VFS");
+  assert.ok(vfsDeclaration && ts.isObjectLiteralExpression(vfsDeclaration.initializer),
+    "production VFS object must be present");
+  const vfsObject = vfsDeclaration.initializer;
+  const extractVfsMethod = (name) => {
+    const method = vfsObject.properties.find((property) =>
+      ts.isMethodDeclaration(property) && property.name?.getText(vfsAst) === name
+    );
+    assert.ok(method, "production VFS." + name + " method must be present");
+    return vfsSource.slice(method.getStart(vfsAst), method.end);
+  };
+  const vfsMethods = [extractVfsMethod("_acquireLock"), extractVfsMethod("read"), extractVfsMethod("append")];
+  const extractedVfsMethods = vm.runInNewContext(
+    "({ " + vfsMethods.join(",\n") + " })",
+    { VFS_IDB, VFS_MAX_BYTES: 1_000_000, bus: { emit() {} } }
+  );
+  const timedOutPath = "/memory/scratchpad.txt";
+  VFS_IDB.memStore.delete(timedOutPath);
+  VFS_IDB.db = {
+    transaction() {
+      const request = {};
+      return { objectStore() { return { get: () => request }; }, abort() {} };
+    },
+  };
+  const vfsHarness = Object.assign(extractedVfsMethods, {
+    files: new Map([[timedOutPath, {
+      path: timedOutPath, content: null, size: 0, created: Date.now(), modified: Date.now(),
+    }]]),
+    _locks: new Map(),
+    _totalSize: 0,
+    _dirtySet: new Set(),
+    _cacheQueue: [],
+    _cacheSize: 0,
+    _classifyFileOrigin: () => ({ origin: "SELF_GENERATED", isScratchpad: true, generatedBySelf: true }),
+    _detectType: () => "text",
+    _addToCache() {},
+    scheduleSave() {},
+  });
+  const appendPromise = vfsHarness.append(timedOutPath, "first");
+  const vfsTimeoutTimer = [...timers.values()].find((item) => item.delay === 8000);
+  assert.ok(vfsTimeoutTimer, "VFS append must wait on the read watchdog");
+  vfsTimeoutTimer.callback(...vfsTimeoutTimer.args);
+  await assert.rejects(appendPromise, (error) => error.code === "VFS_INDEXEDDB_READ_TIMEOUT");
+  assert.equal(vfsHarness._locks.size, 0, "timed-out VFS append must release the per-path lock");
+
+  // A later operation on the same path can now obtain the lock and append.
+  VFS_IDB.db = null;
+  VFS_IDB.memStore.set(timedOutPath, { path: timedOutPath, content: "previous" });
+  const retryResult = await vfsHarness.append(timedOutPath, "+retry");
+  assert.equal(retryResult, true);
+  assert.equal(vfsHarness.files.get(timedOutPath).content, "previous+retry");
+  assert.equal(vfsHarness._locks.size, 0, "successful retry must also release the per-path lock");
   console.log(JSON.stringify({
     status: "PASS",
-    scenarios: 5,
+    scenarios: 6,
     timeoutMs: 8000,
     timedOutTransactionsAborted: stalledDb.abortCount,
     timerLeaks: timers.size,
@@ -99,6 +160,8 @@ try {
       "transaction abort rejects and clears watchdog",
       "stalled read is aborted and rejected at the deadline",
       "late completion after timeout is ignored",
+      "real VFS append releases its path lock after a timed-out read",
+      "a subsequent append on the same path succeeds",
     ],
   }, null, 2));
 } finally {
