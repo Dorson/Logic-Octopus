@@ -126,8 +126,11 @@ await test("AgentCore owns ingress capability and registers the exact manager",a
  assert.match(s,/new UserTaskLedger\(this\.#userTaskIngressAuthority\)/);
  assert.match(s,/registerGoalManager\(this\.#userTaskIngressAuthority,\s*this\.goalManager\)/);
  assert.match(s,/issueTicket\(this\.#userTaskIngressAuthority,\s*this\.goalManager\?\.goals\)/);
- assert.match(s,/taskTicket,\s*resolve:\s*resolveTurn/);
- assert.match(s,/_processUserTurn\(queuedTurn\.text,\s*queuedTurn\.taskTicket\)/);
+ assert.match(s,/#userTaskTickets\s*=\s*new WeakMap\(\)/);
+ assert.match(s,/#userTaskTickets\.set\(queuedTurn, taskTicket\)/);
+ assert.match(s,/#userTaskTickets\.get\(queuedTurn\)/);
+ assert.doesNotMatch(s,/taskTicket,\s*resolve:\s*resolveTurn/);
+ assert.match(s,/_processUserTurn\(queuedTurn\.text, taskTicket\)/);
  assert.match(s,/finishTurn\(taskTicket,\s*this\.goalManager\?\.goals\)/);
 });
 await test("only the user-origin HTN adoption path receives the ticket",async()=>{
@@ -135,6 +138,7 @@ await test("only the user-origin HTN adoption path receives the ticket",async()=
  assert.match(s,/async process\(txt, options = \{\}, context = null, userTaskTicket = null\)/);
  assert.match(s,/_processInternal\(txt, options, context, userTaskTicket\)/);
  assert.match(s,/gm\.addGoal\(txt,\s*1\.0,\s*null,\s*null,\s*null,\s*null,\s*"OPEN_MINDED",\s*null,\s*userTaskTicket\)/);
+ assert.match(s,/existingGoal && userTaskTicket[\s\S]{0,100}attachGoal\(userTaskTicket, existingGoal, gm\)/);
  assert.doesNotMatch(s,/addGoal\(debugGoalDesc,[\s\S]{0,80}userTaskTicket/);
 });
 await test("GoalManager binds with its own instance and inherits exact live parent",async()=>{

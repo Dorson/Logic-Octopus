@@ -392,8 +392,14 @@ export class ReasoningEngine {
         // Enqueue into GoalManager so autonomous cognitive cycle advances the plan
         if (this.agent?.metaprocess?.goalManager && !options.isInternalThought) {
           const gm = this.agent.metaprocess.goalManager;
-          const hasGoal = gm.goals && gm.goals.some((g) => g.desc.toLowerCase() === txt.toLowerCase());
-          if (!hasGoal) {
+          const existingGoal = Array.isArray(gm.goals)
+            ? gm.goals.find((goal) => typeof goal?.desc === "string" && goal.desc.toLowerCase() === txt.toLowerCase())
+            : null;
+          if (existingGoal) {
+            // A repeated user task adopts the already-active goal rather than
+            // losing its ticket merely because HTN deduplicated the description.
+            if (userTaskTicket) this.agent?.userTaskLedger?.attachGoal(userTaskTicket, existingGoal, gm);
+          } else {
             gm.addGoal(txt, 1.0, null, null, null, null, "OPEN_MINDED", null, userTaskTicket);
           }
         }

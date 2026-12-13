@@ -207,6 +207,7 @@ const SENSORY_SWEEP_COOLDOWN_MS = 30_000;
 
 export class AgentCore {
   #userTaskIngressAuthority = Object.freeze(Object.create(null));
+  #userTaskTickets = new WeakMap();
 
   constructor() {
     this.userTaskLedger = new UserTaskLedger(this.#userTaskIngressAuthority);
@@ -2305,7 +2306,9 @@ export class AgentCore {
       resolveTurn = resolve;
     });
     const taskTicket = this.userTaskLedger?.issueTicket(this.#userTaskIngressAuthority, this.goalManager?.goals) ?? null;
-    this._pendingUserTurns.push({ text: txt, taskTicket, resolve: resolveTurn });
+    const queuedTurn = { text: txt, resolve: resolveTurn };
+    this.#userTaskTickets.set(queuedTurn, taskTicket);
+    this._pendingUserTurns.push(queuedTurn);
 
     if (!this._isHandlingUser) {
       void this._drainPendingUserTurns();
@@ -2321,7 +2324,9 @@ export class AgentCore {
       while (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
         const queuedTurn = this._pendingUserTurns.shift();
         try {
-          const result = await this._processUserTurn(queuedTurn.text, queuedTurn.taskTicket);
+          const taskTicket = this.#userTaskTickets.get(queuedTurn) ?? null;
+          this.#userTaskTickets.delete(queuedTurn);
+          const result = await this._processUserTurn(queuedTurn.text, taskTicket);
           queuedTurn.resolve(result);
         } catch (error) {
           ErrorHandler.handleError("AgentCore", error, { action: "drainPendingUserTurns" });

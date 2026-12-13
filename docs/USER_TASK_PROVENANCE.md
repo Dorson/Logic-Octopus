@@ -4,9 +4,9 @@
 
 ## Trust boundary
 
-AgentCore holds a private ingress capability and registers the exact GoalManager instance with UserTaskLedger. Ticket issue, binding, inheritance, reconciliation, and lookup require that manager and its exact live goals array. Tickets are frozen, empty objects recorded in a private WeakMap. The ledger binds to exact GoalManager goal-object identity, not a string ID; reloaded objects with reused IDs cannot inherit stale task associations.
+AgentCore holds a private ingress capability and registers the exact GoalManager instance with UserTaskLedger. Tickets are stored in an AgentCore-private WeakMap keyed by the public queue record; they are not added as public queue fields. Ticket issue, binding, inheritance, reconciliation, and lookup require that manager and its exact live goals array. Tickets are frozen, empty objects recorded in a private WeakMap. The ledger binds to exact GoalManager goal-object identity, not a string ID; reloaded objects with reused IDs cannot inherit stale task associations.
 
-The ticket is a dedicated optional fourth argument to ReasoningEngine.process, not dialogue text, a candidate property, a persisted goal field, or recursive reasoning context. Only the user-origin HTN plan-adoption call receives it. Recovery-generated goals do not.
+The ticket is a dedicated optional fourth argument to ReasoningEngine.process, not dialogue text, a candidate property, a persisted goal field, or recursive reasoning context. Only the user-origin HTN plan-adoption call receives it. If HTN deduplicates against an already-active exact-description goal, the current user ticket is attached to that existing goal. Recovery-generated goals do not.
 
 GoalManager attaches tickets to exact live goal objects, including duplicate-goal adoption. Child goals inherit only through a live parent-child relation. The selector adds taskIds/taskId to its out-of-band candidate provenance while preserving producer/source (ACTIVE_GOAL / AUTONOMOUS). Multiple owners remain ambiguous: taskId is null unless exactly one owner exists.
 
