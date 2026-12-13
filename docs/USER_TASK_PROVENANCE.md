@@ -28,3 +28,10 @@ Task ownership is attribution only. It does not imply consent, policy admissibil
     npm run test:selector-provenance:browser
     npm run lint
     npm run build
+
+
+## Full AgentCore queue-to-goal regression
+
+`npm run test:agent-task-ingress:e2e` boots a real `AgentCore` in Chromium and sends three queued turns while the first reasoning/HTN call is held open. The harness keeps production `AgentCore.handleUser`, queue draining, `ReasoningEngine.process/_processInternal`, HTN adoption, `GoalManager.addGoal`, `UserTaskLedger`, and `AutonomousThoughtSelector` methods live. Only UI replies, external side effects, conversational adapters, and HTN plan execution are deterministic test doubles.
+
+The regression checks FIFO processing, queue drainage, unique task ownership across distinct goals, ambiguous ownership for duplicate adoption, selector provenance, and inheritance into a genuine GoalManager child goal. It must pass in a real browser with no page or console errors. The test is an integration regression with controlled planner output, not a quality benchmark for natural-language planning.
