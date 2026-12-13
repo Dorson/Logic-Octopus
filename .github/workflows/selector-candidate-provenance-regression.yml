@@ -1,4 +1,4 @@
-name: Selector candidate provenance regression
+name: Selector and user-task provenance regression
 
 on:
   pull_request:
@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  selector-candidate-provenance:
+  selector-and-user-task-provenance:
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -62,5 +62,7 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: selector-candidate-provenance-evidence
-          path: artifacts/selector-provenance/*.json
+          path: |
+            artifacts/selector-provenance/*.json
+            artifacts/user-task-provenance/*.json
           if-no-files-found: warn
