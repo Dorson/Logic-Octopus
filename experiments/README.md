@@ -17,6 +17,16 @@ npm run test:vfs-idb-write-watchdog
 ```
 
 
+## Fail-closed VFS initialization guard
+
+`vfs_initialization_failure_guard_logic_bench.mjs` extracts the production VFS initialization, load, and mutation-guard methods from the source AST. It injects an IndexedDB metadata setup failure and verifies that the load is not misclassified as an empty workspace, default seeding is skipped, and write/append/delete/save/strict-commit mutations remain blocked until a later successful load. It also checks that a genuinely empty successful load still creates the expected defaults.
+
+Run with:
+
+```bash
+npm run test:vfs-init-failure-guard
+```
+
 ## Passive real ActionStream outcome trace
 
 `action_outcome_live_trace_browser.mjs` opens the actual application in Chromium and passively observes the autonomous scheduler and ActionStreamEngine. It sends no prompts, injects no goals, enqueues no tasks and invokes no tools itself. It records before/after scheduler and action counters, typed shadow dispositions, disagreement deltas, recent action labels, browser errors and periodic runtime snapshots.
