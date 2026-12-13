@@ -128,7 +128,7 @@ await test("AgentCore owns ingress capability and registers the exact manager",a
  assert.match(s,/const userTaskIngressAuthority = Object\.freeze\(Object\.create\(null\)\)/);
  assert.match(s,/new UserTaskLedger\(userTaskIngressAuthority\)/);
  assert.match(s,/userTaskStateByAgent\.set\(this,[\s\S]{0,150}authority:\s*userTaskIngressAuthority/);
- assert.match(s,/registerGoalManager\(userTaskIngressAuthority,\s*this\.goalManager\)/);
+ assert.match(s,/registerGoalManager\(userTaskState\.authority,\s*this\.goalManager\)/);
  assert.match(s,/issueTicket\(userTaskState\.authority,\s*this\.goalManager\?\.goals\)/);
  assert.match(s,/userTaskState\?\.tickets\.set\(queuedTurn, taskTicket\)/);
  assert.match(s,/userTaskState\?\.tickets\.get\(queuedTurn\)/);
