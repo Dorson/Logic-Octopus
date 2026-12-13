@@ -21,7 +21,9 @@
     "test:vfs-mutation:logic": "node experiments/vfs_mutation_outcomes_logic_bench.mjs",
     "test:vfs-mutation:browser": "node experiments/vfs_mutation_outcomes_browser.mjs",
     "test:selector-provenance:logic": "node experiments/selector_candidate_provenance_logic_bench.mjs",
-    "test:selector-provenance:browser": "node experiments/selector_candidate_provenance_browser.mjs"
+    "test:selector-provenance:browser": "node experiments/selector_candidate_provenance_browser.mjs",
+    "test:motivation-field": "node experiments/contextual_motivation_field_browser_ab.mjs",
+    "test:motivation-field:logic": "node experiments/contextual_motivation_field_logic_bench.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

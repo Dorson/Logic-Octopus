@@ -4,6 +4,23 @@ const baselineUrl = process.env.FACT_MEMORY_BASELINE_URL || process.env.BASELINE
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
+const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 30000;
+
+async function evaluateBounded(page, callback, args, label, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      page.evaluate(callback, args),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(
+          `Browser phase "${label}" exceeded ${timeoutMs} ms.`
+        )), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const assertions = [
   "The zephyrite gauge measures pressure in kilopascals.",
@@ -29,15 +46,30 @@ async function waitForAgent(page) {
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(180000);
+  page.setDefaultTimeout(30000);
   const pageErrors = [];
+  let phase = "page.goto";
   page.on("pageerror", error => pageErrors.push(error.message));
 
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+  try {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    phase = "agent boot";
+    await waitForAgent(page);
 
-  const ingestion = await page.evaluate(async ({ assertions, questions }) => {
+    phase = "fact ingestion and persistence";
+    const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withTimeout = (promise, label) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(
+            `${label} exceeded ${callTimeoutMs} ms`
+          )), callTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const agent = window.Octopus;
     if (!agent) throw new Error("The application did not expose window.Octopus.");
     window.isPaused = true;
@@ -56,7 +88,12 @@ async function probeBuild(browser, build, url) {
     const originalProcess = agent.reasoning.process.bind(agent.reasoning);
     agent.reasoning.process = async () => ({ text: "Acknowledged." });
     try {
-      for (const assertion of assertions) await agent.handleUser(assertion);
+      for (const assertion of assertions) {
+        await withTimeout(
+          agent.handleUser(assertion),
+          "AgentCore.handleUser during fact ingestion",
+        );
+      }
     } finally {
       agent.reasoning.process = originalProcess;
       agent.ingest = originalIngest;
@@ -113,7 +150,10 @@ async function probeBuild(browser, build, url) {
     if (persistenceDirtySet && requiredIds.length > 0) {
       persistenceDirtySet.clear();
       for (const id of requiredIds) persistenceDirtySet.add(id);
-      await agent.persistence.saveDirty();
+      await withTimeout(
+        agent.persistence.saveDirty(),
+        "PersistenceManager.saveDirty",
+      );
       for (const id of deferredDirtyIds) persistenceDirtySet.add(id);
     }
     const unsavedRequiredIds = requiredIds.filter(id => persistenceDirtySet?.has(id));
@@ -129,15 +169,30 @@ async function probeBuild(browser, build, url) {
       unsavedRequiredIds,
       deferredDirtyCount: deferredDirtyIds.length
     };
-  }, { assertions, questions });
+  }, { assertions, questions, callTimeoutMs },
+  "fact ingestion and persistence",
+  callTimeoutMs * (assertions.length + 2) + 15000);
 
-  // A new document must restore the typed relations from IndexedDB before
-  // normal chat can answer. This guards against a session-only memory fix.
-  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+    // A new document must restore the typed relations from IndexedDB before
+    // normal chat can answer. This guards against a session-only memory fix.
+    phase = "reload and agent boot";
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await waitForAgent(page);
 
-  const retrieval = await page.evaluate(async questions => {
+    phase = "post-reload fact retrieval";
+    const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const withTimeout = (promise, label) => {
+      let timer;
+      return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error(
+            `${label} exceeded ${callTimeoutMs} ms`
+          )), callTimeoutMs);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    };
     const agent = window.Octopus;
     if (!agent) throw new Error("AgentCore was not restored after page reload.");
     window.isPaused = true;
@@ -157,11 +212,16 @@ async function probeBuild(browser, build, url) {
       }
     }
 
+    // The test measures whether exact memory matches bypass the general reasoner.
+    // Keep that routing boundary real, but replace expensive general reasoning
+    // with a deterministic sentinel so the baseline cannot hang on model work.
     let reasoningCalls = 0;
+    const reasonerInputs = [];
     const originalProcess = agent.reasoning.process.bind(agent.reasoning);
     agent.reasoning.process = async (...args) => {
       reasoningCalls++;
-      return originalProcess(...args);
+      reasonerInputs.push(String(args[0] || ""));
+      return { text: `GENERAL_REASONER_SENTINEL: ${String(args[0] || "")}` };
     };
 
     const qaCallsBefore = agent.qaEngine?.totalQueriesExecuted ?? null;
@@ -170,7 +230,10 @@ async function probeBuild(browser, build, url) {
     try {
       for (const query of questions) {
         const startedAt = performance.now();
-        const reply = await agent.handleUser(query.text);
+        const reply = await withTimeout(
+          agent.handleUser(query.text),
+          `AgentCore.handleUser after reload for "${query.text}"`,
+        );
         queryResults.push({
           question: query.text,
           expected: query.expected,
@@ -203,6 +266,7 @@ async function probeBuild(browser, build, url) {
       edgesAfterReload,
       queryResults,
       reasoningCalls,
+      reasonerInputs,
       qaCallDeltaDuringNormalChat:
         qaCallsBefore === null || qaCallsAfter === null ? null : qaCallsAfter - qaCallsBefore,
       tensorHistoryDeltaDuringNormalChat:
@@ -210,10 +274,14 @@ async function probeBuild(browser, build, url) {
       directQaAnswer: directQa?.bestMatchConcept || null,
       directQaSimilarity: directQa?.similarity ?? null
     };
-  }, questions);
+    }, { questions, callTimeoutMs }, "post-reload fact retrieval", callTimeoutMs * questions.length + 15000);
 
-  await page.close();
-  return { build, ingestion, retrieval, pageErrors };
+    return { build, ingestion, retrieval, pageErrors };
+  } catch (error) {
+    throw new Error(`${build} build failed during ${phase}: ${error?.message || error}`);
+  } finally {
+    await page.close().catch(() => {});
+  }
 }
 
 function summarize(run) {
@@ -248,6 +316,10 @@ function summarize(run) {
     exactAnswers,
     exactAnswerCount: exactAnswers.filter(x => x.containsExpected && x.excludesCompetingFact).length,
     reasoningCallsForFourQuestions: run.retrieval.reasoningCalls,
+    reasonerInputs: run.retrieval.reasonerInputs || [],
+    generalReasonerSentinelAnswers: queryResults.filter(item =>
+      normalize(item.reply).startsWith("general_reasoner_sentinel:")
+    ).length,
     qaCallDeltaDuringNormalChat: run.retrieval.qaCallDeltaDuringNormalChat,
     tensorHistoryDeltaDuringNormalChat: run.retrieval.tensorHistoryDeltaDuringNormalChat,
     directQaAnswer: run.retrieval.directQaAnswer,
@@ -285,8 +357,12 @@ try {
       candidateSummary.reasoningCallsForFourQuestions === 0 &&
       candidateSummary.qaCallDeltaDuringNormalChat === 0 &&
       candidateSummary.tensorHistoryDeltaDuringNormalChat === 0,
-    baselineFallsBackToGeneralReasoning:
-      baselineSummary.reasoningCallsForFourQuestions === questions.length,
+    baselineRoutesAllFourUnmatchedQuestionsToGeneralReasoner:
+      baselineSummary.reasoningCallsForFourQuestions === questions.length &&
+      baselineSummary.generalReasonerSentinelAnswers === questions.length,
+    candidateDoesNotInvokeGeneralReasoner:
+      candidateSummary.reasoningCallsForFourQuestions === 0 &&
+      candidateSummary.generalReasonerSentinelAnswers === 0,
     directQaPositiveControl:
       baselineSummary.directQaAnswer === "pressure" &&
       candidateSummary.directQaAnswer === "pressure",
@@ -296,7 +372,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. Three declarative assertions (two sharing a subject but having different predicates, plus a distractor) are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. The candidate then flushes graph nodes to IndexedDB, reloads the full application, and asks four questions through normal AgentCore.handleUser(). The test requires exact predicate discrimination, correct locator retrieval, zero general-reasoner calls for exact matches, and restoration from IndexedDB. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval benchmark, not a general language-quality or intelligence benchmark.",
+    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. Three declarative assertions are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. Required fact nodes are flushed to IndexedDB, the full application reloads, and four questions are submitted through real AgentCore.handleUser(). Exact memory hits must bypass the general reasoner. Unmatched baseline questions route to a deterministic GENERAL_REASONER_SENTINEL stub so this measures dispatch behavior without an unbounded or model-quality confound. Every handleUser call and persistence flush has a deadline; the outer browser-evaluation phase is bounded too. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval and routing benchmark, not a general language-quality or reasoning-quality benchmark.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
@@ -319,6 +395,19 @@ try {
   if (!report.promotionEligible) process.exitCode = 1;
 } catch (error) {
   console.error("[fact-memory-ab] fatal:", error);
+  try {
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, JSON.stringify({
+      status: "FAIL",
+      generatedAt: new Date().toISOString(),
+      error: error?.stack || String(error),
+      boundedCallTimeoutMs: callTimeoutMs,
+    }, null, 2));
+  } catch (reportError) {
+    console.error("[fact-memory-ab] could not write failure report:", reportError);
+  }
   process.exitCode = 1;
 } finally {
   await browser.close();
