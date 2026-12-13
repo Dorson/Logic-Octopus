@@ -100,19 +100,36 @@ assert.ok(executeMethod, "executeActionStream method must be present");
 const executeMethodSource = actionSource.slice(executeMethod.getStart(actionAst), executeMethod.end);
 
 let toolInvocationCount = 0;
+let releaseCalls = 0;
+let throwOnActLog = false;
+let throwOnRelease = false;
+let toolBehavior = async () => "Created /tmp/latch-recovery.txt";
 const runtimeEvents = [];
 const runtimeSandbox = {
   performance,
   setTimeout,
   clearTimeout,
   ToolForge: {
-    use: async () => {
+    use: (...args) => {
       toolInvocationCount += 1;
-      return "Created /tmp/latch-recovery.txt";
+      return toolBehavior(...args);
     },
   },
-  SDR: { release: () => {} },
-  bus: { emit: (event, payload) => runtimeEvents.push({ event, payload }) },
+  SDR: {
+    release: () => {
+      releaseCalls += 1;
+      if (throwOnRelease) throw new Error("injected SDR release failure");
+    },
+  },
+  bus: {
+    emit: (event, payload) => {
+      runtimeEvents.push({ event, payload });
+      if (throwOnActLog && payload?.type === "ACT") {
+        throwOnActLog = false;
+        throw new Error("injected ACT feed event failure");
+      }
+    },
+  },
   classifyToolExecution,
   createActionOutcomeShadowTelemetry,
   recordActionOutcomeShadow,
@@ -169,6 +186,80 @@ assert.equal(toolInvocationCount, 1, "the recovered action must invoke the tool 
 assert.equal(recoveryEngine.totalActionsExecuted, 1, "only the recovered real tool invocation is counted");
 assert.equal(recoveryEngine.actionHistory.length, 1, "only the recovered action enters action history");
 assert.equal(recoveryEngine.consecutiveUngroundedDeductions, 0, "a real action still resets the rumination counter");
+
+let additionalLatchCases = 0;
+
+// Context getter succeeds, but cloning its SDR throws after the latch is raised.
+let failCloneOnce = true;
+const cloneFailureEngine = createIsolatedEngine({
+  ctxSDR: {
+    clone() {
+      if (failCloneOnce) {
+        failCloneOnce = false;
+        throw new Error("injected SDR clone failure");
+      }
+      return null;
+    },
+  },
+  ingest: () => {},
+});
+const toolCallsBeforeCloneFailure = toolInvocationCount;
+await cloneFailureEngine.executeActionStream({ tool: "fs_list", args: "/", desc: "Clone failure" });
+assert.equal(cloneFailureEngine._isExecutingStream, false, "SDR clone exception must release the latch");
+assert.equal(toolInvocationCount, toolCallsBeforeCloneFailure, "clone failure must not invoke a tool");
+additionalLatchCases++;
+
+// A synchronous initial feed event failure also must not strand the scheduler.
+const feedFailureEngine = createIsolatedEngine({ ctxSDR: null, ingest: () => {} });
+const toolCallsBeforeFeedFailure = toolInvocationCount;
+throwOnActLog = true;
+await feedFailureEngine.executeActionStream({ tool: "fs_list", args: "/", desc: "Feed log failure" });
+assert.equal(feedFailureEngine._isExecutingStream, false, "feed-log exception must release the latch");
+assert.equal(toolInvocationCount, toolCallsBeforeFeedFailure, "feed-log failure must not invoke a tool");
+additionalLatchCases++;
+
+// A rejected tool promise must release the latch and retain its typed THREW label.
+const toolFailureEngine = createIsolatedEngine({ ctxSDR: null, ingest: () => {} });
+toolBehavior = async () => { throw new Error("injected tool rejection"); };
+await toolFailureEngine.executeActionStream({ tool: "fs_list", args: "/", desc: "Tool rejection" });
+assert.equal(toolFailureEngine._isExecutingStream, false, "tool rejection must release the latch");
+const toolFailureSnapshot = snapshotActionOutcomeShadowTelemetry(toolFailureEngine.actionOutcomeShadowTelemetry);
+assert.equal(toolFailureSnapshot.sampleCount, 1);
+assert.equal(toolFailureSnapshot.dispositionCounts.THREW, 1);
+additionalLatchCases++;
+toolBehavior = async () => "Created /tmp/latch-recovery.txt";
+
+// Failure to recycle a cloned SDR is contained; the latch still resets.
+const releaseFailureEngine = createIsolatedEngine({
+  ctxSDR: { clone: () => ({ ownedByAction: true }) },
+  ingest: () => {},
+});
+throwOnRelease = true;
+const releaseFailureResult = await releaseFailureEngine.executeActionStream({
+  tool: "fs_list", args: "/", desc: "SDR release failure",
+});
+throwOnRelease = false;
+assert.equal(releaseFailureResult.success, true);
+assert.equal(releaseFailureEngine._isExecutingStream, false, "SDR release exception must not strand the latch");
+assert.equal(releaseCalls > 0, true);
+additionalLatchCases++;
+
+// During a pending asynchronous tool call, the latch must remain raised.
+let resolvePendingTool;
+toolBehavior = () => new Promise((resolve) => { resolvePendingTool = resolve; });
+const pendingEngine = createIsolatedEngine({ ctxSDR: null, ingest: () => {} });
+const pendingExecution = pendingEngine.executeActionStream({
+  tool: "fs_list", args: "/", desc: "Pending tool execution",
+});
+assert.equal(typeof resolvePendingTool, "function");
+assert.equal(pendingEngine._isExecutingStream, true, "latch must cover an in-flight tool call");
+resolvePendingTool("Created /tmp/pending-complete.txt");
+const pendingResult = await pendingExecution;
+assert.equal(pendingResult.success, true);
+assert.equal(pendingEngine._isExecutingStream, false, "pending completion must release the latch");
+additionalLatchCases++;
+toolBehavior = async () => "Created /tmp/latch-recovery.txt";
+
 assert.match(profileSource, /actionOutcomeShadow/, "live profile must emit the shadow snapshot");
 assert.match(liveTraceSource, /observes the autonomous scheduler/);
 assert.match(liveTraceSource, /promptsSent: 0/);
@@ -189,4 +280,6 @@ console.log(JSON.stringify({
   integrationAssertions: 14,
   latchSetupFailureCases: 1,
   latchRecoveryExecutions: 1,
+  additionalLatchCases,
+  latchRuntimeScenarios: 2 + additionalLatchCases,
 }, null, 2));
