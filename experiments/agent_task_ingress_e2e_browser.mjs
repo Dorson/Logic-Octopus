@@ -38,6 +38,7 @@ try {
   if (!response?.ok()) throw new Error("Harness HTTP response was " + (response?.status() ?? "missing"));
   await page.waitForFunction(
     () => Boolean(document.body?.dataset?.report),
+    null,
     { timeout }
   );
   report = await page.evaluate(() =>
