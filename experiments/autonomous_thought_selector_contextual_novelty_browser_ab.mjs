@@ -71,7 +71,7 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)] ?? null;
 }
 
-function top(rows) {
+function firstCandidateId(rows) {
   return rows[0]?.id || null;
 }
 
@@ -242,8 +242,8 @@ async function probeBuild(browser, build, server, sample) {
             noContext,
             emptyContextScores,
             emptyContextMatchesNoContext,
-            contextOnlyTop: top(contextOnly),
-            goalAlignedTop: top(goalAligned),
+            contextOnlyTop: firstCandidateId(contextOnly),
+            goalAlignedTop: firstCandidateId(goalAligned),
             batchMedianMs: batch.medianBatchMs,
             contextualBonusBounded: contextOnly.every(item =>
               Number.isFinite(item.contextualNovelty) &&
