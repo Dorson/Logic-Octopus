@@ -115,6 +115,112 @@ export const VFS_IDB = {
     });
   },
 
+  /**
+   * Strict IndexedDB-only batch commit. Unlike writeMany(), this method never
+   * falls back to memStore when IndexedDB is unavailable or transaction setup
+   * fails. Resolution occurs only after the readwrite transaction completes.
+   *
+   * @param {Array<[string, object]>} entries
+   * @returns {Promise<{committed:true,storage:"INDEXEDDB",count:number}>}
+   */
+  async commitManyToIndexedDB(entries) {
+    if (!this.db) {
+      const error = new Error("IndexedDB is unavailable; durable commit was not performed");
+      error.code = "VFS_INDEXEDDB_UNAVAILABLE";
+      throw error;
+    }
+    if (!Array.isArray(entries) || entries.length === 0) {
+      const error = new TypeError("At least one IndexedDB entry is required");
+      error.code = "VFS_INVALID_COMMIT_ENTRIES";
+      throw error;
+    }
+    const seen = new Set();
+    for (const entry of entries) {
+      if (!Array.isArray(entry) || entry.length !== 2 ||
+          typeof entry[0] !== "string" || !entry[0] ||
+          !entry[1] || typeof entry[1] !== "object" ||
+          seen.has(entry[0])) {
+        const error = new TypeError("IndexedDB commit entries must contain unique path/data pairs");
+        error.code = "VFS_INVALID_COMMIT_ENTRIES";
+        throw error;
+      }
+      seen.add(entry[0]);
+    }
+
+    return new Promise((resolve, reject) => {
+      let transaction;
+      let settled = false;
+      const fail = (event) => {
+        if (settled) return;
+        settled = true;
+        const reason = transaction?.error || event?.target?.error ||
+          new Error("IndexedDB write transaction failed");
+        try { reason.code = reason.code || "VFS_INDEXEDDB_COMMIT_FAILED"; } catch (_) {}
+        reject(reason);
+      };
+
+      try {
+        transaction = this.db.transaction(this.storeName, "readwrite");
+        const store = transaction.objectStore(this.storeName);
+        for (const [path, fileData] of entries) {
+          store.put({ path, ...fileData });
+        }
+        transaction.oncomplete = () => {
+          if (settled) return;
+          settled = true;
+          resolve({
+            committed: true,
+            storage: "INDEXEDDB",
+            count: entries.length
+          });
+        };
+        transaction.onerror = fail;
+        transaction.onabort = fail;
+      } catch (error) {
+        try { error.code = error.code || "VFS_INDEXEDDB_COMMIT_FAILED"; } catch (_) {}
+        reject(error);
+      }
+    });
+  },
+
+  /**
+   * Read a record strictly from IndexedDB. This deliberately does not consult
+   * memStore, so it can be used to verify a committed transaction.
+   */
+  async readCommittedFromIndexedDB(path) {
+    if (!this.db) {
+      const error = new Error("IndexedDB is unavailable; committed read cannot be verified");
+      error.code = "VFS_INDEXEDDB_UNAVAILABLE";
+      throw error;
+    }
+    return new Promise((resolve, reject) => {
+      let transaction;
+      let value = null;
+      let settled = false;
+      const fail = (event) => {
+        if (settled) return;
+        settled = true;
+        reject(transaction?.error || event?.target?.error ||
+          new Error("IndexedDB verification read failed"));
+      };
+      try {
+        transaction = this.db.transaction(this.storeName, "readonly");
+        const request = transaction.objectStore(this.storeName).get(path);
+        request.onsuccess = () => { value = request.result ?? null; };
+        request.onerror = fail;
+        transaction.oncomplete = () => {
+          if (settled) return;
+          settled = true;
+          resolve(value);
+        };
+        transaction.onerror = fail;
+        transaction.onabort = fail;
+      } catch (error) {
+        reject(error);
+      }
+    });
+  },
+
   async read(path) {
     if (!this.db) {
       return this.memStore.get(path);
