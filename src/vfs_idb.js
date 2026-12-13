@@ -322,17 +322,24 @@ export const VFS_IDB = {
         callback(value);
       };
 
-      timeout = setTimeout(() => {
-        const error = new Error(`IndexedDB delete made no progress before timeout for ${path}`);
-        error.code = "VFS_INDEXEDDB_DELETE_TIMEOUT";
-        finish(reject, error);
-        try { transaction?.abort(); } catch (_) {}
-      }, 8000);
+      const deleteIdleTimeoutMs = 8000;
+      const armDeleteIdleTimeout = () => {
+        if (settled) return;
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error(`IndexedDB delete made no progress before timeout for ${path}`);
+          error.code = "VFS_INDEXEDDB_DELETE_TIMEOUT";
+          finish(reject, error);
+          try { transaction?.abort(); } catch (_) {}
+        }, deleteIdleTimeoutMs);
+      };
+      armDeleteIdleTimeout();
 
       try {
         transaction = this.db.transaction(this.storeName, "readwrite");
         const store = transaction.objectStore(this.storeName);
-        store.delete(path);
+        const request = store.delete(path);
+        request.onsuccess = armDeleteIdleTimeout;
         transaction.oncomplete = () => finish(resolve);
         transaction.onerror = (event) => {
           transactionError = transaction.error || event?.target?.error ||
