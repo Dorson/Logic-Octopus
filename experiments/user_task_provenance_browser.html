@@ -51,9 +51,11 @@ try{
  const q=fixture(),qa={id:"qa"},qb={id:"qb"},qg=[qa,qb],ta=q.issue(qg),tb=q.issue(qg);
  q.attach(ta,qa,qg);q.attach(tb,qb,qg);q.finish(ta,qg);q.finish(tb,qg);
  test("separate queued tickets cannot cross-associate",()=>{assert(q.provenance(qa,qg).taskId);assert(q.provenance(qb,qg).taskId);assert(q.provenance(qa,qg).taskId!==q.provenance(qb,qg).taskId)});
- const lin=fixture(),parent={id:"p"},child={id:"c"},lg=[parent,child],pt=lin.issue(lg);
+ const lin=fixture(),parent={id:"p"},child={id:"c",parentId:"p"},lg=[parent,child],pt=lin.issue(lg);
  lin.attach(pt,parent,lg);lin.finish(pt,lg);
  test("child inherits only through exact live parent-child objects",()=>{assert(lin.inherit(parent,child,lg));assert(lin.provenance(child,lg).taskId)});
+ const unrelated={id:"unrelated",parentId:"other"},unrelatedGoals=[parent,unrelated];
+ test("ledger rejects ownership inheritance into an unrelated live goal",()=>{lin.manager.goals=unrelatedGoals;equal(lin.ledger.inheritGoalBindings(parent,unrelated,unrelatedGoals,lin.manager),false);equal(lin.ledger.getTaskProvenanceForGoal(unrelated,unrelatedGoals).taskId,null)});
  const inherited=lin.provenance(child,lg).taskId;lin.sweep([child]);
  test("parent removal preserves inherited child ownership",()=>{equal(lin.provenance(child,[child]).taskId,inherited)});
  lin.sweep([]);
