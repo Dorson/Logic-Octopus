@@ -43,6 +43,8 @@ export const VFS = {
   _saveTimeout: null,
   _isSaving: false,
   _totalSize: 0,
+  _loadFailed: false,
+  _loadFailureNoticeEmitted: false,
   _dirtySet: new Set(), // QA-01 FIX: Track dirty files for incremental saves
   semanticIndex: new Map(), // path -> array of chunks { text, sdr, bloom }
 
@@ -122,6 +124,18 @@ export const VFS = {
     return this._totalSize;
   },
 
+  _blockMutationAfterLoadFailure(operation) {
+    if (this._loadFailed !== true) return false;
+    if (!this._loadFailureNoticeEmitted) {
+      bus.emit("SYS_LOG", {
+        type: "ERR",
+        msg: `VFS ${operation} blocked: persisted workspace loading failed. Existing storage was left untouched; retry initialization after storage recovers.`,
+      });
+      this._loadFailureNoticeEmitted = true;
+    }
+    return true;
+  },
+
   async init() {
     await VFS_IDB.init();
     const loadSucceeded = await this.load();
@@ -134,6 +148,7 @@ export const VFS = {
         type: "ERR",
         msg: "VFS initialization halted: persisted workspace could not be loaded. Existing storage was left untouched; retry after storage recovers.",
       });
+      this._loadFailureNoticeEmitted = true;
       return false;
     }
 
@@ -175,8 +190,12 @@ export const VFS = {
           }
         }
       }
+      this._loadFailed = false;
+      this._loadFailureNoticeEmitted = false;
       return true;
     } catch (e) {
+      this._loadFailed = true;
+      this._loadFailureNoticeEmitted = false;
       console.error("VFS Load Error:", e);
       return false;
     }
@@ -185,6 +204,7 @@ export const VFS = {
   _savePromise: Promise.resolve(),
 
   async save() {
+    if (this._blockMutationAfterLoadFailure("save")) return false;
     if (this._dirtySet.size === 0) return; // Nothing to save
 
     // Queue the save operation
@@ -242,6 +262,11 @@ export const VFS = {
    * @returns {Promise<{status:"COMMITTED",storage:"INDEXEDDB",paths:string[],count:number}>}
    */
   async commitPathsToIndexedDB(paths) {
+    if (this._blockMutationAfterLoadFailure("strict IndexedDB commit")) {
+      const error = new Error("VFS mutation blocked because persisted workspace loading failed");
+      error.code = "VFS_LOAD_FAILED";
+      throw error;
+    }
     if (!Array.isArray(paths) || paths.length === 0 ||
         paths.some((path) => typeof path !== "string" || !path)) {
       const error = new TypeError("commitPathsToIndexedDB requires a non-empty array of paths");
@@ -355,6 +380,7 @@ export const VFS = {
   },
 
   async write(path, content, metadata = {}) {
+    if (this._blockMutationAfterLoadFailure("write")) return false;
     const release = await this._acquireLock(path);
     try {
       const oldFile = this.files.get(path);
@@ -637,6 +663,7 @@ export const VFS = {
   },
 
   async append(path, content, metadata = {}) {
+    if (this._blockMutationAfterLoadFailure("append")) return false;
     const release = await this._acquireLock(path);
     try {
       const current = await this.read(path);
@@ -701,6 +728,7 @@ export const VFS = {
   },
 
   async delete(path) {
+    if (this._blockMutationAfterLoadFailure("delete")) return false;
     let deletedAny = false;
     if (path.endsWith("/")) {
       // Delete all files in directory
