@@ -14,7 +14,7 @@ concurrency:
 jobs:
   selector-and-user-task-provenance:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -51,6 +51,13 @@ jobs:
       - name: Run authenticated user-task provenance Chromium regression
         timeout-minutes: 4
         run: npm run test:user-task-provenance:browser
+      - name: Check real AgentCore task-ingress E2E runner syntax
+        run: node --check experiments/agent_task_ingress_e2e_browser.mjs
+      - name: Run real AgentCore queue-to-GoalManager task-provenance E2E
+        timeout-minutes: 10
+        env:
+          AGENT_TASK_INGRESS_TIMEOUT_MS: 180000
+        run: npm run test:agent-task-ingress:e2e
       - name: Type-check candidate
         timeout-minutes: 4
         run: npm run lint
