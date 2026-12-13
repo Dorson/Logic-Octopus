@@ -30,6 +30,7 @@
     "test:user-task-provenance:browser": "node experiments/user_task_provenance_browser.mjs",
     "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs",
     "test:action-outcome:shadow": "node experiments/action_outcome_shadow_telemetry.test.mjs",
+    "test:vfs-idb-read-watchdog": "node experiments/vfs_idb_read_watchdog_logic_bench.mjs",
     "trace:action-outcome:live": "node experiments/action_outcome_live_trace_browser.mjs"
   },
   "dependencies": {
