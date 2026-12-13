@@ -124,10 +124,20 @@ export const VFS = {
 
   async init() {
     await VFS_IDB.init();
-    await this.load();
+    const loadSucceeded = await this.load();
     this.initExitHandler();
 
-    // Create default directories/files if empty
+    // Never seed defaults when persisted metadata could not be read. An empty
+    // file map after an I/O failure is not proof that the database is empty.
+    if (!loadSucceeded) {
+      bus.emit("SYS_LOG", {
+        type: "ERR",
+        msg: "VFS initialization halted: persisted workspace could not be loaded. Existing storage was left untouched; retry after storage recovers.",
+      });
+      return false;
+    }
+
+    // Create default directories/files only after a successful empty load.
     if (this.files.size === 0) {
       await this.write("/memory/system_log.txt", "System initialized.\n");
       await this.write(
@@ -141,6 +151,7 @@ export const VFS = {
       );
       await this.save(); // Save initial state
     }
+    return true;
   },
 
   async load() {
@@ -164,8 +175,10 @@ export const VFS = {
           }
         }
       }
+      return true;
     } catch (e) {
       console.error("VFS Load Error:", e);
+      return false;
     }
   },
 
