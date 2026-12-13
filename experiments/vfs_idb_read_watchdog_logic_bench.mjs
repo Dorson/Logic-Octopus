@@ -134,6 +134,7 @@ try {
     scheduleSave() {},
   });
   const appendPromise = vfsHarness.append(timedOutPath, "first");
+  await Promise.resolve(); // Allow the async path-lock acquisition to enter VFS.read().
   const vfsTimeoutTimer = [...timers.values()].find((item) => item.delay === 8000);
   assert.ok(vfsTimeoutTimer, "VFS append must wait on the read watchdog");
   vfsTimeoutTimer.callback(...vfsTimeoutTimer.args);
