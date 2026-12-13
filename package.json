@@ -15,7 +15,9 @@
     "test:consequence-ledger:logic": "node experiments/consequence_ledger_logic_bench.mjs && node experiments/consequence_ledger_encapsulation_test.mjs",
     "test:consequence-ledger:browser": "node experiments/consequence_ledger_browser.mjs",
     "test:action-outcome:logic": "node experiments/action_outcome_contract_logic_bench.mjs",
-    "test:action-outcome:browser": "node experiments/action_outcome_contract_browser.mjs"
+    "test:action-outcome:browser": "node experiments/action_outcome_contract_browser.mjs",
+    "test:vfs-commit:logic": "node experiments/vfs_indexeddb_commit_logic_bench.mjs",
+    "test:vfs-commit:browser": "node experiments/vfs_indexeddb_commit_browser.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

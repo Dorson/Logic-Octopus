@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>VFS IndexedDB Commit Acknowledgement</title></head>
+<body id="root" data-status="RUNNING"><h1>VFS IndexedDB commit regression</h1><pre id="status">RUNNING</pre>
+<script type="module">
+import { VFS } from "/src/vfs.js";
+import { VFS_IDB } from "/src/vfs_idb.js";
+const failures=[],completed=[],pageErrors=[];let assertions=0;
+window.addEventListener("error",event=>pageErrors.push(String(event.message||"window error")));
+window.addEventListener("unhandledrejection",event=>pageErrors.push(String(event.reason?.message||event.reason||"unhandled rejection")));
+function assert(condition,message="assertion failed"){if(!condition)throw new Error(message);}
+function equal(actual,expected,message){if(!Object.is(actual,expected))throw new Error(message||"expected "+String(expected)+", received "+String(actual));}
+async function test(name,fn){try{await fn();completed.push(name);assertions++;}catch(error){failures.push({name,message:error?.stack||error?.message||String(error)});}}
+function cancelScheduledSave(){if(VFS._saveTimeout){clearTimeout(VFS._saveTimeout);VFS._saveTimeout=null;}}
+const nonce=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+const prefix="/__vfs_indexeddb_commit_test__/"+nonce+"/";
+const paths=[prefix+"primary.txt",prefix+"unavailable.txt",prefix+"transaction-failure.txt",prefix+"readback-failure.txt",prefix+"concurrent.txt",prefix+"binary.bin"];
+const originalDb=VFS_IDB.db;
+const originalCommit=VFS_IDB.commitManyToIndexedDB;
+const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
+const report={status:"FAIL",browser:navigator.userAgent,testType:"real IndexedDB write transaction and read-back verification"};
+try{
+ await test("IndexedDB is available for strict commit tests",async()=>{
+  const ready=await VFS_IDB.init();
+  assert(ready&&VFS_IDB.db,"headless Chromium must expose IndexedDB");
+ });
+ await test("VFS mutation is acknowledged only after IndexedDB commit and read-back",async()=>{
+  equal(await VFS.write(paths[0],"committed-value"),true);cancelScheduledSave();
+  const result=await VFS.commitPathsToIndexedDB([paths[0]]);
+  equal(result.status,"COMMITTED");equal(result.storage,"INDEXEDDB");equal(result.count,1);
+  const persisted=await VFS_IDB.readCommittedFromIndexedDB(paths[0]);
+  equal(persisted.content,"committed-value");
+  equal(VFS._dirtySet.has(paths[0]),false);
+ });
+ await test("memory-only fallback is rejected and leaves the path dirty",async()=>{
+  equal(await VFS.write(paths[1],"memory-only-value"),true);cancelScheduledSave();
+  const db=VFS_IDB.db;VFS_IDB.db=null;let error;
+  try{await VFS.commitPathsToIndexedDB([paths[1]]);}catch(e){error=e;}
+  VFS_IDB.db=db;
+  assert(error&&error.code==="VFS_INDEXEDDB_UNAVAILABLE");
+  equal(VFS._dirtySet.has(paths[1]),true);
+  equal(VFS_IDB.memStore.has(paths[1]),false,"strict commit must not use memStore fallback");
+ });
+ await test("IndexedDB transaction setup failure is returned to the caller",async()=>{
+  equal(await VFS.write(paths[2],"transaction-failure-value"),true);cancelScheduledSave();
+  const db=VFS_IDB.db;VFS_IDB.db={transaction(){throw new Error("synthetic blocked transaction");}};let error;
+  try{await VFS.commitPathsToIndexedDB([paths[2]]);}catch(e){error=e;}
+  VFS_IDB.db=db;
+  assert(error&&error.code==="VFS_INDEXEDDB_COMMIT_FAILED");
+  equal(VFS._dirtySet.has(paths[2]),true);
+ });
+ await test("read-back mismatch rejects commit acknowledgement and keeps path dirty",async()=>{
+  equal(await VFS.write(paths[3],"readback-expected"),true);cancelScheduledSave();
+  VFS_IDB.readCommittedFromIndexedDB=async path=>({path,modified:VFS.files.get(path).modified,content:"wrong-value"});
+  let error;try{await VFS.commitPathsToIndexedDB([paths[3]]);}catch(e){error=e;}
+  VFS_IDB.readCommittedFromIndexedDB=originalReadCommitted;
+  assert(error&&error.code==="VFS_INDEXEDDB_VERIFICATION_FAILED");
+  equal(VFS._dirtySet.has(paths[3]),true);
+  const persisted=await originalReadCommitted.call(VFS_IDB,paths[3]);
+  equal(persisted.content,"readback-expected");
+ });
+ await test("binary payloads are verified byte-for-byte",async()=>{
+  const bytes=new Uint8Array([0,1,2,127,128,255]);
+  equal(await VFS.write(paths[5],bytes.buffer),true);cancelScheduledSave();
+  const result=await VFS.commitPathsToIndexedDB([paths[5]]);
+  equal(result.status,"COMMITTED");
+  const persisted=await originalReadCommitted.call(VFS_IDB,paths[5]);
+  assert(persisted.content instanceof ArrayBuffer);
+  equal(Array.from(new Uint8Array(persisted.content)).join(","),"0,1,2,127,128,255");
+ });
+ await test("a same-path writer waits behind commit and is not lost",async()=>{
+  equal(await VFS.write(paths[4],"first-value"),true);cancelScheduledSave();
+  let enteredResolve,releaseResolve;
+  const entered=new Promise(resolve=>{enteredResolve=resolve;});
+  const blocker=new Promise(resolve=>{releaseResolve=resolve;});
+  VFS_IDB.commitManyToIndexedDB=async entries=>{enteredResolve();await blocker;return originalCommit.call(VFS_IDB,entries);};
+  const commit=VFS.commitPathsToIndexedDB([paths[4]]);
+  await entered;
+  let writerFinished=false;
+  const writer=VFS.write(paths[4],"second-value").then(result=>{writerFinished=true;return result;});
+  await Promise.resolve();await Promise.resolve();
+  equal(writerFinished,false,"same-path write must wait for the in-flight commit lock");
+  releaseResolve();
+  const result=await commit;equal(result.status,"COMMITTED");
+  equal(await writer,true);VFS_IDB.commitManyToIndexedDB=originalCommit;
+  equal(VFS.files.get(paths[4]).content,"second-value");
+  equal(VFS._dirtySet.has(paths[4]),true,"later same-path mutation must remain dirty");
+  cancelScheduledSave();
+  const secondCommit=await VFS.commitPathsToIndexedDB([paths[4]]);
+  equal(secondCommit.status,"COMMITTED");
+  const persisted=await originalReadCommitted.call(VFS_IDB,paths[4]);
+  equal(persisted.content,"second-value");
+  equal(VFS._dirtySet.has(paths[4]),false);
+ });
+}catch(error){failures.push({name:"browser harness setup",message:error?.stack||error?.message||String(error)});}
+finally{
+ VFS_IDB.db=originalDb;VFS_IDB.commitManyToIndexedDB=originalCommit;VFS_IDB.readCommittedFromIndexedDB=originalReadCommitted;
+ cancelScheduledSave();
+ for(const path of paths){try{await VFS.delete(path);}catch(_){}}
+ try{await VFS.save();}catch(_){}
+}
+report.status=failures.length===0&&pageErrors.length===0?"PASS":"FAIL";
+report.assertions=assertions;report.completed=completed;report.failures=failures;report.pageErrors=pageErrors;report.generatedAt=new Date().toISOString();
+document.querySelector("#status").textContent=report.status+": "+assertions+" tests";
+document.body.dataset.status=report.status;document.body.dataset.report=btoa(JSON.stringify(report));
+</script></body></html>
