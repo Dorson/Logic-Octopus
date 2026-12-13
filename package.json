@@ -18,6 +18,10 @@
     "test:action-outcome:browser": "node experiments/action_outcome_contract_browser.mjs",
     "test:goal-proof:logic": "node experiments/goal_completion_proof_gate_logic_bench.mjs",
     "test:goal-proof:browser": "node experiments/goal_completion_proof_gate_browser.mjs",
+    "test:vfs-mutation:logic": "node experiments/vfs_mutation_outcomes_logic_bench.mjs",
+    "test:vfs-mutation:browser": "node experiments/vfs_mutation_outcomes_browser.mjs",
+    "test:selector-provenance:logic": "node experiments/selector_candidate_provenance_logic_bench.mjs",
+    "test:selector-provenance:browser": "node experiments/selector_candidate_provenance_browser.mjs",
     "test:vfs-commit:logic": "node experiments/vfs_indexeddb_commit_logic_bench.mjs",
     "test:vfs-commit:browser": "node experiments/vfs_indexeddb_commit_browser.mjs"
   },

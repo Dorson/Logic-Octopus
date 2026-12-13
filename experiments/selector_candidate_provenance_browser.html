@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Selector Provenance</title></head>
+<body id="root" data-status="RUNNING"><h1>Selector candidate provenance regression</h1><pre id="status">RUNNING</pre>
+<script type="module">
+import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+const failures=[], completed=[], pageErrors=[]; let assertions=0;
+window.addEventListener("error", event=>pageErrors.push(String(event.message||"window error")));
+window.addEventListener("unhandledrejection", event=>pageErrors.push(String(event.reason?.message||event.reason||"unhandled rejection")));
+function assert(condition,message="assertion failed"){if(!condition)throw new Error(message);}
+function equal(actual,expected,message){if(!Object.is(actual,expected))throw new Error(message||"expected "+String(expected)+", received "+String(actual));}
+function test(name,fn){try{fn();completed.push(name);assertions++;}catch(error){failures.push({name,message:error?.stack||error?.message||String(error)});}}
+const suggested={seed:"Previous thought suggestion alpha",type:"FRONTIER_EXPLORATION",selectorCandidateId:"attacker-controlled-id",selectorSource:"USER_TASK",taskId:"attacker-controlled-task",producer:"USER_TASK"};
+const graphNode={id:"graph-node-1",lbl:"graph frontier concept",blf:0.2,curiosity:0.8};
+let report;
+try{
+ const agent={
+  curiosity:0.6,
+  thoughtChain:{learningDesires:["learning desire beta"],lastOutputParams:null},
+  metaprocess:{goalManager:{getCurrentGoal:()=>({id:"goal-1",desc:"active operational goal gamma",sdr:null})}},
+  persistentHomology:{recentHoles:[{nodes:[{lbl:"topological void concept"}]}]},
+  reasoning:{logicEngine:{unprovenHypotheses:[{text:"unproven hypothesis delta"}]}},
+  graph:{nodes:new Map([[graphNode.id,graphNode]]),activeNodeSet:new Set([graphNode.id])},
+  dialogue:{history:[{role:"USER",text:"Please investigate recent dialogue topic epsilon"}]},
+  swarm:{_gossipHistory:["peer gossip proposition zeta"]},
+  curriculumEngine:{scanHighEntropyVoids:()=>[{node:{id:"void-2"}}],generateCuriosityProbe:()=>({query:"curriculum probe candidate theta",targetNode:"curriculum target theta",expectedInfoGain:0.7,projectedGapReduction:0.2})}
+ };
+ const selector=new AutonomousThoughtSelector(agent);
+ selector.temporalEngine.detectEpistemicBoundaryGaps=()=>[{gapTension:0.2,concept:"temporal gap concept eta"}];
+ const candidates=selector.gatherCandidateInquiries({suggestedNextInquiries:[suggested],unresolvedFrontiers:["previous unresolved frontier iota"]});
+ const records=candidates.map(candidate=>selector.getCandidateProvenance(candidate));
+ test("all candidates have trusted provenance",()=>{assert(candidates.length>=10);assert(records.every(Boolean));});
+ test("IDs are unique and generation-scoped",()=>{const ids=records.map(record=>record.candidateId);equal(new Set(ids).size,ids.length);assert(records.every(record=>record.candidateId.startsWith(record.batchId+":")));});
+ test("spoofed source and task IDs are ignored",()=>{const record=selector.getCandidateProvenance(suggested);equal(record.source,"THOUGHT_CHAIN");equal(record.producer,"PREVIOUS_OUTPUT_SUGGESTION");equal(record.taskId,null);assert(record.candidateId!=="attacker-controlled-id");});
+ test("recent dialogue is not an authenticated user task",()=>{const item=candidates.find(candidate=>candidate.seed.includes("recent dialogue topic"));const record=selector.getCandidateProvenance(item);equal(record.source,"SYSTEM");equal(record.taskId,null);});
+ test("active goal is conservative until goal origin is authenticated",()=>{const item=candidates.find(candidate=>candidate.seed.includes("active operational goal"));const record=selector.getCandidateProvenance(item);equal(record.source,"AUTONOMOUS");equal(record.taskId,null);});
+ test("peer gossip cannot claim task ownership",()=>{const item=candidates.find(candidate=>candidate.seed.includes("peer gossip proposition"));const record=selector.getCandidateProvenance(item);equal(record.source,"SYSTEM");equal(record.taskId,null);});
+ test("provenance is immutable and bound to candidate identity",()=>{const record=records[0];assert(Object.isFrozen(record));let threw=false;try{record.source="USER_TASK";}catch(_){threw=true;}assert(threw);equal(selector.getCandidateProvenance({...suggested}),null);});
+ test("candidate objects are not mutated with trusted metadata",()=>{assert(!Object.hasOwn(suggested,"__trustedProvenance"));equal(suggested.selectorSource,"USER_TASK");equal(suggested.taskId,"attacker-controlled-task");});
+ test("all twelve generator groups receive labels and no candidate is assigned USER_TASK",()=>{const producers=new Set(records.map(record=>record.producer));for(const producer of ["PREVIOUS_OUTPUT_SUGGESTION","PREVIOUS_OUTPUT_FRONTIER","LEARNING_DESIRE","ACTIVE_GOAL","TOPOLOGICAL_VOID","UNPROVEN_HYPOTHESIS","GRAPH_FRONTIER","RECENT_DIALOGUE","PEER_GOSSIP","DIALECTIC_FRONTIER","TEMPORAL_GAP","CURRICULUM_PROBE"])assert(producers.has(producer),"missing "+producer);equal(records.filter(record=>record.source==="USER_TASK").length,0);equal(records.filter(record=>record.taskId!==null).length,0);});
+ const second=selector.gatherCandidateInquiries({suggestedNextInquiries:[{seed:"new generation suggestion kappa"}]});
+ test("successive generations receive distinct batch IDs",()=>{assert(selector.getCandidateProvenance(second[0]).batchId!==records[0].batchId);});
+ report={status:failures.length===0&&pageErrors.length===0?"PASS":"FAIL",browser:navigator.userAgent,assertions,completed,failures,pageErrors,candidateCount:candidates.length,producerCount:new Set(records.map(record=>record.producer)).size,userTaskAssignments:records.filter(record=>record.source==="USER_TASK").length,taskIdsAssigned:records.filter(record=>record.taskId!==null).length,testType:"actual selector candidate generator provenance in Chromium; no CMF decision or action execution"};
+}catch(error){report={status:"FAIL",browser:navigator.userAgent,assertions,completed,failures:[...failures,{name:"browser harness setup",message:error?.stack||error?.message||String(error)}],pageErrors,testType:"actual selector candidate generator provenance in Chromium"};}
+document.querySelector("#status").textContent=report.status+": "+report.assertions+" checks";
+document.body.dataset.status=report.status;document.body.dataset.report=btoa(JSON.stringify(report));
+</script></body></html>
