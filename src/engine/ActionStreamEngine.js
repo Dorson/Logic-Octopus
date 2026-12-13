@@ -443,16 +443,10 @@ export class ActionStreamEngine {
       return { success: false, result: "Empty task", progressDelta: 0, nextStep: null };
     }
 
-    this._isExecutingStream = true;
+    // Prepare local state before raising the scheduler latch. Any potentially
+    // throwing setup after the latch is protected by the same try/finally as tool execution.
     const startTime = performance.now();
-    const preStateSDR = (this.agent.ctxSDR || this.agent.workingMemory?.contextSDR)?.clone();
-    this.consecutiveUngroundedDeductions = 0; // Reset rumination counter since real action is taken!
-
-    bus.emit("SYS_LOG", {
-      type: "ACT",
-      msg: `[Action Stream] Executing: ${task.tool}(${task.args || ""}) for goal: "${task.desc || currentGoal?.desc || "autonomous"}"`
-    });
-
+    let preStateSDR = null;
     let res = null;
     let success = false;
     let progressDelta = 0;
@@ -460,7 +454,16 @@ export class ActionStreamEngine {
     let executionOutcome = null;
     let outcomeShadowRecord = null;
 
+    this._isExecutingStream = true;
     try {
+      preStateSDR = (this.agent.ctxSDR || this.agent.workingMemory?.contextSDR)?.clone();
+      this.consecutiveUngroundedDeductions = 0; // Reset rumination counter since real action is taken!
+
+      bus.emit("SYS_LOG", {
+        type: "ACT",
+        msg: `[Action Stream] Executing: ${task.tool}(${task.args || ""}) for goal: "${task.desc || currentGoal?.desc || "autonomous"}"`
+      });
+
       // Bound tool execution to 8000ms to prevent scheduler/watchdog stalls
       const toolTimeoutMs = 8000;
       let toolTimer = null;
