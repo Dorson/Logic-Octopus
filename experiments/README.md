@@ -6,6 +6,16 @@ This folder contains isolated helpers for testing candidate changes before they 
 
 `vfs_idb_read_watchdog_logic_bench.mjs` deterministically tests the IndexedDB single-record read and startup metadata cursor scan. It extracts the production `VFS._acquireLock()`, `VFS.read()` and `VFS.append()` methods from the source AST to verify that a timed-out evicted-file read releases the append lock and a retry on that path succeeds. Metadata cursor tests verify a progress-sensitive 8-second idle watchdog, cursor exhaustion plus transaction completion, abort/error handling, and late-event suppression. The test uses a fake IndexedDB boundary; it is not a real browser storage benchmark.
 
+## IndexedDB bulk-write watchdog regression
+
+`vfs_idb_write_watchdog_logic_bench.mjs` extracts the production `VFS.save()` method and tests the actual `VFS_IDB.writeMany()` transaction boundary with deterministic fake IndexedDB requests. It verifies request-progress watchdog resets, transaction completion/abort, timeout abortion, late-event suppression, preservation of the existing memory fallback, restoration of dirty paths after a failed save, and successful processing of the serialized save queue on the next attempt.
+
+Run with:
+
+```bash
+npm run test:vfs-idb-write-watchdog
+```
+
 Run with:
 
 ```bash
