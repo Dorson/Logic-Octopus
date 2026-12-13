@@ -385,3 +385,13 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+## Strict IndexedDB commit and read-back watchdog regression
+
+`vfs_idb_strict_commit_watchdog_logic_bench.mjs` tests `VFS_IDB.write()`, `commitManyToIndexedDB()` and `readCommittedFromIndexedDB()` with deterministic fake transactions, then extracts the production `VFS.commitPathsToIndexedDB()` and `_acquireLock()` methods. It verifies that a strict commit cannot silently fall back to memory, a read-back is not accepted before transaction completion, and timeouts restore dirty state/release path locks/reset `_isSaving`. The success control clears dirty state only after the committed record is read back and matched.
+
+Run with:
+
+```bash
+npm run test:vfs-idb-strict-commit
+```
