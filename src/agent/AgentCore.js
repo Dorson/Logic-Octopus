@@ -53,6 +53,7 @@ import { BitwiseEpistemicDebate } from "../cognition/BitwiseEpistemicDebate.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { EpistemicEvidenceLedger } from "../cognition/EpistemicEvidenceLedger.js";
+import { UserTaskLedger } from "../cognition/UserTaskLedger.js";
 import { vocabularyManager } from "../cognition/VocabularyManager.js";
 
 import { BitwisePersistentHomology } from "../intel/BitwisePersistentHomology.js";
@@ -204,8 +205,19 @@ const FLAG_PROTECTED = 32;
 
 const SENSORY_SWEEP_COOLDOWN_MS = 30_000;
 
+// Per-instance task credentials stay module-private. This also lets isolated
+// prototype-based test doubles exercise ordinary queue behavior without a
+// JavaScript private-field brand error or fabricated task identity.
+const userTaskStateByAgent = new WeakMap();
+
 export class AgentCore {
   constructor() {
+    const userTaskIngressAuthority = Object.freeze(Object.create(null));
+    this.userTaskLedger = new UserTaskLedger(userTaskIngressAuthority);
+    userTaskStateByAgent.set(this, {
+      authority: userTaskIngressAuthority,
+      tickets: new WeakMap(),
+    });
     this.bus = bus;
      // Ensure global access for all engines
     this.VM = VM;
@@ -246,6 +258,8 @@ export class AgentCore {
     this.episodicMemory = new EpisodicMemory(this);
     this.metaprocess = new MetaprocessController(this);
     this.goalManager = this.metaprocess.goalManager;
+    const userTaskState = userTaskStateByAgent.get(this);
+    this.userTaskLedger.registerGoalManager(userTaskState.authority, this.goalManager);
     this.emotions = new BitwiseEmotionalModel();
     this.emotionalModel = this.emotions; // Direct alias for emotional model
     this.dialogue = new DialogueManager(this);
@@ -2299,7 +2313,13 @@ export class AgentCore {
     const turnResult = new Promise((resolve) => {
       resolveTurn = resolve;
     });
-    this._pendingUserTurns.push({ text: txt, resolve: resolveTurn });
+    const userTaskState = userTaskStateByAgent.get(this);
+    const taskTicket = userTaskState?.authority
+      ? (this.userTaskLedger?.issueTicket(userTaskState.authority, this.goalManager?.goals) ?? null)
+      : null;
+    const queuedTurn = { text: txt, resolve: resolveTurn };
+    userTaskState?.tickets.set(queuedTurn, taskTicket);
+    this._pendingUserTurns.push(queuedTurn);
 
     if (!this._isHandlingUser) {
       void this._drainPendingUserTurns();
@@ -2315,7 +2335,10 @@ export class AgentCore {
       while (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
         const queuedTurn = this._pendingUserTurns.shift();
         try {
-          const result = await this._processUserTurn(queuedTurn.text);
+          const userTaskState = userTaskStateByAgent.get(this);
+          const taskTicket = userTaskState?.tickets.get(queuedTurn) ?? null;
+          userTaskState?.tickets.delete(queuedTurn);
+          const result = await this._processUserTurn(queuedTurn.text, taskTicket);
           queuedTurn.resolve(result);
         } catch (error) {
           ErrorHandler.handleError("AgentCore", error, { action: "drainPendingUserTurns" });
@@ -2331,7 +2354,7 @@ export class AgentCore {
     }
   }
 
-  async _processUserTurn(txt) {
+  async _processUserTurn(txt, taskTicket = null) {
     try {
       txt = Sys.esc(txt); // Sanitize user input to prevent XSS
       bus.emit("SYS_DLG", { src: "USER", msg: txt });
@@ -2405,7 +2428,7 @@ export class AgentCore {
         }
       }
 
-      const res = await this.reasoning.process(resolvedInput);
+      const res = await this.reasoning.process(resolvedInput, {}, null, taskTicket);
       let replyText = "";
       if (res && res.text) {
         replyText = res.text;
@@ -2423,6 +2446,8 @@ export class AgentCore {
       const errReply = "I encountered an internal error while processing your request. My cognitive stability has been adjusted.";
       await this.reply(errReply);
       return errReply;
+    } finally {
+      this.userTaskLedger?.finishTurn(taskTicket, this.goalManager?.goals);
     }
   }
 

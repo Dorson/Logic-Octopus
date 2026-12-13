@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>User Task Provenance</title></head>
+<body data-status="RUNNING"><h1>Authenticated user-task provenance regression</h1><pre id="status">RUNNING</pre>
+<script type="module">
+import { UserTaskLedger } from "/src/cognition/UserTaskLedger.js";
+import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+import { GoalManager } from "/src/cognition/GoalManager.js";
+const failures=[],completed=[],pageErrors=[];let assertions=0;
+addEventListener("error",e=>pageErrors.push(String(e.message||"window error")));
+addEventListener("unhandledrejection",e=>pageErrors.push(String(e.reason?.message||e.reason||"unhandled rejection")));
+function assert(x,m="assertion failed"){if(!x)throw new Error(m)}
+function equal(a,b,m){if(!Object.is(a,b))throw new Error(m||"expected "+String(b)+", got "+String(a))}
+function test(n,f){try{f();completed.push(n);assertions++}catch(e){failures.push({name:n,message:e?.stack||e?.message||String(e)})}}
+async function testAsync(n,f){try{await f();completed.push(n);assertions++}catch(e){failures.push({name:n,message:e?.stack||e?.message||String(e)})}}
+function fixture(options={}){
+ const authority=Object.freeze(Object.create(null)),manager={goals:[]},ledger=new UserTaskLedger(authority,options);
+ if(!ledger.registerGoalManager(authority,manager))throw Error("GoalManager registration failed");
+ return {authority,manager,ledger,
+  issue(goals){manager.goals=goals;return ledger.issueTicket(authority,manager.goals)},
+  attach(ticket,goal,goals=manager.goals){manager.goals=goals;return ledger.attachGoal(ticket,goal,manager)},
+  finish(ticket,goals=manager.goals){manager.goals=goals;return ledger.finishTurn(ticket,manager.goals)},
+  inherit(parent,child,goals){manager.goals=goals;return ledger.inheritGoalBindings(parent,child,manager.goals,manager)},
+  sweep(goals){manager.goals=goals;return ledger.sweep(manager.goals)},
+  provenance(goal,goals=manager.goals){manager.goals=goals;return ledger.getTaskProvenanceForGoal(goal,manager.goals)}
+ }
+}
+function selector(f,goals,currentGoal){
+ f.manager.goals=goals;f.manager.getCurrentGoal=()=>currentGoal;
+ const agent={curiosity:.6,userTaskLedger:f.ledger,thoughtChain:{learningDesires:[],lastOutputParams:null},
+  metaprocess:{goalManager:f.manager},persistentHomology:{recentHoles:[]},reasoning:{logicEngine:{unprovenHypotheses:[]}},
+  graph:{nodes:new Map(),activeNodeSet:new Set()},dialogue:{history:[]},swarm:{_gossipHistory:[]}};
+ const s=new AutonomousThoughtSelector(agent);s.temporalEngine.detectEpistemicBoundaryGaps=()=>[];return s;
+}
+let report;
+try{
+ const f=fixture(),g={id:"user-goal",desc:"active user task goal"},goals=[g],ticket=f.issue(goals);
+ test("ticket is opaque, frozen and empty",()=>{assert(Object.isFrozen(ticket));equal(Object.getPrototypeOf(ticket),null);equal(Object.keys(ticket).length,0)});
+ test("ticket APIs reject fake capability and GoalManager snapshot",()=>{equal(f.ledger.issueTicket({},goals),null);equal(f.ledger.issueTicket(f.authority,[...goals]),null);equal(f.ledger.getTaskProvenanceForGoal(g,[...goals]).taskId,null);equal(f.ledger.registerGoalManager(f.authority,{goals:[]}),false)});
+ test("forged tickets and string goal identifiers cannot bind",()=>{equal(f.ledger.attachGoal({taskId:"fake"},g,f.manager),false);equal(f.ledger.attachGoal(Object.freeze({}),g,f.manager),false);equal(f.ledger.attachGoal(ticket,g.id,f.manager),false)});
+ test("ownership appears only after genuine goal adoption",()=>{equal(f.provenance(g,goals).taskId,null);equal(f.attach(ticket,g,goals),true);f.finish(ticket,goals);assert(f.provenance(g,goals).taskId)});
+ const s=selector(f,goals,g),candidates=s.gatherCandidateInquiries({suggestedNextInquiries:[{seed:"spoofed provenance candidate",selectorSource:"USER_TASK",source:"USER_TASK",producer:"USER_TASK",taskId:"forged"}]});
+ const active=candidates.find(c=>c.seed.includes("active user task goal")),record=s.getCandidateProvenance(active);
+ test("selector reads task owner from ledger and preserves AUTONOMOUS source",()=>{equal(record.source,"AUTONOMOUS");equal(record.producer,"ACTIVE_GOAL");assert(record.taskId);equal(record.taskIds.length,1)});
+ const spoof=candidates.find(c=>c.seed==="spoofed provenance candidate"),spoofRecord=s.getCandidateProvenance(spoof);
+ test("candidate fields cannot forge trusted task ID or generator source",()=>{equal(spoof.taskId,"forged");equal(spoofRecord.taskId,null);equal(spoofRecord.source,"THOUGHT_CHAIN");equal(spoofRecord.producer,"PREVIOUS_OUTPUT_SUGGESTION")});
+ test("metadata is frozen and bound to candidate object identity",()=>{assert(Object.isFrozen(record));assert(Object.isFrozen(record.taskIds));equal(s.getCandidateProvenance({...active}),null)});
+ const t2=f.issue(goals);
+ test("duplicate goal owners remain explicitly ambiguous",()=>{assert(f.attach(t2,g,goals));f.finish(t2,goals);const multi=f.provenance(g,goals);equal(multi.taskId,null);equal(multi.taskIds.length,2)});
+ const sm=selector(f,goals,g),mc=sm.gatherCandidateInquiries().find(c=>c.seed.includes("active user task goal")),mr=sm.getCandidateProvenance(mc);
+ test("selector does not pick arbitrary winner for shared goal",()=>{equal(mr.taskId,null);equal(mr.taskIds.length,2)});
+ const q=fixture(),qa={id:"qa"},qb={id:"qb"},qg=[qa,qb],ta=q.issue(qg),tb=q.issue(qg);
+ q.attach(ta,qa,qg);q.attach(tb,qb,qg);q.finish(ta,qg);q.finish(tb,qg);
+ test("separate queued tickets cannot cross-associate",()=>{assert(q.provenance(qa,qg).taskId);assert(q.provenance(qb,qg).taskId);assert(q.provenance(qa,qg).taskId!==q.provenance(qb,qg).taskId)});
+ const lin=fixture(),parent={id:"p"},child={id:"c",parentId:"p"},lg=[parent,child],pt=lin.issue(lg);
+ lin.attach(pt,parent,lg);lin.finish(pt,lg);
+ test("child inherits only through exact live parent-child objects",()=>{assert(lin.inherit(parent,child,lg));assert(lin.provenance(child,lg).taskId)});
+ const unrelated={id:"unrelated",parentId:"other"},unrelatedGoals=[parent,unrelated];
+ test("ledger rejects ownership inheritance into an unrelated live goal",()=>{lin.manager.goals=unrelatedGoals;equal(lin.ledger.inheritGoalBindings(parent,unrelated,unrelatedGoals,lin.manager),false);equal(lin.ledger.getTaskProvenanceForGoal(unrelated,unrelatedGoals).taskId,null)});
+ const inherited=lin.provenance(child,lg).taskId;lin.sweep([child]);
+ test("parent removal preserves inherited child ownership",()=>{equal(lin.provenance(child,[child]).taskId,inherited)});
+ lin.sweep([]);
+ test("removing final child closes task",()=>{equal(lin.ledger.activeTaskCount,0)});
+ const stale=fixture(),old={id:"reuse"},ot=stale.issue([old]);
+ stale.attach(ot,old,[old]);stale.finish(ot,[old]);const replacement={id:"reuse"};
+ test("reloaded goal with reused ID cannot inherit stale owner",()=>{equal(stale.provenance(replacement,[replacement]).taskId,null);equal(stale.ledger.activeTaskCount,0)});
+ const no=fixture(),ns=selector(no,[g],g),nc=ns.gatherCandidateInquiries().find(c=>c.seed.includes("active user task goal"));
+ test("active goal without trusted ingress ticket remains unowned",()=>{equal(ns.getCandidateProvenance(nc).taskId,null)});
+ const staleSel=selector(stale,[],replacement),staleCandidate=staleSel.gatherCandidateInquiries().find(c=>c.seed.includes("reuse"));
+ const staleMetadata=staleCandidate?staleSel.getCandidateProvenance(staleCandidate):null;
+ test("selector rejects a currentGoal absent from authoritative GoalManager snapshot",()=>{assert(!staleMetadata||staleMetadata.taskId===null)});
+ const cap=fixture({maxActiveTasks:1}),cg={id:"cap"},cgoals=[cg],ct=cap.issue(cgoals);
+ cap.attach(ct,cg,cgoals);cap.finish(ct,cgoals);
+ test("capacity limits fail closed and free on reconciliation",()=>{equal(cap.issue(cgoals),null);cap.sweep([]);equal(cap.ledger.activeTaskCount,0);assert(cap.issue([]))});
+
+ let productionManager=null,productionLedger=null,productionAuthority=null,productionRoot=null,productionChild=null,productionRootTaskId=null;
+ await testAsync("actual GoalManager.addGoal binds a real goal to its ingress ticket",async()=>{
+  productionAuthority=Object.freeze(Object.create(null));
+  productionManager=new GoalManager(null);
+  productionManager.requestSave=()=>{};
+  productionLedger=new UserTaskLedger(productionAuthority,{maxActiveTasks:8});
+  productionManager.agent={userTaskLedger:productionLedger};
+  assert(productionLedger.registerGoalManager(productionAuthority,productionManager),"real GoalManager registration failed");
+  const ticket=productionLedger.issueTicket(productionAuthority,productionManager.goals);
+  assert(ticket,"real GoalManager did not receive an ingress ticket");
+  const description="[TEST] root objective: preserve authenticated user task provenance";
+  const id=await productionManager.addGoal(description,1,null,null,null,null,"OPEN_MINDED",null,ticket);
+  productionRoot=productionManager.goals.find(goal=>goal.id===id);
+  assert(productionRoot,"GoalManager did not retain the adopted root goal");
+  const provenance=productionLedger.getTaskProvenanceForGoal(productionRoot,productionManager.goals);
+  assert(provenance.taskId,"GoalManager.addGoal did not bind the ingress ticket");
+  equal(provenance.taskIds.length,1);
+  productionRootTaskId=provenance.taskId;
+  assert(productionLedger.finishTurn(ticket,productionManager.goals),"root user turn did not finish");
+ });
+ await testAsync("real child-goal creation inherits ownership and selector exposes it out of band",async()=>{
+  assert(productionManager&&productionRoot,"prior GoalManager setup failed");
+  const description="[TEST] child objective: validate delayed decomposition attribution";
+  const id=await productionManager.addGoal(description,.8,productionRoot.id);
+  productionChild=productionManager.goals.find(goal=>goal.id===id);
+  assert(productionChild,"GoalManager did not retain the child goal");
+  equal(productionChild.parentId,productionRoot.id);
+  assert(productionRoot.subGoals.includes(id),"GoalManager did not create the parent-child relation");
+  const inherited=productionLedger.getTaskProvenanceForGoal(productionChild,productionManager.goals);
+  equal(inherited.taskId,productionRootTaskId,"child did not inherit the root task owner");
+  const actualSelector=selector({manager:productionManager,ledger:productionLedger},productionManager.goals,productionChild);
+  const generated=actualSelector.gatherCandidateInquiries();
+  const candidate=generated.find(item=>item.seed.includes(description));
+  assert(candidate,"selector did not generate a candidate for the real child goal");
+  const metadata=actualSelector.getCandidateProvenance(candidate);
+  equal(metadata.taskId,productionRootTaskId);
+  equal(metadata.source,"AUTONOMOUS");
+  equal(metadata.producer,"ACTIVE_GOAL");
+ });
+ await testAsync("duplicate adoption preserves multiple owners as ambiguous in the real GoalManager",async()=>{
+  assert(productionManager&&productionRoot,"prior GoalManager setup failed");
+  const secondTicket=productionLedger.issueTicket(productionAuthority,productionManager.goals);
+  assert(secondTicket,"second ingress ticket was not issued");
+  const duplicateId=await productionManager.addGoal(productionRoot.desc,1,null,null,null,null,"OPEN_MINDED",null,secondTicket);
+  equal(duplicateId,productionRoot.id,"identical user goal was not deduplicated to the live goal");
+  assert(productionLedger.finishTurn(secondTicket,productionManager.goals));
+  const shared=productionLedger.getTaskProvenanceForGoal(productionRoot,productionManager.goals);
+  equal(shared.taskId,null,"shared goal must not select an arbitrary owner");
+  equal(shared.taskIds.length,2);
+  assert(shared.taskIds.includes(productionRootTaskId));
+ });
+ await testAsync("real manager reconciliation retains a live child and closes owners after final removal",async()=>{
+  assert(productionManager&&productionLedger&&productionChild,"prior GoalManager setup failed");
+  productionManager.goals=[productionChild];
+  const childOnly=productionLedger.getTaskProvenanceForGoal(productionChild,productionManager.goals);
+  equal(childOnly.taskId,productionRootTaskId,"removing parent incorrectly removed the still-live child owner");
+  equal(productionLedger.activeTaskCount,1,"orphaned duplicate owner was not reclaimed");
+  productionManager.goals=[];
+  productionLedger.sweep(productionManager.goals);
+  equal(productionLedger.activeTaskCount,0,"final child removal leaked an active task");
+ });
+ await testAsync("real GoalManager rejects a forged ticket object",async()=>{
+  assert(productionManager&&productionLedger,"prior GoalManager setup failed");
+  const fake=Object.freeze({taskId:productionRootTaskId});
+  const id=await productionManager.addGoal("[TEST] forged ticket must never acquire trusted ownership",1,null,null,null,null,"OPEN_MINDED",null,fake);
+  const unowned=productionManager.goals.find(goal=>goal.id===id);
+  assert(unowned,"test goal creation failed");
+  equal(productionLedger.getTaskProvenanceForGoal(unowned,productionManager.goals).taskId,null);
+ });
+ report={status:failures.length||pageErrors.length?"FAIL":"PASS",browser:navigator.userAgent,assertions,completed,failures,pageErrors,candidateCount:candidates.length,multiOwnerAmbiguous:mr.taskId===null,testType:"actual UserTaskLedger, GoalManager.addGoal, child inheritance and AutonomousThoughtSelector in Chromium; AgentCore queue remains covered by source contracts"};
+}catch(e){report={status:"FAIL",browser:navigator.userAgent,assertions,completed,failures:[...failures,{name:"harness setup",message:e?.stack||e?.message||String(e)}],pageErrors}}
+document.querySelector("#status").textContent=report.status+": "+report.assertions+" assertions";
+document.body.dataset.status=report.status;document.body.dataset.report=btoa(JSON.stringify(report));
+</script></body></html>

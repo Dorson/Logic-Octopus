@@ -213,6 +213,7 @@ export class GoalManager {
     drive = null,
     commitment = "OPEN_MINDED",
     dependsOn = null,
+    userTaskTicket = null,
   ) {
     if (description === null || description === undefined) return null;
     if (typeof description === "object") {
@@ -233,6 +234,7 @@ export class GoalManager {
       drive = opts.drive || null;
       commitment = opts.commitment || "OPEN_MINDED";
       dependsOn = opts.dependsOn || null;
+      userTaskTicket = opts.userTaskTicket || null;
     }
 
     const cleanDescAll = description.trim().toLowerCase();
@@ -352,6 +354,12 @@ export class GoalManager {
             this.goals.sort((a, b) => (b.priority || 0) - (a.priority || 0));
           }
           const dupId = g.id;
+          const taskLedger = this.agent?.userTaskLedger;
+          if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, g, this);
+          if (parentId) {
+            const parentGoal = this.goals.find((goal) => goal.id === parentId);
+            if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, g, this.goals, this);
+          }
           SDR.release(sdr);
           return dupId;
         }
@@ -392,6 +400,17 @@ export class GoalManager {
       const removed = this.goals.pop(); // Remove lowest priority
       if (removed && removed.sdr) SDR.release(removed.sdr);
       this._logEviction(removed.desc);
+    }
+
+    // Bind only after the new goal survives the active-goal capacity limit.
+    const createdGoal = this.goals.find((goal) => goal.id === id);
+    if (createdGoal) {
+      const taskLedger = this.agent?.userTaskLedger;
+      if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal, this);
+      if (parentId) {
+        const parentGoal = this.goals.find((goal) => goal.id === parentId);
+        if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, createdGoal, this.goals, this);
+      }
     }
 
     this.requestSave();

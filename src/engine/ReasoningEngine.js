@@ -167,10 +167,10 @@ export class ReasoningEngine {
     }
   }
 
-  async process(txt, options = {}, context = null) {
+  async process(txt, options = {}, context = null, userTaskTicket = null) {
     // Reasoning is stateful: the graph, working memory, options and context can
     // change while the prompt remains identical, so prompt-only memoization is unsafe.
-    return this._processInternal(txt, options, context);
+    return this._processInternal(txt, options, context, userTaskTicket);
   }
 
   async answerQuery(txt) {
@@ -178,7 +178,7 @@ export class ReasoningEngine {
     return res ? res.text : "I am unable to answer that at the moment.";
   }
 
-  async _processInternal(txt, options = {}, context = null) {
+  async _processInternal(txt, options = {}, context = null, userTaskTicket = null) {
     const summaryPrompt = txt.length > 35 ? txt.slice(0, 32) + "..." : txt;
     Profiler.start("ReasoningEngine._processInternal", `Input: "${summaryPrompt}"`, true);
     let inputSdr = null;
@@ -392,9 +392,15 @@ export class ReasoningEngine {
         // Enqueue into GoalManager so autonomous cognitive cycle advances the plan
         if (this.agent?.metaprocess?.goalManager && !options.isInternalThought) {
           const gm = this.agent.metaprocess.goalManager;
-          const hasGoal = gm.goals && gm.goals.some((g) => g.desc.toLowerCase() === txt.toLowerCase());
-          if (!hasGoal) {
-            gm.addGoal(txt, 1.0);
+          const existingGoal = Array.isArray(gm.goals)
+            ? gm.goals.find((goal) => typeof goal?.desc === "string" && goal.desc.toLowerCase() === txt.toLowerCase())
+            : null;
+          if (existingGoal) {
+            // A repeated user task adopts the already-active goal rather than
+            // losing its ticket merely because HTN deduplicated the description.
+            if (userTaskTicket) this.agent?.userTaskLedger?.attachGoal(userTaskTicket, existingGoal, gm);
+          } else {
+            gm.addGoal(txt, 1.0, null, null, null, null, "OPEN_MINDED", null, userTaskTicket);
           }
         }
 

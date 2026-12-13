@@ -40,10 +40,11 @@ check("candidate batch identifiers are monotonic BigInt values", () => {
 check("candidate identity and batch index are assigned by the selector", () => {
   assert.match(gather, /const candidateIndex = candidates\.length/);
   assert.match(gather, /candidateId\s*=/);
-  assert.match(gather, /taskId:\s*null/);
+  assert.match(gather, /taskId:\s*taskProvenance\.taskId/);
+  assert.match(gather, /taskIds:\s*Object\.freeze\(taskIds\)/);
 });
 check("all candidate producers receive a fixed internal source and producer tag", () => {
-  const matches = [...gather.matchAll(/,\s*"(THOUGHT_CHAIN|AUTONOMOUS|SYSTEM)",\s*"([A-Z_]+)"\);/g)];
+  const matches = [...gather.matchAll(/,\s*"(THOUGHT_CHAIN|AUTONOMOUS|SYSTEM)",\s*"([A-Z_]+)"(?:,\s*currentGoal)?\);/g)];
   assert.equal(matches.length, 12, "expected exactly twelve provenance-labelled generator paths");
   const expected = new Set([
     "PREVIOUS_OUTPUT_SUGGESTION", "PREVIOUS_OUTPUT_FRONTIER", "LEARNING_DESIRE",
@@ -60,7 +61,8 @@ check("candidate fields cannot forge trusted provenance", () => {
 });
 check("USER_TASK is not granted by selector heuristics", () => {
   assert.doesNotMatch(gather, /"USER_TASK"/);
-  assert.match(gather, /recent dialogue text is not proof of task ownership/);
+  assert.match(gather, /taskLedger\?\.getTaskProvenanceForGoal/);
+  assert.match(gather, /getTaskProvenanceForGoal\(taskGoal, activeGoals\)/);
 });
 check("the provenance helper does not mutate or freeze candidate objects", () => {
   assert.match(gather, /this\.#candidateProvenance\.set\(cand/);
@@ -74,7 +76,8 @@ const report = {
   failures,
   checks,
   expectedProducerPaths: 12,
-  userTaskAssignmentsAllowed: false,
+  userTaskSourceAssignmentsAllowed: false,
+  trustedTaskOwnershipMetadataEnabled: true,
   sourceSha256: createHash("sha256").update(source).digest("hex"),
   limitations: [
     "Static checks do not prove the runtime mapping; see the separate Chromium regression.",
