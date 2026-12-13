@@ -1,0 +1,44 @@
+name: Typed action outcome regression
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  action-outcome-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+      - name: Install repository dependencies
+        run: npm install --no-audit --no-fund
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/cognition/ActionOutcomeContract.js
+          node --check experiments/action_outcome_contract_logic_bench.mjs
+          node --check experiments/action_outcome_contract_browser.mjs
+      - name: Run typed action outcome logic benchmark
+        run: npm run test:action-outcome:logic
+      - name: Run real Chromium action outcome regression
+        run: npm run test:action-outcome:browser
+      - name: Type-check candidate
+        run: npm run lint
+      - name: Production build candidate
+        run: npm run build
+      - name: Upload action outcome evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: typed-action-outcome-evidence
+          path: artifacts/action-outcome-contract/*.json
+          if-no-files-found: warn
