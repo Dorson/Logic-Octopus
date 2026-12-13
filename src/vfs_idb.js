@@ -284,29 +284,64 @@ export const VFS_IDB = {
       throw error;
     }
     return new Promise((resolve, reject) => {
-      let transaction;
+      let transaction = null;
       let value = null;
+      let requestSucceeded = false;
       let settled = false;
-      const fail = (event) => {
+      let timeout = null;
+      let transactionError = null;
+      const finish = (callback, result) => {
         if (settled) return;
         settled = true;
-        reject(transaction?.error || event?.target?.error ||
-          new Error("IndexedDB verification read failed"));
+        if (timeout) clearTimeout(timeout);
+        callback(result);
       };
+      const armReadBackTimeout = () => {
+        if (settled) return;
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error(`IndexedDB committed read-back made no progress before timeout for ${path}`);
+          error.code = "VFS_INDEXEDDB_VERIFY_READ_TIMEOUT";
+          try { transaction?.abort(); } catch (_) {}
+          finish(reject, error);
+        }, 8000);
+      };
+      armReadBackTimeout();
+
       try {
         transaction = this.db.transaction(this.storeName, "readonly");
         const request = transaction.objectStore(this.storeName).get(path);
-        request.onsuccess = () => { value = request.result ?? null; };
-        request.onerror = fail;
-        transaction.oncomplete = () => {
-          if (settled) return;
-          settled = true;
-          resolve(value);
+        request.onsuccess = () => {
+          requestSucceeded = true;
+          value = request.result ?? null;
+          // Request completion does not complete the read transaction; keep a
+          // bounded window for transaction completion as a separate boundary.
+          armReadBackTimeout();
         };
-        transaction.onerror = fail;
-        transaction.onabort = fail;
+        request.onerror = (event) => finish(
+          reject,
+          request.error || event?.target?.error || new Error("IndexedDB verification read request failed")
+        );
+        transaction.onerror = (event) => {
+          transactionError = transaction.error || event?.target?.error ||
+            new Error("IndexedDB verification read transaction failed");
+        };
+        transaction.onabort = (event) => finish(
+          reject,
+          transaction.error || transactionError || event?.target?.error ||
+            new Error("IndexedDB verification read transaction aborted")
+        );
+        transaction.oncomplete = () => {
+          if (!requestSucceeded) {
+            const error = new Error("IndexedDB verification transaction completed without a read result");
+            error.code = "VFS_INDEXEDDB_VERIFY_READ_INCOMPLETE";
+            finish(reject, error);
+            return;
+          }
+          finish(resolve, value);
+        };
       } catch (error) {
-        reject(error);
+        finish(reject, error);
       }
     });
   },
