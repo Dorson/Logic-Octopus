@@ -17,6 +17,24 @@ bus.on("SYS_CONFIG_UPDATE", (config) => {
   }
 });
 
+function sameVfsContent(left, right) {
+  if (Object.is(left, right)) return true;
+  const bytes = (value) => {
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    return null;
+  };
+  const leftBytes = bytes(left);
+  const rightBytes = bytes(right);
+  if (!leftBytes || !rightBytes || leftBytes.length !== rightBytes.length) return false;
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    if (leftBytes[index] !== rightBytes[index]) return false;
+  }
+  return true;
+}
+
 export const VFS = {
   files: new Map(), // path -> { path, type, created, modified, size, content? }
   _cacheQueue: [], // paths in LRU order
@@ -250,7 +268,7 @@ export const VFS = {
           if (!persisted ||
               persisted.path !== path ||
               persisted.modified !== fileData.modified ||
-              persisted.content !== fileData.content) {
+              !sameVfsContent(persisted.content, fileData.content)) {
             const error = new Error("IndexedDB read-back verification failed for " + path);
             error.code = "VFS_INDEXEDDB_VERIFICATION_FAILED";
             throw error;
