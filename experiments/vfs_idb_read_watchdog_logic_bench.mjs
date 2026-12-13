@@ -120,12 +120,15 @@ try {
 
   const metadataSuccessDb = installFakeCursorDatabase();
   const metadataSuccessPromise = VFS_IDB.getAllMetadata();
+  const initialMetadataTimerId = [...timers.keys()][0];
   const metadataRow = {
     path: "/memory/startup.txt", type: "text", created: 1, modified: 2,
     origin: "SELF_GENERATED", isScratchpad: true, generatedBySelf: true,
     size: 12, content: "not returned in metadata",
   };
   metadataSuccessDb.request.onsuccess({ target: { result: { value: metadataRow, continue() {} } } });
+  assert.equal(timers.size, 1, "cursor progress must retain exactly one watchdog");
+  assert.notEqual([...timers.keys()][0], initialMetadataTimerId, "cursor progress must reset the idle watchdog");
   metadataSuccessDb.request.onsuccess({ target: { result: null } });
   let metadataSettled = false;
   metadataSuccessPromise.then(() => { metadataSettled = true; });
