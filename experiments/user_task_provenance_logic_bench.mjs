@@ -146,10 +146,10 @@ await test("only the user-origin HTN adoption path receives the ticket",async()=
 await test("GoalManager binds with its own instance and inherits exact live parent",async()=>{
  const s=await readFile(path.join(process.cwd(),"src/cognition/GoalManager.js"),"utf8");
  assert.match(s,/userTaskTicket\s*=\s*null/);
- assert.match(s,/taskLedger\\?\\.attachGoal\(userTaskTicket,\s*g,\s*this\)/);
- assert.match(s,/taskLedger\\?\\.attachGoal\(userTaskTicket,\s*createdGoal,\s*this\)/);
- assert.match(s,/taskLedger\\?\\.inheritGoalBindings\(parentGoal,\s*g,\s*this\.goals,\s*this\)/);
- assert.match(s,/taskLedger\\?\\.inheritGoalBindings\(parentGoal,\s*createdGoal,\s*this\.goals,\s*this\)/);
+ assert.match(s,/taskLedger\?\.attachGoal\(userTaskTicket,\s*g,\s*this\)/);
+ assert.match(s,/taskLedger\?\.attachGoal\(userTaskTicket,\s*createdGoal,\s*this\)/);
+ assert.match(s,/taskLedger\?\.inheritGoalBindings\(parentGoal,\s*g,\s*this\.goals,\s*this\)/);
+ assert.match(s,/taskLedger\?\.inheritGoalBindings\(parentGoal,\s*createdGoal,\s*this\.goals,\s*this\)/);
 });
 const bytes=await readFile(path.join(process.cwd(),"src/cognition/UserTaskLedger.js"));
 const report={status:failures.length?"FAIL":"PASS",checksPassed:checks.length,checks,failures,sourceSha256:createHash("sha256").update(bytes).digest("hex"),limitations:["No full AgentCore end-to-end benchmark.","Task provenance does not grant consent, admissibility, safety approval, or interrupt authority.","Task ledger is session-scoped and is not restored from persisted goals."]};
