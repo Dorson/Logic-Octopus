@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>User Task Provenance</title></head>
+<body id="root" data-status="RUNNING"><h1>Authenticated user-task provenance regression</h1><pre id="status">RUNNING</pre>
+<script type="module">
+import { UserTaskLedger } from "/src/cognition/UserTaskLedger.js";
+import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+const failures=[],completed=[],pageErrors=[];let assertions=0;
+window.addEventListener("error",event=>pageErrors.push(String(event.message||"window error")));
+window.addEventListener("unhandledrejection",event=>pageErrors.push(String(event.reason?.message||event.reason||"unhandled rejection")));
+function assert(condition,message="assertion failed"){if(!condition)throw new Error(message);}
+function equal(actual,expected,message){if(!Object.is(actual,expected))throw new Error(message||"expected "+String(expected)+", received "+String(actual));}
+function test(name,fn){try{fn();completed.push(name);assertions++;}catch(error){failures.push({name,message:error?.stack||error?.message||String(error)});}}
+function createLedger(options={}){
+ const authority=Object.freeze(Object.create(null));
+ const ledger=new UserTaskLedger(authority,options);
+ return {ledger,issue:activeGoals=>ledger.issueTicket(authority,activeGoals)};
+}
+function makeSelector(ledger,goals,currentGoal){
+ const agent={
+  curiosity:0.6,
+  userTaskLedger:ledger,
+  thoughtChain:{learningDesires:[],lastOutputParams:null},
+  metaprocess:{goalManager:{goals,getCurrentGoal:()=>currentGoal}},
+  persistentHomology:{recentHoles:[]},
+  reasoning:{logicEngine:{unprovenHypotheses:[]}},
+  graph:{nodes:new Map(),activeNodeSet:new Set()},
+  dialogue:{history:[]},
+  swarm:{_gossipHistory:[]}
+ };
+ const selector=new AutonomousThoughtSelector(agent);
+ selector.temporalEngine.detectEpistemicBoundaryGaps=()=>[];
+ return selector;
+}
+let report;
+try{
+ const {ledger,issue}=createLedger();
+ const userGoal={id:"user-goal-1",desc:"active user task goal"};
+ const goals=[userGoal];
+ const ticket=issue(goals);
+ test("ingress ticket is opaque, frozen and empty",()=>{assert(Object.isFrozen(ticket));equal(Object.getPrototypeOf(ticket),null);equal(Object.keys(ticket).length,0);});
+ test("forged capability and forged ticket cannot mint or bind identity",()=>{equal(ledger.issueTicket({},goals),null);equal(ledger.attachGoal({taskId:"forged"} ,userGoal),false);equal(ledger.attachGoal(Object.freeze({}),userGoal),false);});
+ test("task ownership appears only after genuine goal adoption",()=>{equal(ledger.getTaskProvenanceForGoal(userGoal,goals).taskId,null);equal(ledger.attachGoal(ticket,userGoal),true);});
+ test("finished turn retains exactly one live goal binding",()=>{equal(ledger.finishTurn(ticket,goals),true);const p=ledger.getTaskProvenanceForGoal(userGoal,goals);assert(p.taskId.startsWith("user-task:"));equal(p.taskIds.length,1);assert(Object.isFrozen(p));assert(Object.isFrozen(p.taskIds));});
+ const selector=makeSelector(ledger,goals,userGoal);
+ const candidates=selector.gatherCandidateInquiries({suggestedNextInquiries:[{seed:"spoofed source candidate iota",selectorSource:"USER_TASK",taskId:"forged-task-id",source:"USER_TASK",producer:"USER_TASK"}]});
+ const activeGoalCandidate=candidates.find(candidate=>candidate.seed.includes("active user task goal"));
+ const activeProvenance=selector.getCandidateProvenance(activeGoalCandidate);
+ test("selector reads task ownership from ledger while preserving AUTONOMOUS source",()=>{equal(activeProvenance.source,"AUTONOMOUS");equal(activeProvenance.producer,"ACTIVE_GOAL");assert(activeProvenance.taskId.startsWith("user-task:"));equal(activeProvenance.taskIds.length,1);});
+ const spoofCandidate=candidates.find(candidate=>candidate.seed==="spoofed source candidate iota");
+ const spoofProvenance=selector.getCandidateProvenance(spoofCandidate);
+ test("candidate fields cannot forge task ID or generator source",()=>{equal(spoofCandidate.taskId,"forged-task-id");equal(spoofProvenance.taskId,null);equal(spoofProvenance.taskIds.length,0);equal(spoofProvenance.source,"THOUGHT_CHAIN");equal(spoofProvenance.producer,"PREVIOUS_OUTPUT_SUGGESTION");});
+ test("provenance records are immutable and tied to exact candidate identity",()=>{assert(Object.isFrozen(activeProvenance));assert(Object.isFrozen(activeProvenance.taskIds));equal(selector.getCandidateProvenance({...activeGoalCandidate}),null);});
+ const secondTicket=issue(goals);
+ test("a shared duplicate goal preserves multiple owners as ambiguous",()=>{equal(ledger.attachGoal(secondTicket,userGoal),true);ledger.finishTurn(secondTicket,goals);const multi=ledger.getTaskProvenanceForGoal(userGoal,goals);equal(multi.taskId,null);equal(multi.taskIds.length,2);});
+ const multiSelector=makeSelector(ledger,goals,userGoal);
+ const multiCandidate=multiSelector.gatherCandidateInquiries().find(candidate=>candidate.seed.includes("active user task goal"));
+ const multiRecord=multiSelector.getCandidateProvenance(multiCandidate);
+ test("selector reports multiple owners without inventing a winner",()=>{equal(multiRecord.taskId,null);equal(multiRecord.taskIds.length,2);});
+ const queued=createLedger();
+ const goalA={id:"queued-a",desc:"task A"},goalB={id:"queued-b",desc:"task B"},queuedGoals=[goalA,goalB];
+ const ticketA=queued.issue(queuedGoals),ticketB=queued.issue(queuedGoals);
+ queued.ledger.attachGoal(ticketA,goalA);queued.ledger.attachGoal(ticketB,goalB);
+ queued.ledger.finishTurn(ticketA,queuedGoals);queued.ledger.finishTurn(ticketB,queuedGoals);
+ test("queued user turns cannot cross-associate",()=>{const a=queued.ledger.getTaskProvenanceForGoal(goalA,queuedGoals);const b=queued.ledger.getTaskProvenanceForGoal(goalB,queuedGoals);assert(a.taskId&&b.taskId);assert(a.taskId!==b.taskId);});
+ const lineage=createLedger();
+ const parent={id:"parent",desc:"parent"},child={id:"child",desc:"child"},lineageGoals=[parent,child];
+ const parentTicket=lineage.issue(lineageGoals);
+ lineage.ledger.attachGoal(parentTicket,parent);lineage.ledger.finishTurn(parentTicket,lineageGoals);
+ test("child inherits through an exact live parent-child relation",()=>{equal(lineage.ledger.inheritGoalBindings(parent,child,lineageGoals),true);assert(lineage.ledger.getTaskProvenanceForGoal(child,lineageGoals).taskId);});
+ const inheritedId=lineage.ledger.getTaskProvenanceForGoal(child,lineageGoals).taskId;
+ lineage.ledger.sweep([child]);
+ test("parent removal preserves inherited child ownership",()=>{equal(lineage.ledger.getTaskProvenanceForGoal(child,[child]).taskId,inheritedId);equal(lineage.ledger.activeTaskCount,1);});
+ lineage.ledger.sweep([]);
+ test("removing final child closes the task",()=>{equal(lineage.ledger.activeTaskCount,0);equal(lineage.ledger.getTaskProvenanceForGoal(child,[]).taskId,null);});
+ const stale=createLedger();
+ const oldGoal={id:"reused-id",desc:"old task"},oldGoals=[oldGoal],oldTicket=stale.issue(oldGoals);
+ stale.ledger.attachGoal(oldTicket,oldGoal);stale.ledger.finishTurn(oldTicket,oldGoals);
+ const replacement={id:"reused-id",desc:"reloaded goal"};
+ test("reloaded object with reused goal ID cannot inherit stale identity",()=>{equal(stale.ledger.getTaskProvenanceForGoal(replacement,[replacement]).taskId,null);equal(stale.ledger.activeTaskCount,0);});
+ const noOwner=createLedger();
+ const noOwnerCandidate=makeSelector(noOwner.ledger,[userGoal],userGoal).gatherCandidateInquiries().find(candidate=>candidate.seed.includes("active user task goal"));
+ test("ordinary active goal without an ingress ticket remains unowned",()=>{equal(makeSelector(noOwner.ledger,[userGoal],userGoal).getCandidateProvenance(noOwnerCandidate).taskId,null);});
+ const staleSelector=makeSelector(stale.ledger,[],replacement);
+ const staleCandidate=staleSelector.gatherCandidateInquiries().find(candidate=>candidate.seed.includes("reloaded goal"));
+ test("selector cannot retain task ID for a goal absent from active GoalManager snapshot",()=>{const p=staleSelector.getCandidateProvenance(staleCandidate);equal(p.taskId,null);equal(p.taskIds.length,0);});
+ const bounded=createLedger({maxActiveTasks:1});
+ const boundedGoal={id:"bounded",desc:"bounded goal"},boundedGoals=[boundedGoal],boundedTicket=bounded.issue(boundedGoals);
+ bounded.ledger.attachGoal(boundedTicket,boundedGoal);bounded.ledger.finishTurn(boundedTicket,boundedGoals);
+ test("capacity exhaustion fails closed and frees after reconciliation",()=>{equal(bounded.issue(boundedGoals),null);bounded.ledger.sweep([]);equal(bounded.ledger.activeTaskCount,0);assert(bounded.issue([]));});
+ report={status:failures.length===0&&pageErrors.length===0?"PASS":"FAIL",browser:navigator.userAgent,assertions,completed,failures,pageErrors,candidateCount:candidates.length,taskOwners:activeProvenance.taskIds.length,multiOwnerAmbiguous:multiRecord.taskId===null,testType:"actual UserTaskLedger and AutonomousThoughtSelector modules in Chromium; no CMF decision or action execution"};
+}catch(error){report={status:"FAIL",browser:navigator.userAgent,assertions,completed,failures:[...failures,{name:"browser harness setup",message:error?.stack||error?.message||String(error)}],pageErrors,testType:"actual UserTaskLedger and AutonomousThoughtSelector modules in Chromium"};}
+document.querySelector("#status").textContent=report.status+": "+report.assertions+" checks";
+document.body.dataset.status=report.status;document.body.dataset.report=btoa(JSON.stringify(report));
+</script></body></html>

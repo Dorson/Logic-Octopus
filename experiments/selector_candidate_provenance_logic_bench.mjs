@@ -40,7 +40,8 @@ check("candidate batch identifiers are monotonic BigInt values", () => {
 check("candidate identity and batch index are assigned by the selector", () => {
   assert.match(gather, /const candidateIndex = candidates\.length/);
   assert.match(gather, /candidateId\s*=/);
-  assert.match(gather, /taskId:\s*null/);
+  assert.match(gather, /taskId:\s*taskProvenance\.taskId/);
+  assert.match(gather, /taskIds:\s*Object\.freeze\(taskIds\)/);
 });
 check("all candidate producers receive a fixed internal source and producer tag", () => {
   const matches = [...gather.matchAll(/,\s*"(THOUGHT_CHAIN|AUTONOMOUS|SYSTEM)",\s*"([A-Z_]+)"\);/g)];

@@ -10,10 +10,10 @@ The selector gathers inquiries from multiple generators, but candidate DTOs do n
 
 - Each selector generation receives a monotonic batch ID.
 - Each candidate receives a separate, immutable provenance record in an internal WeakMap, keyed by the exact candidate object.
-- The record contains a selector-owned candidate ID, batch ID, index, fixed source category, fixed producer name, and a null task ID.
+- The record contains a selector-owned candidate ID, batch ID, index, fixed source category, fixed producer name, and trusted task ownership metadata read separately from UserTaskLedger for an exact live goal. A singular task ID is returned only when ownership is unambiguous.
 - \`getCandidateProvenance(candidate)\` returns the internal record only for the exact object produced by this selector. A copied candidate or object with forged fields receives no record.
 - Candidate objects are not mutated; ranking inputs and ordering remain unchanged.
-- No current candidate receives \`USER_TASK\`. The current goal schema has no authenticated origin/task binding, and recent dialogue text is not proof of an active task. A later trusted task registry must bind user-task provenance to an exact live task ID before such candidates can be marked \`USER_TASK\`.
+- Generator source remains THOUGHT_CHAIN, AUTONOMOUS, or SYSTEM; user-task ownership is an independent field. Candidate text and recent dialogue still cannot create task IDs. See docs/USER_TASK_PROVENANCE.md for the separate ingress-ticket trust boundary.
 
 ## Source mapping
 

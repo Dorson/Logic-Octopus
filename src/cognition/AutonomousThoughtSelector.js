@@ -333,13 +333,16 @@ export class AutonomousThoughtSelector {
   gatherCandidateInquiries(previousOutputParams = null) {
     const candidates = [];
     const seenSeeds = new Set();
+    const goalManager = this.agent?.metaprocess?.goalManager;
+    const activeGoals = Array.isArray(goalManager?.goals) ? goalManager.goals : null;
+    const taskLedger = this.agent?.userTaskLedger;
+    if (activeGoals) taskLedger?.sweep(activeGoals);
     this.#candidateBatchSequence += 1n;
     const batchId = `selector:${this.#candidateBatchSequence.toString(36)}`;
 
-    // Provenance is stored out-of-band in a WeakMap. Candidate properties supplied
-    // by thought output, graph nodes, or peer content cannot impersonate a source
-    // or claim a task ID. A separate trusted task registry must authorize USER_TASK.
-    const addCand = (cand, source, producer) => {
+    // Producer/source identify the generator. Task ownership is a separate,
+    // trusted association read only from the session ledger for an exact live goal.
+    const addCand = (cand, source, producer, taskGoal = null) => {
       if (!cand || typeof cand !== "object") return;
       const s = (cand.seed || cand.concept || "").trim().toLowerCase();
       if (s.length > 3 && !seenSeeds.has(s)) {
@@ -349,15 +352,20 @@ export class AutonomousThoughtSelector {
         seenSeeds.add(s);
         const candidateIndex = candidates.length;
         const candidateId = `${batchId}:${candidateIndex}`;
+        const taskProvenance = taskGoal && Array.isArray(activeGoals) && taskLedger?.getTaskProvenanceForGoal
+          ? taskLedger.getTaskProvenanceForGoal(taskGoal, activeGoals)
+          : { taskId: null, taskIds: [] };
+        const taskIds = [...taskProvenance.taskIds];
         this.#candidateProvenance.set(cand, Object.freeze({
           candidateId,
           batchId,
           candidateIndex,
           source,
           producer,
-          // No authenticated active-task registry exists on this code path yet.
-          // In particular, recent dialogue text is not proof of task ownership.
-          taskId: null,
+          // Task ownership comes only from the exact live GoalManager object.
+          // Multiple owners remain ambiguous rather than choosing an arbitrary task.
+          taskId: taskProvenance.taskId,
+          taskIds: Object.freeze(taskIds),
         }));
         candidates.push(cand);
       }
@@ -395,14 +403,14 @@ export class AutonomousThoughtSelector {
     }
 
     // 3. Active Goal from GoalManager
-    const currentGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal();
+    const currentGoal = goalManager?.getCurrentGoal();
     if (currentGoal && currentGoal.desc) {
       addCand({
         seed: `Investigate core operational mechanism for goal: ${currentGoal.desc}`,
         concept: currentGoal.desc,
         type: "EMPIRICAL_GROUNDING",
         sdr: currentGoal.sdr
-      }, "AUTONOMOUS", "ACTIVE_GOAL");
+      }, "AUTONOMOUS", "ACTIVE_GOAL", currentGoal);
     }
 
     // 4. Topological Betti-1 Structural Voids

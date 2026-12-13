@@ -53,6 +53,7 @@ import { BitwiseEpistemicDebate } from "../cognition/BitwiseEpistemicDebate.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { EpistemicEvidenceLedger } from "../cognition/EpistemicEvidenceLedger.js";
+import { UserTaskLedger } from "../cognition/UserTaskLedger.js";
 import { vocabularyManager } from "../cognition/VocabularyManager.js";
 
 import { BitwisePersistentHomology } from "../intel/BitwisePersistentHomology.js";
@@ -205,7 +206,10 @@ const FLAG_PROTECTED = 32;
 const SENSORY_SWEEP_COOLDOWN_MS = 30_000;
 
 export class AgentCore {
+  #userTaskIngressAuthority = Object.freeze(Object.create(null));
+
   constructor() {
+    this.userTaskLedger = new UserTaskLedger(this.#userTaskIngressAuthority);
     this.bus = bus;
      // Ensure global access for all engines
     this.VM = VM;
@@ -2299,7 +2303,8 @@ export class AgentCore {
     const turnResult = new Promise((resolve) => {
       resolveTurn = resolve;
     });
-    this._pendingUserTurns.push({ text: txt, resolve: resolveTurn });
+    const taskTicket = this.userTaskLedger?.issueTicket(this.#userTaskIngressAuthority, this.goalManager?.goals) ?? null;
+    this._pendingUserTurns.push({ text: txt, taskTicket, resolve: resolveTurn });
 
     if (!this._isHandlingUser) {
       void this._drainPendingUserTurns();
@@ -2315,7 +2320,7 @@ export class AgentCore {
       while (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
         const queuedTurn = this._pendingUserTurns.shift();
         try {
-          const result = await this._processUserTurn(queuedTurn.text);
+          const result = await this._processUserTurn(queuedTurn.text, queuedTurn.taskTicket);
           queuedTurn.resolve(result);
         } catch (error) {
           ErrorHandler.handleError("AgentCore", error, { action: "drainPendingUserTurns" });
@@ -2331,7 +2336,7 @@ export class AgentCore {
     }
   }
 
-  async _processUserTurn(txt) {
+  async _processUserTurn(txt, taskTicket = null) {
     try {
       txt = Sys.esc(txt); // Sanitize user input to prevent XSS
       bus.emit("SYS_DLG", { src: "USER", msg: txt });
@@ -2405,7 +2410,7 @@ export class AgentCore {
         }
       }
 
-      const res = await this.reasoning.process(resolvedInput);
+      const res = await this.reasoning.process(resolvedInput, {}, null, taskTicket);
       let replyText = "";
       if (res && res.text) {
         replyText = res.text;
@@ -2423,6 +2428,8 @@ export class AgentCore {
       const errReply = "I encountered an internal error while processing your request. My cognitive stability has been adjusted.";
       await this.reply(errReply);
       return errReply;
+    } finally {
+      this.userTaskLedger?.finishTurn(taskTicket, this.goalManager?.goals);
     }
   }
 

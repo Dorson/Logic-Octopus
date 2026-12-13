@@ -40,6 +40,17 @@ jobs:
       - name: Run actual selector candidate provenance Chromium regression
         timeout-minutes: 4
         run: npm run test:selector-provenance:browser
+      - name: Check user-task provenance JavaScript syntax
+        run: |
+          node --check src/cognition/UserTaskLedger.js
+          node --check experiments/user_task_provenance_logic_bench.mjs
+          node --check experiments/user_task_provenance_browser.mjs
+      - name: Run authenticated user-task provenance logic regression
+        timeout-minutes: 2
+        run: npm run test:user-task-provenance:logic
+      - name: Run authenticated user-task provenance Chromium regression
+        timeout-minutes: 4
+        run: npm run test:user-task-provenance:browser
       - name: Type-check candidate
         timeout-minutes: 4
         run: npm run lint
