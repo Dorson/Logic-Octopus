@@ -71,10 +71,6 @@ function median(values) {
   return sorted[Math.floor(sorted.length / 2)] ?? null;
 }
 
-function firstCandidateId(rows) {
-  return rows[0]?.id || null;
-}
-
 async function probeBuild(browser, build, server, sample) {
   const page = await browser.newPage({ serviceWorkers: "block" });
   const pageErrors = [];
@@ -148,6 +144,10 @@ async function probeBuild(browser, build, server, sample) {
         }
         if (added !== count) throw new Error("Could not build disjoint candidate.");
         return sdr;
+      }
+
+      function firstCandidateId(rows) {
+        return rows[0]?.id || null;
       }
 
       const context = makeBits(0, 22);
