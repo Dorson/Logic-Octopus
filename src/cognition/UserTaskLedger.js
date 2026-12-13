@@ -110,7 +110,8 @@ export class UserTaskLedger {
     if (!parent || !child || parent === child ||
         goalManager !== this.#goalManager ||
         !this.#isManagerSnapshot(activeGoals) ||
-        !activeGoals.includes(parent) || !activeGoals.includes(child)) {
+        !activeGoals.includes(parent) || !activeGoals.includes(child) ||
+        child.parentId !== parent.id) {
       return false;
     }
 
