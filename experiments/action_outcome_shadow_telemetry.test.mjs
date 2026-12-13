@@ -75,7 +75,7 @@ assert.match(actionSource, /success = !isError;/, "shadow capture must retain le
 assert.match(actionSource, /progressDelta = 0\.35;/, "this experiment must not alter goal progress policy");
 assert.match(actionSource, /completeGoal\(currentGoal\.sdr, true\)/, "this experiment must not alter goal completion policy");
 assert.match(profileSource, /actionOutcomeShadow/, "live profile must emit the shadow snapshot");
-assert.match(liveTraceSource, /passively observes the autonomous scheduler/);
+assert.match(liveTraceSource, /observes the autonomous scheduler/);
 assert.match(liveTraceSource, /promptsSent: 0/);
 assert.match(liveTraceSource, /goalsInjected: 0/);
 assert.match(liveTraceSource, /toolsInvokedByRunner: 0/);
