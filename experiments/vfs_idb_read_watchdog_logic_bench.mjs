@@ -190,7 +190,12 @@ try {
     assert.ok(method, "production VFS." + name + " method must be present");
     return vfsSource.slice(method.getStart(vfsAst), method.end);
   };
-  const vfsMethods = [extractVfsMethod("_acquireLock"), extractVfsMethod("read"), extractVfsMethod("append")];
+  const vfsMethods = [
+    extractVfsMethod("_blockMutationAfterLoadFailure"),
+    extractVfsMethod("_acquireLock"),
+    extractVfsMethod("read"),
+    extractVfsMethod("append"),
+  ];
   const extractedVfsMethods = vm.runInNewContext(
     "({ " + vfsMethods.join(",\n") + " })",
     { VFS_IDB, VFS_MAX_BYTES: 1_000_000, bus: { emit() {} } }
@@ -207,6 +212,8 @@ try {
     files: new Map([[timedOutPath, {
       path: timedOutPath, content: null, size: 0, created: Date.now(), modified: Date.now(),
     }]]),
+    _loadFailed: false,
+    _loadFailureNoticeEmitted: false,
     _locks: new Map(),
     _totalSize: 0,
     _dirtySet: new Set(),
