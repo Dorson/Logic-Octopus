@@ -23,6 +23,21 @@ const VALIDATED_OUTCOME_STATUSES = new Set([
  *    organically grow its wisdom, mental model, and logical core with each verified thought and conclusion.
  */
 export class AutonomousThoughtSelector {
+  #candidateProvenance = new WeakMap();
+  #candidateBatchSequence = 0n;
+
+  /**
+   * Return trusted generator metadata for a candidate object produced by this selector.
+   * Candidate text or fields cannot create or override this record.
+   *
+   * @param {object} candidate
+   * @returns {Readonly<{candidateId:string,batchId:string,candidateIndex:number,source:string,producer:string,taskId:null}>|null}
+   */
+  getCandidateProvenance(candidate) {
+    if (!candidate || typeof candidate !== "object") return null;
+    return this.#candidateProvenance.get(candidate) || null;
+  }
+
   /**
    * @param {object} agent AgentCore instance
    * @param {object} [config] Configuration options
@@ -318,11 +333,32 @@ export class AutonomousThoughtSelector {
   gatherCandidateInquiries(previousOutputParams = null) {
     const candidates = [];
     const seenSeeds = new Set();
+    this.#candidateBatchSequence += 1n;
+    const batchId = `selector:${this.#candidateBatchSequence.toString(36)}`;
 
-    const addCand = (cand) => {
+    // Provenance is stored out-of-band in a WeakMap. Candidate properties supplied
+    // by thought output, graph nodes, or peer content cannot impersonate a source
+    // or claim a task ID. A separate trusted task registry must authorize USER_TASK.
+    const addCand = (cand, source, producer) => {
+      if (!cand || typeof cand !== "object") return;
       const s = (cand.seed || cand.concept || "").trim().toLowerCase();
       if (s.length > 3 && !seenSeeds.has(s)) {
+        if (!["THOUGHT_CHAIN", "AUTONOMOUS", "SYSTEM"].includes(source)) {
+          throw new TypeError("Invalid trusted selector candidate source");
+        }
         seenSeeds.add(s);
+        const candidateIndex = candidates.length;
+        const candidateId = `${batchId}:${candidateIndex}`;
+        this.#candidateProvenance.set(cand, Object.freeze({
+          candidateId,
+          batchId,
+          candidateIndex,
+          source,
+          producer,
+          // No authenticated active-task registry exists on this code path yet.
+          // In particular, recent dialogue text is not proof of task ownership.
+          taskId: null,
+        }));
         candidates.push(cand);
       }
     };
@@ -331,7 +367,7 @@ export class AutonomousThoughtSelector {
     if (previousOutputParams) {
       if (Array.isArray(previousOutputParams.suggestedNextInquiries)) {
         for (const sug of previousOutputParams.suggestedNextInquiries) {
-          addCand(typeof sug === "string" ? { seed: sug, type: "FRONTIER_EXPLORATION" } : sug);
+          addCand(typeof sug === "string" ? { seed: sug, type: "FRONTIER_EXPLORATION" } : sug, "THOUGHT_CHAIN", "PREVIOUS_OUTPUT_SUGGESTION");
         }
       }
       if (Array.isArray(previousOutputParams.unresolvedFrontiers)) {
@@ -342,7 +378,7 @@ export class AutonomousThoughtSelector {
               seed: `Resolve empirical boundaries of frontier concept ${cleanF}`,
               concept: cleanF,
               type: "FRONTIER_EXPLORATION"
-            });
+            }, "THOUGHT_CHAIN", "PREVIOUS_OUTPUT_FRONTIER");
           }
         }
       }
@@ -355,7 +391,7 @@ export class AutonomousThoughtSelector {
       addCand({
         seed: topDesire,
         type: "EMPIRICAL_GROUNDING"
-      });
+      }, "AUTONOMOUS", "LEARNING_DESIRE");
     }
 
     // 3. Active Goal from GoalManager
@@ -366,7 +402,7 @@ export class AutonomousThoughtSelector {
         concept: currentGoal.desc,
         type: "EMPIRICAL_GROUNDING",
         sdr: currentGoal.sdr
-      });
+      }, "AUTONOMOUS", "ACTIVE_GOAL");
     }
 
     // 4. Topological Betti-1 Structural Voids
@@ -381,7 +417,7 @@ export class AutonomousThoughtSelector {
           node: voidNode,
           type: "TOPOLOGICAL_VOID",
           sdr: voidNode.sdr
-        });
+        }, "AUTONOMOUS", "TOPOLOGICAL_VOID");
       }
     }
 
@@ -393,7 +429,7 @@ export class AutonomousThoughtSelector {
         addCand({
           seed: `Verify deductive certainty of hypothesis: ${topHypo.text || topHypo}`,
           type: "DEDUCTIVE_ENTAILMENT"
-        });
+        }, "AUTONOMOUS", "UNPROVEN_HYPOTHESIS");
       }
     }
 
@@ -434,7 +470,7 @@ export class AutonomousThoughtSelector {
             node: n,
             type: "CAUSAL_TEST",
             sdr: n.sdr
-          });
+          }, "AUTONOMOUS", "GRAPH_FRONTIER");
         }
       }
     }
@@ -448,7 +484,7 @@ export class AutonomousThoughtSelector {
             seed: `Investigate foundational epistemic premises of user inquiry: "${turn.text.slice(0, 60)}"`,
             concept: turn.text.slice(0, 40),
             type: "EMPIRICAL_GROUNDING"
-          });
+          }, "SYSTEM", "RECENT_DIALOGUE");
         }
       }
     }
@@ -461,7 +497,7 @@ export class AutonomousThoughtSelector {
           seed: `Subject peer swarm gossip to empirical deduction: "${lastGossip.slice(0, 60)}"`,
           concept: lastGossip.slice(0, 40),
           type: "DEDUCTIVE_ENTAILMENT"
-        });
+        }, "SYSTEM", "PEER_GOSSIP");
       }
     }
 
@@ -472,7 +508,7 @@ export class AutonomousThoughtSelector {
           seed: `Reconcile dialectic tension between ${f} and foundational constraints via higher-order synthesis`,
           concept: f,
           type: "DIALECTIC_SYNTHESIS"
-        });
+        }, "THOUGHT_CHAIN", "DIALECTIC_FRONTIER");
       }
     }
 
@@ -488,7 +524,7 @@ export class AutonomousThoughtSelector {
             type: "FRONTIER_EXPLORATION",
             expectedEvidenceGain: Math.min(0.95, 0.65 + gap.gapTension * 0.5),
             gapTension: gap.gapTension
-          });
+          }, "AUTONOMOUS", "TEMPORAL_GAP");
         }
       }
     }
@@ -508,7 +544,7 @@ export class AutonomousThoughtSelector {
               type: "COUNTERFACTUAL_PROBE",
               expectedEvidenceGain: probe.expectedInfoGain || 0.70,
               gapReduction: probe.projectedGapReduction
-            });
+            }, "AUTONOMOUS", "CURRICULUM_PROBE");
           }
         }
       } catch (e) {}
