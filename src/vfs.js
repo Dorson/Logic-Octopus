@@ -17,6 +17,24 @@ bus.on("SYS_CONFIG_UPDATE", (config) => {
   }
 });
 
+function sameVfsContent(left, right) {
+  if (Object.is(left, right)) return true;
+  const bytes = (value) => {
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) {
+      return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    }
+    return null;
+  };
+  const leftBytes = bytes(left);
+  const rightBytes = bytes(right);
+  if (!leftBytes || !rightBytes || leftBytes.length !== rightBytes.length) return false;
+  for (let index = 0; index < leftBytes.length; index += 1) {
+    if (leftBytes[index] !== rightBytes[index]) return false;
+  }
+  return true;
+}
+
 export const VFS = {
   files: new Map(), // path -> { path, type, created, modified, size, content? }
   _cacheQueue: [], // paths in LRU order
@@ -198,6 +216,96 @@ export const VFS = {
     });
 
     return this._savePromise;
+  },
+
+  /**
+   * Commit selected in-memory VFS paths to IndexedDB and verify them by reading
+   * the committed records back from the IndexedDB object store.
+   *
+   * This operation is serialized with the existing save queue and acquires
+   * per-path locks in deterministic order. Ordinary save() semantics remain unchanged.
+   *
+   * @param {string[]} paths
+   * @returns {Promise<{status:"COMMITTED",storage:"INDEXEDDB",paths:string[],count:number}>}
+   */
+  async commitPathsToIndexedDB(paths) {
+    if (!Array.isArray(paths) || paths.length === 0 ||
+        paths.some((path) => typeof path !== "string" || !path)) {
+      const error = new TypeError("commitPathsToIndexedDB requires a non-empty array of paths");
+      error.code = "VFS_INVALID_COMMIT_PATHS";
+      throw error;
+    }
+    const uniquePaths = Array.from(new Set(paths));
+    let failure = null;
+
+    const operation = async () => {
+      const releases = [];
+      this._isSaving = true;
+      try {
+        for (const path of [...uniquePaths].sort()) {
+          releases.push(await this._acquireLock(path));
+        }
+
+        const entries = uniquePaths.map((path) => {
+          const file = this.files.get(path);
+          if (!file || file.content === null || file.content === undefined) {
+            const error = new Error("VFS path is missing or has no loaded content: " + path);
+            error.code = "VFS_COMMIT_PATH_NOT_AVAILABLE";
+            throw error;
+          }
+          return [path, { ...file }];
+        });
+
+        const transactionResult = await VFS_IDB.commitManyToIndexedDB(entries);
+        if (!transactionResult?.committed || transactionResult.storage !== "INDEXEDDB") {
+          const error = new Error("IndexedDB transaction did not confirm a commit");
+          error.code = "VFS_INDEXEDDB_COMMIT_UNCONFIRMED";
+          throw error;
+        }
+
+        for (const [path, fileData] of entries) {
+          const persisted = await VFS_IDB.readCommittedFromIndexedDB(path);
+          if (!persisted ||
+              persisted.path !== path ||
+              persisted.modified !== fileData.modified ||
+              !sameVfsContent(persisted.content, fileData.content)) {
+            const error = new Error("IndexedDB read-back verification failed for " + path);
+            error.code = "VFS_INDEXEDDB_VERIFICATION_FAILED";
+            throw error;
+          }
+        }
+
+        for (const path of uniquePaths) this._dirtySet.delete(path);
+        return {
+          status: "COMMITTED",
+          storage: "INDEXEDDB",
+          paths: [...uniquePaths],
+          count: uniquePaths.length
+        };
+      } catch (error) {
+        failure = error;
+        for (const path of uniquePaths) {
+          if (this.files.has(path)) this._dirtySet.add(path);
+        }
+        throw error;
+      } finally {
+        this._isSaving = false;
+        for (const release of releases.reverse()) {
+          try { release(); } catch (_) {}
+        }
+      }
+    };
+
+    // Keep the shared queue healthy after a rejected strict commit, while
+    // returning the original rejection to this caller.
+    const queued = this._savePromise.catch(() => {}).then(operation);
+    this._savePromise = queued.catch(() => {});
+    try {
+      return await queued;
+    } catch (error) {
+      if (failure && error !== failure) throw failure;
+      throw error;
+    }
   },
 
   scheduleSave() {

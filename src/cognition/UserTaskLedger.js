@@ -2,8 +2,9 @@
  * UserTaskLedger
  *
  * Session-scoped, trusted association between user-ingress tickets and exact
- * live GoalManager goal objects. Object identity prevents stale/reloaded goals
- * with a reused ID from inheriting an old task association.
+ * live GoalManager goal objects. The ledger is bound to the exact GoalManager
+ * instance registered by AgentCore; caller-created arrays cannot impersonate
+ * its active-goal snapshot.
  *
  * Ownership is attribution only. It grants no consent, admissibility, safety
  * approval, priority, or authority to interrupt another task.
@@ -28,6 +29,7 @@ function readBoundedInteger(value, fallback, minimum, maximum) {
 
 export class UserTaskLedger {
   #ingressAuthority;
+  #goalManager = null;
   #ticketRecords = new WeakMap();
   #tasks = new Map();
   #goalToTasks = new Map();
@@ -47,12 +49,26 @@ export class UserTaskLedger {
   }
 
   /**
-   * Issue an opaque ticket only to the holder of the AgentCore ingress
-   * capability. If capacity is exhausted, return null without blocking input.
+   * AgentCore registers the single authoritative GoalManager after its
+   * construction. The private ingress capability prevents arbitrary modules
+   * from registering a substitute manager.
    */
+  registerGoalManager(authority, goalManager) {
+    if (authority !== this.#ingressAuthority ||
+        !goalManager || !Array.isArray(goalManager.goals)) {
+      return false;
+    }
+    if (this.#goalManager && this.#goalManager !== goalManager) return false;
+    this.#goalManager = goalManager;
+    return true;
+  }
+
   issueTicket(authority, activeGoals = undefined) {
-    if (authority !== this.#ingressAuthority) return null;
-    if (Array.isArray(activeGoals)) this.sweep(activeGoals);
+    if (authority !== this.#ingressAuthority ||
+        !this.#isManagerSnapshot(activeGoals)) {
+      return null;
+    }
+    this.sweep(activeGoals);
     if (this.#tasks.size >= this.#maxActiveTasks) return null;
 
     this.#sequence += 1n;
@@ -71,12 +87,7 @@ export class UserTaskLedger {
     return ticket;
   }
 
-  /**
-   * Bind an ingress ticket to the exact goal object adopted by GoalManager.
-   * Forged tickets, other-ledger tickets, stale tickets, strings, and copied
-   * goal objects are rejected.
-   */
-  attachGoal(ticket, goal) {
+  attachGoal(ticket, goal, goalManager) {
     const record = ticket && typeof ticket === "object"
       ? this.#ticketRecords.get(ticket)
       : null;
@@ -84,27 +95,26 @@ export class UserTaskLedger {
 
     if (!record || record.turnFinished ||
         this.#tasks.get(record.id) !== record ||
-        !trustedGoal) {
+        !trustedGoal ||
+        goalManager !== this.#goalManager ||
+        !this.#goalManager?.goals?.includes(trustedGoal)) {
       return false;
     }
 
     return this.#link(record, trustedGoal);
   }
 
-  /**
-   * Child goals inherit ownership only through an exact, currently active
-   * parent/child object relation supplied by GoalManager.
-   */
-  inheritGoalBindings(parentGoal, childGoal, activeGoals) {
+  inheritGoalBindings(parentGoal, childGoal, activeGoals, goalManager) {
     const parent = validGoal(parentGoal);
     const child = validGoal(childGoal);
-    if (!parent || !child || parent === child || !Array.isArray(activeGoals)) {
+    if (!parent || !child || parent === child ||
+        goalManager !== this.#goalManager ||
+        !this.#isManagerSnapshot(activeGoals) ||
+        !activeGoals.includes(parent) || !activeGoals.includes(child)) {
       return false;
     }
 
     this.sweep(activeGoals);
-    if (!activeGoals.includes(parent) || !activeGoals.includes(child)) return false;
-
     const parentTasks = this.#goalToTasks.get(parent.id);
     if (!parentTasks || parentTasks.size === 0) return false;
 
@@ -116,10 +126,6 @@ export class UserTaskLedger {
     return inherited;
   }
 
-  /**
-   * Complete the ingress turn. Ownership remains only for exact goal objects
-   * still present in the authoritative GoalManager snapshot.
-   */
   finishTurn(ticket, activeGoals = undefined) {
     const record = ticket && typeof ticket === "object"
       ? this.#ticketRecords.get(ticket)
@@ -127,17 +133,13 @@ export class UserTaskLedger {
     if (!record || this.#tasks.get(record.id) !== record) return false;
 
     record.turnFinished = true;
-    if (Array.isArray(activeGoals)) this.sweep(activeGoals);
+    if (this.#isManagerSnapshot(activeGoals)) this.sweep(activeGoals);
     this.#closeIfOrphaned(record);
     return true;
   }
 
-  /**
-   * Reconcile against an authoritative active-goal snapshot. Missing snapshots
-   * are a no-op; they must never be treated as an empty list.
-   */
   sweep(activeGoals) {
-    if (!Array.isArray(activeGoals)) return 0;
+    if (!this.#isManagerSnapshot(activeGoals)) return 0;
 
     const activeById = new Map();
     for (const goal of activeGoals) {
@@ -166,17 +168,13 @@ export class UserTaskLedger {
     return removedLinks;
   }
 
-  /**
-   * Return trusted task owners for a candidate generated from this exact live
-   * goal object. Multiple owners remain ambiguous; no winner is guessed.
-   */
   getTaskProvenanceForGoal(goal, activeGoals = undefined) {
     const trustedGoal = validGoal(goal);
-    if (!trustedGoal) return EMPTY_TASK_PROVENANCE;
-    if (Array.isArray(activeGoals)) {
-      this.sweep(activeGoals);
-      if (!activeGoals.includes(trustedGoal)) return EMPTY_TASK_PROVENANCE;
+    if (!trustedGoal || !this.#isManagerSnapshot(activeGoals) ||
+        !activeGoals.includes(trustedGoal)) {
+      return EMPTY_TASK_PROVENANCE;
     }
+    this.sweep(activeGoals);
     if (this.#goalObjectsById.get(trustedGoal.id) !== trustedGoal) {
       return EMPTY_TASK_PROVENANCE;
     }
@@ -201,8 +199,17 @@ export class UserTaskLedger {
     return this.#tasks.size;
   }
 
+  #isManagerSnapshot(activeGoals) {
+    return Array.isArray(activeGoals) &&
+      this.#goalManager !== null &&
+      activeGoals === this.#goalManager.goals;
+  }
+
   #link(record, goal) {
-    if (!record || this.#tasks.get(record.id) !== record) return false;
+    if (!record || this.#tasks.get(record.id) !== record ||
+        !this.#goalManager?.goals?.includes(goal)) {
+      return false;
+    }
     const goalId = goal.id;
     const knownGoal = this.#goalObjectsById.get(goalId);
     if (knownGoal && knownGoal !== goal) return false;

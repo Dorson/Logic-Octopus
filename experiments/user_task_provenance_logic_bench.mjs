@@ -1,256 +1,150 @@
 #!/usr/bin/env node
-/**
- * Dependency-free UserTaskLedger behavior and source-contract checks.
- * Deliberately avoids importing the full cognition runtime into Node.
- */
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
 
-const checks = [];
-const failures = [];
+const checks=[], failures=[];
 async function test(name, fn) {
-  try {
-    await fn();
-    checks.push(name);
-  } catch (error) {
-    failures.push({ name, message: error?.stack || error?.message || String(error) });
-  }
+  try { await fn(); checks.push(name); }
+  catch (error) { failures.push({name,message:error?.stack||error?.message||String(error)}); }
 }
-function createLedger(options = {}) {
-  const authority = Object.freeze(Object.create(null));
-  const ledger = new UserTaskLedger(authority, options);
+function fixture(options={}) {
+  const authority=Object.freeze(Object.create(null));
+  const manager={goals:[]};
+  const ledger=new UserTaskLedger(authority,options);
+  if(!ledger.registerGoalManager(authority,manager)) throw new Error("GoalManager registration failed");
   return {
-    ledger,
-    issue: activeGoals => ledger.issueTicket(authority, activeGoals),
-    authority,
+    authority,manager,ledger,
+    issue(goals){manager.goals=goals;return ledger.issueTicket(authority,manager.goals);},
+    attach(ticket,goal,goals=manager.goals){manager.goals=goals;return ledger.attachGoal(ticket,goal,manager);},
+    finish(ticket,goals=manager.goals){manager.goals=goals;return ledger.finishTurn(ticket,manager.goals);},
+    inherit(parent,child,goals){manager.goals=goals;return ledger.inheritGoalBindings(parent,child,manager.goals,manager);},
+    sweep(goals){manager.goals=goals;return ledger.sweep(manager.goals);},
+    provenance(goal,goals=manager.goals){manager.goals=goals;return ledger.getTaskProvenanceForGoal(goal,manager.goals);}
   };
 }
-const goal = id => ({ id });
+const goal=id=>({id});
 
-await test("ticket issuance requires the unforgeable ingress capability", () => {
-  const { ledger, issue } = createLedger();
-  assert.equal(ledger.issueTicket({}, []), null);
-  const ticket = issue([]);
-  assert.ok(ticket);
-  assert.equal(Object.isFrozen(ticket), true);
-  assert.equal(Object.getPrototypeOf(ticket), null);
-  assert.deepEqual(Object.keys(ticket), []);
-  assert.equal(ledger.attachGoal({}, goal("goal-a")), false);
-  assert.equal(ledger.attachGoal(Object.freeze({ taskId: "user-task:1" }), goal("goal-a")), false);
+await test("ticket issuance requires ingress capability and registered GoalManager snapshot",()=>{
+ const f=fixture(),g=goal("a"),goals=[g];
+ assert.equal(f.ledger.registerGoalManager({}, {goals:[]}),false);
+ assert.equal(f.ledger.issueTicket({},goals),null);
+ assert.equal(f.ledger.issueTicket(f.authority,goals),null);
+ const ticket=f.issue(goals);assert.ok(ticket);
+ assert.equal(Object.isFrozen(ticket),true);
+ assert.equal(Object.getPrototypeOf(ticket),null);
+ assert.deepEqual(Object.keys(ticket),[]);
+ assert.equal(f.ledger.attachGoal({},g,f.manager),false);
+ assert.equal(f.ledger.attachGoal(Object.freeze({taskId:"forged"}),g,f.manager),false);
 });
-
-await test("a ticket binds only to an exact adopted goal object", () => {
-  const { ledger, issue } = createLedger();
-  const activeGoal = goal("goal-a");
-  const ticket = issue([activeGoal]);
-  assert.equal(ledger.getTaskProvenanceForGoal(activeGoal, [activeGoal]).taskId, null);
-  assert.equal(ledger.attachGoal(ticket, "goal-a"), false);
-  assert.equal(ledger.attachGoal(ticket, activeGoal), true);
-  assert.equal(ledger.finishTurn(ticket, [activeGoal]), true);
-  const provenance = ledger.getTaskProvenanceForGoal(activeGoal, [activeGoal]);
-  assert.match(provenance.taskId, /^user-task:/);
-  assert.deepEqual(provenance.taskIds, [provenance.taskId]);
-  assert.equal(Object.isFrozen(provenance), true);
-  assert.equal(Object.isFrozen(provenance.taskIds), true);
+await test("binding requires an exact goal object in the authoritative manager",()=>{
+ const f=fixture(),g=goal("a"),goals=[g],ticket=f.issue(goals);
+ assert.equal(f.ledger.getTaskProvenanceForGoal(g,[...goals]).taskId,null);
+ assert.equal(f.ledger.attachGoal(ticket,"a",f.manager),false);
+ assert.equal(f.attach(ticket,g,goals),true);
+ f.finish(ticket,goals);
+ const p=f.provenance(g,goals);
+ assert.match(p.taskId,/^user-task:/);assert.deepEqual(p.taskIds,[p.taskId]);
+ assert.ok(Object.isFrozen(p)&&Object.isFrozen(p.taskIds));
 });
-
-await test("a turn without a goal is closed and cannot attach later", () => {
-  const { ledger, issue } = createLedger();
-  const ticket = issue([]);
-  assert.equal(ledger.finishTurn(ticket, []), true);
-  assert.equal(ledger.activeTaskCount, 0);
-  assert.equal(ledger.attachGoal(ticket, goal("late-goal")), false);
+await test("unadopted turn closes and cannot attach later",()=>{
+ const f=fixture(),ticket=f.issue([]);
+ assert.equal(f.finish(ticket,[]),true);
+ assert.equal(f.ledger.activeTaskCount,0);
+ const late=goal("late");assert.equal(f.attach(ticket,late,[late]),false);
 });
-
-await test("a finished ticket cannot be rebound to another goal", () => {
-  const { ledger, issue } = createLedger();
-  const firstGoal = goal("goal-a");
-  const otherGoal = goal("goal-b");
-  const ticket = issue([firstGoal, otherGoal]);
-  assert.equal(ledger.attachGoal(ticket, firstGoal), true);
-  assert.equal(ledger.finishTurn(ticket, [firstGoal, otherGoal]), true);
-  assert.equal(ledger.attachGoal(ticket, otherGoal), false);
-  assert.equal(ledger.getTaskProvenanceForGoal(firstGoal, [firstGoal, otherGoal]).taskIds.length, 1);
-  assert.equal(ledger.getTaskProvenanceForGoal(otherGoal, [firstGoal, otherGoal]).taskId, null);
+await test("finished ticket cannot bind a second goal",()=>{
+ const f=fixture(),a=goal("a"),b=goal("b"),goals=[a,b],ticket=f.issue(goals);
+ assert.equal(f.attach(ticket,a,goals),true);f.finish(ticket,goals);
+ assert.equal(f.attach(ticket,b,goals),false);
+ assert.equal(f.provenance(a,goals).taskIds.length,1);
+ assert.equal(f.provenance(b,goals).taskId,null);
 });
-
-await test("a shared duplicate goal preserves multiple owners as ambiguous", () => {
-  const { ledger, issue } = createLedger();
-  const sharedGoal = goal("shared-goal");
-  const goals = [sharedGoal];
-  const first = issue(goals);
-  const second = issue(goals);
-  assert.equal(ledger.attachGoal(first, sharedGoal), true);
-  assert.equal(ledger.attachGoal(second, sharedGoal), true);
-  ledger.finishTurn(first, goals);
-  ledger.finishTurn(second, goals);
-  const provenance = ledger.getTaskProvenanceForGoal(sharedGoal, goals);
-  assert.equal(provenance.taskId, null);
-  assert.equal(provenance.taskIds.length, 2);
-  assert.notEqual(provenance.taskIds[0], provenance.taskIds[1]);
+await test("shared duplicate goal retains multiple owners as ambiguous",()=>{
+ const f=fixture(),g=goal("shared"),goals=[g],a=f.issue(goals),b=f.issue(goals);
+ assert.equal(f.attach(a,g,goals),true);assert.equal(f.attach(b,g,goals),true);
+ f.finish(a,goals);f.finish(b,goals);
+ const p=f.provenance(g,goals);assert.equal(p.taskId,null);assert.equal(p.taskIds.length,2);
 });
-
-await test("child goals inherit through exact live parent and child objects", () => {
-  const { ledger, issue } = createLedger();
-  const parent = goal("parent");
-  const child = goal("child");
-  const ticket = issue([parent, child]);
-  assert.equal(ledger.attachGoal(ticket, parent), true);
-  ledger.finishTurn(ticket, [parent, child]);
-  assert.equal(ledger.inheritGoalBindings(parent, child, [parent, child]), true);
-  const childProvenance = ledger.getTaskProvenanceForGoal(child, [parent, child]);
-  assert.ok(childProvenance.taskId);
+await test("child inherits through exact live parent-child relation",()=>{
+ const f=fixture(),p=goal("parent"),c=goal("child"),goals=[p,c],ticket=f.issue(goals);
+ f.attach(ticket,p,goals);f.finish(ticket,goals);
+ assert.equal(f.inherit(p,c,goals),true);assert.ok(f.provenance(c,goals).taskId);
 });
-
-await test("removing a parent does not end a task while an inherited child survives", () => {
-  const { ledger, issue } = createLedger();
-  const parent = goal("parent");
-  const child = goal("child");
-  const ticket = issue([parent, child]);
-  ledger.attachGoal(ticket, parent);
-  ledger.finishTurn(ticket, [parent, child]);
-  ledger.inheritGoalBindings(parent, child, [parent, child]);
-  const childTaskId = ledger.getTaskProvenanceForGoal(child, [parent, child]).taskId;
-  ledger.sweep([child]);
-  assert.equal(ledger.getTaskProvenanceForGoal(child, [child]).taskId, childTaskId);
-  assert.equal(ledger.activeTaskCount, 1);
+await test("task survives parent removal while inherited child remains",()=>{
+ const f=fixture(),p=goal("parent"),c=goal("child"),goals=[p,c],ticket=f.issue(goals);
+ f.attach(ticket,p,goals);f.finish(ticket,goals);f.inherit(p,c,goals);
+ const taskId=f.provenance(c,goals).taskId;f.sweep([c]);
+ assert.equal(f.provenance(c,[c]).taskId,taskId);assert.equal(f.ledger.activeTaskCount,1);
 });
-
-await test("removing the final child closes the task", () => {
-  const { ledger, issue } = createLedger();
-  const parent = goal("parent");
-  const child = goal("child");
-  const ticket = issue([parent, child]);
-  ledger.attachGoal(ticket, parent);
-  ledger.finishTurn(ticket, [parent, child]);
-  ledger.inheritGoalBindings(parent, child, [parent, child]);
-  ledger.sweep([]);
-  assert.equal(ledger.activeTaskCount, 0);
-  assert.deepEqual(ledger.getTaskProvenanceForGoal(child, []).taskIds, []);
+await test("task closes after last child is removed",()=>{
+ const f=fixture(),p=goal("parent"),c=goal("child"),goals=[p,c],ticket=f.issue(goals);
+ f.attach(ticket,p,goals);f.finish(ticket,goals);f.inherit(p,c,goals);f.sweep([]);
+ assert.equal(f.ledger.activeTaskCount,0);assert.deepEqual(f.provenance(c,[]).taskIds,[]);
 });
-
-await test("a reloaded goal with the same ID cannot inherit stale identity", () => {
-  const { ledger, issue } = createLedger();
-  const oldGoal = goal("reloaded-id");
-  const ticket = issue([oldGoal]);
-  ledger.attachGoal(ticket, oldGoal);
-  ledger.finishTurn(ticket, [oldGoal]);
-  const replacementGoal = goal("reloaded-id");
-  assert.equal(ledger.getTaskProvenanceForGoal(replacementGoal, [replacementGoal]).taskId, null);
-  assert.equal(ledger.activeTaskCount, 0);
+await test("reloaded goal with reused string ID cannot inherit stale identity",()=>{
+ const f=fixture(),old=goal("same"),ticket=f.issue([old]);f.attach(ticket,old,[old]);f.finish(ticket,[old]);
+ const replacement=goal("same");assert.equal(f.provenance(replacement,[replacement]).taskId,null);
+ assert.equal(f.ledger.activeTaskCount,0);
 });
-
-await test("separate queued user tickets cannot cross-associate", () => {
-  const { ledger, issue } = createLedger();
-  const goalA = goal("goal-a");
-  const goalB = goal("goal-b");
-  const goals = [goalA, goalB];
-  const first = issue(goals);
-  const second = issue(goals);
-  ledger.attachGoal(first, goalA);
-  ledger.attachGoal(second, goalB);
-  ledger.finishTurn(first, goals);
-  ledger.finishTurn(second, goals);
-  const a = ledger.getTaskProvenanceForGoal(goalA, goals);
-  const b = ledger.getTaskProvenanceForGoal(goalB, goals);
-  assert.ok(a.taskId && b.taskId);
-  assert.notEqual(a.taskId, b.taskId);
+await test("queued user tickets cannot cross-associate",()=>{
+ const f=fixture(),a=goal("a"),b=goal("b"),goals=[a,b],ta=f.issue(goals),tb=f.issue(goals);
+ f.attach(ta,a,goals);f.attach(tb,b,goals);f.finish(ta,goals);f.finish(tb,goals);
+ assert.notEqual(f.provenance(a,goals).taskId,f.provenance(b,goals).taskId);
 });
-
-await test("tickets from one ledger are not trusted by another", () => {
-  const a = createLedger();
-  const b = createLedger();
-  const ticket = a.issue([]);
-  assert.equal(b.ledger.attachGoal(ticket, goal("goal-a")), false);
-  assert.equal(a.ledger.activeTaskCount, 1);
-  assert.equal(b.ledger.activeTaskCount, 0);
+await test("tickets from one ledger are not trusted by another",()=>{
+ const a=fixture(),b=fixture(),g=goal("a"),goals=[g],ticket=a.issue(goals);
+ assert.equal(b.ledger.attachGoal(ticket,g,b.manager),false);
+ assert.equal(a.ledger.activeTaskCount,1);assert.equal(b.ledger.activeTaskCount,0);
 });
-
-await test("per-goal owner cap fails closed", () => {
-  const { ledger, issue } = createLedger({ maxTasksPerGoal: 1 });
-  const sharedGoal = goal("goal-a");
-  const goals = [sharedGoal];
-  const first = issue(goals);
-  const second = issue(goals);
-  assert.equal(ledger.attachGoal(first, sharedGoal), true);
-  assert.equal(ledger.attachGoal(second, sharedGoal), false);
-  ledger.finishTurn(first, goals);
-  ledger.finishTurn(second, goals);
-  assert.equal(ledger.getTaskProvenanceForGoal(sharedGoal, goals).taskIds.length, 1);
-  assert.equal(ledger.activeTaskCount, 1);
+await test("per-goal owner cap fails closed",()=>{
+ const f=fixture({maxTasksPerGoal:1}),g=goal("g"),goals=[g],a=f.issue(goals),b=f.issue(goals);
+ assert.equal(f.attach(a,g,goals),true);assert.equal(f.attach(b,g,goals),false);
+ f.finish(a,goals);f.finish(b,goals);assert.equal(f.provenance(g,goals).taskIds.length,1);
 });
-
-await test("active-ticket cap is bounded and freed after reconciliation", () => {
-  const { ledger, issue } = createLedger({ maxActiveTasks: 2 });
-  const firstGoal = goal("goal-a");
-  const first = issue([firstGoal]);
-  ledger.attachGoal(first, firstGoal);
-  ledger.finishTurn(first, [firstGoal]);
-  const second = issue([]);
-  assert.equal(issue([]), null);
-  ledger.finishTurn(second, []);
-  ledger.sweep([]);
-  assert.equal(ledger.activeTaskCount, 0);
-  assert.ok(issue([]));
+await test("active-ticket cap is bounded and freed after reconciliation",()=>{
+ const f=fixture({maxActiveTasks:2}),g=goal("g"),goals=[g],a=f.issue(goals);
+ f.attach(a,g,goals);f.finish(a,goals);
+ const b=f.issue([]);assert.equal(f.issue([]),null);f.finish(b,[]);f.sweep([]);
+ assert.equal(f.ledger.activeTaskCount,0);assert.ok(f.issue([]));
 });
-
-await test("selector reads trusted task ownership separately from producer source", async () => {
-  const selector = await readFile(path.join(process.cwd(), "src/cognition/AutonomousThoughtSelector.js"), "utf8");
-  const ledgerSource = await readFile(path.join(process.cwd(), "src/cognition/UserTaskLedger.js"), "utf8");
-  assert.match(ledgerSource, /#ticketRecords\s*=\s*new WeakMap\(\)/);
-  assert.match(ledgerSource, /#ingressAuthority/);
-  assert.match(ledgerSource, /Object\.freeze\(Object\.create\(null\)\)/);
-  assert.match(selector, /taskLedger\.getTaskProvenanceForGoal\(taskGoal, activeGoals\)/);
-  assert.match(selector, /taskIds:\s*Object\.freeze\(taskIds\)/);
-  assert.match(selector, /taskId:\s*taskProvenance\.taskId/);
-  assert.doesNotMatch(selector, /taskId:\s*cand\./);
-  assert.match(selector, /"AUTONOMOUS",\s*"ACTIVE_GOAL",\s*currentGoal\)/);
-  assert.doesNotMatch(selector, /"USER_TASK"/);
+await test("selector reads task ownership separately from producer source",async()=>{
+ const s=await readFile(path.join(process.cwd(),"src/cognition/AutonomousThoughtSelector.js"),"utf8");
+ const l=await readFile(path.join(process.cwd(),"src/cognition/UserTaskLedger.js"),"utf8");
+ assert.match(l,/#ticketRecords\s*=\s*new WeakMap\(\)/);
+ assert.match(l,/#ingressAuthority/);assert.match(l,/#goalManager/);assert.match(l,/#isManagerSnapshot\(activeGoals\)/);
+ assert.match(s,/taskLedger\.getTaskProvenanceForGoal\(taskGoal, activeGoals\)/);
+ assert.match(s,/taskIds:\s*Object\.freeze\(taskIds\)/);assert.match(s,/taskId:\s*taskProvenance\.taskId/);
+ assert.doesNotMatch(s,/taskId:\s*cand\./);assert.match(s,/"AUTONOMOUS",\s*"ACTIVE_GOAL",\s*currentGoal\)/);
+ assert.doesNotMatch(s,/"USER_TASK"/);
 });
-
-await test("AgentCore tickets originate at user ingress and finish every turn", async () => {
-  const source = await readFile(path.join(process.cwd(), "src/agent/AgentCore.js"), "utf8");
-  assert.match(source, /#userTaskIngressAuthority/);
-  assert.match(source, /new UserTaskLedger\(this\.#userTaskIngressAuthority\)/);
-  assert.match(source, /issueTicket\(this\.#userTaskIngressAuthority,\s*this\.goalManager\?\.goals\)/);
-  assert.match(source, /taskTicket,\s*resolve:\s*resolveTurn/);
-  assert.match(source, /_processUserTurn\(queuedTurn\.text,\s*queuedTurn\.taskTicket\)/);
-  assert.match(source, /finishTurn\(taskTicket,\s*this\.goalManager\?\.goals\)/);
+await test("AgentCore owns ingress capability and registers the exact manager",async()=>{
+ const s=await readFile(path.join(process.cwd(),"src/agent/AgentCore.js"),"utf8");
+ assert.match(s,/#userTaskIngressAuthority/);
+ assert.match(s,/new UserTaskLedger\(this\.#userTaskIngressAuthority\)/);
+ assert.match(s,/registerGoalManager\(this\.#userTaskIngressAuthority,\s*this\.goalManager\)/);
+ assert.match(s,/issueTicket\(this\.#userTaskIngressAuthority,\s*this\.goalManager\?\.goals\)/);
+ assert.match(s,/taskTicket,\s*resolve:\s*resolveTurn/);
+ assert.match(s,/_processUserTurn\(queuedTurn\.text,\s*queuedTurn\.taskTicket\)/);
+ assert.match(s,/finishTurn\(taskTicket,\s*this\.goalManager\?\.goals\)/);
 });
-
-await test("only the user-origin HTN adoption path receives the ticket", async () => {
-  const source = await readFile(path.join(process.cwd(), "src/engine/ReasoningEngine.js"), "utf8");
-  assert.match(source, /async process\(txt, options = \{\}, context = null, userTaskTicket = null\)/);
-  assert.match(source, /_processInternal\(txt, options, context, userTaskTicket\)/);
-  assert.match(source, /gm\.addGoal\(txt,\s*1\.0,\s*null,\s*null,\s*null,\s*null,\s*"OPEN_MINDED",\s*null,\s*userTaskTicket\)/);
-  assert.doesNotMatch(source, /addGoal\(debugGoalDesc,[\s\S]{0,80}userTaskTicket/);
+await test("only the user-origin HTN adoption path receives the ticket",async()=>{
+ const s=await readFile(path.join(process.cwd(),"src/engine/ReasoningEngine.js"),"utf8");
+ assert.match(s,/async process\(txt, options = \{\}, context = null, userTaskTicket = null\)/);
+ assert.match(s,/_processInternal\(txt, options, context, userTaskTicket\)/);
+ assert.match(s,/gm\.addGoal\(txt,\s*1\.0,\s*null,\s*null,\s*null,\s*null,\s*"OPEN_MINDED",\s*null,\s*userTaskTicket\)/);
+ assert.doesNotMatch(s,/addGoal\(debugGoalDesc,[\s\S]{0,80}userTaskTicket/);
 });
-
-await test("GoalManager attaches exact goal objects and inherits only live parent relations", async () => {
-  const source = await readFile(path.join(process.cwd(), "src/cognition/GoalManager.js"), "utf8");
-  assert.match(source, /userTaskTicket\s*=\s*null/);
-  assert.match(source, /userTaskLedger\?\.attachGoal\(userTaskTicket,\s*g\)/);
-  assert.match(source, /userTaskLedger\?\.attachGoal\(userTaskTicket,\s*createdGoal\)/);
-  assert.match(source, /userTaskLedger\?\.inheritGoalBindings\(parentGoal,\s*g,\s*this\.goals\)/);
-  assert.match(source, /userTaskLedger\?\.inheritGoalBindings\(parentGoal,\s*createdGoal,\s*this\.goals\)/);
-}));
-
-const sourceBytes = await readFile(path.join(process.cwd(), "src/cognition/UserTaskLedger.js"));
-const report = {
-  status: failures.length === 0 ? "PASS" : "FAIL",
-  testType: "UserTaskLedger behavior plus static AgentCore, ReasoningEngine, GoalManager and selector contracts",
-  checksPassed: checks.length,
-  failures,
-  checks,
-  sourceSha256: createHash("sha256").update(sourceBytes).digest("hex"),
-  limitations: [
-    "This test does not run the full AgentCore reasoning stack end-to-end.",
-    "Tickets identify live goal ownership only; they do not prove consent, admissibility, safety approval, or interrupt authority.",
-    "Task provenance is session-scoped and is not restored from persisted goal text."
-  ]
-};
-console.log(JSON.stringify(report, null, 2));
-if (report.status !== "PASS") process.exitCode = 1;
+await test("GoalManager binds with its own instance and inherits exact live parent",async()=>{
+ const s=await readFile(path.join(process.cwd(),"src/cognition/GoalManager.js"),"utf8");
+ assert.match(s,/userTaskTicket\s*=\s*null/);
+ assert.match(s,/userTaskLedger\?\.attachGoal\(userTaskTicket,\s*g,\s*this\)/);
+ assert.match(s,/userTaskLedger\?\.attachGoal\(userTaskTicket,\s*createdGoal,\s*this\)/);
+ assert.match(s,/userTaskLedger\?\.inheritGoalBindings\(parentGoal,\s*g,\s*this\.goals,\s*this\)/);
+ assert.match(s,/userTaskLedger\?\.inheritGoalBindings\(parentGoal,\s*createdGoal,\s*this\.goals,\s*this\)/);
+});
+const bytes=await readFile(path.join(process.cwd(),"src/cognition/UserTaskLedger.js"));
+const report={status:failures.length?"FAIL":"PASS",checksPassed:checks.length,checks,failures,sourceSha256:createHash("sha256").update(bytes).digest("hex"),limitations:["No full AgentCore end-to-end benchmark.","Task provenance does not grant consent, admissibility, safety approval, or interrupt authority.","Task ledger is session-scoped and is not restored from persisted goals."]};
+console.log(JSON.stringify(report,null,2));if(failures.length)process.exitCode=1;

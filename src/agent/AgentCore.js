@@ -250,6 +250,7 @@ export class AgentCore {
     this.episodicMemory = new EpisodicMemory(this);
     this.metaprocess = new MetaprocessController(this);
     this.goalManager = this.metaprocess.goalManager;
+    this.userTaskLedger.registerGoalManager(this.#userTaskIngressAuthority, this.goalManager);
     this.emotions = new BitwiseEmotionalModel();
     this.emotionalModel = this.emotions; // Direct alias for emotional model
     this.dialogue = new DialogueManager(this);

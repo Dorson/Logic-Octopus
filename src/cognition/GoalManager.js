@@ -355,10 +355,10 @@ export class GoalManager {
           }
           const dupId = g.id;
           const taskLedger = this.agent?.userTaskLedger;
-          if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, g);
+          if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, g, this);
           if (parentId) {
             const parentGoal = this.goals.find((goal) => goal.id === parentId);
-            if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, g, this.goals);
+            if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, g, this.goals, this);
           }
           SDR.release(sdr);
           return dupId;
@@ -406,10 +406,10 @@ export class GoalManager {
     const createdGoal = this.goals.find((goal) => goal.id === id);
     if (createdGoal) {
       const taskLedger = this.agent?.userTaskLedger;
-      if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal);
+      if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal, this);
       if (parentId) {
         const parentGoal = this.goals.find((goal) => goal.id === parentId);
-        if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, createdGoal, this.goals);
+        if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, createdGoal, this.goals, this);
       }
     }
 
