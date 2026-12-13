@@ -111,6 +111,7 @@ export const VFS_IDB = {
 
       const writeIdleTimeoutMs = 8000;
       const armWriteIdleTimeout = () => {
+        if (settled) return;
         if (timeout) clearTimeout(timeout);
         timeout = setTimeout(() => {
           const error = new Error("IndexedDB bulk write made no progress before timeout");
