@@ -33,6 +33,7 @@
     "test:vfs-idb-read-watchdog": "node experiments/vfs_idb_read_watchdog_logic_bench.mjs",
     "test:vfs-idb-write-watchdog": "node experiments/vfs_idb_write_watchdog_logic_bench.mjs",
     "test:vfs-init-failure-guard": "node experiments/vfs_initialization_failure_guard_logic_bench.mjs",
+    "test:vfs-idb-strict-commit": "node experiments/vfs_idb_strict_commit_watchdog_logic_bench.mjs",
     "trace:action-outcome:live": "node experiments/action_outcome_live_trace_browser.mjs"
   },
   "dependencies": {
