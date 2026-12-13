@@ -47,6 +47,30 @@ function installFakeWriteDatabase() {
   };
 }
 
+function installFakeDeleteDatabase() {
+  let transaction = null;
+  let request = null;
+  let abortCount = 0;
+  VFS_IDB.db = {
+    transaction() {
+      request = {};
+      transaction = {
+        error: null,
+        objectStore() {
+          return { delete: (path) => { request.path = path; return request; } };
+        },
+        abort() { abortCount += 1; },
+      };
+      return transaction;
+    },
+  };
+  return {
+    get transaction() { return transaction; },
+    get request() { return request; },
+    get abortCount() { return abortCount; },
+  };
+}
+
 try {
   // 1. Existing in-memory fallback remains functional.
   VFS_IDB.db = null;
@@ -111,6 +135,51 @@ try {
   assert.equal(VFS_IDB.memStore.get("/memory/fallback.txt").content, "fallback");
   assert.equal(timers.size, 0);
 
+  // 6. Exercise delete completion, abort and timeout paths.
+  VFS_IDB.db = null;
+  VFS_IDB.memStore.set("/memory/delete-fallback.txt", { path: "/memory/delete-fallback.txt", content: "x" });
+  await VFS_IDB.delete("/memory/delete-fallback.txt");
+  assert.equal(VFS_IDB.memStore.has("/memory/delete-fallback.txt"), false);
+  assert.equal(timers.size, 0);
+
+  const deleteSuccessDb = installFakeDeleteDatabase();
+  const deleteSuccessPromise = VFS_IDB.delete("/memory/delete-success.txt");
+  const initialDeleteTimerId = [...timers.keys()][0];
+  assert.equal(timers.size, 1);
+  deleteSuccessDb.request.onsuccess();
+  assert.equal(timers.size, 1, "delete request progress must retain one idle watchdog");
+  assert.notEqual([...timers.keys()][0], initialDeleteTimerId, "delete request progress must reset the watchdog");
+  deleteSuccessDb.transaction.oncomplete();
+  await deleteSuccessPromise;
+  assert.equal(timers.size, 0);
+
+  const deleteAbortDb = installFakeDeleteDatabase();
+  const deleteAbortError = new Error("synthetic delete abort");
+  const deleteAbortPromise = VFS_IDB.delete("/memory/delete-abort.txt");
+  deleteAbortDb.transaction.error = deleteAbortError;
+  deleteAbortDb.transaction.onerror({ target: { error: deleteAbortError } });
+  deleteAbortDb.transaction.onabort({ target: { error: deleteAbortError } });
+  await assert.rejects(deleteAbortPromise, (error) => error === deleteAbortError);
+  assert.equal(timers.size, 0);
+
+  const deleteTimeoutDb = installFakeDeleteDatabase();
+  const deleteTimeoutPromise = VFS_IDB.delete("/memory/delete-stalled.txt");
+  const deleteTimeout = [...timers.values()].find((item) => item.delay === 8000);
+  assert.ok(deleteTimeout, "delete must install an 8-second idle watchdog");
+  deleteTimeout.callback(...deleteTimeout.args);
+  await assert.rejects(deleteTimeoutPromise, (error) => error.code === "VFS_INDEXEDDB_DELETE_TIMEOUT");
+  assert.equal(deleteTimeoutDb.abortCount, 1);
+  assert.equal(timers.size, 0);
+  deleteTimeoutDb.request.onsuccess();
+  deleteTimeoutDb.transaction.oncomplete();
+  assert.equal(timers.size, 0, "late delete request completion must not leak a timer");
+
+  VFS_IDB.memStore.set("/memory/delete-setup-fallback.txt", { path: "/memory/delete-setup-fallback.txt" });
+  VFS_IDB.db = { transaction() { throw new Error("synthetic delete setup failure"); } };
+  await VFS_IDB.delete("/memory/delete-setup-fallback.txt");
+  assert.equal(VFS_IDB.memStore.has("/memory/delete-setup-fallback.txt"), false);
+  assert.equal(timers.size, 0);
+
   // 6. Run the actual production VFS.save() method and verify its queue recovers.
   const vfsSource = await readFile(new URL("../src/vfs.js", import.meta.url), "utf8");
   const vfsAst = ts.createSourceFile("vfs.js", vfsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -159,11 +228,43 @@ try {
   assert.equal(saveHarness._dirtySet.size, 0);
   assert.equal(VFS_IDB.memStore.get(savePath).content, "queued payload");
   assert.equal(saveHarness._isSaving, false);
+  // A timed-out queued deletion must also restore its dirty marker, then retry.
+  const deleteSavePath = "/memory/queued-delete.txt";
+  VFS_IDB.db = null;
+  VFS_IDB.memStore.set(deleteSavePath, { path: deleteSavePath, content: "old" });
+  const deleteSaveHarness = Object.assign(isolatedSave, {
+    _savePromise: Promise.resolve(),
+    _dirtySet: new Set([deleteSavePath]),
+    _isSaving: false,
+    files: new Map(),
+  });
+  const stalledDeleteSaveDb = installFakeDeleteDatabase();
+  const timedOutDeleteSavePromise = deleteSaveHarness.save();
+  await Promise.resolve(); // Let the save queue enter VFS_IDB.delete().
+  const queuedDeleteTimeout = [...timers.values()].find((item) => item.delay === 8000);
+  assert.ok(queuedDeleteTimeout, "VFS.save must be waiting on the delete watchdog");
+  queuedDeleteTimeout.callback(...queuedDeleteTimeout.args);
+  await timedOutDeleteSavePromise;
+  await deleteSaveHarness._savePromise;
+  assert.equal(stalledDeleteSaveDb.abortCount, 1);
+  assert.equal(deleteSaveHarness._isSaving, false);
+  assert.ok(deleteSaveHarness._dirtySet.has(deleteSavePath), "failed delete must restore its dirty marker");
+  assert.equal(timers.size, 0);
+
+  VFS_IDB.db = null;
+  await deleteSaveHarness.save();
+  await deleteSaveHarness._savePromise;
+  assert.equal(deleteSaveHarness._dirtySet.size, 0);
+  assert.equal(VFS_IDB.memStore.has(deleteSavePath), false, "fallback retry must finish the queued deletion");
+  assert.equal(deleteSaveHarness._isSaving, false);
+  assert.equal(timers.size, 0);
   assert.equal(timers.size, 0);
 
   console.log(JSON.stringify({
     status: "PASS",
     scenarios: 6,
+    deleteScenarios: 5,
+    saveQueueRecoveryCases: 2,
     assertions: [
       "in-memory bulk-write fallback preserved",
       "transaction completion, not request completion, resolves the batch",
@@ -174,8 +275,16 @@ try {
       "transaction setup errors preserve memStore fallback",
       "actual VFS.save restores dirty paths after timeout",
       "a subsequent save completes and clears the dirty queue",
+      "delete memory fallback preserved",
+      "delete transaction waits for completion and resets the idle watchdog",
+      "delete transaction abort surfaces the underlying error",
+      "stalled delete is aborted at the idle deadline",
+      "late delete completion does not re-arm the timer",
+      "delete setup errors preserve memStore fallback",
+      "VFS.save restores dirty markers after a timed-out delete",
+      "a subsequent fallback save completes the queued deletion",
     ],
-    timedOutTransactionsAborted: timeoutDb.abortCount + stalledSaveDb.abortCount,
+    timedOutTransactionsAborted: timeoutDb.abortCount + stalledSaveDb.abortCount + deleteTimeoutDb.abortCount + stalledDeleteSaveDb.abortCount,
     timerLeaks: timers.size,
   }, null, 2));
 } finally {
