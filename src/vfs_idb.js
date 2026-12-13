@@ -459,7 +459,7 @@ export const VFS_IDB = {
           }
         };
       } catch (error) {
-        finish(resolve, []);
+        finish(reject, error);
       }
     });
   },
