@@ -319,13 +319,18 @@ export const VFS_IDB = {
         callback(value);
       };
 
-      timeout = setTimeout(() => {
-        const error = new Error("IndexedDB metadata cursor timed out");
-        error.code = "VFS_INDEXEDDB_METADATA_TIMEOUT";
-        // This is a read-only scan; abort it before the boot loader falls back.
-        try { transaction?.abort(); } catch (_) {}
-        finish(reject, error);
-      }, 8000);
+      const metadataIdleTimeoutMs = 8000;
+      const armMetadataIdleTimeout = () => {
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error("IndexedDB metadata cursor made no progress before timeout");
+          error.code = "VFS_INDEXEDDB_METADATA_TIMEOUT";
+          // This is a read-only scan; abort it before the boot loader falls back.
+          try { transaction?.abort(); } catch (_) {}
+          finish(reject, error);
+        }, metadataIdleTimeoutMs);
+      };
+      armMetadataIdleTimeout();
 
       try {
         transaction = this.db.transaction(this.storeName, "readonly");
@@ -333,6 +338,9 @@ export const VFS_IDB = {
         const request = store.openCursor();
         request.onsuccess = (event) => {
           if (settled) return;
+          // Reset the watchdog whenever the cursor advances. A large healthy VFS
+          // can take longer than 8 seconds overall without being stalled.
+          armMetadataIdleTimeout();
           try {
             const cursor = event.target.result;
             if (cursor) {
