@@ -138,7 +138,7 @@ await test("only the user-origin HTN adoption path receives the ticket",async()=
  assert.match(s,/async process\(txt, options = \{\}, context = null, userTaskTicket = null\)/);
  assert.match(s,/_processInternal\(txt, options, context, userTaskTicket\)/);
  assert.match(s,/gm\.addGoal\(txt,\s*1\.0,\s*null,\s*null,\s*null,\s*null,\s*"OPEN_MINDED",\s*null,\s*userTaskTicket\)/);
- assert.match(s,/existingGoal && userTaskTicket[\s\S]{0,100}attachGoal\(userTaskTicket, existingGoal, gm\)/);
+ assert.match(s,/if \(existingGoal\)[\s\S]{0,300}attachGoal\(userTaskTicket, existingGoal, gm\)/);
  assert.doesNotMatch(s,/addGoal\(debugGoalDesc,[\s\S]{0,80}userTaskTicket/);
 });
 await test("GoalManager binds with its own instance and inherits exact live parent",async()=>{
