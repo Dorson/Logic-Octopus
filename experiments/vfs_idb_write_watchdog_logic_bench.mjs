@@ -188,19 +188,26 @@ try {
     .flatMap((statement) => Array.from(statement.declarationList.declarations))
     .find((declaration) => declaration.name?.getText(vfsAst) === "VFS");
   assert.ok(vfsDeclaration && ts.isObjectLiteralExpression(vfsDeclaration.initializer));
+  const loadGuardMethod = vfsDeclaration.initializer.properties.find((property) =>
+    ts.isMethodDeclaration(property) && property.name?.getText(vfsAst) === "_blockMutationAfterLoadFailure"
+  );
+  assert.ok(loadGuardMethod, "production VFS load-failure mutation guard must exist");
+  const loadGuardSource = vfsSource.slice(loadGuardMethod.getStart(vfsAst), loadGuardMethod.end);
   const saveMethod = vfsDeclaration.initializer.properties.find((property) =>
     ts.isMethodDeclaration(property) && property.name?.getText(vfsAst) === "save"
   );
   assert.ok(saveMethod, "production VFS.save method must exist");
   const saveMethodSource = vfsSource.slice(saveMethod.getStart(vfsAst), saveMethod.end);
   const isolatedSave = vm.runInNewContext(
-    "({ " + saveMethodSource + " })",
-    { VFS_IDB, console: { error() {} } }
+    "({ " + loadGuardSource + ", " + saveMethodSource + " })",
+    { VFS_IDB, bus: { emit() {} }, console: { error() {} } }
   );
   const savePath = "/memory/queued-save.txt";
   VFS_IDB.db = null;
   VFS_IDB.memStore.clear();
   const saveHarness = Object.assign(isolatedSave, {
+    _loadFailed: false,
+    _loadFailureNoticeEmitted: false,
     _savePromise: Promise.resolve(),
     _dirtySet: new Set([savePath]),
     _isSaving: false,
