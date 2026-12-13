@@ -28,6 +28,12 @@ The comparison is deliberately narrow: it checks whether the old heuristic's suc
 
 The live profile helper includes this snapshot in its JSON output. A zero sample count means no ActionStream invocation was observed in that test window; it is not evidence that the classifier is correct or that the system is error-free.
 
+### Scheduler latch setup guard
+
+The execution latch is now raised only after local state declarations and timing initialization. Context-SDR lookup/cloning and the initial action-feed event run inside the same `try/finally` as tool execution, so an exception during setup cannot leave `_isExecutingStream` permanently true. The shadow test script extracts the actual `executeActionStream` method from the source AST, injects a one-time context-lookup exception, verifies the latch is cleared and no tool is called, then verifies a subsequent method invocation succeeds.
+
+This is a defensive scheduler-recovery regression, not evidence that this path caused the previously observed cognitive-feed freezes. A real application trace is still required to establish whether setup exceptions occur naturally and how often.
+
 ### Run the passive real-runtime trace
 
 Start the candidate branch in one terminal:
