@@ -2,6 +2,16 @@
 
 This folder contains isolated helpers for testing candidate changes before they are promoted to `main`.
 
+## IndexedDB read watchdog regression
+
+`vfs_idb_read_watchdog_logic_bench.mjs` deterministically tests the IndexedDB read timeout and extracts the production `VFS._acquireLock()`, `VFS.read()` and `VFS.append()` methods from the source AST. It verifies that a read which never settles is aborted and rejected at 8 seconds, the append releases its path lock, and a subsequent append on that path succeeds. The test uses a fake IndexedDB boundary; it is not a real browser storage benchmark.
+
+Run with:
+
+```bash
+npm run test:vfs-idb-read-watchdog
+```
+
 ## Passive real ActionStream outcome trace
 
 `action_outcome_live_trace_browser.mjs` opens the actual application in Chromium and passively observes the autonomous scheduler and ActionStreamEngine. It sends no prompts, injects no goals, enqueues no tasks and invokes no tools itself. It records before/after scheduler and action counters, typed shadow dispositions, disagreement deltas, recent action labels, browser errors and periodic runtime snapshots.
