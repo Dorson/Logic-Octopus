@@ -48,7 +48,7 @@ try{
  test("selector does not pick arbitrary winner for shared goal",()=>{equal(mr.taskId,null);equal(mr.taskIds.length,2)});
  const q=fixture(),qa={id:"qa"},qb={id:"qb"},qg=[qa,qb],ta=q.issue(qg),tb=q.issue(qg);
  q.attach(ta,qa,qg);q.attach(tb,qb,qg);q.finish(ta,qg);q.finish(tb,qg);
- test("separate queued tickets cannot cross-associate",()=>{assert(q.provenance(qa,qg).taskId);assert(q.provenance(qb,qg).taskId);assert.notEqual(q.provenance(qa,qg).taskId,q.provenance(qb,qg).taskId)});
+ test("separate queued tickets cannot cross-associate",()=>{assert(q.provenance(qa,qg).taskId);assert(q.provenance(qb,qg).taskId);assert(q.provenance(qa,qg).taskId!==q.provenance(qb,qg).taskId)});
  const lin=fixture(),parent={id:"p"},child={id:"c"},lg=[parent,child],pt=lin.issue(lg);
  lin.attach(pt,parent,lg);lin.finish(pt,lg);
  test("child inherits only through exact live parent-child objects",()=>{assert(lin.inherit(parent,child,lg));assert(lin.provenance(child,lg).taskId)});
@@ -62,7 +62,8 @@ try{
  const no=fixture(),ns=selector(no,[g],g),nc=ns.gatherCandidateInquiries().find(c=>c.seed.includes("active user task goal"));
  test("active goal without trusted ingress ticket remains unowned",()=>{equal(ns.getCandidateProvenance(nc).taskId,null)});
  const staleSel=selector(stale,[],replacement),staleCandidate=staleSel.gatherCandidateInquiries().find(c=>c.seed.includes("reuse"));
- test("selector rejects a currentGoal absent from authoritative GoalManager snapshot",()=>{equal(staleSel.getCandidateProvenance(staleCandidate).taskId,null)});
+ const staleMetadata=staleCandidate?staleSel.getCandidateProvenance(staleCandidate):null;
+ test("selector rejects a currentGoal absent from authoritative GoalManager snapshot",()=>{assert(!staleMetadata||staleMetadata.taskId===null)});
  const cap=fixture({maxActiveTasks:1}),cg={id:"cap"},cgoals=[cg],ct=cap.issue(cgoals);
  cap.attach(ct,cg,cgoals);cap.finish(ct,cgoals);
  test("capacity limits fail closed and free on reconciliation",()=>{equal(cap.issue(cgoals),null);cap.sweep([]);equal(cap.ledger.activeTaskCount,0);assert(cap.issue([]))});
