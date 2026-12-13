@@ -42,6 +42,30 @@ function installFakeDatabase() {
   };
 }
 
+function installFakeCursorDatabase() {
+  let transaction = null;
+  let request = null;
+  let abortCount = 0;
+  VFS_IDB.db = {
+    transaction() {
+      request = {};
+      transaction = {
+        error: null,
+        objectStore() {
+          return { openCursor: () => request };
+        },
+        abort() { abortCount += 1; },
+      };
+      return transaction;
+    },
+  };
+  return {
+    get request() { return request; },
+    get transaction() { return transaction; },
+    get abortCount() { return abortCount; },
+  };
+}
+
 try {
   // 1. In-memory fallback remains unchanged when IndexedDB is unavailable.
   VFS_IDB.db = null;
@@ -89,7 +113,64 @@ try {
   stalledDb.request.result = { path: "/stalled.txt", content: "late" };
   stalledDb.request.onsuccess();
 
-  // 6. Exercise the real VFS lock/read/append methods around a timed-out IDB read.
+  // 6. Verify VFS startup metadata scanning and its independent failure paths.
+  VFS_IDB.db = null;
+  const memoryMetadata = await VFS_IDB.getAllMetadata();
+  assert.ok(memoryMetadata.some((item) => item.path === "/fallback.txt"), "metadata memory fallback must remain available");
+
+  const metadataSuccessDb = installFakeCursorDatabase();
+  const metadataSuccessPromise = VFS_IDB.getAllMetadata();
+  const metadataRow = {
+    path: "/memory/startup.txt", type: "text", created: 1, modified: 2,
+    origin: "SELF_GENERATED", isScratchpad: true, generatedBySelf: true,
+    size: 12, content: "not returned in metadata",
+  };
+  metadataSuccessDb.request.onsuccess({ target: { result: { value: metadataRow, continue() {} } } });
+  metadataSuccessDb.request.onsuccess({ target: { result: null } });
+  let metadataSettled = false;
+  metadataSuccessPromise.then(() => { metadataSettled = true; });
+  await Promise.resolve();
+  assert.equal(metadataSettled, false, "metadata scan must wait for transaction completion after cursor exhaustion");
+  metadataSuccessDb.transaction.oncomplete();
+  const metadataResult = await metadataSuccessPromise;
+  assert.equal(metadataResult.length, 1);
+  assert.equal(metadataResult[0].path, metadataRow.path);
+  assert.equal(Object.hasOwn(metadataResult[0], "content"), false, "metadata scan must not return file bodies");
+  assert.equal(timers.size, 0, "successful metadata scan must clear watchdog");
+
+  const metadataRequestErrorDb = installFakeCursorDatabase();
+  const metadataRequestError = new Error("metadata cursor request failed");
+  const metadataRequestErrorPromise = VFS_IDB.getAllMetadata();
+  metadataRequestErrorDb.request.error = metadataRequestError;
+  metadataRequestErrorDb.request.onerror({ target: { error: metadataRequestError } });
+  await assert.rejects(metadataRequestErrorPromise, (error) => error === metadataRequestError);
+  assert.equal(timers.size, 0, "metadata request error must clear watchdog");
+
+  const metadataAbortDb = installFakeCursorDatabase();
+  const metadataAbortError = new Error("metadata transaction aborted");
+  const metadataAbortPromise = VFS_IDB.getAllMetadata();
+  metadataAbortDb.transaction.error = metadataAbortError;
+  metadataAbortDb.transaction.onabort({ target: { error: metadataAbortError } });
+  await assert.rejects(metadataAbortPromise, (error) => error === metadataAbortError);
+  assert.equal(timers.size, 0, "metadata transaction abort must clear watchdog");
+
+  const metadataTimeoutDb = installFakeCursorDatabase();
+  const metadataTimeoutPromise = VFS_IDB.getAllMetadata();
+  const metadataTimer = [...timers.values()].find((item) => item.delay === 8000);
+  assert.ok(metadataTimer, "metadata scan must install an 8-second watchdog");
+  metadataTimer.callback(...metadataTimer.args);
+  await assert.rejects(metadataTimeoutPromise, (error) => error.code === "VFS_INDEXEDDB_METADATA_TIMEOUT");
+  assert.equal(metadataTimeoutDb.abortCount, 1, "timed-out metadata scan must abort its transaction");
+  assert.equal(timers.size, 0, "metadata timeout must clear watchdog");
+  metadataTimeoutDb.request.onsuccess({ target: { result: null } });
+
+  const incompleteMetadataDb = installFakeCursorDatabase();
+  const incompleteMetadataPromise = VFS_IDB.getAllMetadata();
+  incompleteMetadataDb.transaction.oncomplete();
+  await assert.rejects(incompleteMetadataPromise, (error) => error.code === "VFS_INDEXEDDB_METADATA_INCOMPLETE");
+  assert.equal(timers.size, 0, "incomplete metadata completion must clear watchdog");
+
+  // 7. Exercise the real VFS lock/read/append methods around a timed-out IDB read.
   const vfsSource = await readFile(new URL("../src/vfs.js", import.meta.url), "utf8");
   const vfsAst = ts.createSourceFile("vfs.js", vfsSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const vfsDeclaration = vfsAst.statements
@@ -152,6 +233,7 @@ try {
   console.log(JSON.stringify({
     status: "PASS",
     scenarios: 6,
+    metadataCursorScenarios: 5,
     timeoutMs: 8000,
     timedOutTransactionsAborted: stalledDb.abortCount,
     timerLeaks: timers.size,
@@ -164,6 +246,12 @@ try {
       "late completion after timeout is ignored",
       "real VFS append releases its path lock after a timed-out read",
       "a subsequent append on the same path succeeds",
+      "startup metadata memory fallback preserved",
+      "cursor results require transaction completion",
+      "metadata request errors reject",
+      "metadata transaction aborts reject",
+      "stalled metadata cursor is aborted at the deadline",
+      "incomplete cursor completion is rejected",
     ],
   }, null, 2));
 } finally {
