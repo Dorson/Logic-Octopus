@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import vm from "node:vm";
+import ts from "typescript";
 import {
   createActionOutcomeShadowTelemetry,
   recordActionOutcomeShadow,
@@ -74,6 +76,99 @@ assert.match(actionSource, /getActionOutcomeShadowSnapshot/);
 assert.match(actionSource, /success = !isError;/, "shadow capture must retain legacy operational behavior");
 assert.match(actionSource, /progressDelta = 0\.35;/, "this experiment must not alter goal progress policy");
 assert.match(actionSource, /completeGoal\(currentGoal\.sdr, true\)/, "this experiment must not alter goal completion policy");
+
+/*
+ * Execute the real executeActionStream method in an isolated harness. The method
+ * is extracted from the source AST so the regression exercises production code,
+ * while imports and side effects outside this method are controlled.
+ */
+const actionAst = ts.createSourceFile(
+  "ActionStreamEngine.js",
+  actionSource,
+  ts.ScriptTarget.Latest,
+  true,
+  ts.ScriptKind.JS
+);
+const actionClass = actionAst.statements.find(
+  (node) => ts.isClassDeclaration(node) && node.name?.text === "ActionStreamEngine"
+);
+assert.ok(actionClass, "ActionStreamEngine class must be present");
+const executeMethod = actionClass.members.find(
+  (node) => ts.isMethodDeclaration(node) && node.name?.getText(actionAst) === "executeActionStream"
+);
+assert.ok(executeMethod, "executeActionStream method must be present");
+const executeMethodSource = actionSource.slice(executeMethod.getStart(actionAst), executeMethod.end);
+
+let toolInvocationCount = 0;
+const runtimeEvents = [];
+const runtimeSandbox = {
+  performance,
+  setTimeout,
+  clearTimeout,
+  ToolForge: {
+    use: async () => {
+      toolInvocationCount += 1;
+      return "Created /tmp/latch-recovery.txt";
+    },
+  },
+  SDR: { release: () => {} },
+  bus: { emit: (event, payload) => runtimeEvents.push({ event, payload }) },
+  classifyToolExecution,
+  createActionOutcomeShadowTelemetry,
+  recordActionOutcomeShadow,
+  snapshotActionOutcomeShadowTelemetry,
+};
+const IsolatedActionStreamEngine = vm.runInNewContext(
+  `(class IsolatedActionStreamEngine { ${executeMethodSource} })`,
+  runtimeSandbox
+);
+
+function createIsolatedEngine(agent) {
+  const engine = new IsolatedActionStreamEngine();
+  engine.agent = agent;
+  engine.actionHistory = [];
+  engine.maxActionHistory = 32;
+  engine.actionStats = new Map();
+  engine.totalActionsExecuted = 0;
+  engine.totalGoalsSatisfied = 0;
+  engine.totalPrerequisitesLearned = 0;
+  engine.consecutiveUngroundedDeductions = 4;
+  engine._isExecutingStream = false;
+  engine.actionOutcomeShadowTelemetry = createActionOutcomeShadowTelemetry();
+  engine._ingestEmpiricalActionOutcome = () => {};
+  return engine;
+}
+
+let throwDuringContextLookup = true;
+const setupFaultAgent = {
+  get ctxSDR() {
+    if (throwDuringContextLookup) {
+      throwDuringContextLookup = false;
+      throw new Error("injected context lookup failure");
+    }
+    return null;
+  },
+  ingest: () => {},
+};
+const recoveryEngine = createIsolatedEngine(setupFaultAgent);
+const setupFailureResult = await recoveryEngine.executeActionStream({
+  tool: "fs_list", args: "/", desc: "Exercise setup failure recovery",
+});
+assert.equal(setupFailureResult.success, false, "setup exception must fail the action safely");
+assert.equal(recoveryEngine._isExecutingStream, false, "setup exception must always release the execution latch");
+assert.equal(toolInvocationCount, 0, "setup failure must not invoke a tool");
+assert.equal(recoveryEngine.totalActionsExecuted, 0, "setup failure must not count as an executed tool action");
+
+const recoveredResult = await recoveryEngine.executeActionStream({
+  tool: "fs_list", args: "/", desc: "Verify execution resumes after setup failure",
+});
+assert.equal(recoveredResult.success, true, "a subsequent action must execute after setup failure");
+assert.equal(recoveredResult.progressDelta, 0.35, "existing progress increment remains unchanged");
+assert.equal(recoveryEngine._isExecutingStream, false, "normal execution must also release the latch");
+assert.equal(toolInvocationCount, 1, "the recovered action must invoke the tool exactly once");
+assert.equal(recoveryEngine.totalActionsExecuted, 1, "only the recovered real tool invocation is counted");
+assert.equal(recoveryEngine.actionHistory.length, 1, "only the recovered action enters action history");
+assert.equal(recoveryEngine.consecutiveUngroundedDeductions, 0, "a real action still resets the rumination counter");
 assert.match(profileSource, /actionOutcomeShadow/, "live profile must emit the shadow snapshot");
 assert.match(liveTraceSource, /observes the autonomous scheduler/);
 assert.match(liveTraceSource, /promptsSent: 0/);
@@ -92,4 +187,6 @@ console.log(JSON.stringify({
   totalSamples: snapshot.sampleCount,
   disagreements: snapshot.returnClassificationDisagreementCount,
   integrationAssertions: 14,
+  latchSetupFailureCases: 1,
+  latchRecoveryExecutions: 1,
 }, null, 2));
