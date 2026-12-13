@@ -98,19 +98,55 @@ export const VFS_IDB = {
       return;
     }
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let transaction = null;
+      let timeout = null;
+      let transactionError = null;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        callback(value);
+      };
+
+      const writeIdleTimeoutMs = 8000;
+      const armWriteIdleTimeout = () => {
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error("IndexedDB bulk write made no progress before timeout");
+          error.code = "VFS_INDEXEDDB_WRITE_TIMEOUT";
+          // Abort the atomic transaction before allowing the save queue to retry.
+          finish(reject, error);
+          try { transaction?.abort(); } catch (_) {}
+        }, writeIdleTimeoutMs);
+      };
+      armWriteIdleTimeout();
+
       try {
-        const transaction = this.db.transaction(this.storeName, "readwrite");
+        transaction = this.db.transaction(this.storeName, "readwrite");
         const store = transaction.objectStore(this.storeName);
         for (const [path, fileData] of entries) {
-          store.put({ path, ...fileData });
+          const request = store.put({ path, ...fileData });
+          request.onsuccess = armWriteIdleTimeout;
         }
-        transaction.oncomplete = resolve;
-        transaction.onerror = reject;
-      } catch (e) {
+        transaction.oncomplete = () => finish(resolve);
+        transaction.onerror = (event) => {
+          transactionError = transaction.error || event?.target?.error ||
+            new Error("IndexedDB bulk write transaction failed");
+        };
+        transaction.onabort = (event) => finish(
+          reject,
+          transaction.error || transactionError || event?.target?.error ||
+            new Error("IndexedDB bulk write transaction aborted")
+        );
+      } catch (error) {
+        // Preserve the existing in-memory fallback, but abort any partially
+        // constructed readwrite transaction so it cannot commit after fallback.
+        try { transaction?.abort(); } catch (_) {}
         for (const [path, fileData] of entries) {
           this.memStore.set(path, { path, ...fileData });
         }
-        resolve();
+        finish(resolve);
       }
     });
   },
