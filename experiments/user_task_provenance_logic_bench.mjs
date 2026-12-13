@@ -124,13 +124,15 @@ await test("selector reads task ownership separately from producer source",async
 });
 await test("AgentCore owns ingress capability and registers the exact manager",async()=>{
  const s=await readFile(path.join(process.cwd(),"src/agent/AgentCore.js"),"utf8");
- assert.match(s,/#userTaskIngressAuthority/);
- assert.match(s,/new UserTaskLedger\(this\.#userTaskIngressAuthority\)/);
- assert.match(s,/registerGoalManager\(this\.#userTaskIngressAuthority,\s*this\.goalManager\)/);
- assert.match(s,/issueTicket\(this\.#userTaskIngressAuthority,\s*this\.goalManager\?\.goals\)/);
- assert.match(s,/#userTaskTickets\s*=\s*new WeakMap\(\)/);
- assert.match(s,/#userTaskTickets\.set\(queuedTurn, taskTicket\)/);
- assert.match(s,/#userTaskTickets\.get\(queuedTurn\)/);
+ assert.match(s,/const userTaskStateByAgent = new WeakMap\(\)/);
+ assert.match(s,/const userTaskIngressAuthority = Object\.freeze\(Object\.create\(null\)\)/);
+ assert.match(s,/new UserTaskLedger\(userTaskIngressAuthority\)/);
+ assert.match(s,/userTaskStateByAgent\.set\(this,[\s\S]{0,150}authority:\s*userTaskIngressAuthority/);
+ assert.match(s,/registerGoalManager\(userTaskIngressAuthority,\s*this\.goalManager\)/);
+ assert.match(s,/issueTicket\(userTaskState\.authority,\s*this\.goalManager\?\.goals\)/);
+ assert.match(s,/userTaskState\?\.tickets\.set\(queuedTurn, taskTicket\)/);
+ assert.match(s,/userTaskState\?\.tickets\.get\(queuedTurn\)/);
+ assert.doesNotMatch(s,/#userTaskIngressAuthority|#userTaskTickets/);
  assert.doesNotMatch(s,/taskTicket,\s*resolve:\s*resolveTurn/);
  assert.match(s,/_processUserTurn\(queuedTurn\.text, taskTicket\)/);
  assert.match(s,/finishTurn\(taskTicket,\s*this\.goalManager\?\.goals\)/);

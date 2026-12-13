@@ -205,12 +205,19 @@ const FLAG_PROTECTED = 32;
 
 const SENSORY_SWEEP_COOLDOWN_MS = 30_000;
 
-export class AgentCore {
-  #userTaskIngressAuthority = Object.freeze(Object.create(null));
-  #userTaskTickets = new WeakMap();
+// Per-instance task credentials stay module-private. This also lets isolated
+// prototype-based test doubles exercise ordinary queue behavior without a
+// JavaScript private-field brand error or fabricated task identity.
+const userTaskStateByAgent = new WeakMap();
 
+export class AgentCore {
   constructor() {
-    this.userTaskLedger = new UserTaskLedger(this.#userTaskIngressAuthority);
+    const userTaskIngressAuthority = Object.freeze(Object.create(null));
+    this.userTaskLedger = new UserTaskLedger(userTaskIngressAuthority);
+    userTaskStateByAgent.set(this, {
+      authority: userTaskIngressAuthority,
+      tickets: new WeakMap(),
+    });
     this.bus = bus;
      // Ensure global access for all engines
     this.VM = VM;
@@ -2305,9 +2312,12 @@ export class AgentCore {
     const turnResult = new Promise((resolve) => {
       resolveTurn = resolve;
     });
-    const taskTicket = this.userTaskLedger?.issueTicket(this.#userTaskIngressAuthority, this.goalManager?.goals) ?? null;
+    const userTaskState = userTaskStateByAgent.get(this);
+    const taskTicket = userTaskState?.authority
+      ? (this.userTaskLedger?.issueTicket(userTaskState.authority, this.goalManager?.goals) ?? null)
+      : null;
     const queuedTurn = { text: txt, resolve: resolveTurn };
-    this.#userTaskTickets.set(queuedTurn, taskTicket);
+    userTaskState?.tickets.set(queuedTurn, taskTicket);
     this._pendingUserTurns.push(queuedTurn);
 
     if (!this._isHandlingUser) {
@@ -2324,8 +2334,9 @@ export class AgentCore {
       while (this._pendingUserTurns && this._pendingUserTurns.length > 0) {
         const queuedTurn = this._pendingUserTurns.shift();
         try {
-          const taskTicket = this.#userTaskTickets.get(queuedTurn) ?? null;
-          this.#userTaskTickets.delete(queuedTurn);
+          const userTaskState = userTaskStateByAgent.get(this);
+          const taskTicket = userTaskState?.tickets.get(queuedTurn) ?? null;
+          userTaskState?.tickets.delete(queuedTurn);
           const result = await this._processUserTurn(queuedTurn.text, taskTicket);
           queuedTurn.resolve(result);
         } catch (error) {
