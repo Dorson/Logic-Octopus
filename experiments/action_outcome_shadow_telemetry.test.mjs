@@ -40,7 +40,8 @@ for (const fixture of fixtures) {
   assert.equal(outcome.factualTruthStatus, "UNASSESSED", fixture.name);
 }
 
-const priorDisagreements = telemetry.returnClassificationDisagreementCount;
+const priorDisagreements = snapshotActionOutcomeShadowTelemetry(telemetry).returnClassificationDisagreementCount;
+assert.equal(telemetry.returnClassificationDisagreementCount, undefined, "mutable telemetry counters must remain private");
 recordActionOutcomeShadow(telemetry, classifyToolExecution({ timedOut: true }), false, "timeout_tool");
 recordActionOutcomeShadow(telemetry, classifyToolExecution({ thrown: new Error("transport failure") }), false, "throw_tool");
 assert.equal(telemetry.returnClassificationDisagreementCount, priorDisagreements);
