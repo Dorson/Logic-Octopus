@@ -4,7 +4,7 @@ This folder contains isolated helpers for testing candidate changes before they 
 
 ## IndexedDB read watchdog regression
 
-`vfs_idb_read_watchdog_logic_bench.mjs` deterministically tests the IndexedDB read timeout and extracts the production `VFS._acquireLock()`, `VFS.read()` and `VFS.append()` methods from the source AST. It verifies that a read which never settles is aborted and rejected at 8 seconds, the append releases its path lock, and a subsequent append on that path succeeds. The test uses a fake IndexedDB boundary; it is not a real browser storage benchmark.
+`vfs_idb_read_watchdog_logic_bench.mjs` deterministically tests the IndexedDB single-record read and startup metadata cursor scan. It extracts the production `VFS._acquireLock()`, `VFS.read()` and `VFS.append()` methods from the source AST to verify that a timed-out evicted-file read releases the append lock and a retry on that path succeeds. Metadata cursor tests verify a progress-sensitive 8-second idle watchdog, cursor exhaustion plus transaction completion, abort/error handling, and late-event suppression. The test uses a fake IndexedDB boundary; it is not a real browser storage benchmark.
 
 Run with:
 
