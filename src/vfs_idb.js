@@ -311,15 +311,42 @@ export const VFS_IDB = {
       return;
     }
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let transaction = null;
+      let timeout = null;
+      let transactionError = null;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        callback(value);
+      };
+
+      timeout = setTimeout(() => {
+        const error = new Error(`IndexedDB delete made no progress before timeout for ${path}`);
+        error.code = "VFS_INDEXEDDB_DELETE_TIMEOUT";
+        finish(reject, error);
+        try { transaction?.abort(); } catch (_) {}
+      }, 8000);
+
       try {
-        const transaction = this.db.transaction(this.storeName, "readwrite");
+        transaction = this.db.transaction(this.storeName, "readwrite");
         const store = transaction.objectStore(this.storeName);
         store.delete(path);
-        transaction.oncomplete = resolve;
-        transaction.onerror = reject;
-      } catch (e) {
+        transaction.oncomplete = () => finish(resolve);
+        transaction.onerror = (event) => {
+          transactionError = transaction.error || event?.target?.error ||
+            new Error("IndexedDB delete transaction failed");
+        };
+        transaction.onabort = (event) => finish(
+          reject,
+          transaction.error || transactionError || event?.target?.error ||
+            new Error("IndexedDB delete transaction aborted")
+        );
+      } catch (error) {
+        try { transaction?.abort(); } catch (_) {}
         this.memStore.delete(path);
-        resolve();
+        finish(resolve);
       }
     });
   },
