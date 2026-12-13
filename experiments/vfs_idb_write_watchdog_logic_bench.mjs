@@ -140,10 +140,12 @@ try {
 
   // First save: simulate a transaction that never completes.
   const stalledSaveDb = installFakeWriteDatabase();
-  await saveHarness.save();
+  const timedOutSavePromise = saveHarness.save();
+  await Promise.resolve(); // Let the serialized save enter VFS_IDB.writeMany().
   const saveTimeout = [...timers.values()].find((item) => item.delay === 8000);
   assert.ok(saveTimeout, "VFS.save must be waiting on the bulk-write watchdog");
   saveTimeout.callback(...saveTimeout.args);
+  await timedOutSavePromise;
   await saveHarness._savePromise;
   assert.equal(stalledSaveDb.abortCount, 1);
   assert.equal(saveHarness._isSaving, false, "timed-out save must clear the saving flag");
