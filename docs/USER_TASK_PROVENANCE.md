@@ -8,7 +8,7 @@ AgentCore holds a private ingress capability and registers the exact GoalManager
 
 The ticket is a dedicated optional fourth argument to ReasoningEngine.process, not dialogue text, a candidate property, a persisted goal field, or recursive reasoning context. Only the user-origin HTN plan-adoption call receives it. If HTN deduplicates against an already-active exact-description goal, the current user ticket is attached to that existing goal. Recovery-generated goals do not.
 
-GoalManager attaches tickets to exact live goal objects, including duplicate-goal adoption. Child goals inherit only through a live parent-child relation. The selector adds taskIds/taskId to its out-of-band candidate provenance while preserving producer/source (ACTIVE_GOAL / AUTONOMOUS). Multiple owners remain ambiguous: taskId is null unless exactly one owner exists.
+GoalManager attaches tickets to exact live goal objects, including duplicate-goal adoption. Child goals inherit only through a live parent-child relation: the exact live child object's `parentId` must match the exact live parent object's ID. An unrelated active goal cannot inherit merely because both objects are present in the manager snapshot. The selector adds taskIds/taskId to its out-of-band candidate provenance while preserving producer/source (ACTIVE_GOAL / AUTONOMOUS). Multiple owners remain ambiguous: taskId is null unless exactly one owner exists.
 
 ## Lifecycle
 
