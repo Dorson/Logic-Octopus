@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Typed Action Outcome Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>Typed Action Outcome browser regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    const failures = [];
+    const completed = [];
+    const browserErrors = [];
+    let assertions = 0;
+    window.addEventListener("error", event => browserErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event => browserErrors.push(String(event.reason?.message || event.reason || "unhandled rejection")));
+
+    function test(name, fn) {
+      try { fn(); completed.push(name); assertions += 1; }
+      catch (error) { failures.push({ name, message: error?.message || String(error) }); }
+    }
+    const assert = (condition, message) => { if (!condition) throw new Error(message || "assertion failed"); };
+    const equal = (actual, expected, message) => {
+      assert(Object.is(actual, expected), message || `expected ${String(expected)}, received ${String(actual)}`);
+    };
+    const report = {
+      status: "FAIL",
+      browser: navigator.userAgent,
+      testType: "real Chromium module import and typed action outcome contract regression",
+    };
+
+    try {
+      const { classifyToolExecution } = await import("/src/cognition/ActionOutcomeContract.js");
+      test("ES module loads in Chromium", () => equal(typeof classifyToolExecution, "function"));
+
+      test("ordinary ToolForge transaction is only a returned execution", () => {
+        const outcome = classifyToolExecution({ response: { result: "Created /tmp/file.txt", rollback: null } });
+        equal(outcome.executionDisposition, "RETURNED");
+        equal(outcome.invocationReturned, true);
+        equal(outcome.goalProgressStatus, "UNASSESSED");
+        equal(outcome.factualTruthStatus, "UNASSESSED");
+      });
+
+      test("ToolForge error flag overrides benign result text", () => {
+        const outcome = classifyToolExecution({ response: { result: "Permission denied", error: true, rollback: null } });
+        equal(outcome.executionDisposition, "FAILED");
+        equal(outcome.invocationReturned, false);
+      });
+
+      test("explicit false success is a failure", () => {
+        equal(classifyToolExecution({ response: { success: false, result: "Not completed" } }).executionDisposition, "FAILED");
+      });
+
+      test("explicit error status is a failure", () => {
+        equal(classifyToolExecution({ response: { status: "error", result: "Connection refused" } }).executionDisposition, "FAILED");
+      });
+
+      test("conflicting success and error flags fail closed", () => {
+        equal(classifyToolExecution({ response: { success: true, error: true, result: "unknown" } }).executionDisposition, "CONFLICTED");
+      });
+
+      test("success flag conflicts with an explicit fault result prefix", () => {
+        equal(classifyToolExecution({ response: { success: true, result: "Fault: precondition failed" } }).executionDisposition, "CONFLICTED");
+      });
+
+      test("natural-language unknown does not mean execution failure", () => {
+        const outcome = classifyToolExecution({ response: "The unknown term appears in the glossary." });
+        equal(outcome.executionDisposition, "RETURNED");
+        equal(outcome.invocationReturned, true);
+      });
+
+      test("error-marker text inside documentation is not a failure prefix", () => {
+        equal(classifyToolExecution({ response: "This guide documents the Error: marker." }).executionDisposition, "RETURNED");
+      });
+
+      test("empty result is returned-empty, not goal progress", () => {
+        const outcome = classifyToolExecution({ response: { result: "" } });
+        equal(outcome.executionDisposition, "RETURNED_EMPTY");
+        equal(outcome.goalProgressStatus, "UNASSESSED");
+      });
+
+      test("null result remains empty and never counts as goal completion", () => {
+        const outcome = classifyToolExecution({ response: { result: null } });
+        equal(outcome.executionDisposition, "RETURNED_EMPTY");
+        equal(outcome.invocationReturned, true);
+        equal(outcome.goalProgressStatus, "UNASSESSED");
+      });
+
+      test("timeout is distinguished from ordinary failure", () => {
+        equal(classifyToolExecution({ timedOut: true }).executionDisposition, "TIMED_OUT");
+      });
+
+      test("thrown exception is distinguished from timeout", () => {
+        equal(classifyToolExecution({ thrown: new Error("transport failed") }).executionDisposition, "THREW");
+      });
+
+      test("unknown status remains ambiguous", () => {
+        equal(classifyToolExecution({ response: { status: "maybe", result: "pending" } }).executionDisposition, "AMBIGUOUS");
+      });
+
+      test("missing status and result remain ambiguous", () => {
+        equal(classifyToolExecution({ response: { rollback: null } }).executionDisposition, "AMBIGUOUS");
+      });
+
+      test("accessor fields are never executed", () => {
+        let called = 0;
+        const response = { result: "valid" };
+        Object.defineProperty(response, "error", { enumerable: true, get() { called += 1; return false; } });
+        const outcome = classifyToolExecution({ response });
+        equal(outcome.executionDisposition, "AMBIGUOUS");
+        equal(outcome.reasonCode, "ACCESSOR_RESPONSE_FIELD");
+        equal(called, 0);
+      });
+
+      test("result zero and false are preserved as present payloads", () => {
+        equal(classifyToolExecution({ response: { result: 0 } }).resultPresent, true);
+        equal(classifyToolExecution({ response: { result: false } }).resultPresent, true);
+      });
+
+      test("thrown exception outranks stale response body", () => {
+        equal(classifyToolExecution({ response: { result: "done" }, thrown: new Error("after-call failure") }).executionDisposition, "THREW");
+      });
+
+      test("timed out call outranks stale response body", () => {
+        equal(classifyToolExecution({ response: { result: "done" }, timedOut: true }).executionDisposition, "TIMED_OUT");
+      });
+
+      test("every contract result remains immutable and truth/progress-neutral", () => {
+        const result = classifyToolExecution({ response: { result: "done" } });
+        assert(Object.isFrozen(result), "result object must be frozen");
+        equal(result.goalProgressStatus, "UNASSESSED");
+        equal(result.factualTruthStatus, "UNASSESSED");
+      });
+    } catch (error) {
+      failures.push({ name: "browser harness execution", message: error?.stack || error?.message || String(error) });
+    }
+
+    report.status = failures.length === 0 && browserErrors.length === 0 ? "PASS" : "FAIL";
+    report.assertions = assertions;
+    report.completed = completed;
+    report.failures = failures;
+    report.browserErrors = browserErrors;
+    report.generatedAt = new Date().toISOString();
+    document.querySelector("#status").textContent = `${report.status}: ${assertions} browser tests`;
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(JSON.stringify(report));
+  </script>
+</body>
+</html>
