@@ -219,37 +219,56 @@ export const VFS_IDB = {
     }
 
     return new Promise((resolve, reject) => {
-      let transaction;
       let settled = false;
-      const fail = (event) => {
+      let transaction = null;
+      let timeout = null;
+      let transactionError = null;
+      const finish = (callback, value) => {
         if (settled) return;
         settled = true;
-        const reason = transaction?.error || event?.target?.error ||
-          new Error("IndexedDB write transaction failed");
-        try { reason.code = reason.code || "VFS_INDEXEDDB_COMMIT_FAILED"; } catch (_) {}
-        reject(reason);
+        if (timeout) clearTimeout(timeout);
+        callback(value);
       };
+
+      const commitIdleTimeoutMs = 8000;
+      const armCommitIdleTimeout = () => {
+        if (settled) return;
+        if (timeout) clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          const error = new Error("IndexedDB strict commit made no progress before timeout");
+          error.code = "VFS_INDEXEDDB_COMMIT_TIMEOUT";
+          finish(reject, error);
+          try { transaction?.abort(); } catch (_) {}
+        }, commitIdleTimeoutMs);
+      };
+      armCommitIdleTimeout();
 
       try {
         transaction = this.db.transaction(this.storeName, "readwrite");
         const store = transaction.objectStore(this.storeName);
         for (const [path, fileData] of entries) {
-          store.put({ path, ...fileData });
+          const request = store.put({ path, ...fileData });
+          request.onsuccess = armCommitIdleTimeout;
         }
-        transaction.oncomplete = () => {
-          if (settled) return;
-          settled = true;
-          resolve({
-            committed: true,
-            storage: "INDEXEDDB",
-            count: entries.length
-          });
+        transaction.oncomplete = () => finish(resolve, {
+          committed: true,
+          storage: "INDEXEDDB",
+          count: entries.length
+        });
+        transaction.onerror = (event) => {
+          transactionError = transaction.error || event?.target?.error ||
+            new Error("IndexedDB strict commit transaction failed");
         };
-        transaction.onerror = fail;
-        transaction.onabort = fail;
+        transaction.onabort = (event) => {
+          const reason = transaction.error || transactionError || event?.target?.error ||
+            new Error("IndexedDB strict commit transaction aborted");
+          try { reason.code = reason.code || "VFS_INDEXEDDB_COMMIT_FAILED"; } catch (_) {}
+          finish(reject, reason);
+        };
       } catch (error) {
+        try { transaction?.abort(); } catch (_) {}
         try { error.code = error.code || "VFS_INDEXEDDB_COMMIT_FAILED"; } catch (_) {}
-        reject(error);
+        finish(reject, error);
       }
     });
   },
