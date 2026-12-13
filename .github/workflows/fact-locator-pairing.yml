@@ -52,6 +52,11 @@ jobs:
         with:
           ref: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
           path: curiosity-baseline
+      # Exact main immediately before the contextual-priority experiment.
+      - uses: actions/checkout@v6
+        with:
+          ref: f010e1b21661aa244f43d2f93973c0e9fcd2fcbb
+          path: contextual-baseline
       # Exact main commit before the sensory-sweep boundedness fix.
       - uses: actions/checkout@v6
         with:
@@ -113,8 +118,8 @@ jobs:
         working-directory: candidate
         timeout-minutes: 2
         run: |
-          node experiments/verify_dependency_manifest_parity.mjs . ../selector-baseline ../graph-baseline ../validation-yield-baseline ../rumination-baseline ../curiosity-baseline ../sensory-baseline
-          for baseline in selector-baseline graph-baseline validation-yield-baseline rumination-baseline curiosity-baseline sensory-baseline; do
+          node experiments/verify_dependency_manifest_parity.mjs . ../selector-baseline ../graph-baseline ../validation-yield-baseline ../rumination-baseline ../curiosity-baseline ../sensory-baseline ../contextual-baseline
+          for baseline in selector-baseline graph-baseline validation-yield-baseline rumination-baseline curiosity-baseline sensory-baseline contextual-baseline; do
             ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
           done
 
@@ -228,6 +233,15 @@ jobs:
           CURIOSITY_DRIVE_SAMPLES: 7
         timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
+      - name: Run selector contextual-priority source-module Chromium A/B
+        working-directory: candidate
+        env:
+          BASELINE_ROOT: ../contextual-baseline
+          BASELINE_SHA: f010e1b21661aa244f43d2f93973c0e9fcd2fcbb
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CONTEXTUAL_NOVELTY_SAMPLES: 7
+        timeout-minutes: 5
+        run: node experiments/autonomous_thought_selector_contextual_novelty_browser_ab.mjs
       - name: Run locator-pairing Chromium A/B
         working-directory: candidate
         env:
@@ -270,6 +284,7 @@ jobs:
             candidate/artifacts/diagnostics/sensory-sweep-bounded-browser-ab.json
             candidate/artifacts/selector/rumination-signature-browser-ab.json
             candidate/artifacts/selector/curiosity-drive-browser-ab.json
+            candidate/artifacts/selector/contextual-novelty-browser-ab.json
             /tmp/locator-baseline.log
             /tmp/locator-candidate.log
             /tmp/missing-locator-baseline.log
