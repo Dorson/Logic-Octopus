@@ -226,14 +226,44 @@ export const VFS_IDB = {
       return this.memStore.get(path);
     }
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let transaction = null;
+      let timeout = null;
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        callback(value);
+      };
+
+      timeout = setTimeout(() => {
+        const error = new Error(`IndexedDB read timed out for ${path}`);
+        error.code = "VFS_INDEXEDDB_READ_TIMEOUT";
+        // A read-only transaction has no external side effect to preserve. Abort
+        // it before releasing any VFS path lock held by the caller.
+        try { transaction?.abort(); } catch (_) {}
+        finish(reject, error);
+      }, 8000);
+
       try {
-        const transaction = this.db.transaction(this.storeName, "readonly");
+        transaction = this.db.transaction(this.storeName, "readonly");
         const store = transaction.objectStore(this.storeName);
         const request = store.get(path);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = reject;
+        request.onsuccess = () => finish(resolve, request.result);
+        request.onerror = (event) => finish(
+          reject,
+          request.error || event?.target?.error || new Error("IndexedDB read request failed")
+        );
+        transaction.onerror = (event) => finish(
+          reject,
+          transaction.error || event?.target?.error || new Error("IndexedDB read transaction failed")
+        );
+        transaction.onabort = (event) => finish(
+          reject,
+          transaction.error || event?.target?.error || new Error("IndexedDB read transaction aborted")
+        );
       } catch (e) {
-        resolve(this.memStore.get(path));
+        finish(resolve, this.memStore.get(path));
       }
     });
   },
