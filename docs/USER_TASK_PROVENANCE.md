@@ -18,7 +18,7 @@ Active tickets and owners per goal are bounded. Overflow fails closed without bl
 
 ## What this does not authorize
 
-Task ownership is attribution only. It does not imply consent, policy admissibility, high-stakes authority, safety approval, truth, priority, or permission to interrupt. CMF remains isolated from production scheduling and action execution. The browser tests exercise actual UserTaskLedger and AutonomousThoughtSelector modules; static contracts verify the AgentCore/ReasoningEngine/GoalManager wiring. They do not claim a full AgentCore end-to-end integration benchmark.
+Task ownership is attribution only. It does not imply consent, policy admissibility, high-stakes authority, safety approval, truth, priority, or permission to interrupt. CMF remains isolated from production scheduling and action execution. The browser tests exercise actual UserTaskLedger, GoalManager.addGoal, and AutonomousThoughtSelector modules. The dedicated AgentCore integration regression below additionally exercises the real AgentCore constructor/boot, queue, ReasoningEngine HTN adoption, GoalManager, task ledger, and selector path with deterministic adapters for external effects and planner output.
 
 ## Verification
 
