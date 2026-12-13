@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AgentCore task-ingress end-to-end regression</title>
+</head>
+<body data-status="RUNNING">
+  <h1>AgentCore task-ingress end-to-end regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    const checks = [];
+    const failures = [];
+    const pageErrors = [];
+    const unhandledRejections = [];
+    let report = null;
+
+    addEventListener("error", event => pageErrors.push(String(event.message || "window error")));
+    addEventListener("unhandledrejection", event => {
+      unhandledRejections.push(String(event.reason?.stack || event.reason?.message || event.reason || "unhandled rejection"));
+    });
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message || "assertion failed");
+    }
+
+    function check(name, condition, message) {
+      assert(condition, message || name);
+      checks.push(name);
+    }
+
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    async function run() {
+      const previousPaused = window.isPaused;
+      let agent = null;
+      let selector = null;
+
+      try {
+        // This is a real AgentCore constructor, not Object.create(AgentCore.prototype).
+        const [{ AgentCore }, { SDR }, { AutonomousThoughtSelector }] = await Promise.all([
+          import("/src/agent/AgentCore.js"),
+          import("/src/core/structs.js"),
+          import("/src/cognition/AutonomousThoughtSelector.js")
+        ]);
+
+        window.isPaused = true;
+        await SDR.initWasm();
+        agent = new AgentCore();
+        agent._metabolicPaused = true;
+        await agent.bootPromise;
+
+        check(
+          "real AgentCore completes boot",
+          agent._booted === true && agent.state === "ONLINE",
+          "AgentCore did not complete boot: state=" + String(agent.state)
+        );
+
+        const goalManager = agent.metaprocess?.goalManager;
+        const ledger = agent.userTaskLedger;
+        check("AgentCore exposes its real GoalManager and task ledger", Boolean(goalManager && ledger));
+        check("AgentCore and Metaprocess share the same GoalManager", goalManager === agent.goalManager);
+
+        // Start from a deterministic empty active-goal snapshot without changing the
+        // real queue, ticket, ReasoningEngine, GoalManager, or UserTaskLedger methods.
+        for (const goal of goalManager.goals) {
+          if (goal?.sdr) SDR.release(goal.sdr);
+        }
+        goalManager.goals.length = 0;
+        goalManager.requestSave = () => {};
+
+        const planInputs = [];
+        agent.reply = async () => {};
+        agent.executeActions = async () => [];
+        agent.ingest = () => {};
+        agent.knowledge.ingest = () => {};
+        agent.episodicMemory.recordInternalState = () => {};
+        agent.swarm.broadcastGoal = () => {};
+        agent.actionStream.groundGoalToAction = () => null;
+        if (agent.cognition) agent.cognition.interplayEngine = null;
+
+        // Isolate only optional language/UI adapters. The production methods under
+        // test remain AgentCore.handleUser/_drainPendingUserTurns, ReasoningEngine.process
+        // and _processInternal, GoalManager.addGoal, and UserTaskLedger.
+        agent.dialogue.getComprehensiveGoal = text => text;
+        agent.dialogue.classifySpeechAct = () => "DIRECTIVE";
+        agent.compassion.updateUserModel = () => {};
+        agent.compassion.getToMContext = () => "";
+        agent.compassion.suggestCooperation = () => null;
+        agent.reasoning.handleConversation = async () => null;
+        agent.reasoning.metacognitiveEngine.shouldForageForInfo = () => false;
+        agent.reasoning.activeInference.observe = () => ({});
+        if (agent.reasoning.theoryOfMindEngine) {
+          agent.reasoning.theoryOfMindEngine.needsExplanation = () => false;
+        }
+
+        // Every user-origin ReasoningEngine HTN check returns true; the immediately
+        // following GoalManager decomposition check returns false. This forces the
+        // real adoption path while preventing background decomposition in the fixture.
+        let complexGoalChecks = 0;
+        agent.reasoning.htnEngine.isComplexGoal = () => (++complexGoalChecks % 2) === 1;
+        agent.reasoning.htnEngine.executePlan = async text => {
+          planInputs.push(text);
+          await delay(35);
+          return "E2E_PLAN: " + text;
+        };
+
+        const promptA = "[TEST] alpha logistics pipeline: establish staged deployment, observability, rollback guardrails and canary evaluation";
+        const promptB = "[TEST] bravo backup archive: create immutable backups, restore verification, retention checks and disaster recovery rehearsals";
+
+        // Deliberately queue two different turns and then a duplicate of the first
+        // while the first real ReasoningEngine call is held open.
+        const first = agent.handleUser(promptA);
+        await delay(0);
+        const second = agent.handleUser(promptB);
+        const third = agent.handleUser(promptA);
+        const results = await Promise.all([first, second, third]);
+
+        check("all three queued user turns return a result", results.length === 3 && results.every(value => typeof value === "string" && value.startsWith("E2E_PLAN:")));
+        check("the real ReasoningEngine adopts turns in queue order", JSON.stringify(planInputs) === JSON.stringify([promptA, promptB, promptA]));
+        check("the real AgentCore queue drains fully", agent._pendingUserTurns.length === 0 && agent._isHandlingUser === false);
+
+        const activeGoals = goalManager.goals;
+        const goalA = activeGoals.find(goal => goal.desc === promptA);
+        const goalB = activeGoals.find(goal => goal.desc === promptB);
+        check("the real GoalManager retains both distinct adopted goals", Boolean(goalA && goalB && goalA !== goalB));
+
+        const provenanceA = ledger.getTaskProvenanceForGoal(goalA, activeGoals);
+        const provenanceB = ledger.getTaskProvenanceForGoal(goalB, activeGoals);
+        check("duplicate user adoption attaches two owners to the shared goal", provenanceA.taskIds.length === 2 && provenanceA.taskId === null);
+        check("a distinct user goal retains exactly one task owner", provenanceB.taskIds.length === 1 && provenanceB.taskId === provenanceB.taskIds[0]);
+        check(
+          "queued task identities never cross-associate between distinct goals",
+          provenanceA.taskIds.every(taskId => !provenanceB.taskIds.includes(taskId))
+        );
+
+        // Verify the live selector reads the task ledger through the exact manager
+        // snapshot, while retaining the autonomous ACTIVE_GOAL producer classification.
+        const originalGetCurrentGoal = goalManager.getCurrentGoal;
+        goalManager.getCurrentGoal = () => goalA;
+        selector = new AutonomousThoughtSelector(agent);
+        const candidates = selector.gatherCandidateInquiries();
+        const activeCandidate = candidates.find(candidate => candidate.seed.includes(promptA));
+        const candidateProvenance = activeCandidate ? selector.getCandidateProvenance(activeCandidate) : null;
+        check("the live selector publishes the duplicated goal as AUTONOMOUS / ACTIVE_GOAL", candidateProvenance?.source === "AUTONOMOUS" && candidateProvenance?.producer === "ACTIVE_GOAL");
+        check("the live selector preserves ambiguous task ownership out of band", candidateProvenance?.taskId === null && candidateProvenance?.taskIds.length === 2);
+        selector.destroy();
+        selector = null;
+        goalManager.getCurrentGoal = originalGetCurrentGoal;
+
+        // Add a genuine child through GoalManager and verify the task set is inherited.
+        agent.reasoning.htnEngine.isComplexGoal = () => false;
+        const childDescription = "[TEST] alpha child operation: verify canary rollback and deployment health";
+        const childId = await goalManager.addGoal(childDescription, 0.9, goalA.id);
+        const childGoal = goalManager.goals.find(goal => goal.id === childId);
+        check("real GoalManager creates the child under the exact parent", Boolean(childGoal && childGoal.parentId === goalA.id && goalA.subGoals.includes(childId)));
+        const childProvenance = ledger.getTaskProvenanceForGoal(childGoal, goalManager.goals);
+        check(
+          "real child inheritance preserves both parent task owners without choosing a winner",
+          childProvenance.taskId === null &&
+          childProvenance.taskIds.length === 2 &&
+          childProvenance.taskIds.every(taskId => provenanceA.taskIds.includes(taskId))
+        );
+
+        report = {
+          status: failures.length || pageErrors.length || unhandledRejections.length ? "FAIL" : "PASS",
+          browser: navigator.userAgent,
+          checksPassed: checks.length,
+          checks,
+          failures,
+          pageErrors,
+          unhandledRejections,
+          planInputs,
+          taskOwnerCounts: {
+            duplicateGoal: provenanceA.taskIds.length,
+            distinctGoal: provenanceB.taskIds.length,
+            inheritedChild: childProvenance.taskIds.length
+          },
+          testType: "real AgentCore constructor and boot; real AgentCore queue and ticket issuance; real ReasoningEngine.process/_processInternal HTN adoption; real GoalManager.addGoal and child inheritance; real UserTaskLedger; real AutonomousThoughtSelector. Optional UI/language adapters and HTN plan execution are deterministic test doubles."
+        };
+      } finally {
+        if (selector) {
+          try { selector.destroy(); } catch {}
+        }
+        if (agent) {
+          agent._metabolicPaused = true;
+          if (agent.livingMemoir) {
+            agent.livingMemoir.synthesizeSessionReflection = async () => ({});
+          }
+          try { agent.destroy(); } catch (error) {
+            failures.push({ name: "AgentCore cleanup", message: error?.stack || error?.message || String(error) });
+          }
+        }
+        window.isPaused = previousPaused;
+      }
+    }
+
+    try {
+      await run();
+    } catch (error) {
+      failures.push({ name: "AgentCore task-ingress integration", message: error?.stack || error?.message || String(error) });
+      report = {
+        status: "FAIL",
+        browser: navigator.userAgent,
+        checksPassed: checks.length,
+        checks,
+        failures,
+        pageErrors,
+        unhandledRejections
+      };
+    }
+
+    report = report || { status: "FAIL", failures: [{ name: "missing report", message: "Integration harness exited without a report." }] };
+    if (pageErrors.length || unhandledRejections.length || failures.length) report.status = "FAIL";
+    document.querySelector("#status").textContent = report.status + ": " + report.checksPassed + " checks";
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+  </script>
+</body>
+</html>
