@@ -307,35 +307,80 @@ export const VFS_IDB = {
       return results;
     }
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let transaction = null;
+      let timeout = null;
+      let cursorExhausted = false;
+      const results = [];
+      const finish = (callback, value) => {
+        if (settled) return;
+        settled = true;
+        if (timeout) clearTimeout(timeout);
+        callback(value);
+      };
+
+      timeout = setTimeout(() => {
+        const error = new Error("IndexedDB metadata cursor timed out");
+        error.code = "VFS_INDEXEDDB_METADATA_TIMEOUT";
+        // This is a read-only scan; abort it before the boot loader falls back.
+        try { transaction?.abort(); } catch (_) {}
+        finish(reject, error);
+      }, 8000);
+
       try {
-        const transaction = this.db.transaction(this.storeName, "readonly");
+        transaction = this.db.transaction(this.storeName, "readonly");
         const store = transaction.objectStore(this.storeName);
         const request = store.openCursor();
-        const results = [];
-        request.onsuccess = (e) => {
-          const cursor = e.target.result;
-          if (cursor) {
-            const val = cursor.value;
-            results.push({
-              path: val.path,
-              type: val.type,
-              created: val.created,
-              modified: val.modified,
-              origin: val.origin,
-              isScratchpad: val.isScratchpad,
-              generatedBySelf: val.generatedBySelf,
-              digested: val.digested || false,
-              digestedAt: val.digestedAt || null,
-              size: val.size !== undefined ? val.size : (val.content?.byteLength ?? val.content?.length ?? 0),
-            });
-            cursor.continue();
-          } else {
-            resolve(results);
+        request.onsuccess = (event) => {
+          if (settled) return;
+          try {
+            const cursor = event.target.result;
+            if (cursor) {
+              const val = cursor.value;
+              results.push({
+                path: val.path,
+                type: val.type,
+                created: val.created,
+                modified: val.modified,
+                origin: val.origin,
+                isScratchpad: val.isScratchpad,
+                generatedBySelf: val.generatedBySelf,
+                digested: val.digested || false,
+                digestedAt: val.digestedAt || null,
+                size: val.size !== undefined ? val.size : (val.content?.byteLength ?? val.content?.length ?? 0),
+              });
+              cursor.continue();
+            } else {
+              cursorExhausted = true;
+            }
+          } catch (error) {
+            try { transaction?.abort(); } catch (_) {}
+            finish(reject, error);
           }
         };
-        request.onerror = reject;
-      } catch (e) {
-        resolve([]);
+        request.onerror = (event) => finish(
+          reject,
+          request.error || event?.target?.error || new Error("IndexedDB metadata cursor request failed")
+        );
+        transaction.onerror = (event) => finish(
+          reject,
+          transaction.error || event?.target?.error || new Error("IndexedDB metadata cursor transaction failed")
+        );
+        transaction.onabort = (event) => finish(
+          reject,
+          transaction.error || event?.target?.error || new Error("IndexedDB metadata cursor transaction aborted")
+        );
+        transaction.oncomplete = () => {
+          if (cursorExhausted) {
+            finish(resolve, results);
+          } else {
+            const error = new Error("IndexedDB metadata scan completed before the cursor was exhausted");
+            error.code = "VFS_INDEXEDDB_METADATA_INCOMPLETE";
+            finish(reject, error);
+          }
+        };
+      } catch (error) {
+        finish(resolve, []);
       }
     });
   },
