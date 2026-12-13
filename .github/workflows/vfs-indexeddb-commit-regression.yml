@@ -3,12 +3,21 @@ name: VFS IndexedDB commit acknowledgement regression
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "src/vfs.js"
+      - "src/vfs_idb.js"
+      - "src/tools/**"
+      - "src/cognition/MemoryCondenser.js"
+      - "experiments/vfs_indexeddb_commit_*"
+      - "docs/VFS_INDEXEDDB_COMMIT_ACK.md"
+      - ".github/workflows/vfs-indexeddb-commit-regression.yml"
+      - "package.json"
 
 permissions:
   contents: read
 
 concurrency:
-  group: vfs-indexeddb-commit-\${{ github.event.pull_request.number || github.ref }}
+  group: vfs-indexeddb-commit-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
