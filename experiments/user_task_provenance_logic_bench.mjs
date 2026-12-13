@@ -69,12 +69,19 @@ await test("shared duplicate goal retains multiple owners as ambiguous",()=>{
  const p=f.provenance(g,goals);assert.equal(p.taskId,null);assert.equal(p.taskIds.length,2);
 });
 await test("child inherits through exact live parent-child relation",()=>{
- const f=fixture(),p=goal("parent"),c=goal("child"),goals=[p,c],ticket=f.issue(goals);
+ const f=fixture(),p=goal("parent"),c=Object.assign(goal("child"),{parentId:"parent"}),goals=[p,c],ticket=f.issue(goals);
  f.attach(ticket,p,goals);f.finish(ticket,goals);
  assert.equal(f.inherit(p,c,goals),true);assert.ok(f.provenance(c,goals).taskId);
 });
+await test("an unrelated live goal cannot inherit a task owner's identity",()=>{
+ const f=fixture(),p=goal("parent"),stranger=Object.assign(goal("stranger"),{parentId:"different-parent"}),goals=[p,stranger],ticket=f.issue(goals);
+ f.attach(ticket,p,goals);f.finish(ticket,goals);
+ assert.equal(f.inherit(p,stranger,goals),false);
+ assert.equal(f.provenance(stranger,goals).taskId,null);
+ assert.notEqual(f.provenance(p,goals).taskId,null);
+});
 await test("task survives parent removal while inherited child remains",()=>{
- const f=fixture(),p=goal("parent"),c=goal("child"),goals=[p,c],ticket=f.issue(goals);
+ const f=fixture(),p=goal("parent"),c=Object.assign(goal("child"),{parentId:"parent"}),goals=[p,c],ticket=f.issue(goals);
  f.attach(ticket,p,goals);f.finish(ticket,goals);f.inherit(p,c,goals);
  const taskId=f.provenance(c,goals).taskId;f.sweep([c]);
  assert.equal(f.provenance(c,[c]).taskId,taskId);assert.equal(f.ledger.activeTaskCount,1);
