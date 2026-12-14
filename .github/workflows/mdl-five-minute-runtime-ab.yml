@@ -78,7 +78,7 @@ jobs:
       - name: Install Chromium
         working-directory: candidate
         timeout-minutes: 5
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install chromium
 
       - name: Start baseline Vite server
         working-directory: baseline
