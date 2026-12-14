@@ -130,7 +130,9 @@ test("MDL merge refuses conflicting formal inbound relations without partial mut
       predecessorRelations: [...predecessor.oRels],
       targetBelief: target.blf,
     };
+    graph.collectMdlDiagnostics = true;
     assert.equal(graph._mergeNodes(target.id, source.id), false);
+    assert.equal(graph._lastMdlMergeRejectReason, "incoming-relation-conflict");
     assert.equal(graph.nodes.has(source.id), true);
     assert.deepEqual(source.oIds, before.sourceEdges);
     assert.deepEqual(target.oIds, before.targetEdges);
@@ -153,7 +155,9 @@ test("MDL merge refuses conflicting formal outgoing relations without partial mu
 
     const beforeSourceEdges = [...source.oIds];
     const beforeTargetEdges = [...target.oIds];
+    graph.collectMdlDiagnostics = true;
     assert.equal(graph._mergeNodes(target.id, source.id), false);
+    assert.equal(graph._lastMdlMergeRejectReason, "outgoing-relation-conflict");
     assert.equal(graph.nodes.has(source.id), true);
     assert.deepEqual(source.oIds, beforeSourceEdges);
     assert.deepEqual(target.oIds, beforeTargetEdges);
