@@ -19,6 +19,11 @@ Runs in the browser window. No need to download anything.
 https://dorson.github.io/Logic-Octopus/
 
 
+GIVE IT 30+ SECONDS to BOOT !
+It is a complex codebase, it needs time to boot itself !
+Then go look in the cognitive feed terminal and see what it does.
+
+
 ---
 
 ## Core Mandates & Architecture
