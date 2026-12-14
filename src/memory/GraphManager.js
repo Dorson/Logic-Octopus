@@ -56,6 +56,72 @@ export class GraphManager {
     }
   }
 
+  /**
+   * Quiesces background graph work and clears all graph-owned indexes before a
+   * binary state import. The caller must invoke finishStateImport() in a finally
+   * path after rebuilding nodes and importing the adjacency payload.
+   */
+  async resetForStateImport() {
+    this._isStateImporting = true;
+
+    if (this._currentRebuildPromise) {
+      try { await this._currentRebuildPromise; } catch (_) {}
+    }
+    while (this._isUpdatingIncremental) {
+      await Sys.yield();
+    }
+
+    for (const node of this.nodes.values()) {
+      if (node?.sdr) {
+        SDR.release(node.sdr);
+        node.sdr = null;
+      }
+    }
+    this.nodes.clear();
+    this.nodeIds.length = 0;
+    this.nodeIdToIndex.clear();
+    this.dirtySet.clear();
+    this.persistenceDirtySet.clear();
+    this.persistenceDeleteSet.clear();
+    this.conflictDirtyNodeIds.clear();
+    this.activeNodeSet.clear();
+    this.edgeBloom.fill(0);
+
+    if (this.chunkManager) this.chunkManager.clear();
+    const indexes = new Set([this.lshBuckets, this.bitIntel?.lsh]);
+    for (const index of indexes) {
+      if (index && typeof index.clear === "function") index.clear();
+    }
+    if (this.bitIntel?.adjMatrix && typeof this.bitIntel.adjMatrix.clear === "function") {
+      this.bitIntel.adjMatrix.clear();
+    }
+    if (this.bitIntel && typeof this.bitIntel.clearCache === "function") {
+      this.bitIntel.clearCache();
+    }
+
+    if (this._rebuildTimeout) clearTimeout(this._rebuildTimeout);
+    this._rebuildTimeout = null;
+    this._currentRebuildPromise = null;
+    this._isRebuildingLSH = false;
+    this._isCompressing = false;
+    this._compressCursor = 0;
+    this._levelStatsCache = null;
+    this._levelStatsTime = 0;
+    this.totalMdlBitsSaved = 0;
+    this.lastMdlBitsSaved = 0;
+    this.totalCompactedNodes = 0;
+    this.structuralCompactionRatio = 0;
+    this.dirtyLSH = false;
+    this.version++;
+    return this.nodes.size;
+  }
+
+  finishStateImport() {
+    this._isStateImporting = false;
+    this.dirtyLSH = true;
+  }
+
+
   findId(labelOrId) {
     if (!labelOrId) return null;
     if (this.nodes.has(labelOrId)) return labelOrId;
@@ -798,8 +864,19 @@ export class GraphManager {
 
   _isProtectedOrStructured(node) {
     if (!node || !node.sdr) return true;
-    if ((node.flags & 32) !== 0 || node.isCore === true) return true;
-    if (Array.isArray(node.structuredVerbs) && node.structuredVerbs.length > 0) return true;
+    // Only nodes created or restored with an explicit, validated metadata marker
+    // may participate in lossy semantic contraction. Missing is not equivalent to true.
+    if (node.mergeMetadataComplete !== true) return true;
+    const flags = node.flags;
+    if (typeof flags !== "number" || !Number.isInteger(flags) ||
+        flags < 0 || flags > 0xffffffff ||
+        typeof node.isCore !== "boolean" ||
+        !Array.isArray(node.structuredVerbs) ||
+        !node.structuredVerbs.every(verb => typeof verb === "string")) return true;
+    // 32 = protected/core, 64 = unresolved placeholder or sentence-level scaffold.
+    // These identities must survive compaction until explicitly resolved.
+    if ((flags & 96) !== 0 || node.isCore === true) return true;
+    if (node.structuredVerbs.length > 0) return true;
     const lbl = typeof node.lbl === "string" ? node.lbl : "";
     if (
       lbl.startsWith("fact_negation:") ||
@@ -820,6 +897,30 @@ export class GraphManager {
     return false;
   }
 
+  _canMergeNodes(target, source) {
+    if (!target || !source || target.id === source.id) return false;
+    if (this._isProtectedOrStructured(target) || this._isProtectedOrStructured(source)) return false;
+
+    // SDR.hybridSimilarity intentionally operates on bit arrays only. Modality
+    // is separate node metadata, so bitwise proximity cannot authorize cross-modal
+    // contraction. Also reject internally inconsistent persisted modality metadata.
+    const modalityOf = (node) => {
+      const nodeModality = node.modality;
+      const sdrModality = node.sdr?.modality;
+      if (nodeModality !== undefined && nodeModality !== null &&
+          sdrModality !== undefined && sdrModality !== null &&
+          nodeModality !== sdrModality) return null;
+      const modality = nodeModality ?? sdrModality ?? 0;
+      if (typeof modality !== "number" || !Number.isInteger(modality) ||
+          modality < 0 || modality > 0xffffffff) return null;
+      return modality;
+    };
+    const targetModality = modalityOf(target);
+    const sourceModality = modalityOf(source);
+    return targetModality !== null && sourceModality !== null &&
+      targetModality === sourceModality;
+  }
+
   /**
    * LSH-Indexed Priority-Queue Two-Part Minimum Description Length (MDL) Graph Compaction.
    * Evaluates candidate pairs via O(1) LSH + chunk neighbors and merges only when
@@ -838,7 +939,7 @@ export class GraphManager {
       elapsedMs: 0,
     };
 
-    if (this._isCompressing || this.nodeIds.length < 20) return emptyResult;
+    if (this._isStateImporting || this._isCompressing || this.nodeIds.length < 20) return emptyResult;
     this._isCompressing = true;
     Profiler.start("GraphManager.compactGraphMDL");
 
@@ -990,7 +1091,7 @@ export class GraphManager {
           seenPairs.add(pairKey);
 
           const nodeB = this.nodes.get(idB);
-          if (this._isProtectedOrStructured(nodeB)) continue;
+          if (!this._canMergeNodes(nodeA, nodeB)) continue;
 
           evaluatedPairs++;
           const sbB = nodeB.sdr.b;
@@ -1063,9 +1164,10 @@ export class GraphManager {
         if (!best || mergedIds.has(best.targetId) || mergedIds.has(best.sourceId)) continue;
         const target = this.nodes.get(best.targetId);
         const source = this.nodes.get(best.sourceId);
-        if (this._isProtectedOrStructured(target) || this._isProtectedOrStructured(source)) continue;
+        if (!this._canMergeNodes(target, source)) continue;
 
-        this._mergeNodes(best.targetId, best.sourceId);
+        const didMerge = this._mergeNodes(best.targetId, best.sourceId);
+        if (!didMerge) continue;
         mergedIds.add(best.sourceId);
         mergedCount++;
         mdlBitsSaved += best.bitsSaved;
@@ -1117,81 +1219,176 @@ export class GraphManager {
   }
 
   _mergeNodes(targetId, sourceId) {
-    if (targetId === sourceId) return;
+    if (targetId === sourceId) return false;
     const target = this.nodes.get(targetId);
     const source = this.nodes.get(sourceId);
-    if (!target || !source) return;
+    if (!target || !source) return false;
+    if (!this._canMergeNodes(target, source)) return false;
 
+    const weakRelations = new Set(["assoc", "semantic_prototype", "synonymous_octet"]);
+    const relationAt = (node, index) => node.oRels?.[index] || "assoc";
+    const incompatibleRelations = (a, b) =>
+      a !== b && !weakRelations.has(a) && !weakRelations.has(b);
+
+    // Preflight both directions before changing anything. A single-edge adjacency
+    // list cannot represent two different formal relations to the same endpoint.
+    const sourceOutgoing = [];
+    const sourceOutgoingSeen = new Set();
+    for (let i = 0; i < (source.oIds || []).length; i++) {
+      const neighborId = source.oIds[i];
+      if (neighborId === targetId || neighborId === sourceId || sourceOutgoingSeen.has(neighborId)) continue;
+      sourceOutgoingSeen.add(neighborId);
+      const sourceRel = relationAt(source, i);
+      const targetIdx = target.oIds ? target.oIds.indexOf(neighborId) : -1;
+      if (targetIdx !== -1 && incompatibleRelations(relationAt(target, targetIdx), sourceRel)) return false;
+      sourceOutgoing.push({
+        neighborId,
+        name: source.oNames ? source.oNames[i] : null,
+        relation: sourceRel,
+      });
+    }
+    const additionalOutgoing = sourceOutgoing.filter(edge => !target.oIds?.includes(edge.neighborId)).length;
+    if ((target.oIds?.length || 0) + additionalOutgoing > 28) return false;
+
+    // Incoming edges are indexed in two separate structures: directed relations
+    // live in revDirMatrix; associative/undirected relations live in matrix.
+    // Inspect both indexes, then confirm the source node's actual adjacency list.
+    const adjacency = this.bitIntel && this.bitIntel.adjMatrix ? this.bitIntel.adjMatrix : null;
+    const removeUndirectedIndex = (fromId, toId) => {
+      if (!adjacency || !adjacency.matrix || !adjacency.matrix.clearBit || !adjacency.idMap) return;
+      const fromIndex = adjacency.idMap.get(fromId);
+      const toIndex = adjacency.idMap.get(toId);
+      if (fromIndex === undefined || toIndex === undefined) return;
+      if (adjacency.matrix.clearBit(fromIndex, toIndex)) {
+        if (adjacency.degrees) adjacency.degrees[fromIndex] = Math.max(0, adjacency.degrees[fromIndex] - 1);
+        adjacency.dirtyNodes?.add(fromIndex);
+      }
+      if (adjacency.matrix.clearBit(toIndex, fromIndex)) {
+        if (adjacency.degrees) adjacency.degrees[toIndex] = Math.max(0, adjacency.degrees[toIndex] - 1);
+        adjacency.dirtyNodes?.add(toIndex);
+      }
+      if (adjacency.pmaCache) {
+        const cacheKey = fromId < toId ? (fromId + "_" + toId) : (toId + "_" + fromId);
+        adjacency.pmaCache.delete(cacheKey);
+      }
+    };
+    const incomingIds = new Set();
+    if (adjacency && adjacency.idMap && adjacency.idMap.has(sourceId)) {
+      const sourceIndex = adjacency.idMap.get(sourceId);
+      const collectRow = (sparseMatrix) => {
+        const row = sparseMatrix && sparseMatrix.rows ? sparseMatrix.rows.get(sourceIndex) : null;
+        if (!row) return;
+        for (let k = 0; k < row.wordIdxs.length; k++) {
+          const wordIdx = row.wordIdxs[k];
+          let word = row.words[k] >>> 0;
+          while (word !== 0) {
+            const bit = Sys.ctz32(word);
+            const neighborId = adjacency.reverseMap[(wordIdx << 5) + bit];
+            if (neighborId !== undefined && neighborId !== sourceId && neighborId !== targetId) {
+              incomingIds.add(neighborId);
+            }
+            word = (word & (word - 1)) >>> 0;
+          }
+        }
+      };
+      collectRow(adjacency.revDirMatrix);
+      collectRow(adjacency.matrix);
+    } else {
+      // No reverse index is available: correctness requires a graph scan.
+      for (const [id, node] of this.nodes) {
+        if (id !== sourceId && id !== targetId && node.oIds?.includes(sourceId)) incomingIds.add(id);
+      }
+    }
+
+    const incoming = [];
+    for (const incomingId of incomingIds) {
+      const node = this.nodes.get(incomingId);
+      if (!node || !Array.isArray(node.oIds)) continue;
+      const sourceIndex = node.oIds.indexOf(sourceId);
+      if (sourceIndex === -1) continue;
+      const sourceRel = relationAt(node, sourceIndex);
+      const targetIndex = node.oIds.indexOf(targetId);
+      if (targetIndex !== -1 && incompatibleRelations(relationAt(node, targetIndex), sourceRel)) {
+        return false;
+      }
+      incoming.push({ id: incomingId, node, sourceIndex, targetIndex, sourceRel });
+    }
+
+    // All rejection conditions have now been checked; mutation can begin.
     target.blf = Math.max(target.blf || 0.5, source.blf || 0.5);
     target.act = Math.min(1.0, (target.act || 0.5) + (source.act || 0) * 0.5);
 
-    // 1. Transfer outgoing edges from source to target
-    if (source.oIds) {
-      for (let i = 0; i < source.oIds.length; i++) {
-        const neighborId = source.oIds[i];
-        if (neighborId !== targetId && neighborId !== sourceId) {
-          this.addNeighbor(
-            target,
-            neighborId,
-            source.oNames ? source.oNames[i] : null,
-            source.oRels ? source.oRels[i] : null
-          );
+    // Transfer outgoing relationships with their original relation types.
+    // addNeighbor can upgrade the edge record in place; keep the matrix index in sync too.
+    for (const edge of sourceOutgoing) {
+      const existingIndex = target.oIds ? target.oIds.indexOf(edge.neighborId) : -1;
+      const existingRelation = existingIndex === -1 ? null : relationAt(target, existingIndex);
+      this.addNeighbor(target, edge.neighborId, edge.name, edge.relation);
+      const retainedIndex = target.oIds ? target.oIds.indexOf(edge.neighborId) : -1;
+      const retainedRelation = relationAt(target, retainedIndex);
+      if (adjacency) {
+        if (DIRECTIONAL_RELS.has(retainedRelation)) {
+          if (existingIndex !== -1 && weakRelations.has(existingRelation) &&
+              !DIRECTIONAL_RELS.has(existingRelation)) {
+            removeUndirectedIndex(targetId, edge.neighborId);
+          }
+          adjacency.addDirectedEdge(targetId, edge.neighborId);
+        } else {
+          adjacency.addEdge(targetId, edge.neighborId);
         }
       }
     }
 
-    // 2. Re-link incoming edges to target using bitwise adjacency reverse map if available
-    if (this.bitIntel && this.bitIntel.adjMatrix && this.bitIntel.adjMatrix.idMap.has(sourceId)) {
-      const vIdx = this.bitIntel.adjMatrix.idMap.get(sourceId);
-      const revRow = this.bitIntel.adjMatrix.revDirMatrix ? this.bitIntel.adjMatrix.revDirMatrix.rows.get(vIdx) : null;
-      if (revRow) {
-        const rIdxs = revRow.wordIdxs;
-        const rWords = revRow.words;
-        for (let k = 0; k < rIdxs.length; k++) {
-          const wordIdx = rIdxs[k];
-          let w = rWords[k];
-          while (w !== 0) {
-            let bit = Sys.ctz32(w);
-            let uIdx = (wordIdx << 5) + bit;
-            let uId = this.bitIntel.adjMatrix.reverseMap[uIdx];
-            if (uId && uId !== sourceId && uId !== targetId) {
-              let uNode = this.nodes.get(uId);
-              if (uNode && uNode.oIds) {
-                const idx = uNode.oIds.indexOf(sourceId);
-                if (idx !== -1) {
-                  uNode.oIds[idx] = targetId;
-                  if (uNode.oNames && target.lbl) uNode.oNames[idx] = target.lbl;
-                  this.markDirty(uNode.id);
-                  if (this.bitIntel && this.bitIntel.adjMatrix) {
-                    this.bitIntel.adjMatrix.addEdge(uId, targetId);
-                  }
-                }
-              }
-            }
-            w = (w & (w - 1)) >>> 0;
-          }
-        }
-      }
-    } else if (source.oIds) {
-      // Local neighbor re-link fallback
-      for (const nId of source.oIds) {
-        if (nId !== targetId && nId !== sourceId) {
-          const uNode = this.nodes.get(nId);
-          if (uNode && uNode.oIds) {
-            const idx = uNode.oIds.indexOf(sourceId);
-            if (idx !== -1) {
-              uNode.oIds[idx] = targetId;
-              if (uNode.oNames && target.lbl) uNode.oNames[idx] = target.lbl;
-              this.markDirty(uNode.id);
-            }
-          }
-        }
-      }
+    // A target -> source edge becomes a self-loop after contraction and must vanish.
+    if (target.oIds?.includes(sourceId)) {
+      this.removeNeighbor(target, sourceId);
     }
 
-    // 3. Remove source node using the centralized, robust removeNode method
+    // Repoint every indexed incoming edge and preserve directionality.
+    for (const edge of incoming) {
+      const { id, node, sourceIndex, targetIndex, sourceRel } = edge;
+      let upgradedExisting = false;
+      if (targetIndex === -1) {
+        node.oIds[sourceIndex] = targetId;
+        if (node.oNames) node.oNames[sourceIndex] = target.lbl;
+      } else {
+        const existingRel = relationAt(node, targetIndex);
+        upgradedExisting = sourceRel !== "assoc" && weakRelations.has(existingRel);
+        if (upgradedExisting && node.oRels) node.oRels[targetIndex] = sourceRel;
+        if (node.oNames) node.oNames[targetIndex] = target.lbl;
+
+        // Collapse the duplicate endpoint without breaking parallel metadata arrays.
+        const lastIndex = node.oIds.length - 1;
+        if (sourceIndex !== lastIndex) {
+          node.oIds[sourceIndex] = node.oIds[lastIndex];
+          if (node.oNames) node.oNames[sourceIndex] = node.oNames[lastIndex];
+          if (node.oRels) node.oRels[sourceIndex] = node.oRels[lastIndex];
+        }
+        node.oIds.pop();
+        if (node.oNames) node.oNames.pop();
+        if (node.oRels) node.oRels.pop();
+      }
+
+      const finalIndex = node.oIds.indexOf(targetId);
+      const retainedRelation = relationAt(node, finalIndex);
+      if (adjacency) {
+        if (DIRECTIONAL_RELS.has(retainedRelation)) {
+          if (upgradedExisting) removeUndirectedIndex(id, targetId);
+          adjacency.addDirectedEdge(id, targetId);
+        } else {
+          adjacency.addEdge(id, targetId);
+        }
+      }
+      this._bloomSet(id, targetId);
+      this.markDirty(id);
+      this.markConflictDirty(id);
+      this.updateTopKMask(node);
+    }
+
+    // Remove source using the centralized cleanup path after all edges are redirected.
     this.removeNode(sourceId, true);
     this.markDirty(targetId);
+    return true;
   }
 
   getNeighbors(id, topKOnly = false) {
@@ -1604,10 +1801,12 @@ export class GraphManager {
         oIds: [],
         oNames: [],
         oRels: [],
+        structuredVerbs: [],
         flags: 64,
         born: Date.now(),
         isCore: false,
         modality,
+        mergeMetadataComplete: true,
       };
       this.activeNodeSet.add(id);
       this.updateMicroFeatures(n);
@@ -1659,12 +1858,14 @@ export class GraphManager {
       oIds: [],
       oNames: [],
       oRels: [],
+      structuredVerbs: [],
       flags: initialFlags,
       born: Date.now(),
       isCore,
       cmsH1: Sys.murmur32(lbl, 0x1337),
       cmsH2: Sys.murmur32(lbl, 0xbabe),
       modality,
+      mergeMetadataComplete: true,
     };
 
     this.activeNodeSet.add(id);
@@ -2003,6 +2204,7 @@ export class GraphManager {
   }
 
   async incrementalUpdate() {
+    if (this._isStateImporting) return;
     const hasDirtyChunks = this.chunkManager ? this.chunkManager.hasDirtyChunks() : false;
     if (this.dirtySet.size === 0 && !this.dirtyLSH && !hasDirtyChunks) return;
     if (this._isUpdatingIncremental) return;
@@ -2016,7 +2218,7 @@ export class GraphManager {
 
       let batchesProcessed = 0;
       const MAX_BATCHES = 2; // Process at most 128 nodes per incrementalUpdate cycle to guarantee responsiveness
-      while (this.dirtySet.size > 0 && batchesProcessed < MAX_BATCHES) {
+      while (this.dirtySet.size > 0 && batchesProcessed < MAX_BATCHES && !this._isStateImporting) {
         batchesProcessed++;
         // Collect up to a reasonably large chunk
         const MAX_PER_BATCH = 64;
@@ -2039,7 +2241,7 @@ export class GraphManager {
           try {
             let processed = 0;
             const maxChunkNodes = VM && VM.stress > 0.6 ? 5 : 15;
-            while (index < ids.length && processed < maxChunkNodes) {
+            while (index < ids.length && processed < maxChunkNodes && !this._isStateImporting) {
               // Allocate max 3.0ms per chunk to preserve 60fps frame budget, but always process at least 1 node
               if (processed > 0 && performance.now() - chunkStart >= 3.0) break;
 
@@ -2121,6 +2323,7 @@ export class GraphManager {
   }
 
   rebuildLSH() {
+    if (this._isStateImporting) return Promise.resolve();
     if (!this.dirtyLSH) return Promise.resolve();
     if (this._isRebuildingLSH) return this._currentRebuildPromise || Promise.resolve();
     if (VM.stress > 0.8 && this.bitIntel && this.bitIntel.lsh && this.bitIntel.lsh.totalBuckets > 0) return Promise.resolve();

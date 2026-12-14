@@ -181,6 +181,7 @@ import { DecoupledUIQueue, decoupledUIQueue } from "../cognition/DecoupledUIQueu
 
 import { KnowledgeManager } from "./KnowledgeManager.js";
 import { PersistenceManager } from "./PersistenceManager.js";
+import { normalizeHydratedNodeMetadata } from "./PersistenceNodeMetadata.js";
 import { CognitionManager } from "./CognitionManager.js";
 import { EpisodicMemory } from "./EpisodicMemory.js";
 import { SelfTest } from "./SelfTest.js";
@@ -1660,11 +1661,12 @@ export class AgentCore {
             ...n,
             sdr,
             act: 0.5,
-            flags: 0,
+            flags: n.flags ?? 0,
             oIds: n.oIds || [],
             oNames: n.oNames || [],
             oRels: n.oRels || (n.oIds ? n.oIds.map(() => "assoc") : []),
           };
+          normalizeHydratedNodeMetadata(nodeData);
           this.graph.setNode(n.id, nodeData);
           BitIntel.trackConcept(n.lbl);
 
@@ -1724,6 +1726,7 @@ export class AgentCore {
             n.oIds = n.oIds || [];
             n.oNames = n.oNames || [];
             n.oRels = n.oRels || [];
+            normalizeHydratedNodeMetadata(n);
             this.graph.setNode(n.id, n);
             if (n.lbl) BitIntel.trackConcept(n.lbl);
 

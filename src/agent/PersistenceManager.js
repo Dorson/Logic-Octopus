@@ -1,9 +1,11 @@
 import { SDR } from "../structs.js";
+import { Sys } from "../utils.js";
 import { BitIntel } from "../BitIntel.js";
 import { ToolForge } from "../ToolForge.js";
 import { DB } from "../memory.js";
 import { bus } from "../bus.js";
 import { BinaryPacker, BinaryUnpacker } from "../core/BinaryPacker.js";
+import { writeNodeMergeMetadata, readNodeMergeMetadata } from "./PersistenceNodeMetadata.js";
 import { SemanticDataLoader } from "./SemanticDataLoader.js";
 import { MathEngine, CompassionEngine } from "../engine.js";
 
@@ -23,7 +25,7 @@ export class PersistenceManager {
     const packer = new BinaryPacker();
     
     // Metadata block
-    packer.writeUint32(4); // FORMAT_VERSION 4
+    packer.writeUint32(5); // FORMAT_VERSION 5
     packer.writeFloat64(a.curiosity || 0);
     packer.writeFloat64(a.coherence || 0);
     packer.writeFloat64(a.preservation || 0);
@@ -42,6 +44,7 @@ export class PersistenceManager {
       packer.writeFloat64(n.blf || 0);
       packer.writeUint32(n.ft || 0);
       packer.writeUint32(n.fp || 0);
+      writeNodeMergeMetadata(packer, n);
       packer.writeSDR(n.sdr);
       packer.writeStringArray(n.oIds || []);
       packer.writeStringArray(n.oNames || []);
@@ -121,11 +124,12 @@ export class PersistenceManager {
   async importState(file) {
     if (!file) return;
     const a = this.agent;
+    let graphImportActive = false;
     try {
       const buffer = await file.arrayBuffer();
       const versionHeader = new Uint32Array(buffer.slice(0, 4))[0];
       
-      if (versionHeader === 4) {
+      if (versionHeader === 4 || versionHeader === 5) {
         // Parse using BinaryUnpacker
         const sdmOffset = buffer.byteLength - (BitIntel.sdm.addrs.byteLength + BitIntel.sdm.counters.byteLength);
         const metaBuffer = buffer.slice(0, sdmOffset);
@@ -144,7 +148,9 @@ export class PersistenceManager {
         a.fitness = unpacker.readFloat64();
         
         const numNodes = unpacker.readUint32();
-        a.graph.nodes.clear();
+        let metadataIncompleteCount = 0;
+        graphImportActive = true;
+        await a.graph.resetForStateImport();
         
         const yieldToEventLoop = () => {
           if (typeof window !== "undefined" && window.scheduler && typeof window.scheduler.yield === "function") {
@@ -181,16 +187,25 @@ export class PersistenceManager {
           const blf = unpacker.readFloat64();
           const ft = unpacker.readUint32();
           const fp = unpacker.readUint32();
-          
+          const mergeMetadata = readNodeMergeMetadata(unpacker, versionHeader);
+          if (!mergeMetadata.mergeMetadataComplete) metadataIncompleteCount++;
+
           let sdr = SDR.acquire();
           unpacker.readSDR(sdr);
+          sdr.modality = mergeMetadata.modality;
           
           const oIds = unpacker.readStringArray();
           const oNames = unpacker.readStringArray();
           const oRels = unpacker.readStringArray();
           
           a.graph.setNode(id, {
-            id, lbl, blf, ft, fp, sdr, oIds, oNames, oRels, act: 0.5, flags: 0
+            id, lbl, blf, ft, fp, sdr, oIds, oNames, oRels, act: 0.5,
+            modality: mergeMetadata.modality,
+            flags: mergeMetadata.flags,
+            isCore: mergeMetadata.isCore,
+            wordEquivalent: mergeMetadata.wordEquivalent,
+            structuredVerbs: mergeMetadata.structuredVerbs,
+            mergeMetadataComplete: mergeMetadata.mergeMetadataComplete,
           });
 
           if (performance.now() - lastYield >= 10 || i === numNodes - 1) {
@@ -212,15 +227,30 @@ export class PersistenceManager {
         const sdmCountersSize = BitIntel.sdm.counters.byteLength;
         BitIntel.sdm.counters.set(new Int8Array(buffer, offset, sdmCountersSize));
         
+        a.graph.finishStateImport();
+        graphImportActive = false;
         a.graph.dirtyLSH = true;
         await a.graph.rebuildLSH();
         
-        UI.log("SYS", `Successfully imported Agent State v4 (${numNodes} nodes).`);
+        const mergeSafetyNotice = metadataIncompleteCount > 0
+          ? ` MDL contraction is disabled for ${metadataIncompleteCount} metadata-incomplete nodes.`
+          : "";
+        UI.log("SYS", `Successfully imported Agent State v${versionHeader} (${numNodes} nodes).${mergeSafetyNotice}`);
         return;
       }
       
-      UI.log("ERR", "Format versions < 4 are no longer supported due to binary upgrade.");
+      UI.log("ERR", `Unsupported binary state format version ${versionHeader}; supported versions are 4 and 5.`);
     } catch (e) {
+      if (graphImportActive) {
+        // Never expose a half-imported graph with stale or partially restored indexes.
+        try {
+          await a.graph.resetForStateImport();
+        } catch (resetError) {
+          console.warn("Graph reset after failed state import also failed:", resetError);
+        } finally {
+          try { a.graph.finishStateImport(); } catch (_) {}
+        }
+      }
       UI.log("ERR", `Failed to import state: ${e.message}`);
       console.error(e);
     }

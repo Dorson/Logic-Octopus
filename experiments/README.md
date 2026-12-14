@@ -332,3 +332,38 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+
+## MDL graph-merge relationship preservation regression
+
+`graph_mdl_merge_preservation.test.mjs` exercises the production `GraphManager._mergeNodes()` method with the real `BitwiseAdjacencyMatrix` and with the no-index fallback.
+
+The fixtures cover:
+- Incoming associative edges indexed through the undirected matrix.
+- Incoming causal edges indexed through `revDirMatrix`, preserving direction after contraction.
+- Existing duplicate endpoints, including weak-to-formal relation upgrades and parallel-array alignment.
+- Outgoing directional-edge transfer.
+- Self-loop removal when the target already pointed to the source.
+- No-adjacency-index fallback.
+- Refusal to contract when the merge would collapse two different formal relations into the single-edge representation.
+
+Run with:
+
+```bash
+npm run test:mdl-merge-preservation
+```
+
+A passing targeted suite is a correctness gate for these edge cases, not a substitute for the full repository lint/build and browser smoke tests.
+
+
+## Binary graph merge-metadata persistence regression
+
+`persistence_node_metadata_v5.test.mjs` round-trips the graph fields that the MDL merge-safety gate depends on: modality, flags, core status, word equivalent, structured predicates and metadata completeness.
+
+Binary state format v5 adds a versioned per-node metadata block. Format v4 remains importable, but v4 nodes are marked metadata-incomplete and excluded from MDL contraction because the old payload never stored these distinctions. The same fail-closed normalization applies to older IndexedDB and genetic-memory records. New graph nodes receive an explicit completeness certificate; absence of that certificate is not inferred to mean complete. The marker survives later v5 re-exports, preventing a legacy import/export cycle from falsely declaring missing metadata complete. State import now quiesces graph maintenance, resets node/LSH/chunk indexes, and replaces the bitwise adjacency structures without retaining stale free slots or reverse-map IDs. The export path also imports its `Sys.yield()` dependency.
+
+Run with:
+
+```bash
+npm run test:persistence-node-metadata
+```

@@ -57,8 +57,13 @@ export class BitwiseAdjacencyMatrix {
     this.condMatrix.clear();
     if (this.temporalLattice) this.temporalLattice.clear();
     this.contextMask.fill(0xffffffff);
+    this._lastGoalSdrHash = null;
+    this._lastCtxSdrHash = null;
     this.idMap.clear();
+    this.reverseMap.fill(undefined);
+    this.freeIndices.length = 0;
     this.nextId = 0;
+    this._fullWarnCount = 0;
     this.prScores.fill(1024);
     this.prNext.fill(204);
     this.prIdx = 0;
@@ -67,6 +72,9 @@ export class BitwiseAdjacencyMatrix {
     this.dirtyNodes.clear();
     this.sdrBank.fill(0);
     this.inhibBank.fill(0);
+    this.clusterIndices.fill(0);
+    this.labelCountsArray.fill(0);
+    this.activeLabels.length = 0;
     for (let i = 0; i < 256; i++) this.slices[i].fill(0);
     if (this.pmaCache) this.pmaCache.clear();
   }
@@ -1908,6 +1916,7 @@ export class BitwiseAdjacencyMatrix {
   }
 
   import(data) {
+    this.clear();
     this.nextId = data.nextId;
     this.idMap = new Map(data.idMap);
     for (let i = 0; i < data.reverseMap.length; i++)
@@ -1941,6 +1950,7 @@ export class BitwiseAdjacencyMatrix {
   }
 
   importBinary(unpacker) {
+    this.clear();
     this.nextId = unpacker.readUint32();
     const mapSize = unpacker.readUint32();
     this.idMap.clear();
