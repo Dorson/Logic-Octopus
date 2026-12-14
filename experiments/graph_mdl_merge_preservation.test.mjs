@@ -458,3 +458,70 @@ test("MDL merge frees the target-source backlink slot before applying the 28-edg
     cleanup(graph);
   }
 });
+
+
+test("MDL candidate scan skips capacity-rejected targets without reserving the anchor source", () => {
+  const { graph } = makeGraph(false);
+  try {
+    const targets = [
+      graph.add("capacity_selection_reject_1", 0.99),
+      graph.add("capacity_selection_reject_2", 0.98),
+      graph.add("capacity_selection_reject_3", 0.97),
+      graph.add("capacity_selection_reject_4", 0.96),
+      graph.add("capacity_selection_feasible_target", 0.95),
+    ];
+    const fillers = Array.from({ length: 14 }, (_, i) =>
+      graph.add(`capacity_selection_filler_${i}`, 0.5)
+    );
+    const source = graph.add("capacity_selection_anchor_source", 0.4);
+    const allNodes = [...targets, ...fillers, source];
+
+    for (const node of allNodes) {
+      node.oIds = [];
+      node.oNames = [];
+      node.oRels = [];
+      node.sdr.b.fill(0);
+    }
+    // Only the five targets and the latest-created anchor share these exact SDRs.
+    for (const node of [...targets, source]) {
+      for (const wordIndex of [1, 3, 5, 7]) node.sdr.b[wordIndex] = 1;
+    }
+
+    const sharedNeighbor = "capacity_selection_shared_neighbor";
+    const sourceOnlyNeighbor = "capacity_selection_source_only_neighbor";
+    const setEdges = (node, ids) => {
+      node.oIds = [...ids];
+      node.oNames = ids.map(id => String(id));
+      node.oRels = ids.map(() => "assoc");
+    };
+
+    for (let i = 0; i < 4; i++) {
+      setEdges(targets[i], [
+        sharedNeighbor,
+        ...Array.from({ length: 27 }, (_, j) => `reject_${i}_neighbor_${j}`),
+      ]);
+    }
+    setEdges(targets[4], [
+      sharedNeighbor,
+      ...Array.from({ length: 26 }, (_, j) => `feasible_neighbor_${j}`),
+    ]);
+    setEdges(source, [sharedNeighbor, sourceOnlyNeighbor]);
+
+    graph.collectMdlDiagnostics = true;
+    const result = graph.compactGraphMDL({ budgetMs: 20, sampleSize: 20, maxMerges: 1 });
+
+    assert.equal(result.diagnostics.capacityRejectedPairs, 4,
+      "the four full targets must be rejected before reserving the source");
+    assert.equal(result.mergedCount, 1,
+      "the fifth, capacity-feasible target must still be considered and merged");
+    assert.equal(graph.nodes.has(source.id), false);
+    assert.equal(graph.nodes.has(targets[4].id), true);
+    assert.equal(targets[4].oIds.length, 28);
+    assert.ok(targets[4].oIds.includes(sourceOnlyNeighbor));
+    assert.ok(!targets[4].oIds.includes(source.id));
+    assertAligned(targets[4]);
+    assertNoDanglingReference(graph, source.id);
+  } finally {
+    cleanup(graph);
+  }
+});

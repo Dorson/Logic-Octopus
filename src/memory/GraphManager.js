@@ -9,6 +9,7 @@ import { MEMORY_CONFIG } from "../constants.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { CognitiveChunkPartition } from "./CognitiveChunkPartition.js";
 import { BitwiseMDLCompressor } from "./BitwiseMDLCompressor.js";
+import { MAX_GRAPH_NODE_DEGREE, projectMergeTargetDegree } from "./MergeCapacity.js";
 
 const DIRECTIONAL_RELS = new Set([
   "is_all",
@@ -475,7 +476,7 @@ export class GraphManager {
       return false;
     }
 
-    if (node.oIds.length >= 28) return false;
+    if (node.oIds.length >= MAX_GRAPH_NODE_DEGREE) return false;
     node.oIds.push(targetId);
     node.oNames.push(targetLbl);
     node.oRels.push(relation);
@@ -963,6 +964,7 @@ export class GraphManager {
       neighborhoodRejectedPairs: 0,
       nonPositiveGainPairs: 0,
       queuedPairs: 0,
+      capacityRejectedPairs: 0,
       staleQueuedPairs: 0,
       applyEligibilityRejectedPairs: 0,
       attemptedMerges: 0,
@@ -1182,6 +1184,15 @@ export class GraphManager {
           const source = scoreA >= scoreB ? nodeB : nodeA;
           if (queuedSource.has(target.id) || queuedSource.has(source.id)) continue;
 
+          // Reject capacity-impossible pairs before they reserve a source node.
+          // The merge path repeats this check because earlier contractions can
+          // change adjacency after candidate selection.
+          const capacityProjection = projectMergeTargetDegree(target, source);
+          if (!capacityProjection.fits) {
+            bumpDiagnostic("capacityRejectedPairs");
+            continue;
+          }
+
           const srcB0 = source.sdr.b[0];
           let kSource = source._mdlKVer === srcB0 ? source._mdlK : -1;
           if (kSource < 0) {
@@ -1350,21 +1361,16 @@ export class GraphManager {
         relation: sourceRel,
       });
     }
-    const additionalOutgoing = sourceOutgoing.filter(edge => !target.oIds?.includes(edge.neighborId)).length;
-    // The target -> source edge becomes a self-loop during contraction and is
-    // removed below. Account for that freed slot before enforcing addNeighbor's
-    // real 28-edge limit; otherwise a valid exactly-full result is rejected.
-    const targetHasSourceBacklink = Boolean(target.oIds?.includes(sourceId));
-    const targetDegreeBefore = target.oIds?.length || 0;
-    const targetDegreeAfterSelfLoopRemoval = Math.max(0, targetDegreeBefore - (targetHasSourceBacklink ? 1 : 0));
-    const projectedTargetDegree = targetDegreeAfterSelfLoopRemoval + additionalOutgoing;
-    if (projectedTargetDegree > 28) {
+    // Share the exact projection with candidate selection and addNeighbor's cap.
+    // This remains a preflight: all relation and incoming-edge checks still run.
+    const capacityProjection = projectMergeTargetDegree(target, source);
+    if (!capacityProjection.fits) {
       return reject("target-degree-cap", {
-        targetDegreeBefore,
-        targetHasSourceBacklink,
-        additionalOutgoing,
-        projectedTargetDegree,
-        maxDegree: 28,
+        targetDegreeBefore: capacityProjection.targetDegreeBefore,
+        targetHasSourceBacklink: capacityProjection.targetHasSourceBacklink,
+        additionalOutgoing: capacityProjection.additionalOutgoing,
+        projectedTargetDegree: capacityProjection.projectedTargetDegree,
+        maxDegree: capacityProjection.maxDegree,
       });
     }
 
