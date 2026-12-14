@@ -978,6 +978,7 @@ export class GraphManager {
     const bumpDiagnostic = (key) => {
       if (diagnostics) diagnostics[key]++;
     };
+    const deferredCapacityPairs = [];
 
     try {
       const totalNodes = this.nodeIds.length;
@@ -1051,7 +1052,6 @@ export class GraphManager {
       const targetMergeCount = new Map();
       // Capacity-rejected pairs are retained without reserving their source.
       // A successful merge can deduplicate an inbound edge and free capacity.
-      const deferredCapacityPairs = [];
       const scanDeadline = t0 + budgetMs * 0.45;
       const lshDirect = (this.lshBuckets && this.lshBuckets.levels && this.lshBuckets.levels[0])
         ? this.lshBuckets.levels[0]
