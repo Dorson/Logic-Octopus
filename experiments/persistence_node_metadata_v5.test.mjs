@@ -26,7 +26,7 @@ if (typeof OriginalMessageChannel === "function") {
 
 const [
   { BinaryPacker, BinaryUnpacker },
-  { writeNodeMergeMetadata, readNodeMergeMetadata },
+  { writeNodeMergeMetadata, readNodeMergeMetadata, normalizeHydratedNodeMetadata, normalizeIndexedDBNodeMetadata },
   { GraphManager },
   { BitwiseAdjacencyMatrix },
 ] = await Promise.all([
@@ -154,7 +154,12 @@ test("PersistenceManager writes and reads the v5 metadata block in matching node
   assert.ok(source.includes("MDL contraction is disabled"));
   assert.ok(source.includes("await a.graph.resetForStateImport()"));
   assert.ok(source.includes("a.graph.finishStateImport()"));
-  assert.ok(!source.includes("a.graph.nodes.clear()"));
+  const importStart = source.indexOf("  async importState(file)");
+  const importEnd = source.indexOf("  async saveDirty()", importStart);
+  assert.ok(importStart >= 0 && importEnd > importStart, "PersistenceManager importState boundaries must exist");
+  const importSource = source.slice(importStart, importEnd);
+  assert.ok(!importSource.includes("a.graph.nodes.clear()"),
+    "importState must use the centralized graph reset instead of clearing only the node map");
   assert.ok(source.includes('import { Sys } from "../utils.js";'));
   assert.ok(source.includes("await Sys.yield();"));
 
