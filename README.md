@@ -22,6 +22,12 @@ https://dorson.github.io/Logic-Octopus/
 GIVE IT 30+ SECONDS to BOOT !
 It is a complex codebase, it needs time to boot itself !
 Then go look in the cognitive feed terminal and see what it does.
+Then go into Dialogue Chat Ui section and ask it something, it will tell you what it thinks about it.
+
+If you want to just chat, then click PAUSE , top right corner and do the chat. This will pause the AUTONOMY.
+
+IF the UI is slow, then the Digital Entity is doing cognitive stuff !
+Click the PAUSE button , if you want to look at the Ui without the cognitive load.
 
 
 ---
