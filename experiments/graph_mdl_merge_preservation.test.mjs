@@ -571,12 +571,14 @@ test("MDL capacity-deferred pairs are promoted when an earlier merge frees an in
     setEdges(source, [sharedNeighbor, sourceOnlyNeighbor]);
 
     graph.collectMdlDiagnostics = true;
-    const result = graph.compactGraphMDL({ budgetMs: 20, sampleSize: 20, maxMerges: 2 });
+    const result = graph.compactGraphMDL({ budgetMs: 100, sampleSize: 20, maxMerges: 2 });
 
     assert.equal(result.diagnostics.capacityRejectedPairs, 1,
       "the initially full target must be deferred rather than reserved");
     assert.equal(result.diagnostics.capacityPromotedPairs, 1,
       "the deferred pair must be requeued after inbound-edge deduplication frees a slot");
+    assert.equal(result.diagnostics.capacityDeferredRemaining, 0,
+      "the now-feasible deferred pair must be consumed rather than left behind");
     assert.equal(result.mergedCount, 2);
     assert.equal(graph.nodes.has(freeingSource.id), false);
     assert.equal(graph.nodes.has(source.id), false);
