@@ -762,9 +762,6 @@ export class LSHIndex {
           continue;
         }
 
-        // Hash changes on an update: remove the previous location before
-        // inserting the new one. _removeAt keeps a swapped entry's location current.
-        this._removeShadowIdFromBand(b, id);
       }
 
       // When the recorded slot is stale or the hash changed, remove any old
