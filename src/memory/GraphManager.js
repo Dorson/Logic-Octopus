@@ -968,6 +968,7 @@ export class GraphManager {
       attemptedMerges: 0,
       mergePreflightRejected: 0,
       mergePreflightRejectReasons: {},
+      mergePreflightRejectDetails: {},
       successfulMerges: 0,
     } : null;
     const bumpDiagnostic = (key) => {
@@ -1233,6 +1234,12 @@ export class GraphManager {
           if (diagnostics) {
             diagnostics.mergePreflightRejectReasons[reason] =
               (diagnostics.mergePreflightRejectReasons[reason] || 0) + 1;
+            const details = this._lastMdlMergeRejectDetails;
+            if (details) {
+              const samples = diagnostics.mergePreflightRejectDetails[reason] ||
+                (diagnostics.mergePreflightRejectDetails[reason] = []);
+              if (samples.length < 64) samples.push({ ...details });
+            }
           }
           continue;
         }
@@ -1308,11 +1315,13 @@ export class GraphManager {
   }
 
   _mergeNodes(targetId, sourceId) {
-    const reject = (reason) => {
-      if (this.collectMdlDiagnostics === true) this._lastMdlMergeRejectReason = reason;
+    const reject = (reason, details = null) => {
+      this._lastMdlMergeRejectReason = reason;
+      this._lastMdlMergeRejectDetails = this.collectMdlDiagnostics === true ? details : null;
       return false;
     };
-    if (this.collectMdlDiagnostics === true) this._lastMdlMergeRejectReason = null;
+    this._lastMdlMergeRejectReason = null;
+    this._lastMdlMergeRejectDetails = null;
     if (targetId === sourceId) return reject("same-node");
     const target = this.nodes.get(targetId);
     const source = this.nodes.get(sourceId);
@@ -1342,7 +1351,22 @@ export class GraphManager {
       });
     }
     const additionalOutgoing = sourceOutgoing.filter(edge => !target.oIds?.includes(edge.neighborId)).length;
-    if ((target.oIds?.length || 0) + additionalOutgoing > 28) return reject("target-degree-cap");
+    // The target -> source edge becomes a self-loop during contraction and is
+    // removed below. Account for that freed slot before enforcing addNeighbor's
+    // real 28-edge limit; otherwise a valid exactly-full result is rejected.
+    const targetHasSourceBacklink = Boolean(target.oIds?.includes(sourceId));
+    const targetDegreeBefore = target.oIds?.length || 0;
+    const targetDegreeAfterSelfLoopRemoval = Math.max(0, targetDegreeBefore - (targetHasSourceBacklink ? 1 : 0));
+    const projectedTargetDegree = targetDegreeAfterSelfLoopRemoval + additionalOutgoing;
+    if (projectedTargetDegree > 28) {
+      return reject("target-degree-cap", {
+        targetDegreeBefore,
+        targetHasSourceBacklink,
+        additionalOutgoing,
+        projectedTargetDegree,
+        maxDegree: 28,
+      });
+    }
 
     // Incoming edges are indexed in two separate structures: directed relations
     // live in revDirMatrix; associative/undirected relations live in matrix.
