@@ -106,7 +106,7 @@ test("v5 restored metadata feeds the graph compaction protection gates", () => {
       mergeMetadataComplete: true,
     });
     const restored = readNodeMergeMetadata(new BinaryUnpacker(packer.getBuffer()), 5);
-    const node = graph.add("restored_unresolved_placeholder", 0.6);
+    const node = graph.add("bit_restoredplaceholder", 0.6);
     Object.assign(node, restored);
     node.sdr.modality = restored.modality;
 
