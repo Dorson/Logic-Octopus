@@ -126,9 +126,12 @@ async function setupArm(name, url) {
   return arm;
 }
 
-async function applicationSnapshot(arm) {
-  return arm.page.evaluate(() => {
+async function applicationSnapshot(arm, elapsedMs) {
+  const includeGraphDiagnostics = elapsedMs <= SAMPLE_INTERVAL_MS ||
+    elapsedMs >= OBSERVATION_MS - SAMPLE_INTERVAL_MS * 2;
+  return arm.page.evaluate((includeGraphDiagnostics) => {
     const oct = window.Octopus;
+    const graph = oct?.graph;
     const terminal = document.getElementById("terminal-log");
     const probe = window.__runtimeProbe || { lags: [] };
     const recent = (probe.lags || []).slice(-150);
@@ -136,7 +139,85 @@ async function applicationSnapshot(arm) {
     const p95Index = Math.max(0, Math.ceil(sorted.length * 0.95) - 1);
     const active = window.Profiler?.getActiveProcesses?.() || [];
     const history = window.Profiler?.getRecentHistory?.() || [];
+    const graphMetadataDiagnostics = includeGraphDiagnostics && graph?.nodes
+      ? (() => {
+          const counts = {
+            total: 0,
+            certified: 0,
+            incomplete: 0,
+            missingCertificate: 0,
+            flags32: 0,
+            flags64: 0,
+            flags128: 0,
+            core: 0,
+            nonEmptyStructuredVerbs: 0,
+            missingSdr: 0,
+            modalityMismatch: 0,
+            likelySentenceScaffoldFlag64: 0,
+            likelyPlaceholderFlag64: 0,
+            protectedByMergeGate: 0,
+            eligibleByMergeGate: 0
+          };
+          const placeholderPattern = /^(bridge_|rule_|chr_|syn_|macro_|bit_|oct_|swarm_|hive_|rel_|prop_|fact_|test_|file:|affordance:|conflict:|ctx_|obj_|chunk_|dim_|mock_|ltl_)/i;
+          for (const node of graph.nodes.values()) {
+            counts.total++;
+            const flags = Number(node?.flags) || 0;
+            const label = typeof node?.lbl === "string" ? node.lbl : "";
+            if (node?.mergeMetadataComplete === true) counts.certified++;
+            else if (node?.mergeMetadataComplete === false) counts.incomplete++;
+            else counts.missingCertificate++;
+            if ((flags & 32) !== 0) counts.flags32++;
+            if ((flags & 64) !== 0) {
+              counts.flags64++;
+              const sentenceScaffold =
+                node?.isCore !== true &&
+                !label.startsWith("macro_") &&
+                !label.startsWith("syn_") &&
+                !label.startsWith("bit_") &&
+                !label.startsWith("oct_") &&
+                !label.startsWith("swarm_") &&
+                !label.startsWith("hive_") &&
+                !label.startsWith("rel_") &&
+                !label.startsWith("prop_") &&
+                !label.startsWith("fact_") &&
+                !label.startsWith("test_") &&
+                !label.startsWith("file:") &&
+                !label.startsWith("[abstract") &&
+                !label.startsWith("[axiom") &&
+                (label.split("_").length > 3 || (label.length > 50 && label.includes(" ")));
+              if (sentenceScaffold) counts.likelySentenceScaffoldFlag64++;
+              if (placeholderPattern.test(label) || /^[0-9a-z]{5,16}$/i.test(label) || label === String(node?.id)) {
+                counts.likelyPlaceholderFlag64++;
+              }
+            }
+            if ((flags & 128) !== 0) counts.flags128++;
+            if (node?.isCore === true) counts.core++;
+            if (Array.isArray(node?.structuredVerbs) && node.structuredVerbs.length > 0) {
+              counts.nonEmptyStructuredVerbs++;
+            }
+            if (!node?.sdr) counts.missingSdr++;
+            if (node?.modality !== undefined && node?.sdr?.modality !== undefined &&
+                node.modality !== node.sdr.modality) counts.modalityMismatch++;
+            const protectedByGate = typeof graph._isProtectedOrStructured === "function"
+              ? graph._isProtectedOrStructured(node)
+              : null;
+            if (protectedByGate === true) counts.protectedByMergeGate++;
+            else if (protectedByGate === false) counts.eligibleByMergeGate++;
+          }
+          return counts;
+        })()
+      : null;
+    const mdlRuntime = graph ? {
+      totalMdlBitsSaved: graph.totalMdlBitsSaved ?? null,
+      lastMdlBitsSaved: graph.lastMdlBitsSaved ?? null,
+      totalCompactedNodes: graph.totalCompactedNodes ?? null,
+      structuralCompactionRatio: graph.structuralCompactionRatio ?? null,
+      isCompressing: graph._isCompressing ?? null,
+      isStateImporting: graph._isStateImporting ?? null
+    } : null;
     return {
+      graphMetadataDiagnostics,
+      mdlRuntime,
       statusText: document.getElementById("ui-sys-text")?.textContent || "",
       appState: oct?.state || null,
       booted: oct?._booted === true,
@@ -168,7 +249,7 @@ async function applicationSnapshot(arm) {
       terminalTail: (terminal?.innerText || "").slice(-10000),
       dialogueTail: (document.getElementById("dialogue-log")?.innerText || "").slice(-5000)
     };
-  });
+  }, includeGraphDiagnostics);
 }
 
 async function getCdpMetrics(arm) {
@@ -222,7 +303,7 @@ async function sendPrompt(arm, prompt, observationStart) {
 }
 
 async function sampleArm(arm, elapsedMs) {
-  const [app, cdp] = await Promise.all([applicationSnapshot(arm), getCdpMetrics(arm)]);
+  const [app, cdp] = await Promise.all([applicationSnapshot(arm, elapsedMs), getCdpMetrics(arm)]);
   const now = Date.now();
   const previous = arm.samples.length ? arm.samples[arm.samples.length - 1] : null;
   const elapsedSec = previous ? (now - previous.timestamp) / 1000 : null;
