@@ -1112,7 +1112,6 @@ export class GraphManager {
           }
         }
 
-        bumpDiagnostic("candidateIdsGenerated");
         if (diagnostics) diagnostics.candidateIdsGenerated += candidateIds.size;
         for (const idB of candidateIds) {
           if ((evaluatedPairs & 7) === 7 && performance.now() >= scanDeadline) break;
