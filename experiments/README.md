@@ -332,3 +332,14 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+## LSH shadow-rebuild mutation integrity regression
+
+`lsh_shadow_rebuild_integrity.test.mjs` exercises the production `LSHIndex` and `HierarchicalLSHIndex` implementations. It simulates updates and deletions while an asynchronous shadow rebuild is in progress, including deletion before the rebuild reaches a snapshotted node, repeated updates that change an LSH hash, and swap-delete bucket relocation. It checks active/shadow location maps and verifies that the committed index contains the current IDs/SDRs only.
+
+Run with:
+
+```bash
+npm run test:lsh-shadow-rebuild
+```
+
