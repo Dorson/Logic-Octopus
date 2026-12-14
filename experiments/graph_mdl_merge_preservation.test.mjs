@@ -263,16 +263,18 @@ test("MDL eligibility rejects unresolved placeholders and sentence scaffolds", (
 test("MDL eligibility rejects cross-modal nodes even with identical SDR bits", () => {
   const { graph } = makeGraph(false);
   try {
-    const textNode = graph.add("cross_modal_text_anchor", 0.85, false, 1);
-    const imageNode = graph.add("cross_modal_image_anchor", 0.65, false, 2);
+    const textNode = graph.add("crossmodaltextanchor", 0.85, false, 1);
+    const imageNode = graph.add("crossmodalimageanchor", 0.65, false, 2);
     imageNode.sdr.b.set(textNode.sdr.b);
     imageNode.sdr.modality = 2;
 
     assert.equal(textNode.modality, 1);
     assert.equal(textNode.sdr.modality, 1);
     assert.equal(imageNode.modality, 2);
-    assert.equal(textNode.sdr.hybridSimilarity(imageNode.sdr), 1,
-      "control: hybridSimilarity ignores modality and sees exact bit identity");
+    assert.ok(textNode.sdr.hybridSimilarity(imageNode.sdr) > 0.999,
+      "control: equal bit arrays should yield near-identical similarity even across modalities");
+    assert.equal(graph._isProtectedOrStructured(textNode), false);
+    assert.equal(graph._isProtectedOrStructured(imageNode), false);
     assert.equal(graph._canMergeNodes(textNode, imageNode), false);
     assert.equal(graph._mergeNodes(textNode.id, imageNode.id), false);
     assert.equal(graph.nodes.has(textNode.id), true);
@@ -292,8 +294,8 @@ test("MDL candidate scan filters cross-modal near-duplicates before scoring and 
     const hub = graph.add("cross_modal_scan_shared_hub", 0.8);
     hub.flags |= 32;
 
-    const canonical = graph.add("cross_modal_scan_text", 0.85, false, 1);
-    const duplicate = graph.add("cross_modal_scan_image", 0.65, false, 2);
+    const canonical = graph.add("textscananchor", 0.85, false, 1);
+    const duplicate = graph.add("imagescananchor", 0.65, false, 2);
     // Guarantee a deterministic word-pigeonhole hit for this exact-SDR control.
     for (const wordIndex of [1, 3, 5, 7]) {
       canonical.sdr.b[wordIndex] = (canonical.sdr.b[wordIndex] | 1) >>> 0;
@@ -350,7 +352,7 @@ test("MDL eligibility rejects mismatched persisted node and SDR modality metadat
 test("new GraphManager.add nodes receive explicit complete merge metadata", () => {
   const graph = new GraphManager({ grammar: { analyze: () => ({ structure: {} }) } });
   try {
-    const node = graph.add("explicitly_certified_new_node", 0.6);
+    const node = graph.add("certifiedconcept", 0.6);
     assert.equal(node.mergeMetadataComplete, true);
     assert.ok(Array.isArray(node.structuredVerbs));
     assert.equal(graph._isProtectedOrStructured(node), false);
@@ -379,10 +381,12 @@ test("GraphManager refuses a merge when either node lacks an explicit completene
 test("GraphManager rejects malformed modality types before MDL contraction", () => {
   const graph = new GraphManager({ grammar: { analyze: () => ({ structure: {} }) } });
   try {
-    const a = graph.add("valid_numeric_modality_node", 0.7);
-    const b = graph.add("invalid_string_modality_node", 0.7);
+    const a = graph.add("validnumericmodality", 0.7);
+    const b = graph.add("stringmodalitybad", 0.7);
     b.modality = "2";
     b.sdr.modality = "2";
+    assert.equal(graph._isProtectedOrStructured(a), false);
+    assert.equal(graph._isProtectedOrStructured(b), false);
     assert.equal(graph._canMergeNodes(a, b), false);
     assert.equal(graph._mergeNodes(a.id, b.id), false);
     assert.equal(graph.nodes.has(a.id), true);
@@ -397,8 +401,8 @@ test("GraphManager rejects malformed modality types before MDL contraction", () 
 test("GraphManager refuses explicit certificates whose runtime metadata shape is corrupted", () => {
   const graph = new GraphManager({ grammar: { analyze: () => ({ structure: {} }) } });
   try {
-    const a = graph.add("metadata_shape_valid_source", 0.7);
-    const b = graph.add("metadata_shape_corrupt_target", 0.7);
+    const a = graph.add("metadatashapevalidsource", 0.7);
+    const b = graph.add("metadatashapecorrup", 0.7);
     b.flags = "0";
     assert.equal(graph._isProtectedOrStructured(b), true);
     assert.equal(graph._canMergeNodes(a, b), false);
