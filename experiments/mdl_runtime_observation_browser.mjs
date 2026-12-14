@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
+import { resolve, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { chromium } from "playwright";
 
@@ -334,9 +335,8 @@ async function main() {
       };
     }
     await Promise.all([closeArm(baseline), closeArm(candidate)]);
-    await fs.mkdir(new URL(".", "file://" + process.cwd() + "/"), { recursive: true }).catch(() => {});
-    const outputPath = new URL("../" + OUTPUT.split("/").slice(1).join("/"), import.meta.url);
-    await fs.mkdir(new URL(".", outputPath), { recursive: true }).catch(() => {});
+    const outputPath = resolve(process.cwd(), OUTPUT);
+    await fs.mkdir(dirname(outputPath), { recursive: true });
     await fs.writeFile(outputPath, JSON.stringify(output, null, 2));
     console.log(JSON.stringify({
       status: output.status,
