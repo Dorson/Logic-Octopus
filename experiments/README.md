@@ -373,9 +373,9 @@ npm run test:persistence-node-metadata
 
 `MergeCapacity.js` provides the shared projected-degree calculation used by `GraphManager.addNeighbor()`, candidate selection, and the final merge preflight. The 28-edge cap remains unchanged.
 
-Positive-gain pairs that currently exceed the cap are deferred without reserving their source node. This lets candidate scanning continue to a feasible alternative. Deferred pairs are reconsidered after each successful merge because inbound-edge deduplication can free a target slot. The full relation, modality, inbound-edge, and degree checks in `_mergeNodes()` remain authoritative; a projection never authorizes a merge by itself.
+Positive-gain pairs that currently exceed the cap are deferred without reserving their source node. This lets candidate scanning continue to a feasible alternative. Deferred pairs are reconsidered after each successful merge because inbound-edge deduplication can free a target slot. Before promotion, each deferred pair rechecks merge eligibility, canonical direction, SDR similarity, neighborhood overlap, and MDL gain so its heap priority is not based on stale graph state. The full relation, modality, inbound-edge, and degree checks in `_mergeNodes()` remain authoritative; a projection never authorizes a merge by itself.
 
-The tests cover exact-cap and overflow cases, shared-neighbor overlap, duplicate source edges, backlink removal, and 100,000 deterministic generated graphs compared with the former merge-preflight degree accounting. The production `GraphManager` regression fixtures also cover four infeasible candidates ahead of a feasible fifth, plus a deferred pair becoming feasible after an independent contraction deduplicates an inbound edge.
+The tests cover exact-cap and overflow cases, shared-neighbor overlap, duplicate source edges, backlink removal, and 100,000 deterministic valid unique-edge graphs compared against an imperative contraction simulation. This property test is complemented by production `GraphManager` regression fixtures; it does not by itself prove runtime benefit. The production `GraphManager` regression fixtures also cover four infeasible candidates ahead of a feasible fifth, plus a deferred pair becoming feasible after an independent contraction deduplicates an inbound edge.
 
 Run:
 
