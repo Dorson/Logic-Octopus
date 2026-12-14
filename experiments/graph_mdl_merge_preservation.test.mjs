@@ -422,3 +422,39 @@ test("GraphManager refuses explicit certificates whose runtime metadata shape is
     graph.chunkManager?.clear();
   }
 });
+
+
+test("MDL merge frees the target-source backlink slot before applying the 28-edge cap", () => {
+  const { graph } = makeGraph(false);
+  try {
+    const target = graph.add("capacitytarget", 0.9);
+    const source = graph.add("capacitysource", 0.8);
+    const neighbors = Array.from({ length: 28 }, (_, i) =>
+      graph.add(`capacityneighbor${i}`, 0.5)
+    );
+
+    // Avoid incidental auto-neighbor links from the small-fixture constructor.
+    for (const node of [target, source]) {
+      node.oIds = [];
+      node.oNames = [];
+      node.oRels = [];
+    }
+    for (let i = 0; i < 27; i++) {
+      graph.addNeighbor(target, neighbors[i].id, neighbors[i].lbl, "assoc");
+    }
+    graph.addNeighbor(target, source.id, source.lbl, "assoc");
+    graph.addNeighbor(source, neighbors[27].id, neighbors[27].lbl, "assoc");
+
+    assert.equal(target.oIds.length, 28);
+    assert.equal(source.oIds.length, 1);
+    assert.equal(graph._mergeNodes(target.id, source.id), true);
+    assert.equal(graph.nodes.has(source.id), false);
+    assert.equal(target.oIds.length, 28,
+      "the source backlink is removed before the unique source edge is added");
+    assert.ok(target.oIds.includes(neighbors[27].id));
+    assert.ok(!target.oIds.includes(source.id));
+    assert.equal(new Set(target.oIds).size, target.oIds.length);
+  } finally {
+    cleanup(graph);
+  }
+});
