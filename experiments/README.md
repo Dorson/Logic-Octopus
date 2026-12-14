@@ -399,7 +399,8 @@ Create two immutable worktrees, install dependencies once in the candidate, and 
 
 ```bash
 BASELINE_SHA=cf284b05b24b2d2b937aa8f186b910fc060acdf4
-CANDIDATE_SHA=$(git rev-parse HEAD)
+git fetch origin experiment/mdl-capacity-aware-queue-20261214
+CANDIDATE_SHA=$(git rev-parse FETCH_HEAD)
 git worktree add ../Logic-Octopus-mdl-before "$BASELINE_SHA"
 git worktree add ../Logic-Octopus-mdl-after "$CANDIDATE_SHA"
 cd ../Logic-Octopus-mdl-after
