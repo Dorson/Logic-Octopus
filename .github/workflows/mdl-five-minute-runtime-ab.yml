@@ -11,7 +11,7 @@ permissions:
 
 concurrency:
   group: mdl-five-minute-runtime-ab-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   paired-browser-observation:
@@ -119,6 +119,13 @@ jobs:
           OUTPUT_PATH: artifacts/mdl-runtime-ab/report.json
         run: node experiments/mdl_runtime_observation_browser.mjs
 
+      - name: Collect Vite server logs
+        if: always()
+        run: |
+          mkdir -p candidate/artifacts/mdl-runtime-ab
+          cp /tmp/mdl-baseline-vite.log candidate/artifacts/mdl-runtime-ab/ 2>/dev/null || true
+          cp /tmp/mdl-candidate-vite.log candidate/artifacts/mdl-runtime-ab/ 2>/dev/null || true
+
       - name: Upload A/B reports, terminal output and server logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -126,7 +133,7 @@ jobs:
           name: mdl-five-minute-runtime-ab
           path: |
             candidate/artifacts/mdl-runtime-ab/report.json
-            /tmp/mdl-baseline-vite.log
-            /tmp/mdl-candidate-vite.log
+            candidate/artifacts/mdl-runtime-ab/mdl-baseline-vite.log
+            candidate/artifacts/mdl-runtime-ab/mdl-candidate-vite.log
           if-no-files-found: warn
           retention-days: 14
