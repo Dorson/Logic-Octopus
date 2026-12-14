@@ -1,0 +1,132 @@
+
+name: MDL five-minute runtime A/B validation
+
+on:
+  push:
+    branches:
+      - experiment/mdl-merge-preservation-20261214
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mdl-five-minute-runtime-ab-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paired-browser-observation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout candidate branch
+        uses: actions/checkout@v4
+        with:
+          ref: \${{ github.sha }}
+          path: candidate
+
+      - name: Checkout main baseline
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: baseline
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install candidate dependencies
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright runner
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Share installed dependencies with baseline
+        run: ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/baseline/node_modules"
+
+      - name: Verify the two source revisions
+        run: |
+          echo "BASELINE_SHA=$(git -C baseline rev-parse HEAD)"
+          echo "CANDIDATE_SHA=$(git -C candidate rev-parse HEAD)"
+          echo "BASELINE_LOCK=$(sha256sum baseline/package-lock.json | cut -d' ' -f1)"
+          echo "CANDIDATE_LOCK=$(sha256sum candidate/package-lock.json | cut -d' ' -f1)"
+
+      - name: Run MDL relationship-preservation regressions
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm run test:mdl-merge-preservation
+
+      - name: Run v5 and legacy persistence regressions
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm run test:persistence-node-metadata
+
+      - name: Type-check candidate
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm run lint
+
+      - name: Build candidate
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npm run build
+
+      - name: Install Chromium
+        working-directory: candidate
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Start baseline Vite server
+        working-directory: baseline
+        run: |
+          npx vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/mdl-baseline-vite.log 2>&1 &
+          echo $! > /tmp/mdl-baseline-vite.pid
+
+      - name: Start candidate Vite server
+        working-directory: candidate
+        run: |
+          npx vite --host 127.0.0.1 --port 4174 --strictPort > /tmp/mdl-candidate-vite.log 2>&1 &
+          echo $! > /tmp/mdl-candidate-vite.pid
+
+      - name: Wait for both browser targets
+        timeout-minutes: 3
+        run: |
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Baseline and candidate Vite servers are reachable."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Vite server startup timed out."
+          cat /tmp/mdl-baseline-vite.log || true
+          cat /tmp/mdl-candidate-vite.log || true
+          exit 1
+
+      - name: Observe autonomous cognition for five minutes in paired Chromium
+        working-directory: candidate
+        timeout-minutes: 10
+        env:
+          BASELINE_URL: http://127.0.0.1:4173/
+          CANDIDATE_URL: http://127.0.0.1:4174/
+          OBSERVATION_MS: 300000
+          SAMPLE_INTERVAL_MS: 15000
+          STARTUP_TIMEOUT_MS: 150000
+          OUTPUT_PATH: artifacts/mdl-runtime-ab/report.json
+        run: node experiments/mdl_runtime_observation_browser.mjs
+
+      - name: Upload A/B reports, terminal output and server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mdl-five-minute-runtime-ab
+          path: |
+            candidate/artifacts/mdl-runtime-ab/report.json
+            /tmp/mdl-baseline-vite.log
+            /tmp/mdl-candidate-vite.log
+          if-no-files-found: warn
+          retention-days: 14
