@@ -6,6 +6,8 @@ import { chromium } from "playwright";
 
 const BASELINE_URL = process.env.BASELINE_URL || "http://127.0.0.1:4173/";
 const CANDIDATE_URL = process.env.CANDIDATE_URL || "http://127.0.0.1:4174/";
+const BASELINE_SHA = process.env.BASELINE_SHA || null;
+const CANDIDATE_SHA = process.env.CANDIDATE_SHA || null;
 const OBSERVATION_MS = Number(process.env.OBSERVATION_MS || 300000);
 const SAMPLE_INTERVAL_MS = Number(process.env.SAMPLE_INTERVAL_MS || 15000);
 const STARTUP_TIMEOUT_MS = Number(process.env.STARTUP_TIMEOUT_MS || 150000);
@@ -350,6 +352,7 @@ async function main() {
     sampleIntervalMs: SAMPLE_INTERVAL_MS,
     baselineUrl: BASELINE_URL,
     candidateUrl: CANDIDATE_URL,
+    revisions: { baseline: BASELINE_SHA, candidate: CANDIDATE_SHA },
     prompts: PROMPTS,
     environment: { node: process.version, platform: process.platform, arch: process.arch, cpus: os.cpus().length, totalMemoryMb: Math.round(os.totalmem() / 1048576) },
     arms: {}

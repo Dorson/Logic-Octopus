@@ -412,6 +412,8 @@ ln -s "$(pwd)/node_modules" ../Logic-Octopus-mdl-before/node_modules
 (cd ../Logic-Octopus-mdl-before && npx vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/mdl-before-vite.log 2>&1 &)
 npx vite --host 127.0.0.1 --port 4174 --strictPort > /tmp/mdl-after-vite.log 2>&1 &
 
+BASELINE_SHA="$BASELINE_SHA" \
+CANDIDATE_SHA="$CANDIDATE_SHA" \
 BASELINE_URL=http://127.0.0.1:4173/ \
 CANDIDATE_URL=http://127.0.0.1:4174/ \
 OBSERVATION_MS=300000 \
