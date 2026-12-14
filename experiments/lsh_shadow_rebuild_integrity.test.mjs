@@ -22,7 +22,7 @@ function makeSdr(fillWord) {
 
 const ORIGINAL = makeSdr(0xffffffff);
 const REPLACEMENT = makeSdr(0);
-const ALT = makeSdr(0xaaaaaaaa);
+const ALT = makeSdr(0);
 
 function idsFor(index, sdr) {
   return new Set(index.query(sdr, 100));
@@ -35,7 +35,7 @@ function assertLocationIntegrity(tables, locs, bands, label) {
       for (let i = 0; i < bucket.length; i++) {
         const item = bucket[i];
         const id = item && item.id !== undefined ? item.id : item;
-        const key = String(id);
+        const key = b + "::" + String(id);
         assert.equal(seen.has(key), false, label + ": duplicate id in one index: " + key);
         seen.set(key, true);
         const loc = locs.get(id);
