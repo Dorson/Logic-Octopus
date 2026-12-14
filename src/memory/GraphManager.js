@@ -8,6 +8,7 @@ import { bus } from "../bus.js";
 import { MEMORY_CONFIG } from "../constants.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { CognitiveChunkPartition } from "./CognitiveChunkPartition.js";
+import { BitwiseMDLCompressor } from "./BitwiseMDLCompressor.js";
 
 const DIRECTIONAL_RELS = new Set([
   "is_all",
@@ -39,6 +40,10 @@ export class GraphManager {
     this._levelStatsCache = null;
     this._levelStatsTime = 0;
     this.chunkManager = new CognitiveChunkPartition(this);
+    this.totalMdlBitsSaved = 0;
+    this.lastMdlBitsSaved = 0;
+    this.totalCompactedNodes = 0;
+    this.structuralCompactionRatio = 0;
 
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
       Profiler.registerEscapeHandler((reason) => {
@@ -251,8 +256,9 @@ export class GraphManager {
       if (this.nodes.size > 40000) {
         this._enforceSafetyCap();
       }
-      if (this.bitIntel && this.bitIntel.lsh) this.bitIntel.lsh.insert(id, node.sdr);
-      this.lshBuckets.insert(id, node.sdr);
+      const sharedLsh = this.bitIntel && this.bitIntel.lsh ? this.bitIntel.lsh : null;
+      if (sharedLsh) sharedLsh.insert(id, node.sdr);
+      if (this.lshBuckets && this.lshBuckets !== sharedLsh) this.lshBuckets.insert(id, node.sdr);
 
       if (!node.oIds) {
         if (this.nodes.size < 50) {
@@ -322,14 +328,14 @@ export class GraphManager {
   updateNodeSDR(id, newSdr) {
     const node = this.nodes.get(id);
     if (node) {
+      const sharedLsh = this.bitIntel && this.bitIntel.lsh ? this.bitIntel.lsh : null;
       const oldSdr = node.sdr;
       if (oldSdr) {
-        this.lshBuckets.remove(id, oldSdr);
-        if (this.bitIntel && this.bitIntel.lsh) this.bitIntel.lsh.remove(id, oldSdr);
+        if (this.lshBuckets && this.lshBuckets !== sharedLsh) this.lshBuckets.remove(id, oldSdr);
+        if (sharedLsh) sharedLsh.remove(id, oldSdr);
       }
 
       node.sdr = newSdr;
-      this.lshBuckets.insert(id, newSdr);
       this.markDirty(id);
       this.updateMicroFeatures(node);
       if (this.bitIntel && this.bitIntel.adjMatrix) {
@@ -339,7 +345,8 @@ export class GraphManager {
         }
       }
 
-      if (this.bitIntel && this.bitIntel.lsh) this.bitIntel.lsh.insert(id, node.sdr);
+      if (sharedLsh) sharedLsh.insert(id, node.sdr);
+      if (this.lshBuckets && this.lshBuckets !== sharedLsh) this.lshBuckets.insert(id, node.sdr);
       if (oldSdr) {
         SDR.release(oldSdr);
       }
@@ -789,80 +796,323 @@ export class GraphManager {
     return Math.max(0.0, 1.0 - sim);
   }
 
-  compressGraph(sampleSize = 30) {
-    if (this._isCompressing) return;
-    if (this.nodeIds.length < 20) return;
-    if (this.bitIntel && this.bitIntel.batcher && this.bitIntel.batcher.queueDepth > 80) return;
+  _isProtectedOrStructured(node) {
+    if (!node || !node.sdr) return true;
+    if ((node.flags & 32) !== 0 || node.isCore === true) return true;
+    if (Array.isArray(node.structuredVerbs) && node.structuredVerbs.length > 0) return true;
+    const lbl = typeof node.lbl === "string" ? node.lbl : "";
+    if (
+      lbl.startsWith("fact_negation:") ||
+      lbl.startsWith("fact_locator:") ||
+      lbl.startsWith("octet_forest:") ||
+      lbl.startsWith("meta:") ||
+      lbl.startsWith("axiom:") ||
+      lbl.startsWith("goal:")
+    ) {
+      return true;
+    }
+    if (Array.isArray(node.oRels)) {
+      for (let i = 0; i < node.oRels.length; i++) {
+        const rel = node.oRels[i];
+        if (rel && (rel.startsWith("not_") || rel.includes("_in:"))) return true;
+      }
+    }
+    return false;
+  }
 
+  /**
+   * LSH-Indexed Priority-Queue Two-Part Minimum Description Length (MDL) Graph Compaction.
+   * Evaluates candidate pairs via O(1) LSH + chunk neighbors and merges only when
+   * L(Model) + L(Data|Model) strictly decreases under a bounded wall-clock budget.
+   */
+  compactGraphMDL(options = {}) {
+    const t0 = performance.now();
+    const budgetMs = Math.max(0.5, Number(options.budgetMs) || 2.5);
+    const sampleSize = Math.max(8, Number(options.sampleSize) || 48);
+    const maxMerges = Math.max(1, Number(options.maxMerges) || 24);
+    const emptyResult = {
+      mergedCount: 0,
+      evaluatedPairs: 0,
+      mdlBitsSaved: 0,
+      structuralCompactionRatio: this.structuralCompactionRatio || 0,
+      elapsedMs: 0,
+    };
+
+    if (this._isCompressing || this.nodeIds.length < 20) return emptyResult;
     this._isCompressing = true;
+    Profiler.start("GraphManager.compactGraphMDL");
+
+    let mergedCount = 0;
+    let evaluatedPairs = 0;
+    let mdlBitsSaved = 0;
+
     try {
-      this._batchPush(() => {
-        Profiler.start("GraphManager.compressGraph");
-        let mergedCount = 0;
-        try {
-          const totalNodes = this.nodeIds.length;
-          if (totalNodes < 20) return;
+      const totalNodes = this.nodeIds.length;
+      const actualSampleSize = Math.min(sampleSize, totalNodes);
 
-          const actualSampleSize = Math.min(sampleSize, totalNodes);
-          const startIndex = (this._compressCursor || 0) % totalNodes;
-          this._compressCursor = (startIndex + actualSampleSize) % totalNodes;
+      // 1. Assemble priority anchors (recent dirty tail FIRST so fresh duplicates compact immediately + explicit priority + active + rotating cursor)
+      const anchorIds = [];
+      const anchorSeen = new Set();
+      const pushAnchor = (id) => {
+        if (!id || anchorSeen.has(id) || anchorIds.length >= actualSampleSize) return;
+        anchorSeen.add(id);
+        anchorIds.push(id);
+      };
 
-          const processed = new Set();
-          for (let i = 0; i < actualSampleSize; i++) {
-            const idx = (startIndex + i) % totalNodes;
-            const idA = this.nodeIds[idx];
-            if (!idA || processed.has(idA)) continue;
-            const nodeA = this.nodes.get(idA);
-            if (!nodeA || !nodeA.sdr) continue;
+      const tailCap = Math.min(actualSampleSize, Math.max(12, Math.floor(actualSampleSize * 0.45)));
+      for (let i = totalNodes - 1; i >= 0 && anchorIds.length < tailCap; i--) {
+        pushAnchor(this.nodeIds[i]);
+      }
 
-            const candidates = this.lshBuckets.query(nodeA.sdr, 4);
-            for (const idB of candidates) {
-              if (idA === idB || processed.has(idB)) continue;
-              const nodeB = this.nodes.get(idB);
-              if (!nodeB || !nodeB.sdr) continue;
+      const priorityCap = Math.min(actualSampleSize, anchorIds.length + Math.max(4, Math.floor(actualSampleSize * 0.20)));
+      if (Array.isArray(options.priorityIds)) {
+        for (let i = 0; i < options.priorityIds.length && anchorIds.length < priorityCap; i++) {
+          pushAnchor(options.priorityIds[i]);
+        }
+      }
+      const activeCap = Math.min(actualSampleSize, anchorIds.length + Math.max(4, Math.floor(actualSampleSize * 0.15)));
+      if (this.activeNodeSet && this.activeNodeSet.size > 0) {
+        for (const id of this.activeNodeSet) {
+          if (anchorIds.length >= activeCap) break;
+          pushAnchor(id);
+        }
+      }
 
-              const sim = nodeA.sdr.hybridSimilarity(nodeB.sdr);
-              if (sim > 0.985) {
-                let overlap = 0;
-                if (this.bitIntel && this.bitIntel.adjMatrix) {
-                  overlap = this.bitIntel.adjMatrix.getStructuralSimilarity(idA, idB);
-                } else {
-                  const neighborsA = nodeA.oIds || [];
-                  const neighborsB = new Set(nodeB.oIds || []);
-                  let intersection = 0;
-                  for (const n of neighborsA) {
-                    if (neighborsB.has(n)) intersection++;
-                  }
-                  const minSize = Math.min(neighborsA.length, neighborsB.size);
-                  overlap = minSize === 0 ? 1 : intersection / minSize;
-                }
+      const startIndex = (this._compressCursor || 0) % totalNodes;
+      let cursorStep = 0;
+      for (let i = 0; i < totalNodes && anchorIds.length < actualSampleSize; i++) {
+        cursorStep = i + 1;
+        const idx = (startIndex + i) % totalNodes;
+        pushAnchor(this.nodeIds[idx]);
+      }
+      this._compressCursor = (startIndex + Math.max(1, cursorStep)) % Math.max(1, this.nodeIds.length);
 
-                if (overlap > 0.9) {
-                  this._mergeNodes(idA, idB);
-                  processed.add(idB);
-                  mergedCount++;
-                  break;
-                }
+      // 2. Build O(sampleSize) pigeonhole index on 4 non-microfeature words [1, 3, 5, 7]
+      const PIGEON_WORDS = [1, 3, 5, 7];
+      const wordMaps = [new Map(), new Map(), new Map(), new Map()];
+      const anchorNodes = [];
+      for (let i = 0; i < anchorIds.length; i++) {
+        const node = this.nodes.get(anchorIds[i]);
+        if (this._isProtectedOrStructured(node)) continue;
+        anchorNodes.push(node);
+        const sb = node.sdr.b;
+        for (let wi = 0; wi < 4; wi++) {
+          const val = sb[PIGEON_WORDS[wi]];
+          if (val === 0) continue;
+          let list = wordMaps[wi].get(val);
+          if (!list) {
+            list = [node.id];
+            wordMaps[wi].set(val, list);
+          } else if (list.length < 48) {
+            list.push(node.id);
+          }
+        }
+      }
+
+      // 3. Score selective LSH + O(1) word-pigeonhole + same-chunk pairs using Two-Part MDL with Union-Find source tracking
+      const pairHeap = new MinHeap((a, b) => b.bitsSaved - a.bitsSaved);
+      const seenPairs = new Set();
+      const queuedSource = new Set();
+      const targetMergeCount = new Map();
+      const scanDeadline = t0 + budgetMs * 0.45;
+      const lshDirect = (this.lshBuckets && this.lshBuckets.levels && this.lshBuckets.levels[0])
+        ? this.lshBuckets.levels[0]
+        : this.lshBuckets;
+      const hashBuf = lshDirect ? lshDirect._hashBuf : null;
+      const MAX_CANDS_PER_ANCHOR = 8;
+
+      for (let aIdx = 0; aIdx < anchorNodes.length; aIdx++) {
+        if (queuedSource.size >= maxMerges || (aIdx >= 16 && performance.now() >= scanDeadline) || (performance.now() - t0 >= budgetMs * 0.85)) break;
+        const nodeA = anchorNodes[aIdx];
+        const idA = nodeA.id;
+        if (queuedSource.has(idA)) continue;
+
+        const sbA = nodeA.sdr.b;
+        const popA = nodeA._mdlPopVer === sbA[0] ? nodeA._mdlPop : (nodeA._mdlPop = nodeA.sdr.popcount(), nodeA._mdlPopVer = sbA[0], nodeA._mdlPop);
+
+        const candidateIds = new Set();
+
+        // 3a. O(1) Pigeonhole exact/near-duplicate hits across [1, 3, 5, 7]
+        for (let wi = 0; wi < 4 && candidateIds.size < MAX_CANDS_PER_ANCHOR; wi++) {
+          const val = sbA[PIGEON_WORDS[wi]];
+          if (val === 0) continue;
+          const matches = wordMaps[wi].get(val);
+          if (matches && matches.length > 1) {
+            for (let m = 0; m < matches.length && candidateIds.size < MAX_CANDS_PER_ANCHOR; m++) {
+              const cid = matches[m];
+              if (cid !== idA && !queuedSource.has(cid)) candidateIds.add(cid);
+            }
+          }
+        }
+
+        // 3b. Multi-band LSH selective buckets across all bands (avoids h===0 bucket starvation)
+        if (candidateIds.size < MAX_CANDS_PER_ANCHOR && lshDirect && lshDirect.tables && typeof lshDirect._hashAll === "function") {
+          const hashes = lshDirect._hashAll(nodeA.sdr, hashBuf);
+          const numBands = lshDirect.bands;
+          for (let b = 0; b < numBands && candidateIds.size < MAX_CANDS_PER_ANCHOR; b++) {
+            const h = hashes[b];
+            const bucket = lshDirect.tables[b].get(h);
+            if (!bucket || bucket.length < 2) continue;
+            if (h === 0 && bucket.length > 32) continue;
+            const step = bucket.length > 16 ? Math.ceil(bucket.length / 16) : 1;
+            let addedFromBand = 0;
+            for (let j = bucket.length - 1; j >= 0 && addedFromBand < 8 && candidateIds.size < MAX_CANDS_PER_ANCHOR; j -= step) {
+              const item = bucket[j];
+              const cid = item && item.id !== undefined ? item.id : item;
+              if (cid && cid !== idA && !queuedSource.has(cid)) {
+                if (item && item.pop !== undefined && Math.abs(item.pop - popA) > 16) continue;
+                candidateIds.add(cid);
+                addedFromBand++;
               }
             }
-            processed.add(idA);
           }
-
-          if (mergedCount > 0) {
-            this.version++;
-            bus.emit("SYS_LOG", {
-              type: "GRAPH",
-              msg: `Graph compressed: ${mergedCount} redundant nodes merged.`,
-            });
-          }
-        } finally {
-          this._isCompressing = false;
-          Profiler.end("GraphManager.compressGraph");
         }
+
+        // 3c. O(1) local cognitive chunk tail check (only when sparse LSH/word hits < 6)
+        if (candidateIds.size < 6 && this.chunkManager && typeof this.chunkManager.getChunkForNode === "function") {
+          const chunk = this.chunkManager.getChunkForNode(idA);
+          if (chunk && chunk.nodeIds && chunk.nodeIds.size > 1) {
+            let chunkCount = 0;
+            for (const cid of chunk.nodeIds) {
+              if (cid !== idA && !queuedSource.has(cid)) {
+                candidateIds.add(cid);
+                if (++chunkCount >= 6 || candidateIds.size >= MAX_CANDS_PER_ANCHOR) break;
+              }
+            }
+          }
+        }
+
+        for (const idB of candidateIds) {
+          if ((evaluatedPairs & 7) === 7 && performance.now() >= scanDeadline) break;
+          if (idB === idA || queuedSource.has(idB) || queuedSource.has(idA)) continue;
+          const pairKey = idA < idB ? `${idA}::${idB}` : `${idB}::${idA}`;
+          if (seenPairs.has(pairKey)) continue;
+          seenPairs.add(pairKey);
+
+          const nodeB = this.nodes.get(idB);
+          if (this._isProtectedOrStructured(nodeB)) continue;
+
+          evaluatedPairs++;
+          const sbB = nodeB.sdr.b;
+          const vP = Bitwise.vectorPopcounts256(sbA, 0, sbB, 0);
+          if (Math.abs(vP.popA - vP.popB) > 16) continue;
+          const jaccard = vP.union > 0 ? vP.intersect / vP.union : 0;
+          const denom = Math.sqrt(vP.popA * vP.popB);
+          const sim = 0.5 * jaccard + 0.5 * (denom > 0 ? vP.intersect / denom : 0);
+          if (sim < 0.90) continue;
+
+          const neighborsA = nodeA.oIds || [];
+          const neighborsB = nodeB.oIds || [];
+          const minDeg = Math.min(neighborsA.length, neighborsB.length);
+          let intersection = 0;
+          if (minDeg === 1 && neighborsA.length === 1 && neighborsB.length === 1) {
+            if (neighborsA[0] === neighborsB[0]) intersection = 1;
+          } else if (minDeg > 0) {
+            if (neighborsA.length * neighborsB.length <= 24) {
+              for (let k = 0; k < neighborsA.length; k++) {
+                if (neighborsB.indexOf(neighborsA[k]) !== -1) intersection++;
+              }
+            } else {
+              const setB = new Set(neighborsB);
+              for (let k = 0; k < neighborsA.length; k++) {
+                if (setB.has(neighborsA[k])) intersection++;
+              }
+            }
+          }
+          const overlap = minDeg === 0 ? 1 : intersection / minDeg;
+          if (minDeg === 0 && sim < 0.96) continue;
+          if (minDeg > 0 && overlap < 0.65 && !(sim >= 0.985 && intersection >= 1)) continue;
+
+          // Canonical target keeps higher belief/connectivity (and never picks an already-queued source)
+          const scoreA = (nodeA.blf || 0.5) + neighborsA.length * 0.05;
+          const scoreB = (nodeB.blf || 0.5) + neighborsB.length * 0.05;
+          const target = scoreA >= scoreB ? nodeA : nodeB;
+          const source = scoreA >= scoreB ? nodeB : nodeA;
+          if (queuedSource.has(target.id) || queuedSource.has(source.id)) continue;
+
+          const srcB0 = source.sdr.b[0];
+          let kSource = source._mdlKVer === srcB0 ? source._mdlK : -1;
+          if (kSource < 0) {
+            kSource = BitwiseMDLCompressor.estimateKolmogorovComplexity(source.sdr);
+            source._mdlK = kSource;
+            source._mdlKVer = srcB0;
+          }
+          const residualBits = Math.max(0, vP.popA + vP.popB - (vP.intersect << 1));
+          const nonOverlapEdges = Math.max(0, (source.oIds?.length || 0) - intersection);
+          const edgeTransferCost = nonOverlapEdges * 8;
+          const bitsSaved = kSource + 32 - (residualBits + edgeTransferCost);
+
+          if (bitsSaved > 0) {
+            pairHeap.push({
+              targetId: target.id,
+              sourceId: source.id,
+              bitsSaved,
+            });
+            queuedSource.add(source.id);
+            const tCount = (targetMergeCount.get(target.id) || 0) + 1;
+            targetMergeCount.set(target.id, tCount);
+            if (source.id === idA || tCount >= 4) break;
+          }
+        }
+      }
+
+      // 4. Apply highest-MDL-gain merges greedily within remaining time budget
+      const mergedIds = new Set();
+      while (!pairHeap.isEmpty() && mergedCount < maxMerges && (mergedCount === 0 || performance.now() - t0 < budgetMs)) {
+        const best = pairHeap.pop();
+        if (!best || mergedIds.has(best.targetId) || mergedIds.has(best.sourceId)) continue;
+        const target = this.nodes.get(best.targetId);
+        const source = this.nodes.get(best.sourceId);
+        if (this._isProtectedOrStructured(target) || this._isProtectedOrStructured(source)) continue;
+
+        this._mergeNodes(best.targetId, best.sourceId);
+        mergedIds.add(best.sourceId);
+        mergedCount++;
+        mdlBitsSaved += best.bitsSaved;
+      }
+
+      if (mergedCount > 0) {
+        this.version++;
+        this.totalMdlBitsSaved = (this.totalMdlBitsSaved || 0) + mdlBitsSaved;
+        this.lastMdlBitsSaved = mdlBitsSaved;
+        this.totalCompactedNodes = (this.totalCompactedNodes || 0) + mergedCount;
+        this.structuralCompactionRatio = Number(
+          (this.totalMdlBitsSaved / Math.max(1, this.nodes.size * 64)).toFixed(4)
+        );
+        bus.emit("SYS_LOG", {
+          type: "GRAPH",
+          msg: `MDL Graph Compaction: merged ${mergedCount} redundant nodes (saved ${mdlBitsSaved} MDL bits).`,
+        });
+      }
+    } finally {
+      this._isCompressing = false;
+      Profiler.end("GraphManager.compactGraphMDL");
+    }
+
+    return {
+      mergedCount,
+      evaluatedPairs,
+      mdlBitsSaved,
+      structuralCompactionRatio: this.structuralCompactionRatio || 0,
+      elapsedMs: Number((performance.now() - t0).toFixed(3)),
+    };
+  }
+
+  compressGraph(sampleSize = 30, options = {}) {
+    if (this._isCompressing) return null;
+    if (this.nodeIds.length < 20) return null;
+    if (!options.force && this.bitIntel && this.bitIntel.batcher && this.bitIntel.batcher.queueDepth > 120) return null;
+    try {
+      return this.compactGraphMDL({
+        sampleSize,
+        budgetMs: options.budgetMs ?? 2.2,
+        maxMerges: options.maxMerges ?? 16,
+        priorityIds: options.priorityIds,
       });
     } catch (e) {
       this._isCompressing = false;
       console.error("Compression error:", e);
+      return null;
     }
   }
 
@@ -872,7 +1122,8 @@ export class GraphManager {
     const source = this.nodes.get(sourceId);
     if (!target || !source) return;
 
-    target.act = Math.min(1.0, target.act + (source.act || 0));
+    target.blf = Math.max(target.blf || 0.5, source.blf || 0.5);
+    target.act = Math.min(1.0, (target.act || 0.5) + (source.act || 0) * 0.5);
 
     // 1. Transfer outgoing edges from source to target
     if (source.oIds) {
@@ -1019,10 +1270,14 @@ export class GraphManager {
     const nodeToRemove = this.nodes.get(id);
     if (nodeToRemove) {
       if (nodeToRemove.flags & 32) bus.emit("SYS_AXIOM_DIRTY");
-      if (this.bitIntel && this.bitIntel.lsh) this.bitIntel.lsh.remove(id, nodeToRemove.sdr);
-      if (nodeToRemove.sdr) {
+      const sharedLsh = this.bitIntel && this.bitIntel.lsh ? this.bitIntel.lsh : null;
+      if (sharedLsh) sharedLsh.remove(id, nodeToRemove.sdr);
+      if (this.lshBuckets && this.lshBuckets !== sharedLsh) {
         this.lshBuckets.remove(id, nodeToRemove.sdr);
+      }
+      if (nodeToRemove.sdr) {
         SDR.release(nodeToRemove.sdr);
+        nodeToRemove.sdr = null;
       }
     }
 

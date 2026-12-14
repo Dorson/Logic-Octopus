@@ -16,11 +16,15 @@ export class LongHorizonFlywheelEngine {
     this.agent = agent;
     this.cycleCount = 0;
     this.lastEntropy = 0.50;
+    this.lastStructuralEntropy = 0.50;
     this.lastWisdom = 50.0;
     this.lastTheorems = 0;
     this.lastPacBound = 0.50;
     this.lastLyapunov = 1.15;
     this._preConflictEntropy = null;
+    this._samplingCursor = 0;
+    this._lastGraphMdlBits = 0;
+    this.totalMdlBitsSaved = 0;
     this.totalTensorsReclaimed = 0;
     this.totalCompactedAxioms = 0;
     this.history = [];
@@ -69,22 +73,24 @@ export class LongHorizonFlywheelEngine {
   }
 
   /**
-   * Performs genuine Minimum Description Length (MDL) compaction and conflict-grounded MDLF negative-entropy stabilization.
+   * Performs O(1) bounded SDR sampling, Two-Part MDL structural compaction,
+   * and conflict-grounded MDLF negative-entropy stabilization.
    */
   stepCycle(metrics = {}) {
     const t0 = performance.now();
     this.cycleCount++;
 
-    // 1. Gather salience-active + strided full-graph SDRs and prune stale zero-strength ephemeral nodes
+    // 1. O(1) bounded sampling across active working memory + cursor-rotated nodeIds slice
     const activeSDRs = [];
     const seenNodeIds = new Set();
     let prunedLowEvidence = 0;
+    const graph = this.agent?.graph;
 
-    const wmSet = this.agent?.workingMemory?.activeNodeSet;
-    if (wmSet && this.agent?.graph?.nodes) {
+    const wmSet = this.agent?.workingMemory?.activeNodeSet || graph?.activeNodeSet;
+    if (wmSet && graph?.nodes) {
       for (const id of wmSet) {
         if (activeSDRs.length >= 24) break;
-        const node = this.agent.graph.nodes.get(id);
+        const node = graph.nodes.get(id);
         if (node && node.sdr) {
           activeSDRs.push(node.sdr);
           seenNodeIds.add(id);
@@ -92,34 +98,76 @@ export class LongHorizonFlywheelEngine {
       }
     }
 
-    if (this.agent?.graph?.nodes) {
-      const totalNodes = this.agent.graph.nodes.size;
+    if (graph?.nodes && Array.isArray(graph.nodeIds) && graph.nodeIds.length > 0) {
+      const totalNodes = graph.nodeIds.length;
       const sampleCap = 64;
-      const stride = Math.max(1, Math.floor(totalNodes / Math.max(1, sampleCap - activeSDRs.length)));
-      let idx = 0;
+      const remaining = Math.max(0, sampleCap - activeSDRs.length);
+      const stride = Math.max(1, Math.floor(totalNodes / Math.max(1, remaining)));
+      let cursor = (this._samplingCursor || 0) % totalNodes;
       const toRemoveIds = [];
-      for (const [id, node] of this.agent.graph.nodes.entries()) {
-        if (node && node.blf !== undefined && node.blf < 0.05 && (!node.oIds || node.oIds.length === 0) && !(node.flags & 32)) {
+
+      for (let i = 0; i < remaining && i < totalNodes; i++) {
+        const id = graph.nodeIds[cursor];
+        cursor = (cursor + stride) % totalNodes;
+        const node = graph.nodes.get(id);
+        if (!node) continue;
+        if (
+          node.blf !== undefined &&
+          node.blf < 0.05 &&
+          (!node.oIds || node.oIds.length === 0) &&
+          !(node.flags & 32) &&
+          !node.isCore &&
+          !(Array.isArray(node.structuredVerbs) && node.structuredVerbs.length > 0)
+        ) {
           toRemoveIds.push(id);
           continue;
         }
-        if (activeSDRs.length < sampleCap && !seenNodeIds.has(id) && (idx % stride === 0) && node && node.sdr) {
+        if (!seenNodeIds.has(id) && node.sdr) {
           activeSDRs.push(node.sdr);
           seenNodeIds.add(id);
         }
-        idx++;
       }
+      this._samplingCursor = (cursor + 1) % Math.max(1, graph.nodeIds.length);
+
       for (const removeId of toRemoveIds) {
-        if (typeof this.agent.graph.removeNode === "function") {
-          this.agent.graph.removeNode(removeId, true);
+        if (typeof graph.removeNode === "function") {
+          graph.removeNode(removeId, true);
         } else {
-          this.agent.graph.nodes.delete(removeId);
+          graph.nodes.delete(removeId);
         }
         prunedLowEvidence++;
       }
     }
 
-    // 2. Measure SDR Shannon entropy + MDLF PAC-Bayes Lyapunov + SMC normalized entropy
+    // Check active graph-grounded unresolved conflicts
+    let unresolvedCount = 0;
+    if (typeof this.agent?.cognition?._collectConflictState === "function") {
+      unresolvedCount = this.agent.cognition._collectConflictState().unresolvedCount || 0;
+    } else {
+      const sCount = this.agent?.knowledge?.getStructuredConflictSummary?.()?.totalConflicts || 0;
+      const jCount = this.agent?.truthMaintenanceEngine?.getActiveConflictMetrics?.()?.activeExternalNogoodCount || 0;
+      unresolvedCount = sCount + jCount;
+    }
+
+    // 2. Bounded Two-Part MDL structural compaction (only when consistent; never deletes conflicts)
+    if (
+      unresolvedCount === 0 &&
+      (this.cycleCount % 4 === 0 || metrics.runMdlCompaction) &&
+      graph &&
+      typeof graph.compactGraphMDL === "function"
+    ) {
+      const compactOpts = metrics.runMdlCompaction
+        ? { budgetMs: 2.2, sampleSize: 48, maxMerges: 16 }
+        : { budgetMs: 0.9, sampleSize: 28, maxMerges: 8 };
+      graph.compactGraphMDL(compactOpts);
+    }
+
+    const currentTotalMdlBits = Math.max(0, Number(graph?.totalMdlBitsSaved) || 0);
+    const cycleMdlBitsSaved = Math.max(0, currentTotalMdlBits - (this._lastGraphMdlBits || 0));
+    this._lastGraphMdlBits = currentTotalMdlBits;
+    this.totalMdlBitsSaved = currentTotalMdlBits;
+
+    // 3. Measure SDR Shannon entropy + MDLF PAC-Bayes Lyapunov + SMC normalized entropy
     const smc = this.agent?.smc || particleFilterSMCEngine;
     const mdlf = this.agent?.mdlfEngine || this.agent?.mdlf || mirrorDescentLyapunovFlowEngine;
     const sdrEntropy = this.computeShannonEntropy(activeSDRs);
@@ -135,16 +183,6 @@ export class LongHorizonFlywheelEngine {
       rawEntropy = Number((0.65 * sdrEntropy + 0.35 * smc.getNormalizedEntropy()).toFixed(4));
     }
 
-    // Check active graph-grounded unresolved conflicts
-    let unresolvedCount = 0;
-    if (typeof this.agent?.cognition?._collectConflictState === "function") {
-      unresolvedCount = this.agent.cognition._collectConflictState().unresolvedCount || 0;
-    } else {
-      const sCount = this.agent?.knowledge?.getStructuredConflictSummary?.()?.totalConflicts || 0;
-      const jCount = this.agent?.truthMaintenanceEngine?.getActiveConflictMetrics?.()?.activeExternalNogoodCount || 0;
-      unresolvedCount = sCount + jCount;
-    }
-
     // Internal thought-chain tags and caller-supplied theorem counts are not evidence receipts.
     const theorems = Math.max(0, Number(this.agent?.theoremsCount) || 0);
     const evidenceLedger = this.agent?.epistemicEvidenceLedger;
@@ -158,7 +196,7 @@ export class LongHorizonFlywheelEngine {
       evidenceValidation.evidenceGain > 0
     );
 
-    let smcCompacted = 0;
+    let smcCompacted = cycleMdlBitsSaved > 0 ? 1 : 0;
     let mdlfStep = null;
     // Internal sampler / representation movement is not evidence gain.
     // MDLF learning advances only after this cycle consumes a validated receipt.
@@ -190,6 +228,22 @@ export class LongHorizonFlywheelEngine {
       }
     }
 
+    const mdlScaleDenom = Math.max(4096, (graph?.nodes?.size || 0) * 16);
+    const mdlStructuralContraction = cycleMdlBitsSaved > 0
+      ? Number(Math.min(0.03, Math.max(0.0005, cycleMdlBitsSaved / mdlScaleDenom)).toFixed(4))
+      : 0;
+
+    if (cycleMdlBitsSaved > 0 && unresolvedCount === 0) {
+      this.lastStructuralEntropy = Number(
+        Math.max(0.02, Math.min(this.lastStructuralEntropy, rawEntropy) - mdlStructuralContraction).toFixed(4)
+      );
+      this.lastLyapunov = Number(Math.max(0.05, this.lastLyapunov - mdlStructuralContraction * 0.5).toFixed(4));
+    } else if (unresolvedCount === 0) {
+      this.lastStructuralEntropy = Number(Math.min(this.lastStructuralEntropy, rawEntropy).toFixed(4));
+    } else {
+      this.lastStructuralEntropy = Number(Math.max(this.lastStructuralEntropy, rawEntropy).toFixed(4));
+    }
+
     const priorEntropy = this.lastEntropy;
     let entropy;
     if (unresolvedCount > 0) {
@@ -200,23 +254,47 @@ export class LongHorizonFlywheelEngine {
         ? this.agent.cognition._computeConflictFloor(unresolvedCount, this._preConflictEntropy)
         : Number((this._preConflictEntropy + (0.94 - this._preConflictEntropy) * (1.0 - Math.exp(-0.55 * unresolvedCount))).toFixed(4));
       entropy = Math.min(0.95, Math.max(conflictFloor, rawEntropy));
-    } else if (this._preConflictEntropy !== null && newEvidenceArrived) {
+    } else if (this._preConflictEntropy !== null) {
       const basePre = this._preConflictEntropy;
-      const contractedMax = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
-      entropy = Math.min(priorEntropy, rawEntropy, contractedMax);
+      if (newEvidenceArrived) {
+        const contractedMax = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+        entropy = Math.min(priorEntropy, rawEntropy, contractedMax);
+      } else if (cycleMdlBitsSaved > 0) {
+        // Release temporary conflict surcharge + apply genuine structural MDL bit reduction
+        entropy = Number(Math.max(0.02, basePre - mdlStructuralContraction).toFixed(4));
+      } else {
+        // Conflict retracted/retired without independent confirmation:
+        // release ONLY the temporary conflict surcharge back to pre-conflict entropy.
+        entropy = Number(Math.max(0.002, basePre).toFixed(4));
+      }
       this._preConflictEntropy = null;
+    } else if (newEvidenceArrived) {
+      entropy = Number(Math.max(0.002, Math.min(priorEntropy, rawEntropy) - mdlStructuralContraction).toFixed(4));
+    } else if (cycleMdlBitsSaved > 0) {
+      // Genuine MDL bit compaction reduces structural complexity without exceeding priorEntropy
+      entropy = Number(Math.max(0.02, priorEntropy - mdlStructuralContraction).toFixed(4));
     } else {
-      // Raw graph / sampler entropy is representational. Without new validated
-      // evidence it may raise uncertainty, but cannot contract epistemic entropy.
-      entropy = newEvidenceArrived
-        ? Math.min(priorEntropy, rawEntropy)
-        : Math.max(priorEntropy, rawEntropy);
+      // Idle cycle with no new evidence and no MDL compaction: remain strictly invariant (ΔH = 0)
+      entropy = priorEntropy;
     }
 
     const deltaEntropy = Number((entropy - priorEntropy).toFixed(4));
     this.lastEntropy = entropy;
 
-    // 3. Honest theorem / functor / consensus telemetry synced with MDLF Lyapunov contraction
+    // Sync unified agent entropy downward ONLY on genuine structural MDL contraction or validated evidence when consistent
+    if (
+      unresolvedCount === 0 &&
+      (cycleMdlBitsSaved > 0 || newEvidenceArrived) &&
+      this.agent &&
+      Number.isFinite(this.agent.entropy)
+    ) {
+      const pendingCognitionPre = this.agent?.cognition?._preConflictEntropy;
+      if (pendingCognitionPre === null || pendingCognitionPre === undefined) {
+        this.agent.entropy = Number(Math.max(0.02, Math.min(this.agent.entropy, entropy)).toFixed(4));
+      }
+    }
+
+    // 4. Honest theorem / functor / consensus telemetry synced with MDLF Lyapunov contraction
     this.lastTheorems = Math.max(this.lastTheorems, theorems);
 
     const fidelity = metrics.functorFidelity !== undefined
@@ -245,7 +323,10 @@ export class LongHorizonFlywheelEngine {
       cycle: this.cycleCount,
       wisdom: this.lastWisdom,
       entropy,
+      structuralEntropy: this.lastStructuralEntropy,
       deltaEntropy,
+      mdlBitsSaved: cycleMdlBitsSaved,
+      totalMdlBitsSaved: this.totalMdlBitsSaved,
       pacBound: this.lastPacBound,
       lyapunovPotential: this.lastLyapunov,
       reclaimed,
@@ -265,7 +346,7 @@ export class LongHorizonFlywheelEngine {
     if (this.cycleCount % 5 === 0) {
       ThoughtLogger.log(
         "FLYWHEEL",
-        `[Flywheel Cycle #${this.cycleCount}] Wisdom: ${this.lastWisdom.toFixed(2)} | Entropy: ${entropy.toFixed(4)} (ΔH: ${deltaEntropy >= 0 ? "+" : ""}${deltaEntropy.toFixed(4)}) | PAC: ${this.lastPacBound.toFixed(4)} | Reclaimed: ${this.totalTensorsReclaimed} tensors`,
+        `[Flywheel Cycle #${this.cycleCount}] Wisdom: ${this.lastWisdom.toFixed(2)} | Entropy: ${entropy.toFixed(4)} (ΔH: ${deltaEntropy >= 0 ? "+" : ""}${deltaEntropy.toFixed(4)}) | PAC: ${this.lastPacBound.toFixed(4)} | MDL Saved: ${this.totalMdlBitsSaved}b`,
         "wisdom"
       );
     }
@@ -278,6 +359,8 @@ export class LongHorizonFlywheelEngine {
       cycleCount: this.cycleCount,
       currentWisdom: this.lastWisdom,
       currentEntropy: this.lastEntropy,
+      structuralEntropy: this.lastStructuralEntropy,
+      totalMdlBitsSaved: this.totalMdlBitsSaved,
       pacBound: this.lastPacBound,
       lyapunovPotential: this.lastLyapunov,
       totalTensorsReclaimed: this.totalTensorsReclaimed,

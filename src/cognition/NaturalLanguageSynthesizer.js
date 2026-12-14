@@ -2280,7 +2280,7 @@ export class NaturalLanguageSynthesizer {
       if (trimmed.length < 3) return false;
       const low = trimmed.toLowerCase();
       if (low === cleanConcept || low === subjPhrase) return false;
-      if (/^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|\d+)$/i.test(low)) return false;
+      if (/^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|regarding|concerning|about|around|into|onto|upon|with|from|for|by|as|\d+)$/i.test(low)) return false;
       if (/^(?:file:|tool:|affordance:|macro_|syn_|bit_|oct_)/i.test(low)) return false;
       const words = trimmed.split(/\s+/).filter(Boolean);
       return words.length > 0 && words.every(w => Sys.isNaturalLanguageToken(w));
@@ -4941,8 +4941,9 @@ export class NaturalLanguageSynthesizer {
 
     const capV = v.charAt(0).toUpperCase() + v.slice(1);
     const article = n.toLowerCase().startsWith("the ") ? "" : "the ";
+    const prep = ["for", "within", "across"][(verbSlot + nounSlot) % 3];
 
-    return `${capV} ${article}${n} regarding ${groundedTarget}`;
+    return `${capV} ${article}${n} ${prep} ${groundedTarget}`;
   }
 
   static synthesizeSyllogismResponse(truth, subject, predicate, quant, reason) {

@@ -127,6 +127,27 @@ export const UI = {
         console.warn(`[SYS_LOG WARN] ${msg}`);
       }
     }
+    if (type !== "ERR" && type !== "WARN" && type !== "THK_CHAIN" && typeof msg === "string") {
+      if (!this._recentFeedDedupe) this._recentFeedDedupe = [];
+      let normMsg = msg.replace(/\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
+      if (normMsg.startsWith("dreaming: discovered conceptual bridge!")) {
+        normMsg = "dreaming: discovered conceptual bridge!";
+      } else if (type === "VFS" && normMsg.startsWith("file saved to vfs:")) {
+        normMsg = "vfs:file saved to vfs";
+      } else if (type === "INTERPLAY" && normMsg.includes("weakly entailed; lacks contextual support")) {
+        normMsg = "interplay:weakly entailed";
+      } else if (normMsg.startsWith("tot path discovered:")) {
+        normMsg = "tot:path discovered";
+      }
+      const normKey = `${type}:${normMsg}`;
+      const nowMs = Date.now();
+      this._recentFeedDedupe = this._recentFeedDedupe.filter((item) => nowMs - item.ts < 15000);
+      if (this._recentFeedDedupe.some((item) => item.key === normKey)) {
+        return;
+      }
+      this._recentFeedDedupe.push({ key: normKey, ts: nowMs });
+      if (this._recentFeedDedupe.length > 32) this._recentFeedDedupe.shift();
+    }
     const el = UIUtils.clone("tpl-term-row");
     UIUtils.setText(el, ".t-ts", Sys.time());
     const msgEl = el.querySelector(".t-msg");

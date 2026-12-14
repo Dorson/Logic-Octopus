@@ -433,10 +433,14 @@ export class GlobalWorkspaceOrchestrator {
           }
       }
 
-      // Cognitive Coherence Feedback: Conscious ignition reinforces coherence and relieves entropy
+      // Cognitive Coherence Feedback: Conscious ignition reinforces structural coherence when consistent
       if (this.agent) {
-          this.agent.coherence = Math.min(1.0, (this.agent.coherence || 0.5) + 0.04);
-          this.agent.entropy = Math.max(0.0, (this.agent.entropy || 0.2) - 0.03);
+          const unresolved = typeof this.agent.cognition?._collectConflictState === "function"
+              ? (this.agent.cognition._collectConflictState().unresolvedCount || 0)
+              : 0;
+          if (unresolved === 0) {
+              this.agent.coherence = Math.min(0.98, (this.agent.coherence || 0.5) + 0.01);
+          }
       }
   }
 

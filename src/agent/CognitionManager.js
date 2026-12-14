@@ -179,7 +179,7 @@ export class CognitionManager {
 
     // A context partition changes representation, not the truth status of either claim.
     // Preserve remaining conflict pressure, but do not grant a global certainty contraction.
-    if (options.contextScopedPartition || options.conflictStateChanged) {
+    if (options.contextScopedPartition) {
       if (unresolvedCount > 0) {
         if (this._preConflictEntropy === null) this._preConflictEntropy = prevEntropy;
         this._lastUnresolvedConflicts = unresolvedCount;
@@ -202,25 +202,28 @@ export class CognitionManager {
       return a.entropy;
     }
 
-    if (this._preConflictEntropy !== null || (options.contradictionResolved && this._lastUnresolvedConflicts > 0)) {
-      if (!(ledgerGain > 0)) {
-        // Conflict disappearance / correction is not independent confirmation.
-        this._preConflictEntropy = null;
-        this._lastUnresolvedConflicts = 0;
-        return prevEntropy;
-      }
+    if (
+      this._preConflictEntropy !== null ||
+      options.conflictStateChanged ||
+      (options.contradictionResolved && this._lastUnresolvedConflicts > 0)
+    ) {
       const basePre = this._preConflictEntropy !== null ? this._preConflictEntropy : prevEntropy;
-      const mdlf = a.mdlfEngine || a.mdlf;
-      if (mdlf && typeof mdlf.stepWisdomLyapunov === "function" && options.stepMdlf !== false) {
-        mdlf.stepWisdomLyapunov({
-          evidenceGain: Math.max(0, Math.min(1, ledgerGain)),
-          contradictionResolved: true,
-          noiseLevel: 0
-        });
+      if (ledgerGain > 0) {
+        const mdlf = a.mdlfEngine || a.mdlf;
+        if (mdlf && typeof mdlf.stepWisdomLyapunov === "function" && options.stepMdlf !== false) {
+          mdlf.stepWisdomLyapunov({
+            evidenceGain: Math.max(0, Math.min(1, ledgerGain)),
+            contradictionResolved: true,
+            noiseLevel: 0
+          });
+        }
+        a.entropy = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
+        a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
+      } else {
+        // Genuine retraction / JTMS resolution removes the active contradiction surcharge
+        // without granting bonus certainty below the pre-conflict baseline.
+        a.entropy = Number(Math.max(0.02, Math.min(prevEntropy, basePre)).toFixed(4));
       }
-      const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
-      a.entropy = contracted;
-      a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
       this._preConflictEntropy = null;
       this._lastUnresolvedConflicts = 0;
       return a.entropy;
@@ -366,25 +369,24 @@ export class CognitionManager {
       const conflictFloor = this._computeConflictFloor(unresolvedCount, this._preConflictEntropy);
       a.entropy = Math.min(0.95, Math.max(0.02, conflictFloor));
     } else if (this._preConflictEntropy !== null) {
-      const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
+      const nextEntropy = Number(Math.min(1.0, Math.max(0.02, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
+      const basePre = this._preConflictEntropy;
       if (wisdomDeltaGain) {
-        const basePre = this._preConflictEntropy;
         const contracted = Math.max(0.002, Number((basePre * 0.88).toFixed(4)));
         a.entropy = Math.min(contracted, nextEntropy);
         a.coherence = Number(Math.min(0.98, Math.max(0.55, (a.coherence ?? 0.5) + 0.03)).toFixed(4));
       } else {
-        // The conflict is no longer represented, but without validated evidence
-        // epistemic uncertainty is not permitted to contract.
-        a.entropy = Math.max(prevEntropy, nextEntropy);
+        // Release the active-conflict surcharge back to the pre-conflict baseline.
+        a.entropy = Number(Math.max(0.02, Math.min(prevEntropy, basePre)).toFixed(4));
       }
       this._preConflictEntropy = null;
       this._lastUnresolvedConflicts = 0;
     } else {
       this._lastUnresolvedConflicts = 0;
-      const nextEntropy = Number(Math.min(1.0, Math.max(0.002, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
-      // Without validated evidence, structural metrics may raise uncertainty but
-      // must not claim a reduction in epistemic uncertainty.
-      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : Math.max(prevEntropy, nextEntropy);
+      const nextEntropy = Number(Math.min(1.0, Math.max(0.02, 0.75 * prevEntropy + 0.25 * targetEntropy)).toFixed(4));
+      // When consistent (0 conflicts) and structural disorder is low, hold steady instead of dragging contracted entropy up toward solver baseline.
+      const disorderAdjusted = structuralDisorder > 0.35 ? nextEntropy : prevEntropy;
+      a.entropy = wisdomDeltaGain ? Math.min(prevEntropy, nextEntropy) : Math.max(prevEntropy, disorderAdjusted);
     }
 
     // FLYWHEEL INTEGRATION: Critical Entropy Overload -> Autonomic Sleep/Consolidation
@@ -423,7 +425,7 @@ export class CognitionManager {
     // Bitwise Self-Modification (Neuro-Plasticity, cadence-gated to avoid multi-pass SemanticSpace stalls)
     if (plasticityChance > 0 && (now - this._lastPlasticityTime) >= 15000 && RNG.next() < plasticityChance) {
       this._lastPlasticityTime = now;
-      const nsrRes = a.reasoning.logicEngine.nsr.matureAsync();
+      const nsrRes = a.reasoning?.logicEngine?.nsr?.matureAsync?.();
       const transformerRes = BitIntel.transformer.mature();
       const prunedSemantic = semanticSpace.prune();
       const auditRes = semanticSpace.audit();
@@ -498,8 +500,11 @@ export class CognitionManager {
           a.state = "MEDITATING";
           try {
             const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
-            a.entropy = Math.max(minFloor, a.entropy - 0.4);
-            if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.2);
+            if (minFloor > 0) {
+              a.entropy = Math.max(minFloor, a.entropy);
+            } else {
+              a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+            }
           } finally {
             a.state = "ONLINE";
           }
@@ -664,8 +669,11 @@ export class CognitionManager {
                   a.workingMemory.contextSDR.blendMut(res.condensedSDR, 0.25);
                 }
                 const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
-                if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.05);
-                a.entropy = Math.max(minFloor, a.entropy - 0.04);
+                if (minFloor > 0) {
+                  a.entropy = Math.max(minFloor, a.entropy);
+                } else {
+                  a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.02);
+                }
                 UI.log("THK", res.summary);
               }
               SDR.release(res.condensedSDR);
@@ -1420,8 +1428,11 @@ export class CognitionManager {
       }
 
       const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
-      a.entropy = Math.max(minFloor, a.entropy - 0.01); // Synthesis reduces entropy when consistent
-      if (minFloor === 0) a.coherence = Math.min(1, a.coherence + 0.005);
+      if (minFloor > 0) {
+        a.entropy = Math.max(minFloor, a.entropy);
+      } else {
+        a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.005);
+      }
       bus.emit("SYS_LOG", {
         type: "ACT",
         msg: `Synthesized relation [${relation}]: Emergent understanding between ${n1.lbl} and ${n2.lbl}.`,
@@ -2348,9 +2359,13 @@ export class CognitionManager {
       try {
         const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
         a.energy = 1.0;
-        if (minFloor === 0) a.coherence = Math.min(1.0, a.coherence + 0.3);
+        if (minFloor === 0) {
+          a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+          a.entropy = Number(Math.max(0.02, Number.isFinite(a.entropy) ? a.entropy : 0.2).toFixed(4));
+        } else {
+          a.entropy = Math.max(minFloor, a.entropy);
+        }
         a.boredom = 0;
-        a.entropy = minFloor;
       } finally {
         a.state = "ONLINE";
         this._isSleeping = false;
@@ -2468,9 +2483,13 @@ export class CognitionManager {
       // 9. Restore metabolic state (preserving unresolved contradiction floor)
       const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
       a.energy = 1.0;
-      if (minFloor === 0) a.coherence = Math.min(1, a.coherence + 0.3);
+      if (minFloor === 0) {
+        a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+        a.entropy = Number(Math.max(0.02, Number.isFinite(a.entropy) ? a.entropy : 0.2).toFixed(4));
+      } else {
+        a.entropy = Math.max(minFloor, a.entropy);
+      }
       a.boredom = 0;
-      a.entropy = minFloor;
       a.state = "ONLINE";
       this._isSleeping = false;
 

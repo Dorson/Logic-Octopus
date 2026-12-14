@@ -218,16 +218,23 @@ export class SelfAwarenessEngine {
     const entropy = this.agent.workingMemory.octetSpace.lastEntropy || 0.5;
     
     if (resonance < dynamicResonanceThreshold) {
-       let msg = `SelfAwareness: Metacognitive resonance is ${(resonance || 0).toFixed(2)} (Geodesic divergence: ${(poincareDist || 0).toFixed(2)}).`;
-       if (coherence > 0.75 && poincareDist < 2.5) {
-         msg += ` High structural coherence (${coherence.toFixed(2)}) indicates valid creative divergent reasoning.`;
-       } else {
-         msg += ` Trajectory diverges from active goal context.`;
+       const nowMs = performance.now();
+       const lastTime = this._lastResonanceLogTime || 0;
+       const lastVal = this._lastLoggedResonance ?? -1;
+       if (nowMs - lastTime >= 6000 || Math.abs((resonance || 0) - lastVal) >= 0.08) {
+         this._lastResonanceLogTime = nowMs;
+         this._lastLoggedResonance = resonance || 0;
+         let msg = `SelfAwareness: Metacognitive resonance is ${(resonance || 0).toFixed(2)} (Geodesic divergence: ${(poincareDist || 0).toFixed(2)}).`;
+         if (coherence > 0.75 && poincareDist < 2.5) {
+           msg += ` High structural coherence (${coherence.toFixed(2)}) indicates valid creative divergent reasoning.`;
+         } else {
+           msg += ` Trajectory diverges from active goal context.`;
+         }
+         bus.emit("SYS_LOG", {
+            type: "META",
+            msg
+         });
        }
-       bus.emit("SYS_LOG", {
-          type: "META",
-          msg
-       });
     } else if (entropy > 0.85) {
        bus.emit("SYS_LOG", {
           type: "META",

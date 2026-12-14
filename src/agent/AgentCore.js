@@ -1854,6 +1854,19 @@ export class AgentCore {
       this.workerBridge = new CognitionWorkerBridge(this);
       this.workerBridge.start(250);
 
+      // Initial bounded MDL structural calibration on booted knowledge lattice
+      try {
+        if (this.graph && this.flywheelEngine && this.graph.nodes.size >= 20) {
+          this.flywheelEngine.stepCycle({ runMdlCompaction: true });
+          const { unresolvedCount } = this.cognition?._collectConflictState?.() || { unresolvedCount: 0 };
+          if (unresolvedCount === 0 && Number.isFinite(this.flywheelEngine.lastStructuralEntropy)) {
+            const calibrated = Number(Math.max(0.18, Math.min(this.entropy, this.flywheelEngine.lastStructuralEntropy)).toFixed(4));
+            this.entropy = calibrated;
+            this.flywheelEngine.lastEntropy = calibrated;
+          }
+        }
+      } catch (_) {}
+
       this.state = "ONLINE";
       UI.log(
         "SYS",

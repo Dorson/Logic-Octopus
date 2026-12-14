@@ -344,7 +344,7 @@ export class FocusedThoughtChainEngine {
     }
     const lower = text.toLowerCase();
     const scores = {
-      NUMERIC_MATH: 0.1,
+      NUMERIC_MATH: 0.0,
       FUZZY_LOGIC: 0.2,
       CATEGORICAL_LOGIC: 0.2,
       CAUSAL_LOGIC: 0.2,
@@ -361,9 +361,9 @@ export class FocusedThoughtChainEngine {
       EPISTEMIC_GAP: 0.15
     };
 
-    // 1. Math / Arithmetic
-    if (/[\d+*^/%=<>]|\b(calculate|compute|math|sum|product|ratio|percentage|equation|formula|trachtenberg|arithmetic)\b/i.test(lower)) {
-      scores.NUMERIC_MATH += 0.85;
+    // 1. Math / Arithmetic (strictly gated on digits, math operators, or explicit arithmetic intent)
+    if (/\d|[+*^/%=]|\b(calculate|compute|math|sum|product|ratio|percentage|equation|formula|trachtenberg|arithmetic)\b/i.test(lower)) {
+      scores.NUMERIC_MATH = 0.95;
     }
 
     // 2. Fuzzy / Gradual / Uncertainty
@@ -445,8 +445,10 @@ export class FocusedThoughtChainEngine {
    * @param {number} [temperature=0.7]
    * @returns {string} Selected method
    */
-  probabilisticSelectMethod(scores, temperature = 0.7) {
-    const methods = Object.keys(scores);
+  probabilisticSelectMethod(scores, temperature = 0.35) {
+    const allMethods = Object.keys(scores);
+    const activeMethods = allMethods.filter(m => (scores[m] || 0) > 0);
+    const methods = activeMethods.length > 0 ? activeMethods : allMethods;
     const expScores = methods.map(m => Math.exp((scores[m] || 0.1) / temperature));
     const totalExp = expScores.reduce((acc, v) => acc + v, 0) || 1;
 
@@ -994,9 +996,14 @@ export class FocusedThoughtChainEngine {
               step.tag = "[REVISED]";
               step.polarity = "[UNCERTAIN]";
               step.revised = true;
-              const thesis = prior.concept || "established_principle";
-              const antithesis = step.concept || "competing_observation";
-              const synthesis = `Unified thermodynamic equilibrium reconciles ${thesis} with ${antithesis} across contextual boundaries`;
+              const thesis = prior.concept || "established principle";
+              const antithesis = step.concept || "competing observation";
+              const synthesisTemplates = [
+                `Contextual boundary mediation distinguishes ${thesis} from ${antithesis} across operating regimes`,
+                `Conditional scope separation reconciles ${thesis} with ${antithesis} under distinct boundary constraints`,
+                `Structural integration bounds ${thesis} relative to ${antithesis} across inferential contexts`
+              ];
+              const synthesis = synthesisTemplates[(i + pass + mindChangedCount) % synthesisTemplates.length];
               step.dialecticTriad = {
                 thesis,
                 antithesis,
@@ -1084,7 +1091,8 @@ export class FocusedThoughtChainEngine {
       /^(?:how|why|when|where)\s+(?:does|do|did|can|could|would|should|might)\s+/i,
       /^(?:could|would|should|can|may|might|does|do|did|will|are|is|was|were)\s+/i,
       /^analyze how\s+/i,
-      /^(?:investigate|explore|analyze|deduce|synthesize|evaluate|review|catalog|survey|verify|examine|assess|measure|integrate|reconcile|establish|consolidate|refine|compress|recombine|perturb|generalize|coordinate|orchestrate|resolve|monitor|optimize)\s+/i,
+      /^(?:explain|describe|compare|summarize|clarify|discuss|define)\s+(?:why|how|what|when|where|which)?\s*/i,
+      /^(?:investigate|explore|analyze|deduce|synthesize|evaluate|review|catalog|survey|verify|examine|assess|measure|integrate|reconcile|establish|consolidate|refine|compress|recombine|perturb|generalize|coordinate|orchestrate|resolve|monitor|optimize|harmonize|assimilate|stabilize|fortify|mitigate|map|discover|explain|describe|compare|summarize|clarify|discuss|define)\s+/i,
       /^(?:the|a|an)\s+/i
     ];
 
@@ -1137,16 +1145,21 @@ export class FocusedThoughtChainEngine {
       str = andMatch[1].trim();
     }
 
-    // 4. Handle trailing prepositional clutter if phrase is still long (> 4 words)
+    // 4. Strip trailing prepositional clutter (including "regarding/concerning/about/into/from/by/as")
     const words = str.split(/\s+/).filter(w => w.length > 0);
-    if (words.length > 4) {
-      const prepIdx = words.findIndex((w, idx) => idx > 0 && /^(?:for|in|of|with|during|under|across|to)$/i.test(w));
-      if (prepIdx > 0) {
-        str = words.slice(0, prepIdx).join(" ");
+    if (words.length >= 2) {
+      const strongPrepIdx = words.findIndex((w, idx) => idx > 0 && /^(?:regarding|concerning|about|around|into|onto|upon|towards?|through|from|by|as)$/i.test(w));
+      if (strongPrepIdx > 0) {
+        str = words.slice(0, strongPrepIdx).join(" ");
+      } else if (words.length > 4) {
+        const prepIdx = words.findIndex((w, idx) => idx > 0 && /^(?:for|in|of|with|during|under|across|to)$/i.test(w));
+        if (prepIdx > 0) {
+          str = words.slice(0, prepIdx).join(" ");
+        }
       }
     }
 
-    // 5. Deduplicate adjacent repetitive words & strip trailing orphaned finite/modal verbs
+    // 5. Deduplicate adjacent repetitive words & strip trailing orphaned finite/modal verbs, prepositions, or articles
     const finalWords = str.replace(/[?.,!]+$/g, "").split(/\s+/).filter(w => w.length > 0);
     const deduped = [];
     for (let i = 0; i < finalWords.length; i++) {
@@ -1154,9 +1167,12 @@ export class FocusedThoughtChainEngine {
         deduped.push(finalWords[i]);
       }
     }
-    const trailingOrphanRegex = /^(?:allow|allows|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|enable|enables|prevent|prevents|promote|promotes|produce|produces|trigger|triggers|generate|generates|represent|represents|could|would|should|does|not|of|with|for|to|in|on|at|or|and)$/i;
+    const trailingOrphanRegex = /^(?:allow|allows|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|enable|enables|prevent|prevents|promote|promotes|produce|produces|trigger|triggers|generate|generates|represent|represents|shape|shapes|affect|affects|matter|matters|could|would|should|does|not|of|with|for|to|in|on|at|or|and|the|a|an|regarding|concerning|about|around|into|onto|upon|towards?|through|from|by|as|interconnected|relative|associated|coupled|adaptive)$/i;
     while (deduped.length > 1 && trailingOrphanRegex.test(deduped[deduped.length - 1])) {
       deduped.pop();
+    }
+    while (deduped.length > 1 && /^(?:the|a|an)$/i.test(deduped[0])) {
+      deduped.shift();
     }
 
     let clean = deduped.join(" ").trim();
@@ -1198,7 +1214,28 @@ export class FocusedThoughtChainEngine {
         ? this.agent.graph.nodes.get(this.agent.graph.findId(targetConcept))
         : (revisedSteps[0]?.node || null);
       const deepExp = NaturalLanguageSynthesizer.synthesizeDeepReasoning(targetConcept, topNode, { agent: this.agent });
-      const cleanDeepExp = String(deepExp || "").slice(0, 180).trim().replace(/[.!?]+$/, "");
+      const rawDeep = String(deepExp || "").replace(/\s+/g, " ").trim();
+      let cleanDeepExp = rawDeep;
+      if (rawDeep.length > 220) {
+        const sentenceMatches = rawDeep.match(/[^.!?]+[.!?]/g) || [];
+        let acc = "";
+        for (const sent of sentenceMatches) {
+          if ((acc + " " + sent).trim().length <= 220) {
+            acc = (acc + " " + sent).trim();
+          } else {
+            break;
+          }
+        }
+        if (acc.length >= 24) {
+          cleanDeepExp = acc;
+        } else {
+          const cut = rawDeep.slice(0, 220);
+          const lastSpace = cut.lastIndexOf(" ");
+          cleanDeepExp = (lastSpace > 40 ? cut.slice(0, lastSpace) : cut).replace(/[\s,;:]+$/, "");
+          cleanDeepExp = cleanDeepExp.replace(/\s+\b(?:a|an|the|in|on|at|to|by|of|for|with|within|into|across|and|or)\b$/i, "");
+        }
+      }
+      cleanDeepExp = cleanDeepExp.replace(/[.!?]+$/, "").trim();
       conclusionText = `Internally supported hypothesis: ${cleanDeepExp}.`;
     } else {
       conclusionText = `Frontier exploration generated preliminary semantic constraints for ${targetConcept} (internal cloud coherence: ${(cloudResult.cloudCoherence * 100).toFixed(1)}%).`;
@@ -1211,7 +1248,7 @@ export class FocusedThoughtChainEngine {
 
     // Provocation of Next Thought: Seed for the subsequent cycle
     let nextThoughtSeed;
-    const bareVerbOrNumberRegex = /^(?:allow|allows|enable|enables|prevent|prevents|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|promote|promotes|produce|produces|trigger|triggers|represent|represents|operate|operates|function|functions|synthesize|integrate|evaluate|analyze|explore|verify|validate|reconcile|compute|construct|coordinate|orchestrate|derive|infer|deduce|review|catalog|survey|examine|assess|measure|consolidate|refine|compress|recombine|perturb|generalize|establish|resolve|monitor|optimize|epistemic|foundational|retroactive|empirical|structural|operational|systemic|contextual|zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
+    const bareVerbOrNumberRegex = /^(?:allow|allows|enable|enables|prevent|prevents|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|promote|promotes|produce|produces|trigger|triggers|represent|represents|operate|operates|function|functions|synthesize|integrate|evaluate|analyze|explore|verify|validate|reconcile|compute|construct|coordinate|orchestrate|derive|infer|deduce|review|catalog|survey|examine|assess|measure|consolidate|refine|compress|recombine|perturb|generalize|establish|resolve|monitor|optimize|harmonize|explain|describe|compare|summarize|clarify|define|epistemic|foundational|retroactive|empirical|structural|operational|systemic|contextual|regarding|concerning|about|around|into|onto|upon|towards?|through|within|without|between|across|from|by|as|for|with|and|or|but|that|this|these|those|zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
     const cleanTargetConcept = NaturalLanguageSynthesizer._groundAdjectivalConcept(targetConcept, true);
     if (frontierConcepts.length > 0 && !bareVerbOrNumberRegex.test(frontierConcepts[0].trim()) && frontierConcepts[0].toLowerCase() !== cleanTargetConcept.toLowerCase()) {
       const rawFrontier = FocusedThoughtChainEngine.distillCoreConcept(frontierConcepts[0]);
@@ -1224,7 +1261,7 @@ export class FocusedThoughtChainEngine {
     } else if (this.learningDesires.length > 0) {
       nextThoughtSeed = this.learningDesires.shift();
     } else {
-      // Actively find an unvisited adjacent neighbor or active concept to branch toward
+      // Actively find the strongest semantically-related adjacent neighbor or active concept
       const isValidAdjacentConcept = (lbl) => {
         if (!lbl || typeof lbl !== "string") return false;
         const cleanLbl = lbl.trim();
@@ -1233,28 +1270,35 @@ export class FocusedThoughtChainEngine {
         if (low === cleanTargetConcept.toLowerCase() || low.includes(cleanTargetConcept.toLowerCase()) || cleanTargetConcept.toLowerCase().includes(low)) return false;
         if (bareVerbOrNumberRegex.test(low)) return false;
         const tokens = cleanLbl.split(/\s+/).filter(Boolean);
+        if (tokens.some(t => bareVerbOrNumberRegex.test(t) && tokens.length === 1)) return false;
+        if (bareVerbOrNumberRegex.test(tokens[tokens.length - 1])) return false;
         return tokens.length > 0 && tokens.every(t => Sys.isNaturalLanguageToken(t));
       };
 
       let adjacentConcept = null;
+      let bestSim = -1;
       if (this.agent?.graph) {
         const topNode = revisedSteps[0]?.node;
+        const candidates = [];
         if (topNode?.oIds && topNode.oIds.length > 0) {
-          for (const nid of topNode.oIds) {
+          for (const nid of topNode.oIds.slice(0, 12)) {
             const neighbor = this.agent.graph.nodes.get(nid);
-            if (neighbor && isValidAdjacentConcept(neighbor.lbl)) {
-              adjacentConcept = neighbor.lbl;
-              break;
-            }
+            if (neighbor && isValidAdjacentConcept(neighbor.lbl)) candidates.push(neighbor);
           }
         }
-        if (!adjacentConcept && this.agent.graph.activeNodeSet?.size > 0) {
+        if (candidates.length === 0 && this.agent.graph.activeNodeSet?.size > 0) {
+          let checked = 0;
           for (const nid of this.agent.graph.activeNodeSet) {
+            if (checked++ >= 16) break;
             const actNode = this.agent.graph.nodes.get(nid);
-            if (actNode && isValidAdjacentConcept(actNode.lbl)) {
-              adjacentConcept = actNode.lbl;
-              break;
-            }
+            if (actNode && isValidAdjacentConcept(actNode.lbl)) candidates.push(actNode);
+          }
+        }
+        for (const cand of candidates) {
+          const sim = (topNode?.sdr && cand.sdr) ? topNode.sdr.hybridSimilarity(cand.sdr) : 0.25;
+          if (sim >= 0.15 && sim > bestSim) {
+            bestSim = sim;
+            adjacentConcept = cand.lbl;
           }
         }
       }

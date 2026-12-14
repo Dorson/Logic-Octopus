@@ -517,6 +517,8 @@ export class LSHIndex {
     this.shadowProjections = null;
     this.shadowBands = 0;
     this._hashBuf = new Uint32Array(32);
+    this._locs = new Map(); // id -> Int32Array(bands * 2) storing [h, idx] per band
+    this._shadowLocs = null;
   }
   _initProjections() {
     this.projections = this._generateProjections(this.bands);
@@ -582,31 +584,80 @@ export class LSHIndex {
     }
     return buf;
   }
+  _removeAt(b, h, idx, id) {
+    const table = this.tables[b];
+    const bucket = table.get(h);
+    if (!bucket || idx < 0 || idx >= bucket.length) return false;
+    const itm = bucket[idx];
+    const itmId = (itm && itm.id !== undefined) ? itm.id : itm;
+    if (itmId !== id) return false;
+
+    const lastIdx = bucket.length - 1;
+    if (idx !== lastIdx) {
+      const moved = bucket[lastIdx];
+      bucket[idx] = moved;
+      const movedId = (moved && moved.id !== undefined) ? moved.id : moved;
+      const movedLoc = this._locs.get(movedId);
+      if (movedLoc && (b << 1) + 1 < movedLoc.length) {
+        movedLoc[b << 1] = h;
+        movedLoc[(b << 1) + 1] = idx;
+      }
+    }
+    bucket.pop();
+
+    if (bucket.length === 0) {
+      table.delete(h);
+      this.denseBuckets.delete(`${b}:${h}`);
+    } else if (bucket.length < 3) {
+      this.denseBuckets.delete(`${b}:${h}`);
+    } else if (bucket.length < 20) {
+      this.denseBuckets.add(`${b}:${h}`);
+    }
+    return true;
+  }
   insert(id, sdr) {
     const pop = (sdr && typeof sdr.popcount === "function") ? sdr.popcount() : 0;
     const sig = sdr ? (((sdr.b[0] ^ sdr.b[3] ^ sdr.b[7]) >>> 0) & 0xFF) : 0;
     const mask = sdr ? ((sdr.b[0] ^ sdr.b[4]) >>> 0) : 0;
     const entry = { id, pop, sig, mask };
 
+    const hashes = (sdr && sdr.b) ? this._hashAll(sdr, this._hashBuf) : null;
+    let loc = this._locs.get(id);
+    if (!loc || loc.length !== this.bands * 2) {
+      loc = new Int32Array(this.bands * 2);
+      loc.fill(-1);
+      this._locs.set(id, loc);
+    }
+
     for (let b = 0; b < this.bands; b++) {
-      const h = this._hash(sdr, b);
+      const h = hashes ? hashes[b] : 0;
+      const off = b << 1;
+      const oldH = loc[off];
+      const oldIdx = loc[off + 1];
+
+      if (oldH === h && oldIdx >= 0) {
+        const existingBucket = this.tables[b].get(h);
+        if (existingBucket && oldIdx < existingBucket.length) {
+          const itm = existingBucket[oldIdx];
+          if (itm && (itm.id !== undefined ? itm.id === id : itm === id)) {
+            existingBucket[oldIdx] = entry;
+            continue;
+          }
+        }
+      } else if (oldH !== -1 && oldIdx >= 0) {
+        this._removeAt(b, oldH, oldIdx, id);
+      }
+
       let bucket = this.tables[b].get(h);
       if (!bucket) {
         bucket = [];
         this.tables[b].set(h, bucket);
       }
-      // Check if already in bucket
-      let exists = false;
-      for (let i = 0; i < bucket.length; i++) {
-        const itm = bucket[i];
-        if ((itm && itm.id !== undefined ? itm.id === id : itm === id)) {
-          exists = true;
-          break;
-        }
-      }
-      if (!exists) {
-        bucket.push(entry);
-      }
+      const newIdx = bucket.length;
+      bucket.push(entry);
+      loc[off] = h;
+      loc[off + 1] = newIdx;
+
       if (bucket.length >= 3 && bucket.length < 20) {
         this.denseBuckets.add(`${b}:${h}`);
       } else if (bucket.length >= 20) {
@@ -624,6 +675,7 @@ export class LSHIndex {
       () => new Map(),
     );
     this.shadowProjections = this._generateProjections(this.shadowBands);
+    this._shadowLocs = new Map();
   }
   insertShadow(id, sdr) {
     if (!this.shadowTables) return;
@@ -632,14 +684,35 @@ export class LSHIndex {
     const mask = sdr ? ((sdr.b[0] ^ sdr.b[4]) >>> 0) : 0;
     const entry = { id, pop, sig, mask };
 
+    if (!this._shadowLocs) this._shadowLocs = new Map();
+    let loc = this._shadowLocs.get(id);
+    if (!loc || loc.length !== this.shadowBands * 2) {
+      loc = new Int32Array(this.shadowBands * 2);
+      loc.fill(-1);
+      this._shadowLocs.set(id, loc);
+    }
+
     for (let b = 0; b < this.shadowBands; b++) {
-      const h = this._hashWithProjections(sdr, b, this.shadowProjections);
+      const h = (sdr && sdr.b) ? this._hashWithProjections(sdr, b, this.shadowProjections) : 0;
+      const off = b << 1;
+      const oldH = loc[off];
+      const oldIdx = loc[off + 1];
+      if (oldH === h && oldIdx >= 0) {
+        const existingBucket = this.shadowTables[b].get(h);
+        if (existingBucket && oldIdx < existingBucket.length) {
+          existingBucket[oldIdx] = entry;
+          continue;
+        }
+      }
       let bucket = this.shadowTables[b].get(h);
       if (!bucket) {
         bucket = [];
         this.shadowTables[b].set(h, bucket);
       }
+      const newIdx = bucket.length;
       bucket.push(entry);
+      loc[off] = h;
+      loc[off + 1] = newIdx;
     }
   }
   commitRebuild() {
@@ -647,8 +720,10 @@ export class LSHIndex {
     this.bands = this.shadowBands;
     this.tables = this.shadowTables;
     this.projections = this.shadowProjections;
+    this._locs = this._shadowLocs || new Map();
     this.shadowTables = null;
     this.shadowProjections = null;
+    this._shadowLocs = null;
     this.denseBuckets.clear();
     for (let b = 0; b < this.bands; b++) {
       for (const [h, bucket] of this.tables[b].entries()) {
@@ -661,21 +736,44 @@ export class LSHIndex {
     }
   }
   remove(id, sdr) {
+    const loc = this._locs.get(id);
+    if (loc) {
+      const limitBands = Math.min(this.bands, loc.length >> 1);
+      for (let b = 0; b < limitBands; b++) {
+        const off = b << 1;
+        const h = loc[off];
+        const idx = loc[off + 1];
+        if (h !== -1 && idx >= 0) {
+          if (!this._removeAt(b, h, idx, id) && sdr && sdr.b) {
+            const fallbackH = this._hash(sdr, b);
+            const bucket = this.tables[b].get(fallbackH);
+            if (bucket) {
+              for (let i = bucket.length - 1; i >= 0; i--) {
+                const itm = bucket[i];
+                if (itm && (itm.id !== undefined ? itm.id === id : itm === id)) {
+                  this._removeAt(b, fallbackH, i, id);
+                }
+              }
+            }
+          }
+        }
+      }
+      this._locs.delete(id);
+      return;
+    }
+
+    if (!sdr || !sdr.b) return;
+    const hashes = this._hashAll(sdr, this._hashBuf);
     for (let b = 0; b < this.bands; b++) {
-      const h = this._hash(sdr, b);
+      const h = hashes[b];
       const bucket = this.tables[b].get(h);
       if (bucket) {
         for (let i = bucket.length - 1; i >= 0; i--) {
           const itm = bucket[i];
           if (itm && (itm.id !== undefined ? itm.id === id : itm === id)) {
-            const lastIdx = bucket.length - 1;
-            if (i !== lastIdx) bucket[i] = bucket[lastIdx];
-            bucket.pop();
+            this._removeAt(b, h, i, id);
           }
         }
-        if (bucket.length < 3) this.denseBuckets.delete(`${b}:${h}`);
-        else if (bucket.length < 20 && bucket.length >= 3)
-          this.denseBuckets.add(`${b}:${h}`);
       }
     }
   }
@@ -743,6 +841,8 @@ export class LSHIndex {
   }
   clear() {
     this.tables.forEach((t) => t.clear());
+    this._locs.clear();
+    if (this._shadowLocs) this._shadowLocs.clear();
     this._insCount = 0;
     this.denseBuckets.clear();
   }
