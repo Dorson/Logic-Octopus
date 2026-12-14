@@ -387,4 +387,38 @@ npm run lint
 npm run build
 ```
 
+
+### Paired browser validation for this change
+
+Use the immediate pre-change experiment head as the baseline, not `main`, so the comparison isolates capacity-aware selection from the earlier merge-preservation and persistence work:
+
+- Baseline: `cf284b05b24b2d2b937aa8f186b910fc060acdf4`
+- Candidate: the exact tested head of `experiment/mdl-capacity-aware-queue-20261214`
+
+Create two immutable worktrees, install dependencies once in the candidate, and share its `node_modules` with the baseline:
+
+```bash
+BASELINE_SHA=cf284b05b24b2d2b937aa8f186b910fc060acdf4
+CANDIDATE_SHA=$(git rev-parse HEAD)
+git worktree add ../Logic-Octopus-mdl-before "$BASELINE_SHA"
+git worktree add ../Logic-Octopus-mdl-after "$CANDIDATE_SHA"
+cd ../Logic-Octopus-mdl-after
+npm ci --no-audit --no-fund
+npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+npx playwright install chromium
+ln -s "$(pwd)/node_modules" ../Logic-Octopus-mdl-before/node_modules
+
+(cd ../Logic-Octopus-mdl-before && npx vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/mdl-before-vite.log 2>&1 &)
+npx vite --host 127.0.0.1 --port 4174 --strictPort > /tmp/mdl-after-vite.log 2>&1 &
+
+BASELINE_URL=http://127.0.0.1:4173/ \
+CANDIDATE_URL=http://127.0.0.1:4174/ \
+OBSERVATION_MS=300000 \
+SAMPLE_INTERVAL_MS=15000 \
+OUTPUT_PATH=artifacts/mdl-runtime-ab/capacity-pair-01.json \
+node experiments/mdl_runtime_observation_browser.mjs
+```
+
+Repeat the paired run with fresh report names at least three times. Keep the same machine, browser version, network restrictions and runtime configuration. The existing GitHub Actions workflow currently sets `OBSERVATION_MS=90000` and checks out `main` as baseline; its name says five minutes, but it does not provide a valid isolated five-minute comparison for this feature. Do not treat those workflow results as promotion evidence for this change.
+
 These are correctness gates, not evidence of a runtime speedup. Do not promote the change until a repeated paired-browser A/B shows fewer target-degree preflight failures without reducing successful useful merges, increasing event-loop lag, or worsening memory and error metrics. The Actions workflow has not been run as part of this experiment.
