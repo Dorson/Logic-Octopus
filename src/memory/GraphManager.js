@@ -873,11 +873,15 @@ export class GraphManager {
         typeof node.isCore !== "boolean" ||
         !Array.isArray(node.structuredVerbs) ||
         !node.structuredVerbs.every(verb => typeof verb === "string")) return true;
-    // 32 = protected/core, 64 = unresolved placeholder or sentence-level scaffold.
-    // These identities must survive compaction until explicitly resolved.
-    if ((flags & 96) !== 0 || node.isCore === true) return true;
-    if (node.structuredVerbs.length > 0) return true;
     const lbl = typeof node.lbl === "string" ? node.lbl : "";
+    // 32 = protected/core. Bit 64 is overloaded: GraphManager.add() uses it
+    // both for sentence scaffolds and unresolved vocabulary placeholders.
+    // Protect actual placeholders by semantic identity, not the shared bit alone;
+    // sentence scaffolds remain eligible for the normal relation/MDL safety gates.
+    if ((flags & 32) !== 0 || node.isCore === true) return true;
+    if ((flags & 64) !== 0 &&
+        (lbl === String(node.id) || semanticSpace.isPlaceholderHash(lbl))) return true;
+    if (node.structuredVerbs.length > 0) return true;
     if (
       lbl.startsWith("fact_negation:") ||
       lbl.startsWith("fact_locator:") ||
