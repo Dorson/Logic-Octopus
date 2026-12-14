@@ -119,6 +119,11 @@ async function setupArm(name, url) {
   await page.waitForFunction(() => window.Octopus && window.Octopus._booted === true, null, { timeout: STARTUP_TIMEOUT_MS });
   arm.bootMs = Date.now() - navStart;
   await page.evaluate(() => {
+    const graph = window.Octopus?.graph;
+    if (graph) {
+      graph.collectMdlDiagnostics = true;
+      graph.mdlCompactionDiagnosticHistory = [];
+    }
     if (window.isPaused) window.togglePause();
   });
   await page.locator('[data-view="view-terminal"]').click();
@@ -218,6 +223,12 @@ async function applicationSnapshot(arm, elapsedMs) {
     return {
       graphMetadataDiagnostics,
       mdlRuntime,
+      mdlCompactionDiagnosticHistory: includeGraphDiagnostics && Array.isArray(graph?.mdlCompactionDiagnosticHistory)
+        ? graph.mdlCompactionDiagnosticHistory.slice(-96)
+        : null,
+      lastMdlCompactionDiagnostics: includeGraphDiagnostics
+        ? (graph?.lastMdlCompactionDiagnostics || null)
+        : null,
       statusText: document.getElementById("ui-sys-text")?.textContent || "",
       appState: oct?.state || null,
       booted: oct?._booted === true,
