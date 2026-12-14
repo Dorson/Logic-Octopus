@@ -767,34 +767,17 @@ export class LSHIndex {
         this._removeShadowIdFromBand(b, id);
       }
 
+      // When the recorded slot is stale or the hash changed, remove any old
+      // copy from this band before appending. The fallback scan is bounded to
+      // one band's buckets and is only used on an update/recovery path.
+      if (oldH !== -1 && oldIdx >= 0) {
+        this._removeShadowIdFromBand(b, id);
+      }
+
       let bucket = this.shadowTables[b].get(h);
       if (!bucket) {
         bucket = [];
         this.shadowTables[b].set(h, bucket);
-      }
-
-      // Recover idempotently if the location record was stale but an entry
-      // already exists in the destination bucket.
-      let existingIndex = -1;
-      for (let i = bucket.length - 1; i >= 0; i--) {
-        const item = bucket[i];
-        const itemId = (item && item.id !== undefined) ? item.id : item;
-        if (itemId === id) {
-          if (existingIndex === -1) {
-            existingIndex = i;
-          } else {
-            this._removeAt(
-              b, h, i, id, this.shadowTables, this._shadowLocs, false
-            );
-          }
-        }
-      }
-      if (existingIndex >= 0) {
-        bucket = this.shadowTables[b].get(h);
-        bucket[existingIndex] = entry;
-        loc[off] = h;
-        loc[off + 1] = existingIndex;
-        continue;
       }
 
       const newIdx = bucket.length;
