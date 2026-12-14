@@ -966,6 +966,7 @@ export class GraphManager {
       queuedPairs: 0,
       capacityRejectedPairs: 0,
       capacityPromotedPairs: 0,
+      capacityScoreRecheckedPairs: 0,
       capacityDeferredRemaining: 0,
       staleQueuedPairs: 0,
       applyEligibilityRejectedPairs: 0,
@@ -1058,6 +1059,66 @@ export class GraphManager {
         : this.lshBuckets;
       const hashBuf = lshDirect ? lshDirect._hashBuf : null;
       const MAX_CANDS_PER_ANCHOR = 8;
+
+      // Deferred pairs can outlive graph mutations. Recompute their canonical
+      // direction, similarity/neighborhood eligibility, and MDL gain before
+      // promoting them back into the heap; never reuse an old score blindly.
+      const refreshDeferredPair = (pair) => {
+        const nodeA = this.nodes.get(pair.targetId);
+        const nodeB = this.nodes.get(pair.sourceId);
+        if (!this._canMergeNodes(nodeA, nodeB)) return null;
+
+        const scoreA = (nodeA.blf || 0.5) + (nodeA.oIds?.length || 0) * 0.05;
+        const scoreB = (nodeB.blf || 0.5) + (nodeB.oIds?.length || 0) * 0.05;
+        const target = scoreA >= scoreB ? nodeA : nodeB;
+        const source = scoreA >= scoreB ? nodeB : nodeA;
+
+        const sbTarget = target.sdr.b;
+        const sbSource = source.sdr.b;
+        const vP = Bitwise.vectorPopcounts256(sbTarget, 0, sbSource, 0);
+        if (Math.abs(vP.popA - vP.popB) > 16) return null;
+        const jaccard = vP.union > 0 ? vP.intersect / vP.union : 0;
+        const denom = Math.sqrt(vP.popA * vP.popB);
+        const sim = 0.5 * jaccard + 0.5 * (denom > 0 ? vP.intersect / denom : 0);
+        if (sim < 0.90) return null;
+
+        const neighborsA = target.oIds || [];
+        const neighborsB = source.oIds || [];
+        const minDeg = Math.min(neighborsA.length, neighborsB.length);
+        let intersection = 0;
+        if (minDeg === 1 && neighborsA.length === 1 && neighborsB.length === 1) {
+          if (neighborsA[0] === neighborsB[0]) intersection = 1;
+        } else if (minDeg > 0) {
+          if (neighborsA.length * neighborsB.length <= 24) {
+            for (let k = 0; k < neighborsA.length; k++) {
+              if (neighborsB.indexOf(neighborsA[k]) !== -1) intersection++;
+            }
+          } else {
+            const setB = new Set(neighborsB);
+            for (let k = 0; k < neighborsA.length; k++) {
+              if (setB.has(neighborsA[k])) intersection++;
+            }
+          }
+        }
+        const overlap = minDeg === 0 ? 1 : intersection / minDeg;
+        if (minDeg === 0 && sim < 0.96) return null;
+        if (minDeg > 0 && overlap < 0.65 && !(sim >= 0.985 && intersection >= 1)) return null;
+
+        const srcB0 = sbSource[0];
+        let kSource = source._mdlKVer === srcB0 ? source._mdlK : -1;
+        if (kSource < 0) {
+          kSource = BitwiseMDLCompressor.estimateKolmogorovComplexity(source.sdr);
+          source._mdlK = kSource;
+          source._mdlKVer = srcB0;
+        }
+        const residualBits = Math.max(0, vP.popA + vP.popB - (vP.intersect << 1));
+        const nonOverlapEdges = Math.max(0, (source.oIds?.length || 0) - intersection);
+        const edgeTransferCost = nonOverlapEdges * 8;
+        const bitsSaved = kSource + 32 - (residualBits + edgeTransferCost);
+        if (bitsSaved <= 0) return null;
+
+        return { targetId: target.id, sourceId: source.id, bitsSaved };
+      };
 
       for (let aIdx = 0; aIdx < anchorNodes.length; aIdx++) {
         if (queuedSource.size >= maxMerges || (aIdx >= 16 && performance.now() >= scanDeadline) || (performance.now() - t0 >= budgetMs * 0.85)) break;
@@ -1280,15 +1341,18 @@ export class GraphManager {
             deferredCapacityPairs.splice(i, 1);
             continue;
           }
-          const deferredTarget = this.nodes.get(deferred.targetId);
-          const deferredSource = this.nodes.get(deferred.sourceId);
-          if (!this._canMergeNodes(deferredTarget, deferredSource)) {
+          const refreshed = refreshDeferredPair(deferred);
+          bumpDiagnostic("capacityScoreRecheckedPairs");
+          if (!refreshed) {
             deferredCapacityPairs.splice(i, 1);
             continue;
           }
+          deferredCapacityPairs[i] = refreshed;
+          const deferredTarget = this.nodes.get(refreshed.targetId);
+          const deferredSource = this.nodes.get(refreshed.sourceId);
           if (projectMergeTargetDegree(deferredTarget, deferredSource).fits) {
             deferredCapacityPairs.splice(i, 1);
-            pairHeap.push(deferred);
+            pairHeap.push(refreshed);
             bumpDiagnostic("queuedPairs");
             bumpDiagnostic("capacityPromotedPairs");
           }

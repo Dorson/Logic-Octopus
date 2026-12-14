@@ -577,6 +577,8 @@ test("MDL capacity-deferred pairs are promoted when an earlier merge frees an in
       "the initially full target must be deferred rather than reserved");
     assert.equal(result.diagnostics.capacityPromotedPairs, 1,
       "the deferred pair must be requeued after inbound-edge deduplication frees a slot");
+    assert.equal(result.diagnostics.capacityScoreRecheckedPairs, 1,
+      "the deferred pair score and neighborhood eligibility must be recomputed after graph mutation");
     assert.equal(result.diagnostics.capacityDeferredRemaining, 0,
       "the now-feasible deferred pair must be consumed rather than left behind");
     assert.equal(result.mergedCount, 2);
