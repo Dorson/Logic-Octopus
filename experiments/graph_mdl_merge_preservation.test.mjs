@@ -238,23 +238,27 @@ test("MDL merge rejects target degree overflow before mutating either node", () 
 });
 
 
-test("MDL eligibility rejects unresolved placeholders and sentence scaffolds", () => {
+test("MDL eligibility distinguishes sentence scaffolds from unresolved placeholders", () => {
   const { graph } = makeGraph(false);
   try {
-    const sentence = graph.add("this is a long sentence-level scaffold that must remain distinct", 0.6);
-    const placeholder = graph.add("synthetic_placeholder_identity", 0.6);
-    sentence.flags |= 64;
-    placeholder.flags |= 64;
+    const sentence = graph.add("this is a long sentence-level scaffold that may be compacted when structurally redundant", 0.6);
+    const placeholder = graph.add("bit_unresolvedplaceholder", 0.6);
 
-    assert.equal(graph._isProtectedOrStructured(sentence), true);
-    assert.equal(graph._isProtectedOrStructured(placeholder), true);
+    assert.equal(sentence.flags & 64, 64, "sentence scaffolds use the overloaded flag 64");
+    assert.equal(placeholder.flags & 64, 64, "unresolved placeholders also use flag 64");
+    assert.equal(graph._isProtectedOrStructured(sentence), false,
+      "sentence scaffolds should still be eligible for relation-aware MDL evaluation");
+    assert.equal(graph._isProtectedOrStructured(placeholder), true,
+      "technical unresolved placeholders must remain protected");
     assert.equal(graph._canMergeNodes(sentence, placeholder), false);
 
-    const otherSentence = graph.add("another long sentence-level scaffold that must not be collapsed", 0.6);
-    otherSentence.flags |= 64;
-    assert.equal(graph._mergeNodes(sentence.id, otherSentence.id), false);
+    const otherSentence = graph.add("another long sentence-level scaffold that may be merged only after the normal safety checks", 0.6);
+    assert.equal(graph._isProtectedOrStructured(otherSentence), false);
+    assert.equal(graph._mergeNodes(sentence.id, otherSentence.id), true,
+      "sentence scaffolds may be contracted when the ordinary relation-preservation preflight passes");
     assert.equal(graph.nodes.has(sentence.id), true);
-    assert.equal(graph.nodes.has(otherSentence.id), true);
+    assert.equal(graph.nodes.has(otherSentence.id), false);
+    assert.equal(graph.nodes.has(placeholder.id), true);
   } finally {
     cleanup(graph);
   }
