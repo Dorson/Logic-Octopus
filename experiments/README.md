@@ -422,6 +422,15 @@ OUTPUT_PATH=artifacts/mdl-runtime-ab/capacity-pair-01.json \
 node experiments/mdl_runtime_observation_browser.mjs
 ```
 
-Repeat the paired run with fresh report names at least three times. Keep the same machine, browser version, network restrictions and runtime configuration. The existing GitHub Actions workflow currently sets `OBSERVATION_MS=90000` and checks out `main` as baseline; its name says five minutes, but it does not provide a valid isolated five-minute comparison for this feature. Do not treat those workflow results as promotion evidence for this change.
+Repeat the paired run with fresh report names at least five times. Each report must say `status=completed`, `observationMs=300000`, and record the exact baseline and candidate SHAs. Keep the same machine, browser version, network restrictions and runtime configuration. The existing GitHub Actions workflow currently sets `OBSERVATION_MS=90000` and checks out `main` as baseline; its name says five minutes, but it does not provide a valid isolated five-minute comparison for this feature. Do not treat those workflow results as promotion evidence for this change.
+
+Promotion requires all of the following:
+
+- `test:mdl-capacity-projection`, `test:mdl-merge-preservation`, `test:persistence-node-metadata`, lint, and build all pass on the exact candidate SHA.
+- The production GraphManager regression reproduces the four-infeasible-then-one-feasible reservation case, and the deferred-recovery test confirms a candidate is re-scored and promoted only after capacity becomes available.
+- Across the paired browser runs, median successful merges are not lower, target-degree preflight rejections fall, and there is no repeatable material regression in event-loop lag, main-thread CPU, heap/RSS, console errors, or page errors.
+- Inspect the actual graph diagnostics and terminal evidence; do not use the project-local `mdlBitsSaved` heuristic alone as a quality or correctness measure.
+
+A failure, incomplete run, or mixed result means the feature stays experimental. Do not merge simply because the helper property test passes.
 
 These are correctness gates, not evidence of a runtime speedup. Do not promote the change until a repeated paired-browser A/B shows fewer target-degree preflight failures without reducing successful useful merges, increasing event-loop lag, or worsening memory and error metrics. The Actions workflow has not been run as part of this experiment.
