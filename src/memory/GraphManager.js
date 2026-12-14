@@ -965,6 +965,8 @@ export class GraphManager {
       nonPositiveGainPairs: 0,
       queuedPairs: 0,
       capacityRejectedPairs: 0,
+      capacityPromotedPairs: 0,
+      capacityDeferredRemaining: 0,
       staleQueuedPairs: 0,
       applyEligibilityRejectedPairs: 0,
       attemptedMerges: 0,
@@ -1047,6 +1049,9 @@ export class GraphManager {
       const seenPairs = new Set();
       const queuedSource = new Set();
       const targetMergeCount = new Map();
+      // Capacity-rejected pairs are retained without reserving their source.
+      // A successful merge can deduplicate an inbound edge and free capacity.
+      const deferredCapacityPairs = [];
       const scanDeadline = t0 + budgetMs * 0.45;
       const lshDirect = (this.lshBuckets && this.lshBuckets.levels && this.lshBuckets.levels[0])
         ? this.lshBuckets.levels[0]
@@ -1184,14 +1189,10 @@ export class GraphManager {
           const source = scoreA >= scoreB ? nodeB : nodeA;
           if (queuedSource.has(target.id) || queuedSource.has(source.id)) continue;
 
-          // Reject capacity-impossible pairs before they reserve a source node.
-          // The merge path repeats this check because earlier contractions can
-          // change adjacency after candidate selection.
+          // Snapshot capacity before deciding whether this pair can reserve its source.
+          // An over-capacity pair is deferred, not discarded: another merge may
+          // deduplicate one of its inbound edges and make it feasible later.
           const capacityProjection = projectMergeTargetDegree(target, source);
-          if (!capacityProjection.fits) {
-            bumpDiagnostic("capacityRejectedPairs");
-            continue;
-          }
 
           const srcB0 = source.sdr.b[0];
           let kSource = source._mdlKVer === srcB0 ? source._mdlK : -1;
@@ -1206,12 +1207,18 @@ export class GraphManager {
           const bitsSaved = kSource + 32 - (residualBits + edgeTransferCost);
 
           if (bitsSaved > 0) {
-            bumpDiagnostic("queuedPairs");
-            pairHeap.push({
+            const pair = {
               targetId: target.id,
               sourceId: source.id,
               bitsSaved,
-            });
+            };
+            if (!capacityProjection.fits) {
+              bumpDiagnostic("capacityRejectedPairs");
+              deferredCapacityPairs.push(pair);
+              continue;
+            }
+            bumpDiagnostic("queuedPairs");
+            pairHeap.push(pair);
             queuedSource.add(source.id);
             const tCount = (targetMergeCount.get(target.id) || 0) + 1;
             targetMergeCount.set(target.id, tCount);
@@ -1242,6 +1249,10 @@ export class GraphManager {
         if (!didMerge) {
           bumpDiagnostic("mergePreflightRejected");
           const reason = this._lastMdlMergeRejectReason || "unspecified";
+          if (reason === "target-degree-cap") {
+            deferredCapacityPairs.push(best);
+            bumpDiagnostic("capacityRejectedPairs");
+          }
           if (diagnostics) {
             diagnostics.mergePreflightRejectReasons[reason] =
               (diagnostics.mergePreflightRejectReasons[reason] || 0) + 1;
@@ -1258,6 +1269,30 @@ export class GraphManager {
         mergedIds.add(best.sourceId);
         mergedCount++;
         mdlBitsSaved += best.bitsSaved;
+
+        // Reconsider deferred pairs only after a successful graph mutation.
+        // This preserves options whose target degree may have fallen through
+        // inbound-edge deduplication, without paying a failed full preflight
+        // on every compaction call.
+        for (let i = deferredCapacityPairs.length - 1; i >= 0; i--) {
+          const deferred = deferredCapacityPairs[i];
+          if (mergedIds.has(deferred.targetId) || mergedIds.has(deferred.sourceId)) {
+            deferredCapacityPairs.splice(i, 1);
+            continue;
+          }
+          const deferredTarget = this.nodes.get(deferred.targetId);
+          const deferredSource = this.nodes.get(deferred.sourceId);
+          if (!this._canMergeNodes(deferredTarget, deferredSource)) {
+            deferredCapacityPairs.splice(i, 1);
+            continue;
+          }
+          if (projectMergeTargetDegree(deferredTarget, deferredSource).fits) {
+            deferredCapacityPairs.splice(i, 1);
+            pairHeap.push(deferred);
+            bumpDiagnostic("queuedPairs");
+            bumpDiagnostic("capacityPromotedPairs");
+          }
+        }
       }
 
       if (mergedCount > 0) {
@@ -1280,6 +1315,7 @@ export class GraphManager {
 
     const elapsedMs = Number((performance.now() - t0).toFixed(3));
     if (diagnostics) {
+      diagnostics.capacityDeferredRemaining = deferredCapacityPairs.length;
       diagnostics.mergedCount = mergedCount;
       diagnostics.evaluatedPairs = evaluatedPairs;
       diagnostics.mdlBitsSaved = mdlBitsSaved;

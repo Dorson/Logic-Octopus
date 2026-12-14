@@ -525,3 +525,70 @@ test("MDL candidate scan skips capacity-rejected targets without reserving the a
     cleanup(graph);
   }
 });
+
+
+test("MDL capacity-deferred pairs are promoted when an earlier merge frees an inbound degree slot", () => {
+  const { graph } = makeGraph(false);
+  try {
+    const target = graph.add("deferred_capacity_target", 0.99);
+    const freeingTarget = graph.add("deferred_capacity_freeing_target", 0.95);
+    const freeingSource = graph.add("deferred_capacity_freeing_source", 0.3);
+    const fillers = Array.from({ length: 16 }, (_, i) =>
+      graph.add(`deferred_capacity_filler_${i}`, 0.5)
+    );
+    const source = graph.add("deferred_capacity_anchor_source", 0.4);
+    const allNodes = [target, freeingTarget, freeingSource, ...fillers, source];
+
+    for (const node of allNodes) {
+      node.oIds = [];
+      node.oNames = [];
+      node.oRels = [];
+      node.sdr.b.fill(0);
+    }
+    for (const node of [target, source]) {
+      for (const wordIndex of [1, 3, 5, 7]) node.sdr.b[wordIndex] = 1;
+    }
+    for (const node of [freeingTarget, freeingSource]) {
+      for (const wordIndex of [1, 3, 5, 7]) node.sdr.b[wordIndex] = 2;
+    }
+
+    const sharedNeighbor = "deferred_capacity_shared_neighbor";
+    const sourceOnlyNeighbor = "deferred_capacity_source_only_neighbor";
+    const setEdges = (node, ids) => {
+      node.oIds = [...ids];
+      node.oNames = ids.map(id => String(id));
+      node.oRels = ids.map(() => "assoc");
+    };
+
+    // The target begins full and has inbound edges to both members of the
+    // independent pair. Contracting that pair collapses two inbound edges to one.
+    setEdges(target, [
+      sharedNeighbor,
+      freeingTarget.id,
+      freeingSource.id,
+      ...Array.from({ length: 25 }, (_, i) => `deferred_capacity_neighbor_${i}`),
+    ]);
+    setEdges(source, [sharedNeighbor, sourceOnlyNeighbor]);
+
+    graph.collectMdlDiagnostics = true;
+    const result = graph.compactGraphMDL({ budgetMs: 20, sampleSize: 20, maxMerges: 2 });
+
+    assert.equal(result.diagnostics.capacityRejectedPairs, 1,
+      "the initially full target must be deferred rather than reserved");
+    assert.equal(result.diagnostics.capacityPromotedPairs, 1,
+      "the deferred pair must be requeued after inbound-edge deduplication frees a slot");
+    assert.equal(result.mergedCount, 2);
+    assert.equal(graph.nodes.has(freeingSource.id), false);
+    assert.equal(graph.nodes.has(source.id), false);
+    assert.equal(graph.nodes.has(freeingTarget.id), true);
+    assert.equal(graph.nodes.has(target.id), true);
+    assert.equal(target.oIds.length, 28);
+    assert.ok(target.oIds.includes(sourceOnlyNeighbor));
+    assert.ok(!target.oIds.includes(freeingSource.id));
+    assertAligned(target);
+    assertNoDanglingReference(graph, freeingSource.id);
+    assertNoDanglingReference(graph, source.id);
+  } finally {
+    cleanup(graph);
+  }
+});
