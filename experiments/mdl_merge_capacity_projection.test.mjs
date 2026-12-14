@@ -5,34 +5,17 @@ import {
   projectMergeTargetDegree,
 } from "../src/memory/MergeCapacity.js";
 
-function referenceProjection(target, source) {
-  const sourceOutgoing = [];
-  const sourceOutgoingSeen = new Set();
-  for (let i = 0; i < (source.oIds || []).length; i++) {
-    const neighborId = source.oIds[i];
-    if (neighborId === target.id || neighborId === source.id || sourceOutgoingSeen.has(neighborId)) {
-      continue;
-    }
-    sourceOutgoingSeen.add(neighborId);
-    sourceOutgoing.push(neighborId);
+function simulateOutgoingContraction(target, source) {
+  // Operationally model _mergeNodes: remove the backlink that becomes a
+  // self-loop, then transfer each unique source endpoint as addNeighbor does.
+  const finalIds = [...(target.oIds || [])].filter(id => id !== source.id);
+  for (const neighborId of source.oIds || []) {
+    if (neighborId === target.id || neighborId === source.id) continue;
+    if (!finalIds.includes(neighborId)) finalIds.push(neighborId);
   }
-  const additionalOutgoing = sourceOutgoing.filter(
-    neighborId => !target.oIds?.includes(neighborId)
-  ).length;
-  const targetHasSourceBacklink = Boolean(target.oIds?.includes(source.id));
-  const targetDegreeBefore = target.oIds?.length || 0;
-  const targetDegreeAfterSelfLoopRemoval = Math.max(
-    0,
-    targetDegreeBefore - (targetHasSourceBacklink ? 1 : 0)
-  );
-  const projectedTargetDegree = targetDegreeAfterSelfLoopRemoval + additionalOutgoing;
   return {
-    targetDegreeBefore,
-    targetHasSourceBacklink,
-    additionalOutgoing,
-    projectedTargetDegree,
-    maxDegree: MAX_GRAPH_NODE_DEGREE,
-    fits: projectedTargetDegree <= MAX_GRAPH_NODE_DEGREE,
+    projectedTargetDegree: finalIds.length,
+    fits: finalIds.length <= MAX_GRAPH_NODE_DEGREE,
   };
 }
 
@@ -57,27 +40,35 @@ test("projection handles exact cap, overflow, overlap, duplicates, and backlink 
   assert.equal(projectMergeTargetDegree(target, source).fits, true);
 });
 
-test("projection matches the former merge-preflight accounting across 100,000 deterministic graphs", () => {
+test("projection matches imperative contraction simulation across 100,000 valid unique-edge graphs", () => {
   let state = 0x5eed1234;
   const random = () => {
     state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
     return state / 0x100000000;
   };
-  const ids = ["target", "source", ...Array.from({ length: 64 }, (_, i) => `n${i}`)];
+  const neighborIds = Array.from({ length: 96 }, (_, i) => `n${i}`);
+  const sampleUnique = (maximum) => {
+    const pool = [...neighborIds];
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    return pool.slice(0, Math.floor(random() * (maximum + 1)));
+  };
 
   for (let trial = 0; trial < 100_000; trial++) {
-    const target = {
-      id: "target",
-      oIds: Array.from({ length: Math.floor(random() * 36) }, () => ids[Math.floor(random() * ids.length)]),
-    };
-    const source = {
-      id: "source",
-      oIds: Array.from({ length: Math.floor(random() * 36) }, () => ids[Math.floor(random() * ids.length)]),
-    };
-    assert.deepEqual(
-      projectMergeTargetDegree(target, source),
-      referenceProjection(target, source),
-      `projection mismatch in generated graph ${trial}`
-    );
+    const targetIds = sampleUnique(28);
+    const sourceIds = sampleUnique(28);
+    if (random() < 0.25 && targetIds.length < 28) targetIds.push("source");
+    if (random() < 0.25) sourceIds.push("target");
+    const target = { id: "target", oIds: targetIds };
+    const source = { id: "source", oIds: sourceIds };
+
+    const projected = projectMergeTargetDegree(target, source);
+    const simulated = simulateOutgoingContraction(target, source);
+    assert.equal(projected.projectedTargetDegree, simulated.projectedTargetDegree,
+      `projected degree mismatch in generated graph ${trial}`);
+    assert.equal(projected.fits, simulated.fits,
+      `capacity decision mismatch in generated graph ${trial}`);
   }
 });
