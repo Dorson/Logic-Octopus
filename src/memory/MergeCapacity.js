@@ -27,10 +27,10 @@ export function projectMergeTargetDegree(target, source) {
   }
 
   const additionalOutgoing = sourceOutgoing.filter(
-    neighborId => !target.oIds?.includes(neighborId)
+    neighborId => !targetIds.includes(neighborId)
   ).length;
-  const targetHasSourceBacklink = Boolean(target.oIds?.includes(source.id));
-  const targetDegreeBefore = target.oIds?.length || 0;
+  const targetHasSourceBacklink = targetIds.includes(source.id);
+  const targetDegreeBefore = targetIds.length;
   const targetDegreeAfterSelfLoopRemoval = Math.max(
     0,
     targetDegreeBefore - (targetHasSourceBacklink ? 1 : 0)
