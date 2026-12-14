@@ -950,6 +950,29 @@ export class GraphManager {
     let mergedCount = 0;
     let evaluatedPairs = 0;
     let mdlBitsSaved = 0;
+    const diagnostics = this.collectMdlDiagnostics === true ? {
+      anchorCount: 0,
+      eligibleAnchorCount: 0,
+      candidateIdsGenerated: 0,
+      uniqueCandidatePairs: 0,
+      duplicateCandidatePairs: 0,
+      compatibilityRejectedPairs: 0,
+      evaluatedPairs: 0,
+      popcountRejectedPairs: 0,
+      similarityRejectedPairs: 0,
+      neighborhoodRejectedPairs: 0,
+      nonPositiveGainPairs: 0,
+      queuedPairs: 0,
+      staleQueuedPairs: 0,
+      applyEligibilityRejectedPairs: 0,
+      attemptedMerges: 0,
+      mergePreflightRejected: 0,
+      mergePreflightRejectReasons: {},
+      successfulMerges: 0,
+    } : null;
+    const bumpDiagnostic = (key) => {
+      if (diagnostics) diagnostics[key]++;
+    };
 
     try {
       const totalNodes = this.nodeIds.length;
@@ -996,10 +1019,12 @@ export class GraphManager {
       const PIGEON_WORDS = [1, 3, 5, 7];
       const wordMaps = [new Map(), new Map(), new Map(), new Map()];
       const anchorNodes = [];
+      if (diagnostics) diagnostics.anchorCount = anchorIds.length;
       for (let i = 0; i < anchorIds.length; i++) {
         const node = this.nodes.get(anchorIds[i]);
         if (this._isProtectedOrStructured(node)) continue;
         anchorNodes.push(node);
+        bumpDiagnostic("eligibleAnchorCount");
         const sb = node.sdr.b;
         for (let wi = 0; wi < 4; wi++) {
           const val = sb[PIGEON_WORDS[wi]];
@@ -1087,24 +1112,40 @@ export class GraphManager {
           }
         }
 
+        bumpDiagnostic("candidateIdsGenerated");
+        if (diagnostics) diagnostics.candidateIdsGenerated += candidateIds.size;
         for (const idB of candidateIds) {
           if ((evaluatedPairs & 7) === 7 && performance.now() >= scanDeadline) break;
           if (idB === idA || queuedSource.has(idB) || queuedSource.has(idA)) continue;
           const pairKey = idA < idB ? `${idA}::${idB}` : `${idB}::${idA}`;
-          if (seenPairs.has(pairKey)) continue;
+          if (seenPairs.has(pairKey)) {
+            bumpDiagnostic("duplicateCandidatePairs");
+            continue;
+          }
           seenPairs.add(pairKey);
+          bumpDiagnostic("uniqueCandidatePairs");
 
           const nodeB = this.nodes.get(idB);
-          if (!this._canMergeNodes(nodeA, nodeB)) continue;
+          if (!this._canMergeNodes(nodeA, nodeB)) {
+            bumpDiagnostic("compatibilityRejectedPairs");
+            continue;
+          }
 
           evaluatedPairs++;
+          bumpDiagnostic("evaluatedPairs");
           const sbB = nodeB.sdr.b;
           const vP = Bitwise.vectorPopcounts256(sbA, 0, sbB, 0);
-          if (Math.abs(vP.popA - vP.popB) > 16) continue;
+          if (Math.abs(vP.popA - vP.popB) > 16) {
+            bumpDiagnostic("popcountRejectedPairs");
+            continue;
+          }
           const jaccard = vP.union > 0 ? vP.intersect / vP.union : 0;
           const denom = Math.sqrt(vP.popA * vP.popB);
           const sim = 0.5 * jaccard + 0.5 * (denom > 0 ? vP.intersect / denom : 0);
-          if (sim < 0.90) continue;
+          if (sim < 0.90) {
+            bumpDiagnostic("similarityRejectedPairs");
+            continue;
+          }
 
           const neighborsA = nodeA.oIds || [];
           const neighborsB = nodeB.oIds || [];
@@ -1125,8 +1166,14 @@ export class GraphManager {
             }
           }
           const overlap = minDeg === 0 ? 1 : intersection / minDeg;
-          if (minDeg === 0 && sim < 0.96) continue;
-          if (minDeg > 0 && overlap < 0.65 && !(sim >= 0.985 && intersection >= 1)) continue;
+          if (minDeg === 0 && sim < 0.96) {
+            bumpDiagnostic("neighborhoodRejectedPairs");
+            continue;
+          }
+          if (minDeg > 0 && overlap < 0.65 && !(sim >= 0.985 && intersection >= 1)) {
+            bumpDiagnostic("neighborhoodRejectedPairs");
+            continue;
+          }
 
           // Canonical target keeps higher belief/connectivity (and never picks an already-queued source)
           const scoreA = (nodeA.blf || 0.5) + neighborsA.length * 0.05;
@@ -1148,6 +1195,7 @@ export class GraphManager {
           const bitsSaved = kSource + 32 - (residualBits + edgeTransferCost);
 
           if (bitsSaved > 0) {
+            bumpDiagnostic("queuedPairs");
             pairHeap.push({
               targetId: target.id,
               sourceId: source.id,
@@ -1157,6 +1205,8 @@ export class GraphManager {
             const tCount = (targetMergeCount.get(target.id) || 0) + 1;
             targetMergeCount.set(target.id, tCount);
             if (source.id === idA || tCount >= 4) break;
+          } else {
+            bumpDiagnostic("nonPositiveGainPairs");
           }
         }
       }
@@ -1165,13 +1215,29 @@ export class GraphManager {
       const mergedIds = new Set();
       while (!pairHeap.isEmpty() && mergedCount < maxMerges && (mergedCount === 0 || performance.now() - t0 < budgetMs)) {
         const best = pairHeap.pop();
-        if (!best || mergedIds.has(best.targetId) || mergedIds.has(best.sourceId)) continue;
+        if (!best || mergedIds.has(best.targetId) || mergedIds.has(best.sourceId)) {
+          bumpDiagnostic("staleQueuedPairs");
+          continue;
+        }
         const target = this.nodes.get(best.targetId);
         const source = this.nodes.get(best.sourceId);
-        if (!this._canMergeNodes(target, source)) continue;
+        if (!this._canMergeNodes(target, source)) {
+          bumpDiagnostic("applyEligibilityRejectedPairs");
+          continue;
+        }
 
+        bumpDiagnostic("attemptedMerges");
         const didMerge = this._mergeNodes(best.targetId, best.sourceId);
-        if (!didMerge) continue;
+        if (!didMerge) {
+          bumpDiagnostic("mergePreflightRejected");
+          const reason = this._lastMdlMergeRejectReason || "unspecified";
+          if (diagnostics) {
+            diagnostics.mergePreflightRejectReasons[reason] =
+              (diagnostics.mergePreflightRejectReasons[reason] || 0) + 1;
+          }
+          continue;
+        }
+        bumpDiagnostic("successfulMerges");
         mergedIds.add(best.sourceId);
         mergedCount++;
         mdlBitsSaved += best.bitsSaved;
@@ -1195,12 +1261,32 @@ export class GraphManager {
       Profiler.end("GraphManager.compactGraphMDL");
     }
 
+    const elapsedMs = Number((performance.now() - t0).toFixed(3));
+    if (diagnostics) {
+      diagnostics.mergedCount = mergedCount;
+      diagnostics.evaluatedPairs = evaluatedPairs;
+      diagnostics.mdlBitsSaved = mdlBitsSaved;
+      diagnostics.elapsedMs = elapsedMs;
+      this.lastMdlCompactionDiagnostics = diagnostics;
+      if (!Array.isArray(this.mdlCompactionDiagnosticHistory)) {
+        this.mdlCompactionDiagnosticHistory = [];
+      }
+      this.mdlCompactionDiagnosticHistory.push({
+        ...diagnostics,
+        mergePreflightRejectReasons: { ...diagnostics.mergePreflightRejectReasons },
+      });
+      if (this.mdlCompactionDiagnosticHistory.length > 128) {
+        this.mdlCompactionDiagnosticHistory.shift();
+      }
+    }
+
     return {
       mergedCount,
       evaluatedPairs,
       mdlBitsSaved,
       structuralCompactionRatio: this.structuralCompactionRatio || 0,
-      elapsedMs: Number((performance.now() - t0).toFixed(3)),
+      elapsedMs,
+      ...(diagnostics ? { diagnostics } : {}),
     };
   }
 
@@ -1223,11 +1309,16 @@ export class GraphManager {
   }
 
   _mergeNodes(targetId, sourceId) {
-    if (targetId === sourceId) return false;
+    const reject = (reason) => {
+      if (this.collectMdlDiagnostics === true) this._lastMdlMergeRejectReason = reason;
+      return false;
+    };
+    if (this.collectMdlDiagnostics === true) this._lastMdlMergeRejectReason = null;
+    if (targetId === sourceId) return reject("same-node");
     const target = this.nodes.get(targetId);
     const source = this.nodes.get(sourceId);
-    if (!target || !source) return false;
-    if (!this._canMergeNodes(target, source)) return false;
+    if (!target || !source) return reject("missing-node");
+    if (!this._canMergeNodes(target, source)) return reject("eligibility");
 
     const weakRelations = new Set(["assoc", "semantic_prototype", "synonymous_octet"]);
     const relationAt = (node, index) => node.oRels?.[index] || "assoc";
@@ -1244,7 +1335,7 @@ export class GraphManager {
       sourceOutgoingSeen.add(neighborId);
       const sourceRel = relationAt(source, i);
       const targetIdx = target.oIds ? target.oIds.indexOf(neighborId) : -1;
-      if (targetIdx !== -1 && incompatibleRelations(relationAt(target, targetIdx), sourceRel)) return false;
+      if (targetIdx !== -1 && incompatibleRelations(relationAt(target, targetIdx), sourceRel)) return reject("outgoing-relation-conflict");
       sourceOutgoing.push({
         neighborId,
         name: source.oNames ? source.oNames[i] : null,
@@ -1252,7 +1343,7 @@ export class GraphManager {
       });
     }
     const additionalOutgoing = sourceOutgoing.filter(edge => !target.oIds?.includes(edge.neighborId)).length;
-    if ((target.oIds?.length || 0) + additionalOutgoing > 28) return false;
+    if ((target.oIds?.length || 0) + additionalOutgoing > 28) return reject("target-degree-cap");
 
     // Incoming edges are indexed in two separate structures: directed relations
     // live in revDirMatrix; associative/undirected relations live in matrix.
@@ -1313,7 +1404,7 @@ export class GraphManager {
       const sourceRel = relationAt(node, sourceIndex);
       const targetIndex = node.oIds.indexOf(targetId);
       if (targetIndex !== -1 && incompatibleRelations(relationAt(node, targetIndex), sourceRel)) {
-        return false;
+        return reject("incoming-relation-conflict");
       }
       incoming.push({ id: incomingId, node, sourceIndex, targetIndex, sourceRel });
     }
