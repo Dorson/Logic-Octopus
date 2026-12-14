@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: mdl-five-minute-runtime-ab-\${{ github.ref }}
+  group: mdl-five-minute-runtime-ab-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -21,7 +21,7 @@ jobs:
       - name: Checkout candidate branch
         uses: actions/checkout@v4
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           path: candidate
 
       - name: Checkout main baseline
