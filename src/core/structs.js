@@ -630,31 +630,29 @@ export class LSHIndex {
   _removeShadowIdFromBand(b, id) {
     if (!this.shadowTables || !this._shadowLocs) return false;
     const loc = this._shadowLocs.get(id);
-    let removed = false;
+    if (!loc || (b << 1) + 1 >= loc.length) return false;
 
-    if (loc && (b << 1) + 1 < loc.length) {
-      const h = loc[b << 1];
-      const idx = loc[(b << 1) + 1];
-      if (h !== -1 && idx >= 0) {
-        removed = this._removeAt(
-          b, h, idx, id, this.shadowTables, this._shadowLocs, false
-        );
-      }
+    const h = loc[b << 1];
+    const idx = loc[(b << 1) + 1];
+    if (h !== -1 && idx >= 0 && this._removeAt(
+      b, h, idx, id, this.shadowTables, this._shadowLocs, false
+    )) {
+      // The normal case is O(1). A full band scan is reserved for a stale
+      // location record, rather than making every rebuild-time mutation costly.
+      return true;
     }
 
-    // Recover from a stale position or an earlier duplicate. Search only this
-    // ID's band, and use swap-delete so other shadow location records stay valid.
+    // Recover only when the recorded slot no longer identifies this ID.
     const table = this.shadowTables[b];
-    for (const [h, bucket] of table.entries()) {
+    let removed = false;
+    for (const [bucketHash, bucket] of table.entries()) {
       for (let i = bucket.length - 1; i >= 0; i--) {
         const item = bucket[i];
         const itemId = (item && item.id !== undefined) ? item.id : item;
-        if (itemId === id) {
-          if (this._removeAt(
-            b, h, i, id, this.shadowTables, this._shadowLocs, false
-          )) {
-            removed = true;
-          }
+        if (itemId === id && this._removeAt(
+          b, bucketHash, i, id, this.shadowTables, this._shadowLocs, false
+        )) {
+          removed = true;
         }
       }
     }
