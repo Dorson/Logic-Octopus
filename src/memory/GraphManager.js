@@ -1436,6 +1436,13 @@ export class GraphManager {
     target.blf = Math.max(target.blf || 0.5, source.blf || 0.5);
     target.act = Math.min(1.0, (target.act || 0.5) + (source.act || 0) * 0.5);
 
+    // Remove the target -> source backlink first. It becomes a self-loop after
+    // contraction and its slot is needed before addNeighbor transfers source
+    // edges; removing it later would make the 28-edge cap reject a valid merge.
+    if (target.oIds?.includes(sourceId)) {
+      this.removeNeighbor(target, sourceId);
+    }
+
     // Transfer outgoing relationships with their original relation types.
     // addNeighbor can upgrade the edge record in place; keep the matrix index in sync too.
     for (const edge of sourceOutgoing) {
@@ -1455,11 +1462,6 @@ export class GraphManager {
           adjacency.addEdge(targetId, edge.neighborId);
         }
       }
-    }
-
-    // A target -> source edge becomes a self-loop after contraction and must vanish.
-    if (target.oIds?.includes(sourceId)) {
-      this.removeNeighbor(target, sourceId);
     }
 
     // Repoint every indexed incoming edge and preserve directionality.
