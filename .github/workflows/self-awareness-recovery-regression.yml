@@ -11,6 +11,9 @@ on:
       - "experiments/cognitive_log_coalescer.test.mjs"
       - "src/cognition/CognitiveLogCoalescer.js"
       - "src/cognition/CortexInterplayEngine.js"
+      - "src/UI.js"
+      - "src/ui/FeedDedupeTracker.js"
+      - "experiments/feed_dedupe_tracker.test.mjs"
       - ".github/workflows/self-awareness-recovery-regression.yml"
 
 permissions:
@@ -46,12 +49,17 @@ jobs:
           node --check src/cognition/CognitiveLogCoalescer.js
           node --check experiments/cognitive_log_coalescer.test.mjs
           node --check experiments/octet_workspace_broadcast_coalescer.test.mjs
+          node --check src/UI.js
+          node --check src/ui/FeedDedupeTracker.js
+          node --check experiments/feed_dedupe_tracker.test.mjs
       - name: Run deterministic perseveration and recovery regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/self_awareness_perseveration.test.mjs
       - name: Run deterministic cognitive log coalescer regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/cognitive_log_coalescer.test.mjs
       - name: Run Octet workspace broadcast coalescer regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/octet_workspace_broadcast_coalescer.test.mjs
+      - name: Run bounded terminal feed deduplication regressions
+        run: node --test --test-timeout=20000 --test-force-exit experiments/feed_dedupe_tracker.test.mjs
       - name: Type-check candidate
         run: npm run lint
       - name: Build production bundle

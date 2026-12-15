@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   group: async-execution-lifecycle-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   lifecycle-regression:
@@ -40,7 +40,8 @@ jobs:
       - name: Install Playwright runner
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
+        run: npx playwright install chromium
       - name: Check changed JavaScript syntax
         run: |
           node --check src/core/VM.js
