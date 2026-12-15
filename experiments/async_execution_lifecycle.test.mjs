@@ -257,3 +257,17 @@ test("scheduler unregister waits for a live execution to settle before marking i
     globalThis.setInterval = originalSetInterval;
   }
 });
+
+
+test("a stale freeze checkpoint token cannot overwrite another active process checkpoint", async () => {
+  const { FreezeDetector } = await import("../src/core/FreezeDetector.js");
+  const detector = new FreezeDetector();
+  const liveToken = detector.startProcess("live-process");
+  const staleToken = "freeze-process-stale";
+  detector.markCheckpoint("LIVE_WAITING", liveToken);
+  assert.equal(detector.markCheckpoint("STALE_SHOULD_NOT_WIN", staleToken), false);
+  assert.equal(detector.activeProcesses.get(liveToken).checkpoint, "LIVE_WAITING");
+  assert.equal(detector.currentCheckpoint, "LIVE_WAITING");
+  detector.endProcess(liveToken);
+  detector.destroy();
+});

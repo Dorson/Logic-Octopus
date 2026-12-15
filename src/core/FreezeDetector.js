@@ -212,6 +212,11 @@ export class FreezeDetector {
       token = keys.length ? keys[keys.length - 1] : null;
     }
 
+    if (processToken != null && !this.activeProcesses.has(processToken)) {
+      // A stale task must not overwrite the checkpoint of another live task.
+      return false;
+    }
+
     const process = token == null ? null : this.activeProcesses.get(token);
     if (process) {
       process.checkpoint = checkpointName || "UNKNOWN";

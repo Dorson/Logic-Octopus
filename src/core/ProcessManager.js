@@ -111,14 +111,13 @@ class ProcessManagerEngine {
   /**
    * Spawns a new managed cognitive process.
    * @param {string} name Descriptive process name
-   * @param {Function} fn Function to execute: fn(pcb, yieldCheck)
+   * @param {Function} fn Function to execute: fn(pcb, yieldCheck, abortSignal)
    * @param {Object} [options]
    * @param {number} [options.ppid] Parent PID
    * @param {string} [options.subsystem] Subsystem tag
    * @param {number} [options.nice] Priority (-20 to 19)
    * @param {number} [options.quantumMs] Time slice in ms before yield check
    * @param {number} [options.maxBudgetMs] Hard timeout in ms
-   * @param {number} [options.ppid] Explicit parent PID; omitted means root process.
    * @returns {Promise<any>}
    */
   async spawn(name, fn, options = {}) {
