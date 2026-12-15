@@ -180,7 +180,7 @@ test("non-repeating workspace states do not trigger the attractor intervention",
 
   try {
     for (const state of states) evaluate(harness.engine, state);
-    assert.equal(harness.logs.filter(x => /Cognitive Perseveration Detected/.test(x.msg)).length, 0);
+    assert.equal(harness.logs.filter(x => /(?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(x.msg)).length, 0);
     assert.equal(harness.engine.recoveryPending, false);
   } finally {
     harness.unsubscribe();
