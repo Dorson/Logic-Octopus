@@ -1,12 +1,34 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 
 const originalSetInterval = globalThis.setInterval;
+const originalSetTimeout = globalThis.setTimeout;
+const OriginalMessageChannel = globalThis.MessageChannel;
+
 globalThis.setInterval = (...args) => {
   const handle = originalSetInterval(...args);
   handle?.unref?.();
   return handle;
 };
+globalThis.setTimeout = (...args) => {
+  const handle = originalSetTimeout(...args);
+  handle?.unref?.();
+  return handle;
+};
+if (typeof OriginalMessageChannel === "function") {
+  globalThis.MessageChannel = class UnreffedMessageChannel extends OriginalMessageChannel {
+    constructor() {
+      super();
+      this.port1?.unref?.();
+      this.port2?.unref?.();
+    }
+  };
+}
+after(() => {
+  globalThis.setInterval = originalSetInterval;
+  globalThis.setTimeout = originalSetTimeout;
+  if (OriginalMessageChannel) globalThis.MessageChannel = OriginalMessageChannel;
+});
 
 const [{ SDR }, { bus }, { NaturalLanguageSynthesizer }, { SelfAwarenessEngine }] = await Promise.all([
   import("../src/core/structs.js"),
