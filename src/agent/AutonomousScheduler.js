@@ -391,6 +391,7 @@ export class AutonomousScheduler {
           id: ++this.executionCounter,
           controller,
           startedAt: tStart,
+          timeoutMs: maxTaskTimeoutMs,
           timedOut: false,
           cancelRequested: false,
           settled: false,
@@ -518,7 +519,7 @@ export class AutonomousScheduler {
           // Make the watchdog transition visible in the actual cognitive terminal.
           // The task remains in-flight; this is not a completed cancellation.
           if (typeof UI.log === "function") {
-            UI.log("WARN", `Scheduler task [${task.name}] timed out after ${maxTaskTimeoutMs}ms; original execution remains in-flight (${execution.id}).`);
+            UI.log("WARN", `Scheduler task [${task.name}] timed out after ${execution.timeoutMs}ms; original execution remains in-flight (${execution.id}).`);
           }
           executionPromise.then(
             () => this._settleTimedOutExecution(task, execution, null),
