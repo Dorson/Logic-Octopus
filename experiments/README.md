@@ -353,3 +353,9 @@ Run without GitHub Actions:
 ```bash
 npm run test:async-execution
 ```
+
+
+The autonomous scheduler also retains timed-out invocations as in-flight. Its
+watchdog aborts the supplied signal, marks the task `CANCELLING`, and prevents
+a subsequent orchestration tick from re-running that task until the original
+promise settles. A late result is not counted as a successful scheduled run.

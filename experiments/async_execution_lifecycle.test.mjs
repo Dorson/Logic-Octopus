@@ -186,6 +186,7 @@ test("scheduler never overlaps a timed-out task with its late original execution
       await gate.promise;
       return "late result";
     }, { category: "cognition", priority: 10000, maxTimeoutMs: 10 });
+    scheduler.tasks[0].lastRun = performance.now() - 10000;
 
     await scheduler.orchestrate();
     assert.equal(calls, 1, "first orchestration should launch exactly one invocation");
