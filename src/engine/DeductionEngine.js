@@ -15,6 +15,7 @@ import { BooleanSATEngine } from "./BooleanSATEngine.js";
 import { ConstraintHandlingRulesEngine } from "./ConstraintHandlingRulesEngine.js";
 import { BitwiseProgramSynthesis } from "../intel/BitwiseProgramSynthesis.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
+import { createCortexQuestionSignature, CortexQuestionGate } from "../cognition/CortexQuestionGate.js";
 
 export class DeductionEngine {
   _bindInterplay() {
@@ -45,16 +46,34 @@ export class DeductionEngine {
             message: "Thought lacks logical support from current context."
           });
         } else {
-          // Medium confidence - ask Memory Cortex!
+          // Medium confidence - ask Memory Cortex, but coalesce an
+          // identical review while the proposal and logical context are unchanged.
           if (origin !== "Memory") {
-            bus.emit("CORTEX_QUESTION", {
-              id,
-              sdr,
+            const message = "Logical entailment is moderate. Memory cortex, do we have past episodic precedents?";
+            const decision = this.questionGate.shouldAsk(createCortexQuestionSignature({
               source: "Logic",
               target: "Memory",
               questionType: "precedent",
-              message: "Logical entailment is moderate. Memory cortex, do we have past episodic precedents?"
-            });
+              message,
+              questionSdr: sdr,
+              contextSdr: this.agent?.ctxSDR || null,
+            }));
+            if (decision.allowed) {
+              bus.emit("CORTEX_QUESTION", {
+                id, sdr, source: "Logic", target: "Memory", questionType: "precedent", message
+              });
+            } else {
+              if (decision.suppressedCount === 1 || decision.suppressedCount % 25 === 0) {
+                bus.emit("SYS_LOG", {
+                  type: "INTERPLAY",
+                  msg: `[Logic] cortex question gate coalesced ${decision.suppressedCount} unchanged review(s) (same proposal and logical context).`
+                });
+              }
+              bus.emit("CORTEX_OPINION", {
+                id, sdr, source: "Logic", confidence: 0.5,
+                message: "Neutral logic coherence; identical Memory review was coalesced for unchanged thought/context."
+              });
+            }
           } else {
             bus.emit("CORTEX_OPINION", {
               id,
@@ -126,6 +145,7 @@ export class DeductionEngine {
   }
 
   destroy() {
+    if (this.questionGate) this.questionGate.clear();
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
         try {
@@ -157,6 +177,7 @@ export class DeductionEngine {
   }
 
   constructor(agent) {
+    this.questionGate = new CortexQuestionGate({ windowMs: 15_000, maxEntries: 512 });
     this._bindInterplay();
     this.agent = agent;
     this.deductionHistory = [];

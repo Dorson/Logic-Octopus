@@ -15,6 +15,7 @@ import { SwarmView } from "./ui/SwarmView.js";
 
 import { bus } from "./bus.js";
 import { decoupledUIQueue } from "./cognition/DecoupledUIQueue.js";
+import { FeedDedupeTracker } from "./ui/FeedDedupeTracker.js";
 
 export const UI = {
   _fitHist: [],
@@ -23,6 +24,10 @@ export const UI = {
   viewManager: null,
   init() {
     this._pendingBatches = new Map();
+    this._feedDedupeTracker = new FeedDedupeTracker({
+      windowMs: 15_000,
+      maxEntries: 1_024,
+    });
     decoupledUIQueue.setProcessor(() => this._flushPendingBatches());
 
     this.viewManager = new ViewManager();
@@ -127,27 +132,24 @@ export const UI = {
         console.warn(`[SYS_LOG WARN] ${msg}`);
       }
     }
-    if (type !== "ERR" && type !== "WARN" && type !== "THK_CHAIN" && typeof msg === "string") {
-      if (!this._recentFeedDedupe) this._recentFeedDedupe = [];
-      let normMsg = msg.replace(/\d+(\.\d+)?/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
-      if (normMsg.startsWith("dreaming: discovered conceptual bridge!")) {
-        normMsg = "dreaming: discovered conceptual bridge!";
-      } else if (type === "VFS" && normMsg.startsWith("file saved to vfs:")) {
-        normMsg = "vfs:file saved to vfs";
-      } else if (type === "INTERPLAY" && normMsg.includes("weakly entailed; lacks contextual support")) {
-        normMsg = "interplay:weakly entailed";
-      } else if (normMsg.startsWith("tot path discovered:")) {
-        normMsg = "tot:path discovered";
-      }
-      const normKey = `${type}:${normMsg}`;
-      const nowMs = Date.now();
-      this._recentFeedDedupe = this._recentFeedDedupe.filter((item) => nowMs - item.ts < 15000);
-      if (this._recentFeedDedupe.some((item) => item.key === normKey)) {
-        return;
-      }
-      this._recentFeedDedupe.push({ key: normKey, ts: nowMs });
-      if (this._recentFeedDedupe.length > 32) this._recentFeedDedupe.shift();
+
+    if (!this._feedDedupeTracker) {
+      this._feedDedupeTracker = new FeedDedupeTracker({
+        windowMs: 15_000,
+        maxEntries: 1_024,
+      });
     }
+    const result = this._feedDedupeTracker.process(type, msg);
+    for (const summary of result.summaries) {
+      this._renderLogRow(summary.type, summary.message);
+    }
+    if (!result.emit) return;
+    this._renderLogRow(type, msg);
+  },
+  getFeedDedupeMetrics() {
+    return this._feedDedupeTracker?.getMetrics?.() || null;
+  },
+  _renderLogRow(type, msg) {
     const el = UIUtils.clone("tpl-term-row");
     UIUtils.setText(el, ".t-ts", Sys.time());
     const msgEl = el.querySelector(".t-msg");

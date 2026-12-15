@@ -1,8 +1,7 @@
 import { bus } from "../bus.js";
 import { Bitwise, RNG } from "../utils.js";
 import { SDR } from "../structs.js";
-import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
-import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
+import { createCortexQuestionSignature, CortexQuestionGate } from "../cognition/CortexQuestionGate.js";
 
 /**
  * SelfAwarenessEngine
@@ -43,15 +42,34 @@ export class SelfAwarenessEngine {
             message: "Low metacognitive resonance. Possible hallucination or divergence."
           });
         } else {
-          // Medium confidence - ask Logic Cortex!
-          bus.emit("CORTEX_QUESTION", {
-            id,
-            sdr,
+          // Medium confidence - ask Logic Cortex, but don't repeat an
+          // identical review when the proposal and goal context are unchanged.
+          const message = "Metacognitive resonance is neutral. Logic, does this have logical consistency with our context?";
+          const contextSdr = this.agent?.workingMemory?.contextSDR || null;
+          const decision = this.questionGate.shouldAsk(createCortexQuestionSignature({
             source: "Decision",
             target: "Logic",
             questionType: "contradiction",
-            message: "Metacognitive resonance is neutral. Logic, does this have logical consistency with our context?"
-          });
+            message,
+            questionSdr: sdr,
+            contextSdr,
+          }));
+          if (decision.allowed) {
+            bus.emit("CORTEX_QUESTION", {
+              id, sdr, source: "Decision", target: "Logic", questionType: "contradiction", message
+            });
+          } else {
+            if (decision.suppressedCount === 1 || decision.suppressedCount % 25 === 0) {
+              bus.emit("SYS_LOG", {
+                type: "INTERPLAY",
+                msg: `[Decision] cortex question gate coalesced ${decision.suppressedCount} unchanged review(s) (same proposal and working-memory context).`
+              });
+            }
+            bus.emit("CORTEX_OPINION", {
+              id, sdr, source: "Decision", confidence: 0.5,
+              message: "Neutral metacognitive alignment; identical Logic review was coalesced for unchanged thought/context."
+            });
+          }
         }
       })
     );
@@ -114,6 +132,7 @@ export class SelfAwarenessEngine {
   }
 
   destroy() {
+    if (this.questionGate) this.questionGate.clear();
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
         try {
@@ -121,17 +140,191 @@ export class SelfAwarenessEngine {
         } catch (e) {}
       });
     }
-    if (this.recentAttractors) {
-      for (const att of this.recentAttractors) {
-        if (att) {
-          try { SDR.release(att); } catch (e) {}
-        }
+    this._clearAttractorHistory();
+    this._clearPerseverationCandidate();
+    if (this.recoveryAnchor) {
+      try { SDR.release(this.recoveryAnchor); } catch (e) {}
+      this.recoveryAnchor = null;
+    }
+    if (this.recoveredWorkspaceAnchor) {
+      try { SDR.release(this.recoveredWorkspaceAnchor); } catch (e) {}
+      this.recoveredWorkspaceAnchor = null;
+    }
+    this.recoveredWorkspaceDivergenceStreak = 0;
+    this.recoveryPending = false;
+    this.recoveryDivergenceStreak = 0;
+    this.recoverySamples = 0;
+  }
+
+  _clearAttractorHistory() {
+    for (const attractor of this.recentAttractors || []) {
+      if (attractor) {
+        try { SDR.release(attractor); } catch (e) {}
       }
-      this.recentAttractors = [];
+    }
+    if (this.recentAttractors) this.recentAttractors.length = 0;
+  }
+
+  _appendAttractor(sdr) {
+    this.recentAttractors.push(sdr.clone());
+    if (this.recentAttractors.length > this.maxAttractorHistory) {
+      const oldest = this.recentAttractors.shift();
+      if (oldest) SDR.release(oldest);
     }
   }
 
+  _monotonicNow() {
+    if (typeof performance !== "undefined" && typeof performance.now === "function") {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  _clearPerseverationCandidate() {
+    if (this.perseverationCandidateAnchor) {
+      try { SDR.release(this.perseverationCandidateAnchor); } catch (e) {}
+      this.perseverationCandidateAnchor = null;
+    }
+    this.perseverationCandidateStartedAt = 0;
+    this.perseverationCandidateSamples = 0;
+  }
+
+  _observePerseverationRecovery(octetSpaceSDR) {
+    if (!this.recoveryPending) return false;
+
+    this.recoverySamples++;
+    const recoverySimilarity = this.recoveryAnchor
+      ? octetSpaceSDR.hybridSimilarity(this.recoveryAnchor)
+      : 0;
+
+    if (recoverySimilarity < this.perseverationThreshold) {
+      this.recoveryDivergenceStreak++;
+    } else {
+      this.recoveryDivergenceStreak = 0;
+    }
+
+    if (this.recoveryDivergenceStreak >= this.recoveryStreakRequired) {
+      this.recoveryPending = false;
+      if (this.recoveryAnchor) {
+        SDR.release(this.recoveryAnchor);
+        this.recoveryAnchor = null;
+      }
+      if (this.recoveredWorkspaceAnchor) SDR.release(this.recoveredWorkspaceAnchor);
+      this.recoveredWorkspaceAnchor = octetSpaceSDR.clone();
+      this.recoveredWorkspaceDivergenceStreak = 0;
+      this.recoveryDivergenceStreak = 0;
+      this.recoverySamples = 0;
+      this.recoveryWarningEmitted = false;
+      this.perseverationRecoveryCount++;
+
+      // A new episode starts from the observed post-intervention workspace,
+      // never from stale pre-intervention attractors.
+      this._clearAttractorHistory();
+      this._appendAttractor(octetSpaceSDR);
+
+      bus.emit("SYS_LOG", {
+        type: "META",
+        msg: `SelfAwareness: Workspace divergence observed after de-trapping (${this.recoveryStreakRequired} consecutive samples); recurrence detector rearmed.`
+      });
+    } else if (
+      this.recoverySamples >= this.maxRecoverySamplesBeforeWarning &&
+      !this.recoveryWarningEmitted
+    ) {
+      this.recoveryWarningEmitted = true;
+      this.recoveryUnresolvedWarningCount++;
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `SelfAwareness: De-trapping recovery not yet observed after ${this.recoverySamples} samples (old-attractor similarity: ${recoverySimilarity.toFixed(2)}); retaining recovery-pending state and suppressing repeat interventions.`
+      });
+    }
+
+    return true;
+  }
+
+  _observeRecoveredWorkspaceBaseline(octetSpaceSDR) {
+    if (!this.recoveredWorkspaceAnchor) return false;
+
+    const similarity = octetSpaceSDR.hybridSimilarity(this.recoveredWorkspaceAnchor);
+    if (similarity >= this.perseverationThreshold) {
+      // The state produced by the last de-trapping operation is now a stable
+      // baseline, not a fresh pathological attractor. Do not repeatedly kick it.
+      this.recoveredWorkspaceDivergenceStreak = 0;
+      return true;
+    }
+
+    // One transient departure is not a new cognitive regime. Require
+    // consecutive observations before recurrence detection is re-armed.
+    this.recoveredWorkspaceDivergenceStreak++;
+    if (this.recoveredWorkspaceDivergenceStreak < this.recoveryStreakRequired) {
+      return true;
+    }
+
+    SDR.release(this.recoveredWorkspaceAnchor);
+    this.recoveredWorkspaceAnchor = null;
+    this.recoveredWorkspaceDivergenceStreak = 0;
+    this._clearAttractorHistory();
+    this._appendAttractor(octetSpaceSDR);
+    return true;
+  }
+
+  _interveneOnPerseveration(octetSpaceSDR, matchingAttractors, maxRecurrence, perseveratingCount) {
+    // Preserve the old attractor as a recovery anchor. Do not call this
+    // "resolved" until subsequent workspace observations demonstrate change.
+    if (this.recoveredWorkspaceAnchor) {
+      SDR.release(this.recoveredWorkspaceAnchor);
+      this.recoveredWorkspaceAnchor = null;
+    }
+    this.recoveredWorkspaceDivergenceStreak = 0;
+    this._clearPerseverationCandidate();
+    if (this.recoveryAnchor) SDR.release(this.recoveryAnchor);
+    this.recoveryAnchor = octetSpaceSDR.clone();
+    this.recoveryPending = true;
+    this.recoveryDivergenceStreak = 0;
+    this.recoverySamples = 0;
+    this.recoveryWarningEmitted = false;
+    this.perseverationInterventionCount++;
+
+    bus.emit("SYS_LOG", {
+      type: "META",
+      msg: `SelfAwareness: Persistent cognitive attractor detected (Recurrence: ${maxRecurrence.toFixed(2)}, Recurrence Count: ${perseveratingCount}). Applying one de-trapping intervention; recovery verification pending.`
+    });
+
+    // Excise only the subspace shared by the attractors that crossed the
+    // recurrence threshold; unrelated items in the rolling history must not
+    // participate in the inhibition mask.
+    const mask = SDR.acquire();
+    try {
+      mask.copyFrom(octetSpaceSDR);
+      for (const previous of matchingAttractors) {
+        for (let i = 0; i < 8; i++) {
+          mask.b[i] = (mask.b[i] & previous.b[i]) >>> 0;
+        }
+      }
+
+      for (let i = 0; i < 8; i++) {
+        const trapped = mask.b[i];
+        octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~trapped) >>> 0;
+        octetSpaceSDR.b[i] ^= (RNG.nextUint32() & 0x07070707) >>> 0;
+      }
+      octetSpaceSDR.sparsify(28);
+    } finally {
+      SDR.release(mask);
+    }
+
+    this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
+    if (this.agent?.ctxSDR) {
+      this.agent.ctxSDR.blendMut(octetSpaceSDR, 0.45);
+      this.agent.ctxSDR.sparsify(30);
+    }
+
+    // Replace the pre-kick history with the actual state written to the
+    // workspace. The recovery anchor above retains the original attractor.
+    this._clearAttractorHistory();
+    this._appendAttractor(octetSpaceSDR);
+  }
+
   constructor(agent) {
+    this.questionGate = new CortexQuestionGate({ windowMs: 15_000, maxEntries: 512 });
     this._bindInterplay();
     this.agent = agent;
     this.contradictionThreshold = 0.7; // Sensitivity to contradictions
@@ -141,7 +334,24 @@ export class SelfAwarenessEngine {
     this.recentAttractors = [];
     this.maxAttractorHistory = 8;
     this.perseverationThreshold = 0.88;
-    this.lastPerseverationTime = 0;
+    // A recurrent state must persist over time, not merely across three fast
+    // scheduler samples, before it earns an expensive de-trapping intervention.
+    this.perseverationMinDurationMs = 60_000;
+    this.perseverationCandidateAnchor = null;
+    this.perseverationCandidateStartedAt = 0;
+    this.perseverationCandidateSamples = 0;
+    this.recoveryPending = false;
+    this.recoveryAnchor = null;
+    this.recoveredWorkspaceAnchor = null;
+    this.recoveredWorkspaceDivergenceStreak = 0;
+    this.recoveryDivergenceStreak = 0;
+    this.recoveryStreakRequired = 2;
+    this.recoverySamples = 0;
+    this.maxRecoverySamplesBeforeWarning = 12;
+    this.recoveryWarningEmitted = false;
+    this.perseverationInterventionCount = 0;
+    this.perseverationRecoveryCount = 0;
+    this.recoveryUnresolvedWarningCount = 0;
     this.lastTrendAnalysisTime = 0;
   }
 
@@ -159,9 +369,11 @@ export class SelfAwarenessEngine {
     const now = Date.now();
     if (now - (this.lastTrendAnalysisTime || 0) > 30000) {
       this.lastTrendAnalysisTime = now;
-      ThoughtLogger.analyzeThoughtTrends({ graph: this.agent?.graph })
+      const activeAgent = this.agent;
+      import("../cognition/ThoughtLogger.js")
+        .then(({ ThoughtLogger }) => ThoughtLogger.analyzeThoughtTrends({ graph: activeAgent?.graph }))
         .then((trendReport) => {
-          if (trendReport && trendReport.analyzedWindow > 0) {
+          if (this.agent === activeAgent && trendReport && trendReport.analyzedWindow > 0) {
             this.lastTrendReport = trendReport;
             this.entropyRegime = trendReport.entropyRegime;
             // Feed forward into agent context if significant focus shift detected
@@ -279,66 +491,71 @@ export class SelfAwarenessEngine {
       SDR.release(semanticBase);
     }
 
-    // 3. Cognitive Perseveration & Attractor Trap Diagnostics
-    // Detects when the cognitive agent is trapped in cyclic attractor basins
+    // 3. Cognitive perseveration and recovery verification.
+    // Once an intervention is issued, do not kick again until workspace
+    // divergence from the original attractor has been observed consecutively.
+    if (this._observePerseverationRecovery(octetSpaceSDR)) return;
+    if (this._observeRecoveredWorkspaceBaseline(octetSpaceSDR)) return;
+
     let maxRecurrence = 0;
     let perseveratingCount = 0;
-    for (const prev of this.recentAttractors) {
-      const sim = octetSpaceSDR.hybridSimilarity(prev);
-      if (sim > maxRecurrence) maxRecurrence = sim;
-      if (sim >= this.perseverationThreshold) perseveratingCount++;
+    const matchingAttractors = [];
+    for (const previous of this.recentAttractors) {
+      const similarity = octetSpaceSDR.hybridSimilarity(previous);
+      if (similarity > maxRecurrence) maxRecurrence = similarity;
+      if (similarity >= this.perseverationThreshold) {
+        perseveratingCount++;
+        matchingAttractors.push(previous);
+      }
     }
 
-    this.recentAttractors.push(octetSpaceSDR.clone());
-    if (this.recentAttractors.length > this.maxAttractorHistory) {
-      const oldest = this.recentAttractors.shift();
-      if (oldest) SDR.release(oldest);
-    }
+    if (perseveratingCount >= 3) {
+      const now = this._monotonicNow();
+      const candidateSimilarity = this.perseverationCandidateAnchor
+        ? octetSpaceSDR.hybridSimilarity(this.perseverationCandidateAnchor)
+        : 0;
 
-    const now = Date.now();
-    if (perseveratingCount >= 3 && (now - this.lastPerseverationTime) > 3000) {
-      this.lastPerseverationTime = now;
-      const awarenessSentence = `Self-Awareness Metacognitive Resolution: Detected and resolved cognitive perseveration loop (Recurrence: ${maxRecurrence.toFixed(2)}, Iterations: ${perseveratingCount}) via orthogonal lateral inhibition de-trapping.`;
+      if (
+        !this.perseverationCandidateAnchor ||
+        candidateSimilarity < this.perseverationThreshold
+      ) {
+        this._clearPerseverationCandidate();
+        this.perseverationCandidateAnchor = octetSpaceSDR.clone();
+        this.perseverationCandidateStartedAt = now;
+        this.perseverationCandidateSamples = 1;
+      } else {
+        this.perseverationCandidateSamples++;
+      }
 
-      bus.emit("SYS_LOG", {
-        type: "META",
-        msg: `SelfAwareness: Cognitive Perseveration Detected (Recurrence: ${maxRecurrence.toFixed(2)}, Recurrence Count: ${perseveratingCount}). Applying orthogonal lateral inhibition de-trapping kick.`
-      });
-
-      if (this.agent?.graph) {
-        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-          awarenessSentence,
-          this.agent.graph,
-          { blf: 0.96, selfAwareness: true }
+      // Preserve the original fast first response. Only after an intervention
+      // has already occurred must a new attractor prove a 60-second dwell.
+      const requiredDwellMs = this.perseverationInterventionCount > 0
+        ? this.perseverationMinDurationMs
+        : 0;
+      const requiredCandidateSamples = requiredDwellMs > 0 ? 3 : 1;
+      const candidateAgeMs = now - this.perseverationCandidateStartedAt;
+      if (
+        this.perseverationCandidateSamples >= requiredCandidateSamples &&
+        candidateAgeMs >= requiredDwellMs
+      ) {
+        this._clearPerseverationCandidate();
+        this._interveneOnPerseveration(
+          octetSpaceSDR,
+          matchingAttractors,
+          maxRecurrence,
+          perseveratingCount
         );
+        return;
       }
 
-      // Find perseverating overlapping subspace across recent attractors
-      const mask = SDR.acquire();
-      mask.copyFrom(octetSpaceSDR);
-      for (const prev of this.recentAttractors) {
-        for (let i = 0; i < 8; i++) {
-          mask.b[i] = (mask.b[i] & prev.b[i]) >>> 0;
-        }
-      }
-
-      // Orthogonal lateral inhibition: excise trapped subspace, inject exploratory perturbation
-      for (let i = 0; i < 8; i++) {
-        const trapped = mask.b[i];
-        octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~trapped) >>> 0;
-        // Inject sparse exploratory bit-flips using true 32-bit unsigned PRNG
-        octetSpaceSDR.b[i] ^= (RNG.nextUint32() & 0x07070707) >>> 0;
-      }
-      octetSpaceSDR.sparsify(28);
-      SDR.release(mask);
-
-      // Re-load de-trapped dynamic exploratory state into OctetMentalSpace and agent context
-      this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
-      if (this.agent?.ctxSDR) {
-        this.agent.ctxSDR.blendMut(octetSpaceSDR, 0.45);
-        this.agent.ctxSDR.sparsify(30);
-      }
+      // Preserve observations while the candidate is still proving persistence.
+      this._appendAttractor(octetSpaceSDR);
+      return;
     }
+
+    // Any break in the repeated-state pattern restarts its dwell timer.
+    this._clearPerseverationCandidate();
+    this._appendAttractor(octetSpaceSDR);
   }
 }
 

@@ -4,6 +4,7 @@ import { SDR } from "../structs.js";
 import { BitIntel } from "../BitIntel.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 import { BitwiseStreamMatrix } from "../intel/BitwiseStreamMatrix.js";
+import { CognitiveLogCoalescer } from "./CognitiveLogCoalescer.js";
 
 /**
  * CortexInterplayEngine (The "Intelligence Bus" Mediator)
@@ -20,6 +21,10 @@ export class CortexInterplayEngine {
     this._logOdds = new Float32Array(256);
     this._bitProbs = new Float32Array(256);
     this.streamMatrix = new BitwiseStreamMatrix(8);
+    this.interplayLogCoalescer = new CognitiveLogCoalescer({
+      windowMs: 30_000,
+      maxEntries: 256,
+    });
     this._initDefaultCortexes();
     this._bindEvents();
   }
@@ -261,6 +266,19 @@ export class CortexInterplayEngine {
     this.cortexReputation.set(cortexConfig.name, 1.0);
   }
 
+  _emitInterplayLog(key, message, context = "") {
+    for (const output of this.interplayLogCoalescer.push(key, message, context)) {
+      bus.emit("SYS_LOG", {
+        type: "INTERPLAY",
+        msg: output,
+      });
+    }
+  }
+
+  getInterplayLogMetrics() {
+    return this.interplayLogCoalescer.getMetrics();
+  }
+
   _bindEvents() {
     this._unsubs = [];
     this._unsubs.push(
@@ -271,24 +289,31 @@ export class CortexInterplayEngine {
 
     this._unsubs.push(
       bus.on("CORTEX_QUESTION", (q) => {
-        bus.emit("SYS_LOG", {
-          type: "INTERPLAY",
-          msg: `❓ [${q.source}] cortex asked [${q.target}]: "${q.message}"`
-        });
+        const message = '❓ [' + q.source + '] cortex asked [' + q.target + ']: "' + q.message + '"';
+        this._emitInterplayLog(
+          'question:' + q.source + ':' + q.target + ':' + q.message,
+          message,
+          q.message
+        );
       })
     );
 
     this._unsubs.push(
       bus.on("CORTEX_ANSWER", (a) => {
-        bus.emit("SYS_LOG", {
-          type: "INTERPLAY",
-          msg: `💡 [${a.source}] cortex answered [${a.target}]: "${a.answer}" (score: ${a.score.toFixed(2)})`
-        });
+        const message = '💡 [' + a.source + '] cortex answered [' + a.target + ']: "' + a.answer + '" (score: ' + a.score.toFixed(2) + ')';
+        this._emitInterplayLog(
+          'answer:' + a.source + ':' + a.target + ':' + a.answer + ':' + a.score.toFixed(2),
+          message,
+          a.answer
+        );
       })
     );
   }
 
   destroy() {
+    for (const output of this.interplayLogCoalescer.flush()) {
+      bus.emit("SYS_LOG", { type: "INTERPLAY", msg: output });
+    }
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
         try {
@@ -398,10 +423,11 @@ export class CortexInterplayEngine {
 
     pending.opinions.push({ sdr: sdr.clone(), source, confidence, message });
     
-    bus.emit("SYS_LOG", {
-      type: "INTERPLAY",
-      msg: `[${source}] cortex responded with confidence ${confidence.toFixed(2)}: "${message}"`
-    });
+    this._emitInterplayLog(
+      'opinion:' + source + ':' + confidence.toFixed(2) + ':' + message,
+      '[' + source + '] cortex responded with confidence ' + confidence.toFixed(2) + ': "' + message + '"',
+      pending.description
+    );
 
     const defaultPeers = ["Memory", "Logic", "Decision"];
     const activePeers = Array.from(new Set([...defaultPeers, ...this.registeredCortexes.keys()]));

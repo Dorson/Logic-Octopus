@@ -1,7 +1,7 @@
 import { SDR } from "../core/structs.js";
 import { Sys, Bitwise } from "../utils.js";
 import { bus } from "../bus.js";
-import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
+import { CognitiveLogCoalescer } from "./CognitiveLogCoalescer.js";
 
 /**
  * OctetMentalSpace (Global Workspace Theory - 4-Tier Octet Forest Architecture)
@@ -21,6 +21,12 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 export class OctetMentalSpace {
   constructor(agent = null) {
     this.agent = agent;
+    // Repeated identical workspace metrics are presentation telemetry, not
+    // new cognition. Preserve every broadcast while bounding only SYS_LOG rows.
+    this.workspaceLogCoalescer = new CognitiveLogCoalescer({
+      windowMs: 30_000,
+      maxEntries: 16,
+    });
     this.scratchpad = SDR.acquire();
 
     // Level 0: 32 Leaf Octets (8-bit each = 256 bits)
@@ -344,11 +350,19 @@ export class OctetMentalSpace {
         msg: `High Integrated Information (Φ_MIP: ${this.lastPhi.toFixed(3)}). Octet Forest forms an irreducible conscious workspace.`,
       });
       if (graph) {
-        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-          phiSentence,
-          graph,
-          { blf: this.lastPhi, integratedInformation: true }
-        );
+        // Phi telemetry is non-blocking; load the large language synthesis graph
+        // only when this optional crystallization path is actually needed.
+        import("./NaturalLanguageSynthesizer.js")
+          .then(({ NaturalLanguageSynthesizer }) => {
+            NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
+              phiSentence,
+              graph,
+              { blf: this.lastPhi, integratedInformation: true }
+            );
+          })
+          .catch((error) => {
+            console.warn("OctetMentalSpace: Phi crystallization skipped:", error?.message || error);
+          });
       }
     } else if (this.lastPhi < 0.05 && this.lastEntropy > 0.3) {
       bus.emit("SYS_LOG", {
@@ -462,6 +476,10 @@ export class OctetMentalSpace {
     };
   }
 
+  _emitWorkspaceLog(message) {
+    bus.emit("SYS_LOG", { type: "WORKSPACE", msg: message });
+  }
+
   /**
    * Broadcasts the synthesized thought back as an SDR combining Meta Domains, Canopy macro-context, and Leaf details.
    * @returns {SDR} 256-bit broadcast SDR (must be released by caller when done)
@@ -481,15 +499,23 @@ export class OctetMentalSpace {
 
     const pop = outSdr.popcount();
     if (pop > 0) {
-      bus.emit("SYS_LOG", {
-        type: "WORKSPACE",
-        msg: `OctetForestMentalSpace broadcasted multi-tier SDR (Density: ${pop}/256, Coherence: ${this.lastCoherence.toFixed(2)}, Entropy: ${this.lastEntropy.toFixed(2)}, Φ_MIP: ${this.lastPhi.toFixed(3)}).`,
-      });
+      const message = `OctetForestMentalSpace broadcasted multi-tier SDR (Density: ${pop}/256, Coherence: ${this.lastCoherence.toFixed(2)}, Entropy: ${this.lastEntropy.toFixed(2)}, Φ_MIP: ${this.lastPhi.toFixed(3)}).`;
+      const context = this.agent?.metaprocess?.currentState || "";
+      const messages = this.workspaceLogCoalescer.push(
+        "workspace:octet-forest",
+        message,
+        context
+      );
+      for (const logMessage of messages) this._emitWorkspaceLog(logMessage);
     }
     return outSdr;
   }
 
   clear() {
+    // Flush pending status summaries before workspace state is reset.
+    for (const message of this.workspaceLogCoalescer.flush()) {
+      this._emitWorkspaceLog(message);
+    }
     this.workspace.fill(0);
     this.workspaceBranch.fill(0);
     this.workspaceCanopy.fill(0);

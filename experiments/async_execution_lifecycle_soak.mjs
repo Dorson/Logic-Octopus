@@ -9,7 +9,9 @@ const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
 const DURATION_MS = Math.max(60_000, Number(process.env.COGNITIVE_FEED_SOAK_MS || 300_000));
 const SAMPLE_INTERVAL_MS = Math.max(1_000, Number(process.env.COGNITIVE_FEED_SAMPLE_MS || 10_000));
 const READY_TIMEOUT_MS = Math.max(30_000, Number(process.env.COGNITIVE_FEED_READY_TIMEOUT_MS || 120_000));
+const PAGE_EVALUATE_TIMEOUT_MS = Math.max(2_000, Number(process.env.COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS || 45_000));
 const REPORT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak.json");
+const FAILURE_SCREENSHOT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak-timeout.png");
 
 let server = null;
 let browser = null;
@@ -24,6 +26,7 @@ const report = {
   appUrl: APP_URL,
   durationTargetMs: DURATION_MS,
   sampleIntervalMs: SAMPLE_INTERVAL_MS,
+  pageEvaluateTimeoutMs: PAGE_EVALUATE_TIMEOUT_MS,
   generatedAt: null,
   failures: [],
   pageErrors,
@@ -40,6 +43,35 @@ function rememberServerOutput(chunk) {
 }
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+function withTimeout(task, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms; Chromium page execution may be blocked.`));
+    }, ms);
+    Promise.resolve()
+      .then(task)
+      .then(
+        value => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+  });
+}
+async function closeWithin(label, task, timeoutMs) {
+  try {
+    await withTimeout(task, timeoutMs, label);
+  } catch (error) {
+    report.failures.push({
+      stage: "browser teardown",
+      message: error?.stack || error?.message || String(error),
+    });
+  }
 }
 async function startApplicationServer() {
   server = spawn("npm", ["run", "dev"], {
@@ -93,7 +125,7 @@ function percentile(values, p) {
   const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p / 100 * sorted.length) - 1));
   return Number(sorted[index].toFixed(1));
 }
-function summarizeFeed(lines, startAt, endAt) {
+function summarizeFeed(lines, startAt, endAt, selfAwarenessEvents = []) {
   const normalized = lines.map(item =>
     item.text.replace(/\d+(?:\.\d+)?/g, "#").replace(/\s+/g, " ").trim().toLowerCase()
   );
@@ -102,7 +134,37 @@ function summarizeFeed(lines, startAt, endAt) {
   const recoveryMs = [];
   let timeoutCount = 0;
   let lateSettlementCount = 0;
+  let perseverationInterventionCount = 0;
+  let perseverationRecoveryCount = 0;
+  let unresolvedRecoveryWarningCount = 0;
+  let repeatedInterventionWithoutRecovery = false;
+  let recoveryWithoutIntervention = false;
+  let perseverationEpisodePending = false;
+  const perseverationTimeline = [];
+  const recoveryLatencyMs = [];
+
   for (const item of lines) {
+    const isIntervention = /SelfAwareness: (?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(item.text);
+    const isRecovery = /SelfAwareness: Workspace divergence observed after de-trapping.*detector rearmed/i.test(item.text);
+    const isUnresolvedWarning = /SelfAwareness: De-trapping recovery not yet observed/i.test(item.text);
+
+    if (isIntervention) {
+      if (perseverationEpisodePending) repeatedInterventionWithoutRecovery = true;
+      perseverationEpisodePending = true;
+      perseverationInterventionCount++;
+      perseverationTimeline.push({ ts: item.ts, type: "intervention", message: item.text });
+    } else if (isRecovery) {
+      if (!perseverationEpisodePending) recoveryWithoutIntervention = true;
+      perseverationEpisodePending = false;
+      perseverationRecoveryCount++;
+      const lastIntervention = [...perseverationTimeline].reverse().find(event => event.type === "intervention");
+      if (lastIntervention) recoveryLatencyMs.push(item.ts - lastIntervention.ts);
+      perseverationTimeline.push({ ts: item.ts, type: "recovery", message: item.text });
+    } else if (isUnresolvedWarning) {
+      unresolvedRecoveryWarningCount++;
+      perseverationTimeline.push({ ts: item.ts, type: "unresolved-warning", message: item.text });
+    }
+
     const timeout = item.text.match(/timed out after \d+ms; original execution remains in-flight \((\d+)\)/i);
     if (timeout) {
       timeoutCount++;
@@ -115,6 +177,42 @@ function summarizeFeed(lines, startAt, endAt) {
       if (startedAt !== undefined) recoveryMs.push(item.ts - startedAt);
     }
   }
+
+  // UI intentionally deduplicates messages; use the pre-UI event stream for
+  // episode counts so repeated interventions cannot disappear from the audit.
+  if (selfAwarenessEvents.length) {
+    perseverationInterventionCount = 0;
+    perseverationRecoveryCount = 0;
+    unresolvedRecoveryWarningCount = 0;
+    repeatedInterventionWithoutRecovery = false;
+    recoveryWithoutIntervention = false;
+    perseverationEpisodePending = false;
+    perseverationTimeline.length = 0;
+    recoveryLatencyMs.length = 0;
+
+    for (const item of selfAwarenessEvents) {
+      const isIntervention = /SelfAwareness: (?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(item.text);
+      const isRecovery = /SelfAwareness: Workspace divergence observed after de-trapping.*detector rearmed/i.test(item.text);
+      const isUnresolvedWarning = /SelfAwareness: De-trapping recovery not yet observed/i.test(item.text);
+      if (isIntervention) {
+        if (perseverationEpisodePending) repeatedInterventionWithoutRecovery = true;
+        perseverationEpisodePending = true;
+        perseverationInterventionCount++;
+        perseverationTimeline.push({ ts: item.ts, type: "intervention", message: item.text });
+      } else if (isRecovery) {
+        if (!perseverationEpisodePending) recoveryWithoutIntervention = true;
+        perseverationEpisodePending = false;
+        perseverationRecoveryCount++;
+        const lastIntervention = [...perseverationTimeline].reverse().find(event => event.type === "intervention");
+        if (lastIntervention) recoveryLatencyMs.push(item.ts - lastIntervention.ts);
+        perseverationTimeline.push({ ts: item.ts, type: "recovery", message: item.text });
+      } else if (isUnresolvedWarning) {
+        unresolvedRecoveryWarningCount++;
+        perseverationTimeline.push({ ts: item.ts, type: "unresolved-warning", message: item.text });
+      }
+    }
+  }
+
   const timestamps = lines.map(item => item.ts).sort((a, b) => a - b);
   const gaps = [];
   let cursor = startAt;
@@ -136,6 +234,17 @@ function summarizeFeed(lines, startAt, endAt) {
     ),
     recoveryLatencyP50Ms: percentile(recoveryMs, 50),
     recoveryLatencyP95Ms: percentile(recoveryMs, 95),
+    selfAwareness: {
+      interventionCount: perseverationInterventionCount,
+      recoveryCount: perseverationRecoveryCount,
+      unresolvedWarningCount: unresolvedRecoveryWarningCount,
+      openEpisodeAtEnd: perseverationEpisodePending,
+      repeatedInterventionWithoutRecovery,
+      recoveryWithoutIntervention,
+      recoveryLatencyP50Ms: percentile(recoveryLatencyMs, 50),
+      recoveryLatencyP95Ms: percentile(recoveryLatencyMs, 95),
+      timeline: perseverationTimeline.slice(-30),
+    },
     recentLines: lines.slice(-20).map(item => item.text),
   };
 }
@@ -168,14 +277,23 @@ try {
     { timeout: READY_TIMEOUT_MS }
   );
 
-  await page.evaluate(async () => {
-    const [processModule, vmModule] = await Promise.all([
+  await withTimeout(
+    () => page.evaluate(async () => {
+    const [processModule, vmModule, busModule, uiModule] = await Promise.all([
       import("/src/core/ProcessManager.js"),
       import("/src/core/VM.js"),
+      import("/src/core/bus.js"),
+      import("/src/UI.js"),
     ]);
     const container = document.getElementById("terminal-log");
     if (!container) throw new Error("The live cognitive terminal was not found.");
-    const state = { added: [], totalObserved: 0 };
+    const state = { added: [], totalObserved: 0, selfAwarenessEvents: [] };
+    const unsubscribeSelfAwareness = busModule.bus.on("SYS_LOG", payload => {
+      const message = String(payload?.msg || "");
+      if (/SelfAwareness: (?:Persistent cognitive attractor detected|Workspace divergence observed after de-trapping|De-trapping recovery not yet observed)/i.test(message)) {
+        state.selfAwarenessEvents.push({ ts: Date.now(), text: message });
+      }
+    });
     const observer = new MutationObserver(records => {
       for (const record of records) {
         for (const node of record.addedNodes) {
@@ -199,10 +317,16 @@ try {
         const governor = agent?.governor?.getStatus?.() || {};
         const process = processModule.processManager?.getTelemetry?.() || {};
         const vm = vmModule.VM;
+        const awareness = agent?.reasoning?.selfAwareness || null;
+        const interplayLog = agent?.cognition?.interplayEngine?.getInterplayLogMetrics?.() || null;
+        const workspaceLog = agent?.workingMemory?.octetSpace?.workspaceLogCoalescer?.getMetrics?.() || null;
+        const uiFeedDedupe = uiModule.UI?.getFeedDedupeMetrics?.() || null;
         const addedLines = state.added.splice(0);
+        const selfAwarenessEvents = state.selfAwarenessEvents.splice(0);
         return {
           at: Date.now(),
           addedLines,
+          selfAwarenessEvents,
           feedDomChildren: container.childElementCount,
           scheduler: {
             taskCount: scheduler.taskCount ?? tasks.length,
@@ -233,15 +357,36 @@ try {
             state: agent?.state ?? null,
             graphNodes: agent?.graph?.nodes?.size ?? null,
           },
+          interplayLog,
+          workspaceLog,
+          uiFeedDedupe,
+          selfAwareness: {
+            interventionCount: awareness?.perseverationInterventionCount ?? null,
+            recoveryCount: awareness?.perseverationRecoveryCount ?? null,
+            unresolvedWarningCount: awareness?.recoveryUnresolvedWarningCount ?? null,
+            recoveryPending: awareness ? Boolean(awareness.recoveryPending) : null,
+            recoverySamples: awareness?.recoverySamples ?? null,
+            recoveryDivergenceStreak: awareness?.recoveryDivergenceStreak ?? null,
+          },
           usedHeapBytes: performance.memory?.usedJSHeapSize ?? null,
         };
       },
-      stop() { observer.disconnect(); },
+      stop() {
+        observer.disconnect();
+        unsubscribeSelfAwareness();
+      },
     };
-  });
+    }),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "install cognitive-feed observers"
+  );
 
   const startAt = Date.now();
-  const first = await page.evaluate(() => window.__logicOctopusSoak.sample());
+  const first = await withTimeout(
+    () => page.evaluate(() => window.__logicOctopusSoak.sample()),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "initial cognitive-feed sample"
+  );
   samples.push({ elapsedMs: 0, ...first });
   const baselineExecuted = first.scheduler.totalExecuted;
   let latestExecuted = baselineExecuted;
@@ -251,13 +396,21 @@ try {
   let maxAsyncWaitQueueLength = first.vm.asyncWaitQueueLength;
   let maxUsedHeapBytes = first.usedHeapBytes;
   const allLines = [...first.addedLines];
+  const allSelfAwarenessEvents = [...(first.selfAwarenessEvents || [])];
 
   while (Date.now() - startAt < DURATION_MS) {
     const remaining = DURATION_MS - (Date.now() - startAt);
-    await page.waitForTimeout(Math.min(SAMPLE_INTERVAL_MS, remaining));
-    const sample = await page.evaluate(() => window.__logicOctopusSoak.sample());
+    // Keep the sampling clock in Node: a frozen Chromium page timer must not
+    // prevent the independent page-evaluation watchdog from ever running.
+    await delay(Math.min(SAMPLE_INTERVAL_MS, remaining));
+    const sample = await withTimeout(
+      () => page.evaluate(() => window.__logicOctopusSoak.sample()),
+      PAGE_EVALUATE_TIMEOUT_MS,
+      `cognitive-feed sample ${samples.length + 1}`
+    );
     samples.push({ elapsedMs: Date.now() - startAt, ...sample });
     if (sample.addedLines.length) allLines.push(...sample.addedLines);
+    if (sample.selfAwarenessEvents?.length) allSelfAwarenessEvents.push(...sample.selfAwarenessEvents);
     latestExecuted = sample.scheduler.totalExecuted;
     maxInFlight = Math.max(maxInFlight, sample.scheduler.inFlightCount);
     if (sample.vm.activeAsyncCount !== null) maxActiveAsync = Math.max(maxActiveAsync ?? 0, sample.vm.activeAsyncCount);
@@ -267,13 +420,18 @@ try {
   }
 
   const endAt = Date.now();
-  const finalSample = await page.evaluate(() => {
-    window.__logicOctopusSoak.stop();
-    return window.__logicOctopusSoak.sample();
-  });
+  const finalSample = await withTimeout(
+    () => page.evaluate(() => {
+      window.__logicOctopusSoak.stop();
+      return window.__logicOctopusSoak.sample();
+    }),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "final cognitive-feed sample"
+  );
   if (finalSample.addedLines.length) allLines.push(...finalSample.addedLines);
+  if (finalSample.selfAwarenessEvents?.length) allSelfAwarenessEvents.push(...finalSample.selfAwarenessEvents);
   latestExecuted = finalSample.scheduler.totalExecuted;
-  const feed = summarizeFeed(allLines, startAt, endAt);
+  const feed = summarizeFeed(allLines, startAt, endAt, allSelfAwarenessEvents);
   const scheduler = {
     totalExecutedAtStart: baselineExecuted,
     totalExecutedAtEnd: latestExecuted,
@@ -298,12 +456,158 @@ try {
   report.governorAtEnd = finalSample.governor;
   report.processManagerAtEnd = finalSample.processManager;
   report.agentAtEnd = finalSample.agent;
+  const interplayStart = first.interplayLog;
+  const interplayEnd = finalSample.interplayLog;
+  const interplayEventsSeenDelta = interplayStart && interplayEnd
+    ? interplayEnd.eventsSeen - interplayStart.eventsSeen
+    : null;
+  const interplayRawMessagesDelta = interplayStart && interplayEnd
+    ? interplayEnd.rawMessagesEmitted - interplayStart.rawMessagesEmitted
+    : null;
+  const interplayCoalescedEventsDelta = interplayStart && interplayEnd
+    ? interplayEnd.coalescedEvents - interplayStart.coalescedEvents
+    : null;
+  const interplaySummaryMessagesDelta = interplayStart && interplayEnd
+    ? interplayEnd.summaryMessagesEmitted - interplayStart.summaryMessagesEmitted
+    : null;
+  const interplayDisplayRowsDelta = interplayRawMessagesDelta === null
+    ? null
+    : interplayRawMessagesDelta + interplaySummaryMessagesDelta;
+  report.interplayLog = {
+    start: interplayStart,
+    end: interplayEnd,
+    eventsSeenDelta: interplayEventsSeenDelta,
+    rawMessagesEmittedDelta: interplayRawMessagesDelta,
+    coalescedEventsDelta: interplayCoalescedEventsDelta,
+    summaryMessagesEmittedDelta: interplaySummaryMessagesDelta,
+    displayRowsEmittedDelta: interplayDisplayRowsDelta,
+    accountingConsistent:
+      interplayEventsSeenDelta !== null &&
+      interplayEventsSeenDelta === interplayRawMessagesDelta + interplayCoalescedEventsDelta,
+    displayReductionPercent: interplayEventsSeenDelta > 0
+      ? Number(((1 - (interplayDisplayRowsDelta / interplayEventsSeenDelta)) * 100).toFixed(2))
+      : null,
+  };
+  const workspaceLogStart = first.workspaceLog;
+  const workspaceLogEnd = finalSample.workspaceLog;
+  const workspaceLogEventsSeenDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.eventsSeen - workspaceLogStart.eventsSeen
+    : null;
+  const workspaceLogRawMessagesDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.rawMessagesEmitted - workspaceLogStart.rawMessagesEmitted
+    : null;
+  const workspaceLogCoalescedEventsDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.coalescedEvents - workspaceLogStart.coalescedEvents
+    : null;
+  const workspaceLogSummaryMessagesDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.summaryMessagesEmitted - workspaceLogStart.summaryMessagesEmitted
+    : null;
+  const workspaceLogDisplayRowsDelta = workspaceLogRawMessagesDelta === null
+    ? null
+    : workspaceLogRawMessagesDelta + workspaceLogSummaryMessagesDelta;
+  report.workspaceLog = {
+    start: workspaceLogStart,
+    end: workspaceLogEnd,
+    eventsSeenDelta: workspaceLogEventsSeenDelta,
+    rawMessagesEmittedDelta: workspaceLogRawMessagesDelta,
+    coalescedEventsDelta: workspaceLogCoalescedEventsDelta,
+    summaryMessagesEmittedDelta: workspaceLogSummaryMessagesDelta,
+    displayRowsEmittedDelta: workspaceLogDisplayRowsDelta,
+    accountingConsistent:
+      workspaceLogEventsSeenDelta !== null &&
+      workspaceLogEventsSeenDelta === workspaceLogRawMessagesDelta + workspaceLogCoalescedEventsDelta,
+    displayReductionPercent: workspaceLogEventsSeenDelta > 0
+      ? Number(((1 - (workspaceLogDisplayRowsDelta / workspaceLogEventsSeenDelta)) * 100).toFixed(2))
+      : null,
+  };
+  const uiFeedDedupeStart = first.uiFeedDedupe;
+  const uiFeedDedupeEnd = finalSample.uiFeedDedupe;
+  const uiFeedEventsSeenDelta = uiFeedDedupeStart && uiFeedDedupeEnd
+    ? uiFeedDedupeEnd.eventsSeen - uiFeedDedupeStart.eventsSeen
+    : null;
+  const uiFeedRawMessagesDelta = uiFeedDedupeStart && uiFeedDedupeEnd
+    ? uiFeedDedupeEnd.rawMessagesEmitted - uiFeedDedupeStart.rawMessagesEmitted
+    : null;
+  const uiFeedCoalescedEventsDelta = uiFeedDedupeStart && uiFeedDedupeEnd
+    ? uiFeedDedupeEnd.coalescedEvents - uiFeedDedupeStart.coalescedEvents
+    : null;
+  const uiFeedSummaryMessagesDelta = uiFeedDedupeStart && uiFeedDedupeEnd
+    ? uiFeedDedupeEnd.summaryMessagesEmitted - uiFeedDedupeStart.summaryMessagesEmitted
+    : null;
+  const uiFeedEvictedEntriesDelta = uiFeedDedupeStart && uiFeedDedupeEnd
+    ? uiFeedDedupeEnd.evictedEntries - uiFeedDedupeStart.evictedEntries
+    : null;
+  const uiFeedDisplayRowsDelta = uiFeedRawMessagesDelta === null
+    ? null
+    : uiFeedRawMessagesDelta + uiFeedSummaryMessagesDelta;
+  report.uiFeedDedupe = {
+    start: uiFeedDedupeStart,
+    end: uiFeedDedupeEnd,
+    eventsSeenDelta: uiFeedEventsSeenDelta,
+    rawMessagesEmittedDelta: uiFeedRawMessagesDelta,
+    coalescedEventsDelta: uiFeedCoalescedEventsDelta,
+    summaryMessagesEmittedDelta: uiFeedSummaryMessagesDelta,
+    evictedEntriesDelta: uiFeedEvictedEntriesDelta,
+    displayRowsEmittedDelta: uiFeedDisplayRowsDelta,
+    accountingConsistent:
+      uiFeedEventsSeenDelta !== null &&
+      uiFeedEventsSeenDelta === uiFeedRawMessagesDelta + uiFeedCoalescedEventsDelta,
+    capacityNoEvictions: uiFeedEvictedEntriesDelta === 0,
+    displayReductionPercent: uiFeedEventsSeenDelta > 0
+      ? Number(((1 - (uiFeedDisplayRowsDelta / uiFeedEventsSeenDelta)) * 100).toFixed(2))
+      : null,
+  };
+  const interventionDelta = (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0);
+  const recoveryDelta = (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0);
+  const pendingAtStart = first.selfAwareness?.recoveryPending ?? null;
+  const pendingAtEnd = finalSample.selfAwareness?.recoveryPending ?? null;
+  const expectedOpenEpisodesAtEnd =
+    (pendingAtStart === true ? 1 : 0) + interventionDelta - recoveryDelta;
+
+  report.selfAwareness = {
+    start: first.selfAwareness,
+    end: finalSample.selfAwareness,
+    interventionDelta,
+    recoveryDelta,
+    unresolvedWarningDelta: (finalSample.selfAwareness?.unresolvedWarningCount ?? 0) - (first.selfAwareness?.unresolvedWarningCount ?? 0),
+    pendingAtStart,
+    pendingAtEnd,
+    expectedOpenEpisodesAtEnd,
+    episodeAccountingConsistent: pendingAtEnd !== null && expectedOpenEpisodesAtEnd === (pendingAtEnd ? 1 : 0),
+    unresolvedEpisodesAtEnd: expectedOpenEpisodesAtEnd,
+    terminalEventTimeline: feed.selfAwareness.timeline,
+  };
   report.gates = {
     bootedFullApplication: true,
     noUncaughtPageErrors: pageErrors.length === 0,
     feedProgress: feed.addedLines >= 10,
     schedulerProgress: scheduler.totalExecutedDelta >= 1,
     noExtendedFeedSilence: feed.maxFeedSilenceMs <= 120_000,
+    selfAwarenessOneInterventionPerEpisode:
+      !feed.selfAwareness.repeatedInterventionWithoutRecovery &&
+      report.selfAwareness.episodeAccountingConsistent,
+    selfAwarenessRecoveryAccountingConsistent:
+      report.selfAwareness.episodeAccountingConsistent &&
+      report.selfAwareness.unresolvedEpisodesAtEnd <= 1,
+    selfAwarenessNoOrphanRecovery: !feed.selfAwareness.recoveryWithoutIntervention,
+    selfAwarenessInterventionRateBounded:
+      interventionDelta <= Math.ceil((endAt - startAt) / 60_000) + 1,
+    interplayLogAccountingConsistent: report.interplayLog.accountingConsistent,
+    interplayLogCompressionEffective:
+      (interplayCoalescedEventsDelta ?? 0) > 0 &&
+      (interplayDisplayRowsDelta ?? Infinity) < (interplayEventsSeenDelta ?? 0),
+    workspaceLogAccountingConsistent: report.workspaceLog.accountingConsistent,
+    workspaceLogCompressionEffective:
+      workspaceLogEventsSeenDelta === 0 ||
+      (
+        (workspaceLogCoalescedEventsDelta ?? 0) > 0 &&
+        (workspaceLogDisplayRowsDelta ?? Infinity) < (workspaceLogEventsSeenDelta ?? 0) * 0.25
+      ),
+    uiFeedDedupeAccountingConsistent: report.uiFeedDedupe.accountingConsistent,
+    uiFeedDedupeCapacityNoEvictions: report.uiFeedDedupe.capacityNoEvictions,
+    uiFeedDedupeCompressionEffective:
+      (uiFeedCoalescedEventsDelta ?? 0) > 0 &&
+      (uiFeedDisplayRowsDelta ?? Infinity) < (uiFeedEventsSeenDelta ?? 0),
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {
@@ -311,11 +615,50 @@ try {
     stage: "cognitive feed soak",
     message: error?.stack || error?.message || String(error),
   });
+  report.diagnostics = {
+    lastSuccessfulSample: samples.length ? samples[samples.length - 1] : null,
+    failure: error?.stack || error?.message || String(error),
+    screenshotCaptured: false,
+    screenshotPath: null,
+  };
   report.status = "FAIL";
 } finally {
-  if (page) await page.close().catch(() => {});
-  if (browser) await browser.close().catch(() => {});
+  if (page && report.failures.length > 0) {
+    try {
+      await mkdir(path.dirname(FAILURE_SCREENSHOT_PATH), { recursive: true });
+      await withTimeout(
+        () => page.screenshot({
+          path: FAILURE_SCREENSHOT_PATH,
+          fullPage: false,
+          timeout: 8_000,
+          animations: "disabled",
+        }),
+        9_000,
+        "failure diagnostic screenshot"
+      );
+      report.diagnostics = {
+        ...(report.diagnostics || {}),
+        screenshotCaptured: true,
+        screenshotPath: path.relative(ROOT, FAILURE_SCREENSHOT_PATH),
+      };
+    } catch (screenshotError) {
+      report.diagnostics = {
+        ...(report.diagnostics || {}),
+        screenshotCaptured: false,
+        screenshotError: screenshotError?.stack || screenshotError?.message || String(screenshotError),
+      };
+    }
+  }
+  if (page) {
+    await closeWithin("Chromium page close", () => page.close(), 3_000);
+  }
+  if (browser) {
+    await closeWithin("Chromium browser close", () => browser.close(), 5_000);
+  }
   await stopApplicationServer();
+  // Cleanup failures invalidate an otherwise passing run; never emit a green
+  // report if Chromium could not be closed within its deadline.
+  if (report.failures.length > 0) report.status = "FAIL";
   report.generatedAt = new Date().toISOString();
   report.pageErrors = pageErrors;
   report.consoleErrors = consoleErrors;

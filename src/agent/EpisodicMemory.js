@@ -5,6 +5,7 @@ import { Sys, Bitwise } from "../utils.js";
 import { SDR } from "../structs.js";
 import { HolographicSequenceMemory } from "../memory/HolographicSequenceMemory.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { createCortexQuestionSignature, CortexQuestionGate } from "../cognition/CortexQuestionGate.js";
 
 export class EpisodicMemory {
   _bindInterplay() {
@@ -42,14 +43,31 @@ export class EpisodicMemory {
         } else {
           // Medium confidence (unsure) - let's ask Logic Cortex!
           if (origin !== "Logic") {
-            bus.emit("CORTEX_QUESTION", {
-              id,
-              sdr,
+            const message = "Episodic memory is faint. Logic cortex, can you verify if this is logically entailed?";
+            const decision = this.questionGate.shouldAsk(createCortexQuestionSignature({
               source: "Memory",
               target: "Logic",
               questionType: "entailment",
-              message: "Episodic memory is faint. Logic cortex, can you verify if this is logically entailed?"
-            });
+              message,
+              questionSdr: sdr,
+              contextSdr: this.lastContextSDR,
+            }));
+            if (decision.allowed) {
+              bus.emit("CORTEX_QUESTION", {
+                id, sdr, source: "Memory", target: "Logic", questionType: "entailment", message
+              });
+            } else {
+              if (decision.suppressedCount === 1 || decision.suppressedCount % 25 === 0) {
+                bus.emit("SYS_LOG", {
+                  type: "INTERPLAY",
+                  msg: `[Memory] cortex question gate coalesced ${decision.suppressedCount} unchanged review(s) (same proposal and episodic context).`
+                });
+              }
+              bus.emit("CORTEX_OPINION", {
+                id, sdr, source: "Memory", confidence: 0.5,
+                message: "Neutral episodic correlation; identical Logic review was coalesced for unchanged thought/context."
+              });
+            }
           } else {
             // If the thought came from Logic itself, submit normal neutral opinion
             bus.emit("CORTEX_OPINION", {
@@ -126,6 +144,7 @@ export class EpisodicMemory {
   }
 
   constructor(agent) {
+    this.questionGate = new CortexQuestionGate({ windowMs: 15_000, maxEntries: 512 });
     this._bindInterplay();
     this.agent = agent;
     this.sequenceMemory = new HolographicSequenceMemory(2048);
@@ -145,6 +164,7 @@ export class EpisodicMemory {
   }
 
   destroy() {
+    if (this.questionGate) this.questionGate.clear();
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
         try {
