@@ -11,6 +11,7 @@ import { freezeDetector } from "./FreezeDetector.js";
 export const ProcessState = Object.freeze({
   TASK_READY: "READY",
   TASK_RUNNING: "RUNNING",
+  TASK_CANCELLING: "CANCELLING",
   TASK_SLEEPING: "SLEEPING",
   TASK_STALLED: "STALLED",
   TASK_TERMINATED: "TERMINATED",
@@ -65,11 +66,23 @@ class ProcessControlBlock {
     this.detail = "Initialized";
 
     this.cancellationToken = { isCancelled: false, reason: null };
+    this.abortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this.signal = this.abortController
+      ? this.abortController.signal
+      : { aborted: false, reason: null };
+    this._killCounted = false;
   }
 
   cancel(reason = "Process killed") {
+    if (this.cancellationToken.isCancelled) return;
     this.cancellationToken.isCancelled = true;
     this.cancellationToken.reason = reason;
+    if (this.abortController) {
+      this.abortController.abort(reason);
+    } else {
+      this.signal.aborted = true;
+      this.signal.reason = reason;
+    }
   }
 }
 
@@ -79,6 +92,9 @@ class ProcessManagerEngine {
     this._processTable = new Map(); // pid -> PCB
     this._runQueue = []; // Priority sorted array of PIDs
     this._currentRunningPid = null;
+    // In-flight async process identities. A single mutable "current PID" is
+    // telemetry only; it must never be used to infer async parent ownership.
+    this._activePids = new Set();
     this._recentHistory = []; // FIFO ring of last 50 completed/killed processes
     this._maxHistory = 50;
 
@@ -102,7 +118,8 @@ class ProcessManagerEngine {
    * @param {number} [options.nice] Priority (-20 to 19)
    * @param {number} [options.quantumMs] Time slice in ms before yield check
    * @param {number} [options.maxBudgetMs] Hard timeout in ms
-   * @returns {Promise<any>}
+   * @param {number} [options.ppid] Explicit parent PID; omitted means root process.
+   * @returns {Promise<any}>
    */
   async spawn(name, fn, options = {}) {
     const pid = this._nextPid++;
@@ -111,7 +128,7 @@ class ProcessManagerEngine {
     
     const pcb = new ProcessControlBlock({
       pid,
-      ppid: options.ppid || this._currentRunningPid || 0,
+      ppid: Number.isInteger(options.ppid) ? options.ppid : 0,
       name,
       subsystem,
       nice: options.nice !== undefined ? options.nice : 0,
@@ -167,13 +184,13 @@ class ProcessManagerEngine {
    * Executes a process with state transitions and freeze detector pings.
    */
   async _executeProcess(pcb, fn, yieldCheck) {
-    const prevRunningPid = this._currentRunningPid;
+    this._activePids.add(pcb.pid);
     this._currentRunningPid = pcb.pid;
     pcb.state = ProcessState.TASK_RUNNING;
     pcb.burstStartTime = Date.now();
     pcb.sliceCpuTimeMs = 0;
 
-    // Alert watchdog of active process
+    // Keep monitoring identity tied to this process's full asynchronous lifetime.
     freezeDetector.startProcess(`PID[${pcb.pid}]: ${pcb.name}`);
 
     try {
@@ -181,7 +198,12 @@ class ProcessManagerEngine {
         throw new Error(`Process cancelled before start: ${pcb.cancellationToken.reason}`);
       }
 
-      const result = await fn(pcb, yieldCheck);
+      // The signal is cooperative: async work must observe it before committing
+      // side effects. The manager still waits for the actual promise to settle.
+      const result = await fn(pcb, yieldCheck, pcb.signal);
+      if (pcb.cancellationToken.isCancelled) {
+        throw new Error(`Process cancelled: ${pcb.cancellationToken.reason}`);
+      }
 
       pcb.state = ProcessState.TASK_TERMINATED;
       pcb.exitCode = 0;
@@ -191,8 +213,12 @@ class ProcessManagerEngine {
     } catch (err) {
       if (pcb.cancellationToken.isCancelled) {
         pcb.state = ProcessState.TASK_KILLED;
-        pcb.error = err.message || "Cancelled";
-        this._totalKilled++;
+        pcb.error = pcb.cancellationToken.reason || err.message || "Cancelled";
+        if (!pcb._killCounted) {
+          this._totalKilled++;
+          pcb._killCounted = true;
+        }
+        bus.emit("PROC_KILLED", { pid: pcb.pid, name: pcb.name, reason: pcb.error });
       } else {
         pcb.state = ProcessState.TASK_TERMINATED;
         pcb.exitCode = 1;
@@ -203,8 +229,12 @@ class ProcessManagerEngine {
       const now = Date.now();
       const slice = now - pcb.burstStartTime;
       pcb.cpuTimeMs += slice;
-      
-      this._currentRunningPid = prevRunningPid;
+
+      this._activePids.delete(pcb.pid);
+      if (this._currentRunningPid === pcb.pid) {
+        const remaining = Array.from(this._activePids);
+        this._currentRunningPid = remaining.length ? remaining[remaining.length - 1] : null;
+      }
       freezeDetector.endProcess();
 
       this._archiveProcess(pcb);
@@ -256,6 +286,9 @@ class ProcessManagerEngine {
       // Real micro-delay yield to allow UI rendering and microtasks
       await new Promise((resolve) => setTimeout(resolve, 0));
 
+      if (pcb.cancellationToken.isCancelled) {
+        throw new Error(`Process ${pid} [${pcb.name}] cancelled: ${pcb.cancellationToken.reason}`);
+      }
       pcb.state = ProcessState.TASK_RUNNING;
       pcb.burstStartTime = Date.now();
       return true;
@@ -279,15 +312,28 @@ class ProcessManagerEngine {
    */
   kill(pid, reason = "SIGKILL by user/watchdog") {
     const pcb = this._processTable.get(pid);
-    if (pcb) {
-      pcb.cancel(reason);
-      pcb.state = ProcessState.TASK_KILLED;
-      pcb.detail = `Killed: ${reason}`;
-      this._totalKilled++;
-      bus.emit("PROC_KILLED", { pid: pcb.pid, name: pcb.name, reason });
+    if (!pcb) return false;
+    if (pcb.cancellationToken.isCancelled) return true;
+
+    pcb.cancel(reason);
+    if (this._activePids.has(pid)) {
+      // A request is not a completed kill. Keep the process visible until its
+      // promise settles, and let its AbortSignal-aware work stop cooperatively.
+      pcb.state = ProcessState.TASK_CANCELLING;
+      pcb.detail = `Cancellation requested: ${reason}`;
+      bus.emit("PROC_CANCELLATION_REQUESTED", { pid: pcb.pid, name: pcb.name, reason });
       return true;
     }
-    return false;
+
+    // Scheduler-registered PCBs may not be executing through spawn().
+    pcb.state = ProcessState.TASK_KILLED;
+    pcb.detail = `Killed: ${reason}`;
+    if (!pcb._killCounted) {
+      this._totalKilled++;
+      pcb._killCounted = true;
+    }
+    bus.emit("PROC_KILLED", { pid: pcb.pid, name: pcb.name, reason });
+    return true;
   }
 
   /**
@@ -455,6 +501,7 @@ class ProcessManagerEngine {
       totalKilled: this._totalKilled,
       totalStalled: this._totalStalled,
       currentRunningPid: this._currentRunningPid,
+      activePids: Array.from(this._activePids),
     };
   }
 

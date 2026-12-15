@@ -332,3 +332,24 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+
+## Async execution lifecycle regression tests
+
+`experiments/async_execution_lifecycle.test.mjs` exercises the production
+`ProcessManager` against deterministic async interleavings. It covers explicit
+parent ownership for concurrent roots/children, out-of-order completion,
+active-process identity, and cancellation during an `await`.
+
+The manager passes an `AbortSignal` to process functions. Cancellation is
+cooperative: a task should check `signal.aborted` before committing side
+effects. A cancellation request remains visible as `CANCELLING` until the
+underlying promise settles; only then is the process archived as `KILLED`.
+The manager does not claim that AbortController can forcibly stop arbitrary
+JavaScript.
+
+Run without GitHub Actions:
+
+```bash
+npm run test:async-execution
+```
