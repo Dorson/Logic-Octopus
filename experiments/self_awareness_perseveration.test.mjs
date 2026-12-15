@@ -148,10 +148,9 @@ test("a persistent attractor triggers one intervention, waits for observed diver
 
 
     assert.ok(harness.engine.recoveredWorkspaceAnchor, "the observed post-intervention state must become the new baseline");
-    assert.equal(
-      harness.engine.recoveredWorkspaceAnchor.hybridSimilarity(divergent),
-      1,
-      "the recovered baseline must be the state whose divergence was actually observed"
+    assert.ok(
+      harness.engine.recoveredWorkspaceAnchor.hybridSimilarity(divergent) > 0.999,
+      "the recovered baseline must be the state whose divergence was actually observed within numeric similarity tolerance"
     );
 
     // A stable post-intervention state is not itself a new pathology.
