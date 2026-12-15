@@ -61,10 +61,11 @@ jobs:
       - name: Run real Chromium async lifecycle integration
         run: npm run test:async-execution:browser
       - name: Run five-minute full-app cognitive feed soak
+        timeout-minutes: 13
         env:
           COGNITIVE_FEED_SOAK_MS: 300000
           COGNITIVE_FEED_SAMPLE_MS: 10000
-        run: node experiments/async_execution_lifecycle_soak.mjs
+        run: timeout --signal=TERM --kill-after=15s 720s node experiments/async_execution_lifecycle_soak.mjs
       - name: Build production bundle
         run: npm run build
       - name: Upload lifecycle browser evidence
