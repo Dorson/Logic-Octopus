@@ -69,10 +69,10 @@ export class CortexQuestionGate {
 
     const previous = this.entries.get(key);
     if (previous !== undefined) {
-      this.entries.delete(key);
-      this.entries.set(key, now);
       const elapsed = now - previous;
       if (elapsed >= 0 && elapsed < this.windowMs) {
+        // A suppressed repeat must not extend the cooldown. Otherwise a
+        // continuously repeated question can keep itself suppressed forever.
         this.metrics.suppressed++;
         return {
           allowed: false,
@@ -80,6 +80,9 @@ export class CortexQuestionGate {
           suppressedCount: this.metrics.suppressed,
         };
       }
+
+      // Expired (or clock-reset) signatures start a fresh fixed window.
+      this.entries.delete(key);
       this.metrics.expired++;
     }
 
