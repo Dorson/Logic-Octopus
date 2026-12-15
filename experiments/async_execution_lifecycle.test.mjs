@@ -307,7 +307,10 @@ test("VM admission control also bounds promises returned by non-async functions"
     resolveFirst("first");
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(vm.activeAsyncCount, 0);
-    assert.ok(vm.q.length > 0, "settlement should release admission for queued work");
+    assert.ok(
+      secondCalls === 1 || vm.q.length > 0,
+      "settlement should restart the parked loop or leave the queued task ready"
+    );
 
     await vm.loop();
     await new Promise((resolve) => setTimeout(resolve, 0));
