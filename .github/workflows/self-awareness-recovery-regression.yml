@@ -8,6 +8,9 @@ on:
       - "src/cognition/OctetMentalSpace.js"
       - "experiments/self_awareness_perseveration.test.mjs"
       - "experiments/async_execution_lifecycle_soak.mjs"
+      - "experiments/cognitive_log_coalescer.test.mjs"
+      - "src/cognition/CognitiveLogCoalescer.js"
+      - "src/cognition/CortexInterplayEngine.js"
       - ".github/workflows/self-awareness-recovery-regression.yml"
 
 permissions:
@@ -40,8 +43,12 @@ jobs:
           node --check src/engine/SelfAwarenessEngine.js
           node --check experiments/self_awareness_perseveration.test.mjs
           node --check experiments/async_execution_lifecycle_soak.mjs
+          node --check src/cognition/CognitiveLogCoalescer.js
+          node --check experiments/cognitive_log_coalescer.test.mjs
       - name: Run deterministic perseveration and recovery regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/self_awareness_perseveration.test.mjs
+      - name: Run deterministic cognitive log coalescer regressions
+        run: node --test --test-timeout=20000 --test-force-exit experiments/cognitive_log_coalescer.test.mjs
       - name: Type-check candidate
         run: npm run lint
       - name: Build production bundle

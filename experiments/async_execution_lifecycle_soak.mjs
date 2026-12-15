@@ -317,6 +317,7 @@ try {
         const process = processModule.processManager?.getTelemetry?.() || {};
         const vm = vmModule.VM;
         const awareness = agent?.reasoning?.selfAwareness || null;
+        const interplayLog = agent?.cognition?.interplayEngine?.getInterplayLogMetrics?.() || null;
         const addedLines = state.added.splice(0);
         const selfAwarenessEvents = state.selfAwarenessEvents.splice(0);
         return {
@@ -353,6 +354,7 @@ try {
             state: agent?.state ?? null,
             graphNodes: agent?.graph?.nodes?.size ?? null,
           },
+          interplayLog,
           selfAwareness: {
             interventionCount: awareness?.perseverationInterventionCount ?? null,
             recoveryCount: awareness?.perseverationRecoveryCount ?? null,
@@ -447,6 +449,38 @@ try {
   report.governorAtEnd = finalSample.governor;
   report.processManagerAtEnd = finalSample.processManager;
   report.agentAtEnd = finalSample.agent;
+  const interplayStart = first.interplayLog;
+  const interplayEnd = finalSample.interplayLog;
+  const interplayEventsSeenDelta = interplayStart && interplayEnd
+    ? interplayEnd.eventsSeen - interplayStart.eventsSeen
+    : null;
+  const interplayRawMessagesDelta = interplayStart && interplayEnd
+    ? interplayEnd.rawMessagesEmitted - interplayStart.rawMessagesEmitted
+    : null;
+  const interplayCoalescedEventsDelta = interplayStart && interplayEnd
+    ? interplayEnd.coalescedEvents - interplayStart.coalescedEvents
+    : null;
+  const interplaySummaryMessagesDelta = interplayStart && interplayEnd
+    ? interplayEnd.summaryMessagesEmitted - interplayStart.summaryMessagesEmitted
+    : null;
+  const interplayDisplayRowsDelta = interplayRawMessagesDelta === null
+    ? null
+    : interplayRawMessagesDelta + interplaySummaryMessagesDelta;
+  report.interplayLog = {
+    start: interplayStart,
+    end: interplayEnd,
+    eventsSeenDelta: interplayEventsSeenDelta,
+    rawMessagesEmittedDelta: interplayRawMessagesDelta,
+    coalescedEventsDelta: interplayCoalescedEventsDelta,
+    summaryMessagesEmittedDelta: interplaySummaryMessagesDelta,
+    displayRowsEmittedDelta: interplayDisplayRowsDelta,
+    accountingConsistent:
+      interplayEventsSeenDelta !== null &&
+      interplayEventsSeenDelta === interplayRawMessagesDelta + interplayCoalescedEventsDelta,
+    displayReductionPercent: interplayEventsSeenDelta > 0
+      ? Number(((1 - (interplayDisplayRowsDelta / interplayEventsSeenDelta)) * 100).toFixed(2))
+      : null,
+  };
   const interventionDelta = (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0);
   const recoveryDelta = (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0);
   const pendingAtStart = first.selfAwareness?.recoveryPending ?? null;
@@ -482,6 +516,10 @@ try {
     selfAwarenessNoOrphanRecovery: !feed.selfAwareness.recoveryWithoutIntervention,
     selfAwarenessInterventionRateBounded:
       interventionDelta <= Math.ceil((endAt - startAt) / 60_000) + 1,
+    interplayLogAccountingConsistent: report.interplayLog.accountingConsistent,
+    interplayLogCompressionEffective:
+      (interplayCoalescedEventsDelta ?? 0) > 0 &&
+      (interplayDisplayRowsDelta ?? Infinity) < (interplayEventsSeenDelta ?? 0),
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {
