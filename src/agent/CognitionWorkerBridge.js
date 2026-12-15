@@ -839,14 +839,6 @@ export class CognitionWorkerBridge {
     }, options);
   }
 
-  resolveComputeTask(taskId, result, durationMs) {
-    return this._settleComputeTask(taskId, null, result, durationMs);
-  }
-
-  rejectComputeTask(taskId, error) {
-    return this._settleComputeTask(taskId, error instanceof Error ? error : new Error(String(error)));
-  }
-
   /**
    * Starts the metabolic heartbeat loop.
    */
@@ -916,6 +908,7 @@ export class CognitionWorkerBridge {
 
   destroyWorker() {
     this.isWorkerActive = false;
+    this.stats.computeIsolationAvailable = false;
     if (this.worker) {
       try {
         this.worker.terminate();

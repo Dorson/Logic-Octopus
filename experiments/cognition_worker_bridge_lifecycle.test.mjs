@@ -369,5 +369,6 @@ test("CognitionWorkerBridge lifecycle and compute ownership regression", async (
     assert.equal(worker.terminated, true);
     assert.equal(bridge._pendingTasks.size, 0);
     assert.equal(bridge.worker, null);
+    assert.equal(bridge.stats.computeIsolationAvailable, false);
   });
 });
