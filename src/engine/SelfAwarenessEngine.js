@@ -125,6 +125,11 @@ export class SelfAwarenessEngine {
       try { SDR.release(this.recoveryAnchor); } catch (e) {}
       this.recoveryAnchor = null;
     }
+    if (this.recoveredWorkspaceAnchor) {
+      try { SDR.release(this.recoveredWorkspaceAnchor); } catch (e) {}
+      this.recoveredWorkspaceAnchor = null;
+    }
+    this.recoveredWorkspaceDivergenceStreak = 0;
     this.recoveryPending = false;
     this.recoveryDivergenceStreak = 0;
     this.recoverySamples = 0;
@@ -167,6 +172,9 @@ export class SelfAwarenessEngine {
         SDR.release(this.recoveryAnchor);
         this.recoveryAnchor = null;
       }
+      if (this.recoveredWorkspaceAnchor) SDR.release(this.recoveredWorkspaceAnchor);
+      this.recoveredWorkspaceAnchor = octetSpaceSDR.clone();
+      this.recoveredWorkspaceDivergenceStreak = 0;
       this.recoveryDivergenceStreak = 0;
       this.recoverySamples = 0;
       this.recoveryWarningEmitted = false;
@@ -196,9 +204,40 @@ export class SelfAwarenessEngine {
     return true;
   }
 
+  _observeRecoveredWorkspaceBaseline(octetSpaceSDR) {
+    if (!this.recoveredWorkspaceAnchor) return false;
+
+    const similarity = octetSpaceSDR.hybridSimilarity(this.recoveredWorkspaceAnchor);
+    if (similarity >= this.perseverationThreshold) {
+      // The state produced by the last de-trapping operation is now a stable
+      // baseline, not a fresh pathological attractor. Do not repeatedly kick it.
+      this.recoveredWorkspaceDivergenceStreak = 0;
+      return true;
+    }
+
+    // One transient departure is not a new cognitive regime. Require
+    // consecutive observations before recurrence detection is re-armed.
+    this.recoveredWorkspaceDivergenceStreak++;
+    if (this.recoveredWorkspaceDivergenceStreak < this.recoveryStreakRequired) {
+      return true;
+    }
+
+    SDR.release(this.recoveredWorkspaceAnchor);
+    this.recoveredWorkspaceAnchor = null;
+    this.recoveredWorkspaceDivergenceStreak = 0;
+    this._clearAttractorHistory();
+    this._appendAttractor(octetSpaceSDR);
+    return true;
+  }
+
   _interveneOnPerseveration(octetSpaceSDR, matchingAttractors, maxRecurrence, perseveratingCount) {
     // Preserve the old attractor as a recovery anchor. Do not call this
     // "resolved" until subsequent workspace observations demonstrate change.
+    if (this.recoveredWorkspaceAnchor) {
+      SDR.release(this.recoveredWorkspaceAnchor);
+      this.recoveredWorkspaceAnchor = null;
+    }
+    this.recoveredWorkspaceDivergenceStreak = 0;
     if (this.recoveryAnchor) SDR.release(this.recoveryAnchor);
     this.recoveryAnchor = octetSpaceSDR.clone();
     this.recoveryPending = true;
@@ -258,6 +297,8 @@ export class SelfAwarenessEngine {
     this.perseverationThreshold = 0.88;
     this.recoveryPending = false;
     this.recoveryAnchor = null;
+    this.recoveredWorkspaceAnchor = null;
+    this.recoveredWorkspaceDivergenceStreak = 0;
     this.recoveryDivergenceStreak = 0;
     this.recoveryStreakRequired = 2;
     this.recoverySamples = 0;
@@ -407,6 +448,7 @@ export class SelfAwarenessEngine {
     // Once an intervention is issued, do not kick again until workspace
     // divergence from the original attractor has been observed consecutively.
     if (this._observePerseverationRecovery(octetSpaceSDR)) return;
+    if (this._observeRecoveredWorkspaceBaseline(octetSpaceSDR)) return;
 
     let maxRecurrence = 0;
     let perseveratingCount = 0;

@@ -87,6 +87,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
   const harness = makeHarness();
   const stable = SDR.simHash("repeated attractor: boundary conditions and stable inference");
   const divergent = complementaryState(stable);
+  const nextDistinct = SDR.simHash("new workspace regime: causal control and evidence-guided planning");
   const originalCrystallize = NaturalLanguageSynthesizer.crystallizeSentenceToLattice;
   const crystallizations = [];
   NaturalLanguageSynthesizer.crystallizeSentenceToLattice = (...args) => {
@@ -145,9 +146,38 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.recoveryUnresolvedWarningCount, 1);
     assert.equal(crystallizations.length, 0, "internal divergence observation is not external factual evidence");
 
-    // A genuinely new, persistent attractor should be detectable after rearm.
-    for (let i = 0; i < 3; i++) evaluate(harness.engine, divergent);
-    assert.equal(detections().length, 2, "re-arming must preserve detection of a later distinct attractor");
+    assert.ok(harness.engine.recoveredWorkspaceAnchor, "the observed post-intervention state must become the new baseline");
+    assert.equal(
+      harness.engine.recoveredWorkspaceAnchor.hybridSimilarity(divergent),
+      1,
+      "the recovered baseline must be the state whose divergence was actually observed"
+    );
+
+    // A stable post-intervention state is not itself a new pathology.
+    for (let i = 0; i < 16; i++) evaluate(harness.engine, divergent);
+    assert.equal(detections().length, 1, "the same recovered state must not trigger another intervention");
+    assert.equal(harness.engine.recoveryPending, false);
+    assert.equal(harness.engine.perseverationInterventionCount, 1);
+
+    // One transient departure must not discard the recovered baseline.
+    assert.ok(nextDistinct.hybridSimilarity(divergent) < 0.88, "new regime fixture must be distinct");
+    evaluate(harness.engine, nextDistinct);
+    assert.equal(harness.engine.recoveredWorkspaceDivergenceStreak, 1);
+    evaluate(harness.engine, divergent);
+    assert.equal(harness.engine.recoveredWorkspaceDivergenceStreak, 0);
+    assert.ok(harness.engine.recoveredWorkspaceAnchor);
+
+    // Two consecutive samples from a distinct regime release the old baseline;
+    // recurrence detection then identifies a genuinely persistent new attractor.
+    evaluate(harness.engine, nextDistinct);
+    assert.equal(harness.engine.recoveredWorkspaceDivergenceStreak, 1);
+    evaluate(harness.engine, nextDistinct);
+    assert.equal(harness.engine.recoveredWorkspaceAnchor, null);
+    assert.equal(harness.engine.recoveredWorkspaceDivergenceStreak, 0);
+    assert.equal(detections().length, 1);
+
+    for (let i = 0; i < 3; i++) evaluate(harness.engine, nextDistinct);
+    assert.equal(detections().length, 2, "a later distinct persistent attractor remains detectable");
     assert.equal(harness.engine.perseverationInterventionCount, 2);
     assert.equal(harness.engine.perseverationRecoveryCount, 1);
     assert.equal(harness.engine.recoveryPending, true);
@@ -157,6 +187,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     harness.engine.destroy();
     SDR.release(stable);
     SDR.release(divergent);
+    SDR.release(nextDistinct);
     SDR.release(harness.contextSDR);
     SDR.release(harness.ctxSDR);
     for (const loaded of harness.loads) SDR.release(loaded);
@@ -165,6 +196,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
 
   assert.equal(harness.engine.recentAttractors.length, 0, "destroy must release attractor history");
   assert.equal(harness.engine.recoveryAnchor, null, "destroy must release the pending recovery anchor");
+  assert.equal(harness.engine.recoveredWorkspaceAnchor, null, "destroy must release the recovered workspace baseline");
 });
 
 test("non-repeating workspace states do not trigger the attractor intervention", () => {
@@ -257,6 +289,15 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     assert.equal(logs.filter(msg => /(?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(msg)).length, 1);
     assert.equal(engine.perseverationInterventionCount, 1);
     assert.equal(engine.perseverationRecoveryCount, 1);
+
+    // Repeated real broadcasts at the recovered workspace state stay quiet.
+    for (let i = 0; i < 16; i++) {
+      const settled = broadcastAndEvaluate();
+      SDR.release(settled);
+    }
+    assert.equal(engine.perseverationInterventionCount, 1);
+    assert.equal(engine.perseverationRecoveryCount, 1);
+    assert.equal(engine.recoveryPending, false);
   } finally {
     unsubscribe();
     engine.destroy();
@@ -264,4 +305,5 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     SDR.release(stable);
     SDR.release(ctxSDR);
   }
+  assert.equal(engine.recoveredWorkspaceAnchor, null, "real workspace teardown must release the recovery baseline");
 });
