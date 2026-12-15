@@ -432,6 +432,8 @@ try {
       report.selfAwareness.episodeAccountingConsistent &&
       report.selfAwareness.unresolvedEpisodesAtEnd <= 1,
     selfAwarenessNoOrphanRecovery: !feed.selfAwareness.recoveryWithoutIntervention,
+    selfAwarenessInterventionRateBounded:
+      interventionDelta <= Math.ceil((endAt - startAt) / 60_000) + 1,
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {

@@ -1,7 +1,6 @@
 import { SDR } from "../core/structs.js";
 import { Sys, Bitwise } from "../utils.js";
 import { bus } from "../bus.js";
-import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 
 /**
  * OctetMentalSpace (Global Workspace Theory - 4-Tier Octet Forest Architecture)
@@ -344,11 +343,19 @@ export class OctetMentalSpace {
         msg: `High Integrated Information (Φ_MIP: ${this.lastPhi.toFixed(3)}). Octet Forest forms an irreducible conscious workspace.`,
       });
       if (graph) {
-        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-          phiSentence,
-          graph,
-          { blf: this.lastPhi, integratedInformation: true }
-        );
+        // Phi telemetry is non-blocking; load the large language synthesis graph
+        // only when this optional crystallization path is actually needed.
+        import("./NaturalLanguageSynthesizer.js")
+          .then(({ NaturalLanguageSynthesizer }) => {
+            NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
+              phiSentence,
+              graph,
+              { blf: this.lastPhi, integratedInformation: true }
+            );
+          })
+          .catch((error) => {
+            console.warn("OctetMentalSpace: Phi crystallization skipped:", error?.message || error);
+          });
       }
     } else if (this.lastPhi < 0.05 && this.lastEntropy > 0.3) {
       bus.emit("SYS_LOG", {

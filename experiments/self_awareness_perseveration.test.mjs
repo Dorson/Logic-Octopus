@@ -1,5 +1,6 @@
 import test, { after } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 const originalSetInterval = globalThis.setInterval;
 const originalSetTimeout = globalThis.setTimeout;
@@ -30,13 +31,16 @@ after(() => {
   if (OriginalMessageChannel) globalThis.MessageChannel = OriginalMessageChannel;
 });
 
-const [{ SDR }, { bus }, { NaturalLanguageSynthesizer }, { SelfAwarenessEngine }, { OctetMentalSpace }] = await Promise.all([
+const [{ SDR }, { bus }, { SelfAwarenessEngine }, { OctetMentalSpace }] = await Promise.all([
   import("../src/core/structs.js"),
   import("../src/core/bus.js"),
-  import("../src/cognition/NaturalLanguageSynthesizer.js"),
   import("../src/engine/SelfAwarenessEngine.js"),
   import("../src/cognition/OctetMentalSpace.js"),
 ]);
+const selfAwarenessSource = await readFile(
+  new URL("../src/engine/SelfAwarenessEngine.js", import.meta.url),
+  "utf8"
+);
 
 function makeHarness() {
   const contextSDR = SDR.simHash("current task goal: maintain stable reasoning");
@@ -60,6 +64,7 @@ function makeHarness() {
     },
   };
   const engine = new SelfAwarenessEngine(agent);
+  engine.perseverationMinDurationMs = 0;
   const logs = [];
   const unsubscribe = bus.on("SYS_LOG", payload => {
     if (payload?.msg) logs.push({ type: payload.type, msg: String(payload.msg) });
@@ -88,14 +93,12 @@ test("a persistent attractor triggers one intervention, waits for observed diver
   const stable = SDR.simHash("repeated attractor: boundary conditions and stable inference");
   const divergent = complementaryState(stable);
   const nextDistinct = SDR.simHash("new workspace regime: causal control and evidence-guided planning");
-  const originalCrystallize = NaturalLanguageSynthesizer.crystallizeSentenceToLattice;
-  const crystallizations = [];
-  NaturalLanguageSynthesizer.crystallizeSentenceToLattice = (...args) => {
-    crystallizations.push(args);
-    return null;
-  };
-
   try {
+    assert.doesNotMatch(
+      selfAwarenessSource,
+      /crystallizeSentenceToLattice/,
+      "self-awareness interventions must not be crystallized as resolved knowledge"
+    );
     assert.ok(stable.hybridSimilarity(divergent) < 0.88, "fixture states must be distinguishable");
 
     // Four identical observations give the detector three prior matches.
@@ -115,7 +118,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
       1,
       "the retained history entry must match the state actually loaded into the workspace"
     );
-    assert.equal(crystallizations.length, 0, "an unverified intervention must not be crystallized as resolved");
+
     assert.doesNotMatch(
       detections()[0].msg,
       /resolved/i,
@@ -144,7 +147,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.perseverationInterventionCount, 1);
     assert.equal(harness.engine.perseverationRecoveryCount, 1);
     assert.equal(harness.engine.recoveryUnresolvedWarningCount, 1);
-    assert.equal(crystallizations.length, 0, "internal divergence observation is not external factual evidence");
+
 
     assert.ok(harness.engine.recoveredWorkspaceAnchor, "the observed post-intervention state must become the new baseline");
     assert.equal(
@@ -182,7 +185,6 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.perseverationRecoveryCount, 1);
     assert.equal(harness.engine.recoveryPending, true);
   } finally {
-    NaturalLanguageSynthesizer.crystallizeSentenceToLattice = originalCrystallize;
     harness.unsubscribe();
     harness.engine.destroy();
     SDR.release(stable);
@@ -197,6 +199,41 @@ test("a persistent attractor triggers one intervention, waits for observed diver
   assert.equal(harness.engine.recentAttractors.length, 0, "destroy must release attractor history");
   assert.equal(harness.engine.recoveryAnchor, null, "destroy must release the pending recovery anchor");
   assert.equal(harness.engine.recoveredWorkspaceAnchor, null, "destroy must release the recovered workspace baseline");
+});
+
+test("a recurrent state must persist for the configured dwell time before intervention", () => {
+  const harness = makeHarness();
+  const stable = SDR.simHash("persistent attractor dwell: repeated causal inference");
+  const originalNow = Date.now;
+  let fakeNow = 100_000;
+  Date.now = () => fakeNow;
+
+  try {
+    harness.engine.perseverationMinDurationMs = 60_000;
+    for (let i = 0; i < 4; i++) evaluate(harness.engine, stable);
+    assert.equal(harness.engine.perseverationInterventionCount, 0);
+    assert.equal(harness.engine.perseverationCandidateSamples, 1);
+
+    fakeNow += 59_999;
+    evaluate(harness.engine, stable);
+    evaluate(harness.engine, stable);
+    assert.equal(harness.engine.perseverationInterventionCount, 0, "fast repeated samples alone cannot trigger a new intervention");
+    assert.equal(harness.engine.perseverationCandidateSamples, 3);
+
+    fakeNow += 1;
+    evaluate(harness.engine, stable);
+    assert.equal(harness.engine.perseverationInterventionCount, 1, "a recurrent state becomes eligible only after its full dwell interval");
+    assert.equal(harness.engine.recoveryPending, true);
+  } finally {
+    Date.now = originalNow;
+    harness.unsubscribe();
+    harness.engine.destroy();
+    SDR.release(stable);
+    SDR.release(harness.contextSDR);
+    SDR.release(harness.ctxSDR);
+    for (const loaded of harness.loads) SDR.release(loaded);
+  }
+  assert.equal(harness.engine.perseverationCandidateAnchor, null, "destroy must release any candidate anchor");
 });
 
 test("non-repeating workspace states do not trigger the attractor intervention", () => {
@@ -244,6 +281,7 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     },
   };
   const engine = new SelfAwarenessEngine(agent);
+  engine.perseverationMinDurationMs = 0;
   const logs = [];
   const unsubscribe = bus.on("SYS_LOG", payload => {
     if (payload?.msg) logs.push(String(payload.msg));

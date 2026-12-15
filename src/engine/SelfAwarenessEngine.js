@@ -1,7 +1,6 @@
 import { bus } from "../bus.js";
 import { Bitwise, RNG } from "../utils.js";
 import { SDR } from "../structs.js";
-import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 
 /**
  * SelfAwarenessEngine
@@ -121,6 +120,7 @@ export class SelfAwarenessEngine {
       });
     }
     this._clearAttractorHistory();
+    this._clearPerseverationCandidate();
     if (this.recoveryAnchor) {
       try { SDR.release(this.recoveryAnchor); } catch (e) {}
       this.recoveryAnchor = null;
@@ -150,6 +150,15 @@ export class SelfAwarenessEngine {
       const oldest = this.recentAttractors.shift();
       if (oldest) SDR.release(oldest);
     }
+  }
+
+  _clearPerseverationCandidate() {
+    if (this.perseverationCandidateAnchor) {
+      try { SDR.release(this.perseverationCandidateAnchor); } catch (e) {}
+      this.perseverationCandidateAnchor = null;
+    }
+    this.perseverationCandidateStartedAt = 0;
+    this.perseverationCandidateSamples = 0;
   }
 
   _observePerseverationRecovery(octetSpaceSDR) {
@@ -238,6 +247,7 @@ export class SelfAwarenessEngine {
       this.recoveredWorkspaceAnchor = null;
     }
     this.recoveredWorkspaceDivergenceStreak = 0;
+    this._clearPerseverationCandidate();
     if (this.recoveryAnchor) SDR.release(this.recoveryAnchor);
     this.recoveryAnchor = octetSpaceSDR.clone();
     this.recoveryPending = true;
@@ -295,6 +305,12 @@ export class SelfAwarenessEngine {
     this.recentAttractors = [];
     this.maxAttractorHistory = 8;
     this.perseverationThreshold = 0.88;
+    // A recurrent state must persist over time, not merely across three fast
+    // scheduler samples, before it earns an expensive de-trapping intervention.
+    this.perseverationMinDurationMs = 60_000;
+    this.perseverationCandidateAnchor = null;
+    this.perseverationCandidateStartedAt = 0;
+    this.perseverationCandidateSamples = 0;
     this.recoveryPending = false;
     this.recoveryAnchor = null;
     this.recoveredWorkspaceAnchor = null;
@@ -324,9 +340,11 @@ export class SelfAwarenessEngine {
     const now = Date.now();
     if (now - (this.lastTrendAnalysisTime || 0) > 30000) {
       this.lastTrendAnalysisTime = now;
-      ThoughtLogger.analyzeThoughtTrends({ graph: this.agent?.graph })
+      const activeAgent = this.agent;
+      import("../cognition/ThoughtLogger.js")
+        .then(({ ThoughtLogger }) => ThoughtLogger.analyzeThoughtTrends({ graph: activeAgent?.graph }))
         .then((trendReport) => {
-          if (trendReport && trendReport.analyzedWindow > 0) {
+          if (this.agent === activeAgent && trendReport && trendReport.analyzedWindow > 0) {
             this.lastTrendReport = trendReport;
             this.entropyRegime = trendReport.entropyRegime;
             // Feed forward into agent context if significant focus shift detected
@@ -463,15 +481,45 @@ export class SelfAwarenessEngine {
     }
 
     if (perseveratingCount >= 3) {
-      this._interveneOnPerseveration(
-        octetSpaceSDR,
-        matchingAttractors,
-        maxRecurrence,
-        perseveratingCount
-      );
+      const now = Date.now();
+      const candidateSimilarity = this.perseverationCandidateAnchor
+        ? octetSpaceSDR.hybridSimilarity(this.perseverationCandidateAnchor)
+        : 0;
+
+      if (
+        !this.perseverationCandidateAnchor ||
+        candidateSimilarity < this.perseverationThreshold
+      ) {
+        this._clearPerseverationCandidate();
+        this.perseverationCandidateAnchor = octetSpaceSDR.clone();
+        this.perseverationCandidateStartedAt = now;
+        this.perseverationCandidateSamples = 1;
+      } else {
+        this.perseverationCandidateSamples++;
+      }
+
+      const candidateAgeMs = now - this.perseverationCandidateStartedAt;
+      if (
+        this.perseverationCandidateSamples >= 3 &&
+        candidateAgeMs >= this.perseverationMinDurationMs
+      ) {
+        this._clearPerseverationCandidate();
+        this._interveneOnPerseveration(
+          octetSpaceSDR,
+          matchingAttractors,
+          maxRecurrence,
+          perseveratingCount
+        );
+        return;
+      }
+
+      // Preserve observations while the candidate is still proving persistence.
+      this._appendAttractor(octetSpaceSDR);
       return;
     }
 
+    // Any break in the repeated-state pattern restarts its dwell timer.
+    this._clearPerseverationCandidate();
     this._appendAttractor(octetSpaceSDR);
   }
 }
