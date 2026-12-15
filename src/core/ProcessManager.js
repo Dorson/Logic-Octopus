@@ -96,6 +96,7 @@ class ProcessControlBlock {
 
 class ProcessManagerEngine {
   constructor() {
+    this._destroyed = false;
     this._nextPid = 1;
     this._processTable = new Map(); // pid -> PCB
     this._runQueue = []; // Priority sorted array of PIDs
@@ -129,6 +130,7 @@ class ProcessManagerEngine {
    * @returns {Promise<any>}
    */
   async spawn(name, fn, options = {}) {
+    if (this._destroyed) throw new Error("ProcessManager is destroyed");
     const pid = this._nextPid++;
     const subsystem = options.subsystem || this._inferSubsystem(name);
     const defaultBudget = (subsystem === ProcessSubsystem.AUTONOMY || subsystem === ProcessSubsystem.REASONING || subsystem === ProcessSubsystem.MEMORY || subsystem === "COGNITION") ? 60000 : 30000;
@@ -398,6 +400,7 @@ class ProcessManagerEngine {
    * @returns {ProcessControlBlock}
    */
   registerPcb(options = {}) {
+    if (this._destroyed) throw new Error("ProcessManager is destroyed");
     const pid = options.pid || this._nextPid++;
     const subsystem = options.subsystem || this._inferSubsystem(options.name || "Task");
     const pcb = new ProcessControlBlock({
@@ -540,13 +543,34 @@ class ProcessManagerEngine {
     };
   }
 
-  destroy() {
+  destroy(reason = "ProcessManager destroyed") {
+    if (this._destroyed) return;
+    this._destroyed = true;
+
     if (this._watchdogInterval) {
       clearInterval(this._watchdogInterval);
       this._watchdogInterval = null;
     }
-    this._processTable.clear();
+
+    // Destruction is not permission to forget live JavaScript promises.
+    // Ask active processes to stop and retain their PCBs until their actual
+    // execution paths settle and _archiveProcess removes them.
+    const activePids = new Set(this._activePids);
+    for (const pid of activePids) {
+      this.kill(pid, reason);
+    }
+
+    // Idle/ready PCBs have no in-flight execution and can be discarded safely.
+    for (const pid of Array.from(this._processTable.keys())) {
+      if (!activePids.has(pid)) this._processTable.delete(pid);
+    }
+    this._runQueue.length = 0;
     this._recentHistory = [];
+
+    const remaining = Array.from(this._activePids);
+    if (!remaining.includes(this._currentRunningPid)) {
+      this._currentRunningPid = remaining.length ? remaining[remaining.length - 1] : null;
+    }
   }
 }
 

@@ -708,3 +708,38 @@ test("destroying worker pool rejects active and queued jobs and releases its scr
     URL.revokeObjectURL = originalRevokeObjectURL;
   }
 });
+
+
+test("ProcessManager destroy requests cancellation and retains live PCB until settlement", async () => {
+  const gate = deferred();
+  const started = deferred();
+  const task = processManager.spawn("destroy-during-await", async (pcb, _yieldCheck, signal) => {
+    started.resolve({ pcb, signal });
+    await gate.promise;
+    return "late result";
+  }, { ppid: 0 });
+
+  const { pcb, signal } = await started.promise;
+  processManager.destroy("test shutdown");
+
+  assert.equal(signal.aborted, true);
+  assert.equal(
+    processManager.getActiveProcesses().find((item) => item.pid === pcb.pid)?.state,
+    ProcessState.TASK_CANCELLING
+  );
+  assert.ok(
+    processManager.getTelemetry().activePids.includes(pcb.pid),
+    "live execution must remain tracked during shutdown"
+  );
+
+  gate.resolve();
+  await assert.rejects(task, /cancel/i);
+
+  assert.equal(
+    processManager.getRecentProcesses().find((item) => item.pid === pcb.pid)?.state,
+    ProcessState.TASK_KILLED
+  );
+  assert.deepEqual(processManager.getTelemetry().activePids, []);
+  assert.equal(processManager.getActiveProcesses().some((item) => item.pid === pcb.pid), false);
+  assert.throws(() => processManager.registerPcb({ name: "after-destroy" }), /destroyed/i);
+});
