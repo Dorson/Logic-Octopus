@@ -1,0 +1,320 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const ROOT = process.cwd();
+const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
+const DURATION_MS = Math.max(60_000, Number(process.env.COGNITIVE_FEED_SOAK_MS || 300_000));
+const SAMPLE_INTERVAL_MS = Math.max(1_000, Number(process.env.COGNITIVE_FEED_SAMPLE_MS || 10_000));
+const READY_TIMEOUT_MS = Math.max(30_000, Number(process.env.COGNITIVE_FEED_READY_TIMEOUT_MS || 120_000));
+const REPORT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak.json");
+
+let server = null;
+let browser = null;
+let page = null;
+const serverOutput = [];
+const pageErrors = [];
+const consoleErrors = [];
+const samples = [];
+const report = {
+  status: "FAIL",
+  testType: "full Logic Octopus application cognitive-feed soak",
+  appUrl: APP_URL,
+  durationTargetMs: DURATION_MS,
+  sampleIntervalMs: SAMPLE_INTERVAL_MS,
+  generatedAt: null,
+  failures: [],
+  pageErrors,
+  consoleErrors,
+  serverOutput,
+  samples,
+};
+
+function rememberServerOutput(chunk) {
+  const value = String(chunk || "").trim();
+  if (!value) return;
+  serverOutput.push(value);
+  if (serverOutput.length > 80) serverOutput.shift();
+}
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+async function startApplicationServer() {
+  server = spawn("npm", ["run", "dev"], {
+    cwd: ROOT,
+    env: { ...process.env, NODE_ENV: "development" },
+    detached: process.platform !== "win32",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  server.stdout?.on("data", rememberServerOutput);
+  server.stderr?.on("data", rememberServerOutput);
+  server.on("error", error => report.failures.push({
+    stage: "application server",
+    message: error?.stack || error?.message || String(error),
+  }));
+
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error("The application server exited before becoming ready. " + serverOutput.slice(-8).join(" | "));
+    }
+    try {
+      const response = await fetch(APP_URL, { redirect: "manual" });
+      if (response.status >= 200 && response.status < 500) return;
+    } catch {}
+    await delay(250);
+  }
+  throw new Error("The application server did not become ready within 90 seconds.");
+}
+async function stopApplicationServer() {
+  if (!server || server.exitCode !== null || server.signalCode !== null) return;
+  try {
+    if (process.platform !== "win32" && server.pid) process.kill(-server.pid, "SIGTERM");
+    else server.kill("SIGTERM");
+  } catch {
+    try { server.kill("SIGTERM"); } catch {}
+  }
+  await Promise.race([
+    new Promise(resolve => server.once("exit", resolve)),
+    delay(3_000),
+  ]);
+  if (server.exitCode === null && server.signalCode === null) {
+    try {
+      if (process.platform !== "win32" && server.pid) process.kill(-server.pid, "SIGKILL");
+      else server.kill("SIGKILL");
+    } catch {}
+  }
+}
+function percentile(values, p) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p / 100 * sorted.length) - 1));
+  return Number(sorted[index].toFixed(1));
+}
+function summarizeFeed(lines, startAt, endAt) {
+  const normalized = lines.map(item =>
+    item.text.replace(/\d+(?:\.\d+)?/g, "#").replace(/\s+/g, " ").trim().toLowerCase()
+  );
+  const unique = new Set(normalized);
+  const timeoutStarts = new Map();
+  const recoveryMs = [];
+  let timeoutCount = 0;
+  let lateSettlementCount = 0;
+  for (const item of lines) {
+    const timeout = item.text.match(/timed out after \d+ms; original execution remains in-flight \((\d+)\)/i);
+    if (timeout) {
+      timeoutCount++;
+      timeoutStarts.set(timeout[1], item.ts);
+    }
+    const settled = item.text.match(/execution #(\d+) (?:settled|rejected) after timeout/i);
+    if (settled) {
+      lateSettlementCount++;
+      const startedAt = timeoutStarts.get(settled[1]);
+      if (startedAt !== undefined) recoveryMs.push(item.ts - startedAt);
+    }
+  }
+  const timestamps = lines.map(item => item.ts).sort((a, b) => a - b);
+  const gaps = [];
+  let cursor = startAt;
+  for (const ts of timestamps) {
+    gaps.push(Math.max(0, ts - cursor));
+    cursor = ts;
+  }
+  gaps.push(Math.max(0, endAt - cursor));
+  return {
+    addedLines: lines.length,
+    uniqueNormalizedLines: unique.size,
+    repetitionRatio: lines.length ? Number((1 - unique.size / lines.length).toFixed(4)) : 0,
+    linesPerMinute: Number((lines.length / Math.max(1, (endAt - startAt) / 60_000)).toFixed(2)),
+    maxFeedSilenceMs: gaps.length ? Math.max(...gaps) : endAt - startAt,
+    timeoutCount,
+    lateSettlementCount,
+    timeoutIdsStillUnsettled: [...timeoutStarts.keys()].filter(id =>
+      !lines.some(item => new RegExp("execution #" + id + " (?:settled|rejected) after timeout", "i").test(item.text))
+    ),
+    recoveryLatencyP50Ms: percentile(recoveryMs, 50),
+    recoveryLatencyP95Ms: percentile(recoveryMs, 95),
+    recentLines: lines.slice(-20).map(item => item.text),
+  };
+}
+
+try {
+  await startApplicationServer();
+  browser = await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  page.setDefaultTimeout(READY_TIMEOUT_MS);
+  page.on("pageerror", error => pageErrors.push(error?.stack || error?.message || String(error)));
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    const value = message.text();
+    if (!/WebSocket|ERR_CONNECTION_REFUSED|favicon\.ico/i.test(value)) consoleErrors.push(value);
+  });
+
+  const navigationStartedAt = Date.now();
+  const response = await page.goto(APP_URL, { waitUntil: "domcontentloaded", timeout: READY_TIMEOUT_MS });
+  if (!response?.ok()) throw new Error("Application returned HTTP " + (response?.status() ?? "no response"));
+  await page.waitForFunction(() => Boolean(
+    window.Octopus && window.Octopus._booted && window.Octopus.scheduler && window.Octopus.governor
+  ), { timeout: READY_TIMEOUT_MS });
+  const bootTimeMs = Date.now() - navigationStartedAt;
+  await page.waitForSelector("#terminal-log .t-msg", { timeout: READY_TIMEOUT_MS });
+
+  await page.evaluate(async () => {
+    const [processModule, vmModule] = await Promise.all([
+      import("/src/core/ProcessManager.js"),
+      import("/src/core/VM.js"),
+    ]);
+    const container = document.getElementById("terminal-log");
+    if (!container) throw new Error("The live cognitive terminal was not found.");
+    const state = { added: [], totalObserved: 0 };
+    const observer = new MutationObserver(records => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType !== Node.ELEMENT_NODE) continue;
+          const messageNode = node.matches?.(".t-msg") ? node : node.querySelector?.(".t-msg");
+          const text = (messageNode?.textContent || "").trim();
+          if (!text) continue;
+          state.added.push({ ts: Date.now(), text });
+          state.totalObserved++;
+        }
+      }
+    });
+    observer.observe(container, { childList: true });
+    window.__logicOctopusSoak = {
+      observer,
+      state,
+      sample() {
+        const agent = window.Octopus;
+        const scheduler = agent?.scheduler?.getMetrics?.() || {};
+        const tasks = Array.isArray(scheduler.tasks) ? scheduler.tasks : [];
+        const governor = agent?.governor?.getStatus?.() || {};
+        const process = processModule.processManager?.getTelemetry?.() || {};
+        const vm = vmModule.VM;
+        const addedLines = state.added.splice(0);
+        return {
+          at: Date.now(),
+          addedLines,
+          feedDomChildren: container.childElementCount,
+          scheduler: {
+            taskCount: scheduler.taskCount ?? tasks.length,
+            totalExecuted: scheduler.totalExecuted ?? 0,
+            totalExecutionTimeMs: scheduler.totalExecutionTimeMs ?? 0,
+            inFlightCount: tasks.filter(task => task.inFlight).length,
+            inFlightTasks: tasks.filter(task => task.inFlight).map(task => task.name),
+          },
+          governor: {
+            iyr: governor.iyr ?? null,
+            totalInferences: governor.totalInferences ?? null,
+            totalYields: governor.totalYields ?? null,
+            totalNoOpsInjected: governor.totalNoOpsInjected ?? null,
+            totalStateResetsInjected: governor.totalStateResetsInjected ?? null,
+          },
+          processManager: {
+            activeProcessCount: process.activePids?.length ?? null,
+            activePids: process.activePids || [],
+            currentRunningPid: process.currentRunningPid ?? null,
+          },
+          vm: {
+            activeAsyncCount: vm?.activeAsyncCount ?? null,
+            queueLength: vm?.q?.length ?? null,
+            asyncWaitQueueLength: vm?.asyncWaitQueue?.length ?? null,
+            stress: vm?.stress ?? null,
+          },
+          agent: {
+            state: agent?.state ?? null,
+            graphNodes: agent?.graph?.nodes?.size ?? null,
+          },
+          usedHeapBytes: performance.memory?.usedJSHeapSize ?? null,
+        };
+      },
+      stop() { observer.disconnect(); },
+    };
+  });
+
+  const startAt = Date.now();
+  const first = await page.evaluate(() => window.__logicOctopusSoak.sample());
+  samples.push({ elapsedMs: 0, ...first });
+  const baselineExecuted = first.scheduler.totalExecuted;
+  let latestExecuted = baselineExecuted;
+  let maxInFlight = first.scheduler.inFlightCount;
+  let maxActiveAsync = first.vm.activeAsyncCount;
+  let maxQueueLength = first.vm.queueLength;
+  let maxAsyncWaitQueueLength = first.vm.asyncWaitQueueLength;
+  let maxUsedHeapBytes = first.usedHeapBytes;
+  const allLines = [...first.addedLines];
+
+  while (Date.now() - startAt < DURATION_MS) {
+    const remaining = DURATION_MS - (Date.now() - startAt);
+    await page.waitForTimeout(Math.min(SAMPLE_INTERVAL_MS, remaining));
+    const sample = await page.evaluate(() => window.__logicOctopusSoak.sample());
+    samples.push({ elapsedMs: Date.now() - startAt, ...sample });
+    if (sample.addedLines.length) allLines.push(...sample.addedLines);
+    latestExecuted = sample.scheduler.totalExecuted;
+    maxInFlight = Math.max(maxInFlight, sample.scheduler.inFlightCount);
+    if (sample.vm.activeAsyncCount !== null) maxActiveAsync = Math.max(maxActiveAsync ?? 0, sample.vm.activeAsyncCount);
+    if (sample.vm.queueLength !== null) maxQueueLength = Math.max(maxQueueLength ?? 0, sample.vm.queueLength);
+    if (sample.vm.asyncWaitQueueLength !== null) maxAsyncWaitQueueLength = Math.max(maxAsyncWaitQueueLength ?? 0, sample.vm.asyncWaitQueueLength);
+    if (sample.usedHeapBytes !== null) maxUsedHeapBytes = Math.max(maxUsedHeapBytes ?? 0, sample.usedHeapBytes);
+  }
+
+  const endAt = Date.now();
+  const finalSample = await page.evaluate(() => {
+    window.__logicOctopusSoak.stop();
+    return window.__logicOctopusSoak.sample();
+  });
+  if (finalSample.addedLines.length) allLines.push(...finalSample.addedLines);
+  latestExecuted = finalSample.scheduler.totalExecuted;
+  const feed = summarizeFeed(allLines, startAt, endAt);
+  const scheduler = {
+    totalExecutedAtStart: baselineExecuted,
+    totalExecutedAtEnd: latestExecuted,
+    totalExecutedDelta: latestExecuted - baselineExecuted,
+    executionsPerMinute: Number(((latestExecuted - baselineExecuted) / Math.max(1, (endAt - startAt) / 60_000)).toFixed(2)),
+    taskCountAtEnd: finalSample.scheduler.taskCount,
+    maxInFlightTasks: maxInFlight,
+  };
+
+  report.bootTimeMs = bootTimeMs;
+  report.durationActualMs = endAt - startAt;
+  report.sampleCount = samples.length;
+  report.feed = feed;
+  report.scheduler = scheduler;
+  report.runtimePeaks = {
+    maxActiveAsyncCount: maxActiveAsync,
+    maxVmQueueLength: maxQueueLength,
+    maxAsyncWaitQueueLength: maxAsyncWaitQueueLength,
+    maxUsedHeapBytes,
+  };
+  report.governorAtStart = first.governor;
+  report.governorAtEnd = finalSample.governor;
+  report.processManagerAtEnd = finalSample.processManager;
+  report.agentAtEnd = finalSample.agent;
+  report.gates = {
+    bootedFullApplication: true,
+    noUncaughtPageErrors: pageErrors.length === 0,
+    feedProgress: feed.addedLines >= 10,
+    schedulerProgress: scheduler.totalExecutedDelta >= 1,
+    noExtendedFeedSilence: feed.maxFeedSilenceMs <= 120_000,
+  };
+  report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
+} catch (error) {
+  report.failures.push({
+    stage: "cognitive feed soak",
+    message: error?.stack || error?.message || String(error),
+  });
+  report.status = "FAIL";
+} finally {
+  if (page) await page.close().catch(() => {});
+  if (browser) await browser.close().catch(() => {});
+  await stopApplicationServer();
+  report.generatedAt = new Date().toISOString();
+  report.pageErrors = pageErrors;
+  report.consoleErrors = consoleErrors;
+  report.serverOutput = serverOutput;
+  await mkdir(path.dirname(REPORT_PATH), { recursive: true });
+  await writeFile(REPORT_PATH, JSON.stringify(report, null, 2) + "\n");
+  console.log(JSON.stringify(report, null, 2));
+}
+if (report.status !== "PASS") process.exitCode = 1;
