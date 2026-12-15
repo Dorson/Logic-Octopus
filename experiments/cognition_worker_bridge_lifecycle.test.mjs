@@ -301,6 +301,64 @@ test("CognitionWorkerBridge lifecycle and compute ownership regression", async (
     }
   });
 
+  await t.test("MessageChannel transport failure falls back to inline and restarts heartbeat", async () => {
+    installInlineEnvironment();
+    class BrokenMessageChannel {
+      constructor() {
+        this.port1 = { onmessage: null, onmessageerror: null, close() {} };
+        this.port2 = {
+          postMessage() { throw new Error("simulated MessageChannel transport failure"); },
+          close() {},
+        };
+      }
+    }
+    setGlobal("MessageChannel", BrokenMessageChannel);
+    const ticks = [];
+    const bridge = new CognitionWorkerBridge({
+      tick() { ticks.push(Date.now()); },
+      scheduler: { async orchestrate() {} },
+      metaprocess: { metrics: { load: 0.2 } },
+    });
+    try {
+      bridge.start(1);
+      assert.equal(bridge.activeTier, IsolationTier.MESSAGE_CHANNEL);
+      assert.equal(await waitFor(() => ticks.length > 0), true);
+      assert.equal(bridge.activeTier, IsolationTier.INLINE_TIMER);
+      assert.equal(bridge.isWorkerActive, false);
+      assert.equal(bridge.stats.zeroStallGuaranteed, false);
+    } finally {
+      bridge.destroy();
+    }
+  });
+
+  await t.test("MessageChannel dispatch failure settles pending tasks and switches tier", async () => {
+    installInlineEnvironment();
+    class BrokenMessageChannel {
+      constructor() {
+        this.port1 = { onmessage: null, onmessageerror: null, close() {} };
+        this.port2 = {
+          postMessage() { throw new Error("closed channel"); },
+          close() {},
+        };
+      }
+    }
+    setGlobal("MessageChannel", BrokenMessageChannel);
+    const bridge = new CognitionWorkerBridge({ tick() {}, metaprocess: { metrics: {} } });
+    bridge.start(1);
+    try {
+      const pending = bridge.dispatchCompute(
+        { type: "BITWISE_REDUCTION", words: [1] },
+        { timeoutMs: 0 }
+      );
+      await assert.rejects(pending, /Cognition MessageChannel failed/);
+      assert.equal(bridge._pendingTasks.size, 0);
+      assert.equal(bridge.activeTier, IsolationTier.INLINE_TIMER);
+      assert.equal(await waitFor(() => bridge._fallbackTimer !== null), true);
+    } finally {
+      bridge.destroy();
+    }
+  });
+
   await t.test("destroy rejects pending compute and terminates Worker resources", async () => {
     installWorkerEnvironment();
     const bridge = new CognitionWorkerBridge({ tick() {}, metaprocess: { metrics: {} } });
