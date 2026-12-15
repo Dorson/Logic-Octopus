@@ -967,6 +967,7 @@ export class GraphManager {
       capacityRejectedPairs: 0,
       capacityPromotedPairs: 0,
       capacityScoreRecheckedPairs: 0,
+      capacityQueueConflictPairs: 0,
       capacityDeferredRemaining: 0,
       staleQueuedPairs: 0,
       applyEligibilityRejectedPairs: 0,
@@ -1311,6 +1312,9 @@ export class GraphManager {
           bumpDiagnostic("mergePreflightRejected");
           const reason = this._lastMdlMergeRejectReason || "unspecified";
           if (reason === "target-degree-cap") {
+            // Release the reservation so the pair can be reconsidered after a
+            // later successful contraction changes the graph's capacity.
+            queuedSource.delete(best.sourceId);
             deferredCapacityPairs.push(best);
             bumpDiagnostic("capacityRejectedPairs");
           }
@@ -1350,9 +1354,16 @@ export class GraphManager {
           deferredCapacityPairs[i] = refreshed;
           const deferredTarget = this.nodes.get(refreshed.targetId);
           const deferredSource = this.nodes.get(refreshed.sourceId);
+          if (queuedSource.has(refreshed.targetId) || queuedSource.has(refreshed.sourceId)) {
+            // Do not place competing contractions for the same source/target
+            // into the heap; wait until the competing reservation is resolved.
+            bumpDiagnostic("capacityQueueConflictPairs");
+            continue;
+          }
           if (projectMergeTargetDegree(deferredTarget, deferredSource).fits) {
             deferredCapacityPairs.splice(i, 1);
             pairHeap.push(refreshed);
+            queuedSource.add(refreshed.sourceId);
             bumpDiagnostic("queuedPairs");
             bumpDiagnostic("capacityPromotedPairs");
           }
