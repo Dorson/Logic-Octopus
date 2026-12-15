@@ -28,7 +28,9 @@
     "test:vfs-commit:browser": "node experiments/vfs_indexeddb_commit_browser.mjs",
     "test:user-task-provenance:logic": "node experiments/user_task_provenance_logic_bench.mjs",
     "test:user-task-provenance:browser": "node experiments/user_task_provenance_browser.mjs",
-    "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs"
+    "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs",
+    "test:cognition-bridge:logic": "node --test experiments/cognition_worker_bridge_lifecycle.test.mjs",
+    "test:cognition-bridge:browser": "node experiments/cognition_worker_bridge_lifecycle_browser.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

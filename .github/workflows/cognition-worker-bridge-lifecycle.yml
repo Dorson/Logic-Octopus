@@ -1,0 +1,58 @@
+name: Cognition Worker Bridge lifecycle regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent/CognitionWorkerBridge.js"
+      - "experiments/cognition_worker_bridge_lifecycle*"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/cognition-worker-bridge-lifecycle.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cognition-worker-bridge-lifecycle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  bridge-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/agent/CognitionWorkerBridge.js
+          node --check experiments/cognition_worker_bridge_lifecycle.test.mjs
+          node --check experiments/cognition_worker_bridge_lifecycle_browser.mjs
+      - name: Run deterministic bridge logic regressions
+        run: npm run test:cognition-bridge:logic
+      - name: Run real Chromium Worker integration
+        run: npm run test:cognition-bridge:browser
+      - name: Type-check candidate
+        run: npm run lint
+      - name: Production build candidate
+        run: npm run build
+      - name: Upload bridge evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cognition-worker-bridge-evidence
+          path: artifacts/cognition-worker-bridge/*.json
+          if-no-files-found: warn
+          retention-days: 7

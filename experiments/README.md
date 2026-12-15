@@ -332,3 +332,17 @@ git worktree remove ../Logic-Octopus-baseline
 ```
 
 Do not promote unless the baseline reproduces curiosity being ignored, the candidate preserves epistemic uncertainty/evidence metrics while using curiosity for motivation, and the unknown/low-curiosity controls remain correct.
+
+
+## CognitionWorkerBridge lifecycle regression
+
+The bridge's isolated compute surface has a bounded pending-task budget, per-task
+deadlines and AbortSignal support. A task settles exactly once. A failed
+Dedicated Worker is terminated, pending jobs owned by that worker are rejected,
+and heartbeat pacing is restarted on the next available isolation tier.
+MessageChannel and inline timer fallbacks are explicitly reported as main-thread
+execution paths; they do not provide CPU-core parallelism.
+
+Run:
+- `npm run test:cognition-bridge:logic`
+- `npm run test:cognition-bridge:browser`

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cognition Worker Bridge Lifecycle Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>Cognition Worker Bridge lifecycle browser regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    import { CognitionWorkerBridge, IsolationTier } from "/src/agent/CognitionWorkerBridge.js";
+
+    const assertions = [];
+    const failures = [];
+    const browserErrors = [];
+    window.addEventListener("error", event => browserErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event => browserErrors.push(String(event.reason?.message || event.reason || "unhandled rejection")));
+
+    function check(name, condition, detail = "") {
+      assertions.push({ name, pass: Boolean(condition), detail });
+      if (!condition) throw new Error(name + (detail ? ": " + detail : ""));
+    }
+
+    async function waitFor(predicate, timeoutMs = 2500) {
+      const started = performance.now();
+      while (performance.now() - started < timeoutMs) {
+        if (predicate()) return true;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+      return Boolean(predicate());
+    }
+
+    const report = {
+      status: "FAIL",
+      testType: "real Chromium CognitionWorkerBridge integration",
+      browser: navigator.userAgent,
+      assertions,
+      failures,
+      browserErrors,
+    };
+
+    let bridge;
+    try {
+      const agent = {
+        ticks: 0,
+        yields: [],
+        tick() { this.ticks += 1; },
+        scheduler: { async orchestrate() {} },
+        governor: { recordYield(reason) { this.yields.push(reason); } },
+        metaprocess: { metrics: { load: 0.2 } },
+      };
+
+      bridge = new CognitionWorkerBridge(agent);
+      check(
+        "Chromium selects an actual Dedicated Worker tier",
+        bridge.activeTier === IsolationTier.BLOB_WORKER || bridge.activeTier === IsolationTier.DATA_URI_WORKER,
+        `tier=${bridge.activeTier}`
+      );
+      check("Worker compute isolation is reported accurately", bridge.isWorkerActive && bridge.stats.computeIsolationAvailable);
+      check("zero-stall guarantee is not overstated", bridge.stats.zeroStallGuaranteed === false);
+
+      bridge.start(10);
+      check("worker heartbeat produces a cognitive tick", await waitFor(() => agent.ticks > 0));
+      check("cognitive tick records the governor yield", agent.yields.includes("EVENT_LOOP_YIELD"));
+
+      const matrix = await bridge.multiplySdrMatrix([1, 2, 3, 4], [5, 6, 7, 8], 2, { timeoutMs: 2000 });
+      check("real Worker matrix multiplication returns the correct matrix", JSON.stringify(matrix.C) === JSON.stringify([19, 22, 43, 50]));
+      check("real Worker matrix result returns trace and dimension", matrix.trace === 69 && matrix.dim === 2);
+
+      const distances = await bridge.computeBatchHamming([0, 0], [[1, 0], [3, 0]], { timeoutMs: 2000 });
+      check("real Worker Hamming distances are correct", JSON.stringify(distances) === JSON.stringify([1, 2]));
+
+      const [reduceA, reduceB] = await Promise.all([
+        bridge.dispatchCompute({ type: "BITWISE_REDUCTION", words: [5, 2] }, { timeoutMs: 2000 }),
+        bridge.reduceTopologicalIncidence([1, 2, 3]),
+      ]);
+      check("concurrent compute task IDs preserve result ownership", reduceA === 7 && reduceB?.count === 3);
+      check("all compute callbacks clear after settlement", bridge._pendingTasks.size === 0);
+
+      await Promise.all([
+        ...Array.from({ length: 8 }, (_, index) =>
+          bridge.dispatchCompute({ type: "BITWISE_REDUCTION", words: [index, 1] }, { timeoutMs: 2000 })
+        ),
+      ]);
+      check("bounded concurrent task burst settles without leaks", bridge._pendingTasks.size === 0);
+      check("pending-task high-water mark is recorded", bridge.stats.maxObservedPendingTasks >= 1);
+
+      let computeFailed = false;
+      try {
+        await bridge.dispatchCompute(
+          { type: "SDR_MATRIX_MULTIPLY", dim: 65536, A: [], B: [] },
+          { timeoutMs: 2000 }
+        );
+      } catch (error) {
+        computeFailed = /Invalid array length/i.test(error?.message || String(error));
+      }
+      check("worker-side computation exception is returned as COMPUTE_FAILED", computeFailed);
+      check("worker remains usable after a task-local compute error", await bridge.dispatchCompute({ type: "BITWISE_REDUCTION", words: [9, 2] }, { timeoutMs: 2000 }) === 11);
+      check("task-local compute failure does not restart healthy Worker", bridge.stats.workerErrors === 0);
+
+      const proxyPayload = new Proxy([], {});
+      let cloneRejected = false;
+      try {
+        await bridge.dispatchCompute({ type: "TOPOLOGICAL_REDUCTION", batches: proxyPayload }, { timeoutMs: 2000 });
+      } catch (error) {
+        cloneRejected = error?.name === "DataCloneError";
+      }
+      check("structured clone failure rejects only the malformed task", cloneRejected);
+      check("worker survives per-task clone failure", bridge.isWorkerActive && bridge.stats.workerErrors === 0);
+      check("pending task map is empty after all test cases", bridge._pendingTasks.size === 0);
+
+      bridge.destroy();
+      check("destroy stops worker resources and marks bridge destroyed", bridge._destroyed === true && bridge.worker === null);
+      report.status = failures.length === 0 && browserErrors.length === 0 ? "PASS" : "FAIL";
+    } catch (error) {
+      failures.push({ name: "browser integration", message: error?.stack || error?.message || String(error) });
+      report.status = "FAIL";
+    } finally {
+      try { bridge?.destroy(); } catch (_) {}
+      report.assertions = assertions;
+      report.failures = failures;
+      report.browserErrors = browserErrors;
+      report.completedAssertions = assertions.filter(item => item.pass).length;
+      report.failedAssertions = assertions.filter(item => !item.pass).length;
+      document.getElementById("status").textContent = report.status;
+      document.body.dataset.status = report.status;
+      document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+    }
+  </script>
+</body>
+</html>
