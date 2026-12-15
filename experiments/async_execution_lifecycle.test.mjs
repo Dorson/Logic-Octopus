@@ -312,3 +312,166 @@ test("VM admission control also bounds promises returned by non-async functions"
     vm.ch?.port2?.close?.();
   }
 });
+
+
+test("worker pool serializes each worker and dispatches queued jobs after settlement", async () => {
+  const originalWorker = globalThis.Worker;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalSetInterval = globalThis.setInterval;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const createdWorkers = [];
+
+  class FakeWorker {
+    constructor(url) {
+      this.url = url;
+      this.messages = [];
+      this.terminated = false;
+      createdWorkers.push(this);
+    }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+    complete(index = 0, result = "ok") {
+      const message = this.messages[index];
+      this.onmessage?.({ data: { id: message.id, result, success: true } });
+    }
+  }
+
+  globalThis.Worker = FakeWorker;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { hardwareConcurrency: 2 } });
+  URL.createObjectURL = () => "blob:fake-worker";
+  URL.revokeObjectURL = () => {};
+
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    vm.workerTaskTimeoutMs = 1000;
+
+    const first = vm.runHeavyTask("worker-first", { n: 1 }, (payload) => payload.n);
+    const second = vm.runHeavyTask("worker-second", { n: 2 }, (payload) => payload.n);
+    assert.equal(createdWorkers.length, 1);
+    assert.equal(createdWorkers[0].messages.length, 1, "one active task per worker");
+    assert.equal(vm.workerQueue.length, 1, "second task remains in bounded host queue");
+
+    createdWorkers[0].complete(0, 1);
+    assert.equal(await first, 1);
+    assert.equal(createdWorkers[0].messages.length, 2, "second task dispatches after first settles");
+    createdWorkers[0].complete(1, 2);
+    assert.equal(await second, 2);
+    assert.equal(vm.workerQueue.length, 0);
+    assert.equal(vm.workerCallbacks.size, 0);
+  } finally {
+    vm?.workerPool?.forEach((record) => record.worker.terminate());
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.Worker = originalWorker;
+    globalThis.setInterval = originalSetInterval;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});
+
+test("worker error rejects its owned task and replaces the failed worker", async () => {
+  const originalWorker = globalThis.Worker;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalSetInterval = globalThis.setInterval;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const createdWorkers = [];
+
+  class FakeWorker {
+    constructor() {
+      this.messages = [];
+      this.terminated = false;
+      createdWorkers.push(this);
+    }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+  }
+
+  globalThis.Worker = FakeWorker;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { hardwareConcurrency: 2 } });
+  URL.createObjectURL = () => "blob:fake-worker";
+
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    const failing = vm.runHeavyTask("worker-failure", {}, () => "fallback");
+    const healthy = vm.runHeavyTask("worker-after-failure", {}, () => "fallback");
+    const failedWorker = createdWorkers[0];
+    failedWorker.onerror?.({ message: "simulated worker crash" });
+    await assert.rejects(failing, /simulated worker crash/i);
+    assert.equal(failedWorker.terminated, true);
+    assert.equal(createdWorkers.length, 2, "failed worker should be replaced");
+    assert.equal(createdWorkers[1].messages.length, 1, "queued task should dispatch to replacement");
+    const message = createdWorkers[1].messages[0];
+    createdWorkers[1].onmessage?.({ data: { id: message.id, result: "healthy", success: true } });
+    assert.equal(await healthy, "healthy");
+    assert.equal(vm.workerCallbacks.size, 0);
+  } finally {
+    vm?.workerPool?.forEach((record) => record.worker.terminate());
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.Worker = originalWorker;
+    globalThis.setInterval = originalSetInterval;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+    URL.createObjectURL = originalCreateObjectURL;
+  }
+});
+
+test("worker timeout terminates the stuck worker and rejects instead of leaking a Promise", async () => {
+  const originalWorker = globalThis.Worker;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalSetInterval = globalThis.setInterval;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const createdWorkers = [];
+
+  class FakeWorker {
+    constructor() { this.messages = []; this.terminated = false; createdWorkers.push(this); }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+  }
+
+  globalThis.Worker = FakeWorker;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { hardwareConcurrency: 2 } });
+  URL.createObjectURL = () => "blob:fake-worker";
+
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    const pending = vm.runHeavyTask("worker-timeout", {}, () => "fallback", { timeoutMs: 5 });
+    await assert.rejects(pending, /timed out/i);
+    assert.equal(createdWorkers[0].terminated, true);
+    assert.ok(vm.workerPool.length > 0, "timeout should preserve the pool with a replacement worker");
+    assert.equal(vm.workerCallbacks.size, 0);
+  } finally {
+    vm?.workerPool?.forEach((record) => record.worker.terminate());
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.Worker = originalWorker;
+    globalThis.setInterval = originalSetInterval;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+    URL.createObjectURL = originalCreateObjectURL;
+  }
+});

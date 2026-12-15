@@ -359,3 +359,19 @@ The autonomous scheduler also retains timed-out invocations as in-flight. Its
 watchdog aborts the supplied signal, marks the task `CANCELLING`, and prevents
 a subsequent orchestration tick from re-running that task until the original
 promise settles. A late result is not counted as a successful scheduled run.
+
+
+## Worker-pool lifecycle and backpressure
+
+The VM worker pool assigns one active job to each worker and queues the rest
+inside the host with a bounded queue. Every task has an owning worker record,
+a result ID, and a deadline. Worker errors, message-deserialization failures,
+timeouts and aborts settle the owned Promise instead of leaving callbacks
+pending indefinitely. A failed worker is terminated and replaced when possible.
+A failed task is rejected rather than silently replayed, since the runtime
+cannot assume that an arbitrary computation is idempotent.
+
+`runHeavyTask(taskName, payload, fallbackFn, options)` accepts optional
+`signal` and `timeoutMs`. Worker termination can stop the isolated worker
+task; single-thread fallback remains cooperative and does not claim to force
+stop arbitrary JavaScript.
