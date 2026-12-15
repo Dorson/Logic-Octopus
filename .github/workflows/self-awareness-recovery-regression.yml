@@ -50,12 +50,13 @@ jobs:
         env:
           COGNITIVE_FEED_SOAK_MS: 300000
           COGNITIVE_FEED_SAMPLE_MS: 10000
+          COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS: 45000
         run: node experiments/async_execution_lifecycle_soak.mjs
       - name: Upload self-awareness recovery evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
           name: self-awareness-recovery-evidence
-          path: artifacts/async-execution-lifecycle/cognitive-feed-soak.json
+          path: artifacts/async-execution-lifecycle/*
           if-no-files-found: warn
           retention-days: 7

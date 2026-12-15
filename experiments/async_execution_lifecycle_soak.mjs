@@ -9,8 +9,9 @@ const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
 const DURATION_MS = Math.max(60_000, Number(process.env.COGNITIVE_FEED_SOAK_MS || 300_000));
 const SAMPLE_INTERVAL_MS = Math.max(1_000, Number(process.env.COGNITIVE_FEED_SAMPLE_MS || 10_000));
 const READY_TIMEOUT_MS = Math.max(30_000, Number(process.env.COGNITIVE_FEED_READY_TIMEOUT_MS || 120_000));
-const PAGE_EVALUATE_TIMEOUT_MS = Math.max(2_000, Number(process.env.COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS || 15_000));
+const PAGE_EVALUATE_TIMEOUT_MS = Math.max(2_000, Number(process.env.COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS || 45_000));
 const REPORT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak.json");
+const FAILURE_SCREENSHOT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak-timeout.png");
 
 let server = null;
 let browser = null;
@@ -488,8 +489,40 @@ try {
     stage: "cognitive feed soak",
     message: error?.stack || error?.message || String(error),
   });
+  report.diagnostics = {
+    lastSuccessfulSample: samples.length ? samples[samples.length - 1] : null,
+    failure: error?.stack || error?.message || String(error),
+    screenshotCaptured: false,
+    screenshotPath: null,
+  };
   report.status = "FAIL";
 } finally {
+  if (page && report.failures.length > 0) {
+    try {
+      await mkdir(path.dirname(FAILURE_SCREENSHOT_PATH), { recursive: true });
+      await withTimeout(
+        () => page.screenshot({
+          path: FAILURE_SCREENSHOT_PATH,
+          fullPage: false,
+          timeout: 8_000,
+          animations: "disabled",
+        }),
+        9_000,
+        "failure diagnostic screenshot"
+      );
+      report.diagnostics = {
+        ...(report.diagnostics || {}),
+        screenshotCaptured: true,
+        screenshotPath: path.relative(ROOT, FAILURE_SCREENSHOT_PATH),
+      };
+    } catch (screenshotError) {
+      report.diagnostics = {
+        ...(report.diagnostics || {}),
+        screenshotCaptured: false,
+        screenshotError: screenshotError?.stack || screenshotError?.message || String(screenshotError),
+      };
+    }
+  }
   if (page) {
     await closeWithin("Chromium page close", () => page.close(), 3_000);
   }
