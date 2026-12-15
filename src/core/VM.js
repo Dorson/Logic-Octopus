@@ -8,7 +8,7 @@ const UI = {
 };
 
 
-class ComputroniumVM {
+export class ComputroniumVM {
   constructor() {
     this.q = new RingQueue(8192);
     this.asyncWaitQueue = new RingQueue(8192);
