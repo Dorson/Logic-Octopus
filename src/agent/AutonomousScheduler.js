@@ -107,7 +107,12 @@ export class AutonomousScheduler {
     let pcb = null;
     if (existingIdx >= 0) {
       const existing = this.tasks[existingIdx];
-      pcb = existing.pid ? { pid: existing.pid } : null;
+      pcb = existing.pcb || null;
+      if (pcb && !existing.activeExecution && pcb.state === ProcessState.TASK_KILLED) {
+        pcb.resetCancellation();
+        pcb.state = ProcessState.TASK_READY;
+        pcb.detail = "Re-registered";
+      }
     } else if (typeof processManager !== "undefined") {
       pcb = processManager.registerPcb({
         name: `SchedTask:${name}`,
@@ -135,6 +140,8 @@ export class AutonomousScheduler {
       demotions: 0,
       promotions: 0,
       pid: pcb ? pcb.pid : null,
+      pcb,
+      disabled: false,
       lastRun: performance.now() - RNG.next() * intervalMs, // Stagger initial starts
       urgency: 0,
       backoff: 0,
@@ -287,6 +294,11 @@ export class AutonomousScheduler {
     // 1. Calculate Urgency with MLFQ Level Scaling, Category Multipliers, and Priority Aging
     for (const task of this.tasks) {
       // A timed-out Promise still owns the task until it truly settles.
+      if (task.disabled || task.pcb?.state === ProcessState.TASK_KILLED) {
+        task.disabled = true;
+        task.urgency = 0;
+        continue;
+      }
       if (task.activeExecution) {
         task.urgency = 0;
         continue;
@@ -356,15 +368,15 @@ export class AutonomousScheduler {
       const tStart = performance.now();
       const currentLevelCfg = MLFQ_CONFIG[task.mlfqLevel];
 
-      // Update PCB state to RUNNING
-      if (task.pid && typeof processManager !== "undefined") {
-        processManager.updatePcb(task.pid, {
-          state: ProcessState.TASK_RUNNING,
-          burstStartTime: Date.now(),
-          mlfqLevel: task.mlfqLevel,
-          detail: `Running in MLFQ [${currentLevelCfg.name}]`,
-        });
-      }
+      // Update PCB state to RUNNING and reuse its cancellation controller.
+      const runningPcb = task.pid && typeof processManager !== "undefined"
+        ? processManager.updatePcb(task.pid, {
+            state: ProcessState.TASK_RUNNING,
+            burstStartTime: Date.now(),
+            mlfqLevel: task.mlfqLevel,
+            detail: `Running in MLFQ [${currentLevelCfg.name}]`,
+          })
+        : null;
 
       let execution = null;
       let executionPromise = null;
@@ -374,7 +386,7 @@ export class AutonomousScheduler {
         // Timeout requests cooperative cancellation but does not release the task
         // for retry until the original Promise has actually settled.
         const maxTaskTimeoutMs = task.maxTimeoutMs || (task.category === "cognition" ? 30000 : Math.max(5000, Math.min(60000, task.maxBudgetMs * 200)));
-        const controller = new AbortController();
+        const controller = runningPcb?.abortController || new AbortController();
         execution = {
           id: ++this.executionCounter,
           controller,
@@ -402,7 +414,14 @@ export class AutonomousScheduler {
         execution.settled = true;
         if (task.activeExecution === execution) task.activeExecution = null;
 
-        if (execution.cancelRequested || !this.tasks.includes(task)) {
+        if (
+          execution.cancelRequested ||
+          (execution.controller.signal?.aborted && !execution.timedOut) ||
+          !this.tasks.includes(task)
+        ) {
+          if (execution.controller.signal?.aborted && !execution.timedOut && this.tasks.includes(task)) {
+            task.disabled = true;
+          }
           if (task.pid && typeof processManager !== "undefined") {
             processManager.updatePcb(task.pid, {
               state: ProcessState.TASK_KILLED,
@@ -472,8 +491,12 @@ export class AutonomousScheduler {
         task.errorCount++;
         task.backoff = Math.min(3.0, task.backoff + 0.5);
 
-        if (execution?.cancelRequested && !execution.timedOut) {
+        if (
+          (execution?.cancelRequested || execution?.controller.signal?.aborted) &&
+          !execution?.timedOut
+        ) {
           if (task.activeExecution === execution) task.activeExecution = null;
+          task.disabled = this.tasks.includes(task);
           if (task.pid && typeof processManager !== "undefined") {
             processManager.updatePcb(task.pid, {
               state: ProcessState.TASK_KILLED,

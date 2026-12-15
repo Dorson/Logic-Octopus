@@ -475,3 +475,54 @@ test("worker timeout terminates the stuck worker and rejects instead of leaking 
     URL.createObjectURL = originalCreateObjectURL;
   }
 });
+
+
+test("ProcessManager kill cancels the exact active scheduler execution", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  const gate = deferred();
+  let scheduler;
+  try {
+    const { AutonomousScheduler } = await import("../src/agent/AutonomousScheduler.js");
+    const { VM } = await import("../src/core/VM.js");
+    VM.ch?.port1?.unref?.();
+    VM.ch?.port2?.unref?.();
+    scheduler = new AutonomousScheduler({
+      state: "ONLINE",
+      curiosity: 0.5,
+      boredom: 0,
+      metaprocess: { goalManager: { taskQueue: [{}] }, metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 } }
+    });
+    let signal;
+    scheduler.registerTask("externally-killed-task", 1, async (abortSignal) => {
+      signal = abortSignal;
+      await gate.promise;
+      return "late result";
+    }, { category: "cognition", priority: 10000, maxTimeoutMs: 1000 });
+    scheduler.tasks[0].lastRun = performance.now() - 10000;
+
+    const orchestration = scheduler.orchestrate();
+    while (!signal) await Promise.resolve();
+    const task = scheduler.tasks[0];
+    const pid = task.pid;
+    assert.ok(processManager.getTelemetry().activePids.includes(pid));
+
+    assert.equal(processManager.kill(pid, "external cancellation"), true);
+    assert.equal(signal.aborted, true);
+    assert.equal(processManager.getActiveProcesses().find((item) => item.pid === pid)?.state, ProcessState.TASK_CANCELLING);
+
+    gate.resolve();
+    await orchestration;
+    assert.equal(processManager.getActiveProcesses().find((item) => item.pid === pid)?.state, ProcessState.TASK_KILLED);
+    assert.equal(task.disabled, true, "an externally killed scheduled task must not be automatically restarted");
+    assert.equal(task.runCount, 0, "cancelled execution must not be credited as successful work");
+  } finally {
+    gate.resolve();
+    scheduler?.destroy();
+    globalThis.setInterval = originalSetInterval;
+  }
+});

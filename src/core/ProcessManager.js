@@ -73,6 +73,14 @@ class ProcessControlBlock {
     this._killCounted = false;
   }
 
+  resetCancellation() {
+    this.cancellationToken = { isCancelled: false, reason: null };
+    this.abortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    this.signal = this.abortController
+      ? this.abortController.signal
+      : { aborted: false, reason: null };
+  }
+
   cancel(reason = "Process killed") {
     if (this.cancellationToken.isCancelled) return;
     this.cancellationToken.isCancelled = true;
@@ -414,8 +422,34 @@ class ProcessManagerEngine {
    */
   updatePcb(pid, updates = {}) {
     const pcb = this._processTable.get(pid);
-    if (!pcb) return;
-    if (updates.state) pcb.state = updates.state;
+    if (!pcb) return null;
+
+    if (updates.state) {
+      pcb.state = updates.state;
+      if (updates.state === ProcessState.TASK_RUNNING) {
+        // Registered scheduler tasks enter the same active-process registry as
+        // spawned tasks. A new attempt gets a fresh cooperative cancellation signal.
+        if (!this._activePids.has(pid)) {
+          pcb.resetCancellation();
+          this._activePids.add(pid);
+        }
+        this._currentRunningPid = pid;
+      } else if (
+        updates.state === ProcessState.TASK_READY ||
+        updates.state === ProcessState.TASK_TERMINATED ||
+        updates.state === ProcessState.TASK_DEAD ||
+        updates.state === ProcessState.TASK_ZOMBIE ||
+        updates.state === ProcessState.TASK_KILLED
+      ) {
+        this._activePids.delete(pid);
+        if (this._currentRunningPid === pid) {
+          const remaining = Array.from(this._activePids);
+          this._currentRunningPid = remaining.length ? remaining[remaining.length - 1] : null;
+        }
+      }
+      // CANCELLING and STALLED remain active until execution really settles.
+    }
+
     if (updates.detail !== undefined) pcb.detail = String(updates.detail);
     if (updates.mlfqLevel !== undefined) pcb.mlfqLevel = Math.max(0, Math.min(2, updates.mlfqLevel));
     if (updates.cpuTimeMs !== undefined) pcb.cpuTimeMs = updates.cpuTimeMs;
@@ -427,6 +461,7 @@ class ProcessManagerEngine {
       pcb.nice = Math.max(-20, Math.min(19, updates.nice));
       pcb.weight = Math.max(15, Math.floor(1024 / Math.pow(1.25, pcb.nice)));
     }
+    return pcb;
   }
 
   /**
