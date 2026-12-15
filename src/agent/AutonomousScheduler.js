@@ -174,7 +174,6 @@ export class AutonomousScheduler {
       const execution = task.activeExecution;
       const reason = "Task unregistered";
       execution.cancelRequested = true;
-      execution.cancelRequested = true;
       execution.controller.abort(reason);
       if (task.pid && typeof processManager !== "undefined") {
         processManager.updatePcb(task.pid, {
@@ -473,7 +472,16 @@ export class AutonomousScheduler {
         task.errorCount++;
         task.backoff = Math.min(3.0, task.backoff + 0.5);
 
-        if (execution?.timedOut && executionPromise) {
+        if (execution?.cancelRequested && !execution.timedOut) {
+          if (task.activeExecution === execution) task.activeExecution = null;
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              error: String(e),
+              detail: "Cancelled after execution settlement; result not credited.",
+            });
+          }
+        } else if (execution?.timedOut && executionPromise) {
           // Keep the execution attached to the task. Repeated orchestration
           // ticks skip it until this exact Promise settles, even if it ignores
           // the AbortSignal.
@@ -501,7 +509,6 @@ export class AutonomousScheduler {
         }
       } finally {
         if (taskTimer) clearTimeout(taskTimer);
-      }
       }
     }
   }
@@ -570,6 +577,7 @@ export class AutonomousScheduler {
       const execution = task.activeExecution;
       if (!execution) continue;
       const reason = "Scheduler destroyed";
+      execution.cancelRequested = true;
       execution.controller.abort(reason);
       if (task.pid && typeof processManager !== "undefined") {
         processManager.updatePcb(task.pid, {
