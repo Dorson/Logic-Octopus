@@ -240,6 +240,7 @@ try {
         const governor = agent?.governor?.getStatus?.() || {};
         const process = processModule.processManager?.getTelemetry?.() || {};
         const vm = vmModule.VM;
+        const awareness = agent?.reasoning?.selfAwareness || null;
         const addedLines = state.added.splice(0);
         return {
           at: Date.now(),
@@ -273,6 +274,14 @@ try {
           agent: {
             state: agent?.state ?? null,
             graphNodes: agent?.graph?.nodes?.size ?? null,
+          },
+          selfAwareness: {
+            interventionCount: awareness?.perseverationInterventionCount ?? null,
+            recoveryCount: awareness?.perseverationRecoveryCount ?? null,
+            unresolvedWarningCount: awareness?.recoveryUnresolvedWarningCount ?? null,
+            recoveryPending: awareness ? Boolean(awareness.recoveryPending) : null,
+            recoverySamples: awareness?.recoverySamples ?? null,
+            recoveryDivergenceStreak: awareness?.recoveryDivergenceStreak ?? null,
           },
           usedHeapBytes: performance.memory?.usedJSHeapSize ?? null,
         };
@@ -339,14 +348,28 @@ try {
   report.governorAtEnd = finalSample.governor;
   report.processManagerAtEnd = finalSample.processManager;
   report.agentAtEnd = finalSample.agent;
+  report.selfAwareness = {
+    start: first.selfAwareness,
+    end: finalSample.selfAwareness,
+    interventionDelta: (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0),
+    recoveryDelta: (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0),
+    unresolvedWarningDelta: (finalSample.selfAwareness?.unresolvedWarningCount ?? 0) - (first.selfAwareness?.unresolvedWarningCount ?? 0),
+    pendingAtEnd: finalSample.selfAwareness?.recoveryPending ?? null,
+    unresolvedEpisodesAtEnd: (finalSample.selfAwareness?.interventionCount ?? 0) - (finalSample.selfAwareness?.recoveryCount ?? 0),
+    terminalEventTimeline: feed.selfAwareness.timeline,
+  };
   report.gates = {
     bootedFullApplication: true,
     noUncaughtPageErrors: pageErrors.length === 0,
     feedProgress: feed.addedLines >= 10,
     schedulerProgress: scheduler.totalExecutedDelta >= 1,
     noExtendedFeedSilence: feed.maxFeedSilenceMs <= 120_000,
-    selfAwarenessOneInterventionPerEpisode: !feed.selfAwareness.repeatedInterventionWithoutRecovery,
-    selfAwarenessRecoveryVerified: !feed.selfAwareness.openEpisodeAtEnd,
+    selfAwarenessOneInterventionPerEpisode:
+      !feed.selfAwareness.repeatedInterventionWithoutRecovery &&
+      report.selfAwareness.unresolvedEpisodesAtEnd <= 1,
+    selfAwarenessRecoveryVerified:
+      report.selfAwareness.pendingAtEnd === false &&
+      report.selfAwareness.unresolvedEpisodesAtEnd === 0,
     selfAwarenessNoOrphanRecovery: !feed.selfAwareness.recoveryWithoutIntervention,
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
