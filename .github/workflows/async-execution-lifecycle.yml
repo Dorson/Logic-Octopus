@@ -8,7 +8,10 @@ on:
       - "src/core/ProcessManager.js"
       - "src/core/FreezeDetector.js"
       - "src/agent/AutonomousScheduler.js"
+      - "src/UI.js"
+      - "src/ui/FeedDedupeTracker.js"
       - "experiments/async_execution_lifecycle*"
+      - "experiments/feed_dedupe_tracker.test.mjs"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/async-execution-lifecycle.yml"
@@ -44,11 +47,16 @@ jobs:
           node --check src/core/ProcessManager.js
           node --check src/core/FreezeDetector.js
           node --check src/agent/AutonomousScheduler.js
+          node --check src/UI.js
+          node --check src/ui/FeedDedupeTracker.js
+          node --check experiments/feed_dedupe_tracker.test.mjs
           node --check experiments/async_execution_lifecycle.test.mjs
           node --check experiments/async_execution_lifecycle_browser.mjs
           node --check experiments/async_execution_lifecycle_soak.mjs
       - name: Run deterministic async lifecycle unit tests
         run: npm run test:async-execution
+      - name: Run bounded feed deduplication regressions
+        run: npm run test:feed-dedupe
       - name: Run real Chromium async lifecycle integration
         run: npm run test:async-execution:browser
       - name: Run five-minute full-app cognitive feed soak
