@@ -1,5 +1,5 @@
 const DEFAULT_WINDOW_MS = 15_000;
-const DEFAULT_MAX_ENTRIES = 512;
+const DEFAULT_MAX_ENTRIES = 1_024;
 
 function monotonicNow() {
   if (typeof performance !== "undefined" && typeof performance.now === "function") {

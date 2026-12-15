@@ -26,7 +26,7 @@ export const UI = {
     this._pendingBatches = new Map();
     this._feedDedupeTracker = new FeedDedupeTracker({
       windowMs: 15_000,
-      maxEntries: 512,
+      maxEntries: 1_024,
     });
     decoupledUIQueue.setProcessor(() => this._flushPendingBatches());
 
@@ -136,7 +136,7 @@ export const UI = {
     if (!this._feedDedupeTracker) {
       this._feedDedupeTracker = new FeedDedupeTracker({
         windowMs: 15_000,
-        maxEntries: 512,
+        maxEntries: 1_024,
       });
     }
     const result = this._feedDedupeTracker.process(type, msg);
@@ -145,6 +145,9 @@ export const UI = {
     }
     if (!result.emit) return;
     this._renderLogRow(type, msg);
+  },
+  getFeedDedupeMetrics() {
+    return this._feedDedupeTracker?.getMetrics?.() || null;
   },
   _renderLogRow(type, msg) {
     const el = UIUtils.clone("tpl-term-row");

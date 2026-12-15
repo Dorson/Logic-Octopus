@@ -52,6 +52,30 @@ test("512-entry TTL map fixes duplicate leaks after more than 32 unique messages
   assert.equal(tracker.getMetrics().coalescedEvents, 1);
 });
 
+test("1024-entry tracker retains a signature across 700 unique live signatures", () => {
+  const tracker = new FeedDedupeTracker({ windowMs: 15_000, maxEntries: 1_024 });
+  let now = 0;
+  const repeated = "Cortex confidence 0.50";
+
+  assert.equal(tracker.process("INTERPLAY", repeated, now).emit, true);
+  for (let i = 0; i < 700; i++) {
+    now += 10;
+    assert.equal(
+      tracker.process("META", uniqueLetter(1_000 + i), now).emit,
+      true
+    );
+  }
+
+  now += 10;
+  const duplicate = tracker.process("INTERPLAY", repeated.replace("0.50", "0.55"), now);
+  const metrics = tracker.getMetrics();
+
+  assert.equal(duplicate.emit, false, "the first signature must remain tracked beyond the measured 572-signature peak");
+  assert.equal(metrics.entriesTracked, 701);
+  assert.equal(metrics.evictedEntries, 0);
+  assert.equal(metrics.coalescedEvents, 1);
+});
+
 test("suppressed bursts produce a summary with the latest numeric sample", () => {
   const tracker = new FeedDedupeTracker({ windowMs: 15_000, maxEntries: 32 });
   assert.equal(tracker.process("INTERPLAY", "Logic confidence 0.40", 0).emit, true);
