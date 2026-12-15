@@ -348,14 +348,24 @@ try {
   report.governorAtEnd = finalSample.governor;
   report.processManagerAtEnd = finalSample.processManager;
   report.agentAtEnd = finalSample.agent;
+  const interventionDelta = (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0);
+  const recoveryDelta = (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0);
+  const pendingAtStart = first.selfAwareness?.recoveryPending ?? null;
+  const pendingAtEnd = finalSample.selfAwareness?.recoveryPending ?? null;
+  const expectedOpenEpisodesAtEnd =
+    (pendingAtStart === true ? 1 : 0) + interventionDelta - recoveryDelta;
+
   report.selfAwareness = {
     start: first.selfAwareness,
     end: finalSample.selfAwareness,
-    interventionDelta: (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0),
-    recoveryDelta: (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0),
+    interventionDelta,
+    recoveryDelta,
     unresolvedWarningDelta: (finalSample.selfAwareness?.unresolvedWarningCount ?? 0) - (first.selfAwareness?.unresolvedWarningCount ?? 0),
-    pendingAtEnd: finalSample.selfAwareness?.recoveryPending ?? null,
-    unresolvedEpisodesAtEnd: (finalSample.selfAwareness?.interventionCount ?? 0) - (finalSample.selfAwareness?.recoveryCount ?? 0),
+    pendingAtStart,
+    pendingAtEnd,
+    expectedOpenEpisodesAtEnd,
+    episodeAccountingConsistent: pendingAtEnd !== null && expectedOpenEpisodesAtEnd === (pendingAtEnd ? 1 : 0),
+    unresolvedEpisodesAtEnd: expectedOpenEpisodesAtEnd,
     terminalEventTimeline: feed.selfAwareness.timeline,
   };
   report.gates = {
@@ -366,7 +376,7 @@ try {
     noExtendedFeedSilence: feed.maxFeedSilenceMs <= 120_000,
     selfAwarenessOneInterventionPerEpisode:
       !feed.selfAwareness.repeatedInterventionWithoutRecovery &&
-      report.selfAwareness.unresolvedEpisodesAtEnd <= 1,
+      report.selfAwareness.episodeAccountingConsistent,
     selfAwarenessRecoveryVerified:
       report.selfAwareness.pendingAtEnd === false &&
       report.selfAwareness.unresolvedEpisodesAtEnd === 0,
