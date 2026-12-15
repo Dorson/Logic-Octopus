@@ -710,6 +710,51 @@ test("destroying worker pool rejects active and queued jobs and releases its scr
 });
 
 
+
+
+test("successful scheduler execution records a cooperative governor yield", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  let scheduler;
+  try {
+    const { AutonomousScheduler } = await import("../src/agent/AutonomousScheduler.js");
+    const { VM } = await import("../src/core/VM.js");
+    VM.ch?.port1?.unref?.();
+    VM.ch?.port2?.unref?.();
+
+    const yields = [];
+    const agent = {
+      state: "ONLINE",
+      curiosity: 0.5,
+      boredom: 0,
+      governor: { recordYield: reason => yields.push(reason) },
+      metaprocess: {
+        goalManager: { taskQueue: [{}] },
+        metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 },
+      },
+    };
+    scheduler = new AutonomousScheduler(agent);
+    scheduler.registerTask("governor-yield-success", 1, async () => "completed", {
+      category: "cognition",
+      priority: 10000,
+      maxTimeoutMs: 1000,
+    });
+    scheduler.tasks[0].lastRun = performance.now() - 10_000;
+
+    await scheduler.orchestrate();
+
+    assert.deepEqual(yields, ["SCHEDULER_COOP"]);
+    assert.equal(scheduler.tasks[0].runCount, 1);
+  } finally {
+    scheduler?.destroy();
+    globalThis.setInterval = originalSetInterval;
+  }
+});
+
 test("ProcessManager destroy requests cancellation and retains live PCB until settlement", async () => {
   const gate = deferred();
   const started = deferred();

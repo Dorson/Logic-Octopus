@@ -121,6 +121,7 @@
 
       // Scheduler: watchdog requests cancellation but does not permit a second
       // invocation while the original Promise remains alive.
+      const schedulerYields = [];
       scheduler = new AutonomousScheduler({
         state: "ONLINE",
         curiosity: 0.5,
@@ -128,6 +129,9 @@
         metaprocess: {
           goalManager: { taskQueue: [{}] },
           metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 },
+        },
+        governor: {
+          recordYield: reason => schedulerYields.push(reason),
         },
       });
       const scheduleGate = deferred();
@@ -151,6 +155,16 @@
 
       scheduleGate.resolve();
       check("scheduler releases in-flight ownership only after settlement", await waitFor(() => scheduler.tasks[0].activeExecution === null));
+      scheduler.unregisterTask("browser-timeout-overlap");
+      scheduler.registerTask("browser-governor-cooperative-yield", 1, async () => "completed", {
+        category: "cognition",
+        priority: 10000,
+        maxTimeoutMs: 1000,
+      });
+      const successfulSchedulerTask = scheduler.tasks.find(task => task.name === "browser-governor-cooperative-yield");
+      successfulSchedulerTask.lastRun = performance.now() - 10_000;
+      await scheduler.orchestrate();
+      check("successful scheduler execution reports SCHEDULER_COOP to the governor", schedulerYields.includes("SCHEDULER_COOP"));
       scheduler.destroy();
       scheduler = null;
 
