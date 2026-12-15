@@ -363,7 +363,8 @@ export class CognitionWorkerBridge {
     if (this._destroyed) return;
     const failedTier = this.activeTier;
     const reason = this._makeTaskError(
-      `Cognition worker failed in ${failedTier}: ${error?.message || error || "unknown worker error"}`
+      `Cognition worker failed in ${failedTier}: ${error?.message || error || "unknown worker error"}`,
+      error?.name === "AbortError" ? "AbortError" : "Error"
     );
     this.stats.workerErrors++;
     this.stats.workerRestarts++;
