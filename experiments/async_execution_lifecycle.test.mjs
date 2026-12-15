@@ -788,3 +788,64 @@ test("ProcessManager destroy requests cancellation and retains live PCB until se
   assert.equal(processManager.getActiveProcesses().some((item) => item.pid === pcb.pid), false);
   assert.throws(() => processManager.registerPcb({ name: "after-destroy" }), /destroyed/i);
 });
+
+
+test("scheduler timeout and late settlement are visible in the cognitive feed", async () => {
+  const { UI } = await import("../src/UI.js");
+  const originalLog = UI.log;
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  const gate = deferred();
+  const logs = [];
+  let scheduler;
+  UI.log = (type, message) => logs.push({ type, message: String(message) });
+  try {
+    const { AutonomousScheduler } = await import("../src/agent/AutonomousScheduler.js");
+    const { VM } = await import("../src/core/VM.js");
+    VM.ch?.port1?.unref?.();
+    VM.ch?.port2?.unref?.();
+    scheduler = new AutonomousScheduler({
+      state: "ONLINE",
+      curiosity: 0.5,
+      boredom: 0,
+      metaprocess: {
+        goalManager: { taskQueue: [{}] },
+        metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 }
+      }
+    });
+    let calls = 0;
+    scheduler.registerTask("feed-visible-timeout", 1, async () => {
+      calls += 1;
+      await gate.promise;
+      return "late";
+    }, { category: "cognition", priority: 10000, maxTimeoutMs: 10 });
+    const task = scheduler.tasks[0];
+    task.lastRun = performance.now() - 10000;
+
+    await scheduler.orchestrate();
+    assert.equal(calls, 1);
+    assert.ok(task.activeExecution);
+    assert.ok(logs.some(item => item.type === "WARN" && /timed out.*in-flight/i.test(item.message)));
+
+    task.lastRun = performance.now() - 10000;
+    await scheduler.orchestrate();
+    assert.equal(calls, 1, "timed-out work must not overlap a retry");
+
+    gate.resolve();
+    for (let i = 0; i < 50 && task.activeExecution; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 2));
+    }
+    assert.equal(task.activeExecution, null);
+    assert.ok(logs.some(item => item.type === "SYS" && /settled after timeout.*not credited/i.test(item.message)));
+    assert.equal(task.runCount, 0, "late work must not be retroactively credited");
+  } finally {
+    gate.resolve();
+    scheduler?.destroy();
+    UI.log = originalLog;
+    globalThis.setInterval = originalSetInterval;
+  }
+});
