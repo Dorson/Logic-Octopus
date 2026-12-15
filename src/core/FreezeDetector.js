@@ -3,6 +3,8 @@ export class FreezeDetector {
     this.worker = null;
     this.currentProcess = null;
     this.currentCheckpoint = "START";
+    this.activeProcesses = new Map();
+    this.processTokenCounter = 0;
     this.processStartTime = 0;
     this.checkpointStartTime = 0;
     this.isDocumentHidden = false;
@@ -164,42 +166,89 @@ export class FreezeDetector {
     }
   }
 
+  _refreshActiveProcessState() {
+    const active = Array.from(this.activeProcesses.values());
+    const latest = active.length ? active[active.length - 1] : null;
+    const visibleLabels = active.slice(-6).map((entry) => entry.name);
+    const omitted = Math.max(0, active.length - visibleLabels.length);
+
+    this.currentProcess = active.length
+      ? `${visibleLabels.join(" | ")}${omitted ? ` | +${omitted} more` : ""}`
+      : null;
+    this.currentCheckpoint = latest?.checkpoint || "IDLE";
+    this.processStartTime = latest?.startedAt || 0;
+    this.checkpointStartTime = latest?.checkpointAt || Date.now();
+
+    if (this.worker && !this.isDocumentHidden) {
+      this.worker.postMessage({
+        type: "PING",
+        process: this.currentProcess || "IDLE",
+        checkpoint: this.currentCheckpoint || "IDLE"
+      });
+    }
+  }
+
   startProcess(processName, initialCheckpoint = "INIT") {
-    this.currentProcess = processName;
-    this.currentCheckpoint = initialCheckpoint;
-    this.processStartTime = Date.now();
+    const token = `freeze-process-${++this.processTokenCounter}`;
+    const now = Date.now();
+    this.activeProcesses.set(token, {
+      name: String(processName || "UNKNOWN"),
+      checkpoint: initialCheckpoint || "INIT",
+      startedAt: now,
+      checkpointAt: now
+    });
+    this._refreshActiveProcessState();
+    return token;
+  }
+
+  markCheckpoint(checkpointName, processToken = null) {
+    let token = processToken;
+    if (token == null) {
+      const keys = Array.from(this.activeProcesses.keys());
+      token = keys.length ? keys[keys.length - 1] : null;
+    }
+
+    const process = token == null ? null : this.activeProcesses.get(token);
+    if (process) {
+      process.checkpoint = checkpointName || "UNKNOWN";
+      process.checkpointAt = Date.now();
+      this._refreshActiveProcessState();
+      if (this.worker && !this.isDocumentHidden) {
+        this.worker.postMessage({
+          type: "CHECKPOINT",
+          process: this.currentProcess || "IDLE",
+          checkpoint: process.checkpoint
+        });
+      }
+      return true;
+    }
+
+    // Preserve legacy standalone checkpoint reporting when there is no active
+    // process token to associate with this checkpoint.
+    this.currentCheckpoint = checkpointName || "UNKNOWN";
     this.checkpointStartTime = Date.now();
     if (this.worker && !this.isDocumentHidden) {
       this.worker.postMessage({
-        type: 'PING',
-        process: processName,
-        checkpoint: initialCheckpoint
+        type: "CHECKPOINT",
+        process: this.currentProcess || "IDLE",
+        checkpoint: this.currentCheckpoint
       });
     }
+    return false;
   }
 
-  markCheckpoint(checkpointName) {
-    this.currentCheckpoint = checkpointName;
-    this.checkpointStartTime = Date.now();
-    if (this.worker && !this.isDocumentHidden) {
-      this.worker.postMessage({
-        type: 'CHECKPOINT',
-        process: this.currentProcess || 'IDLE',
-        checkpoint: checkpointName
-      });
+  endProcess(processToken = null) {
+    let token = processToken;
+    if (token == null) {
+      // Backwards-compatible LIFO behaviour for legacy callers. Concurrent
+      // callers must retain and pass the token returned by startProcess().
+      const keys = Array.from(this.activeProcesses.keys());
+      token = keys.length ? keys[keys.length - 1] : null;
     }
-  }
-
-  endProcess() {
-    this.currentProcess = null;
-    this.currentCheckpoint = "IDLE";
-    if (this.worker && !this.isDocumentHidden) {
-      this.worker.postMessage({
-        type: 'PING',
-        process: 'IDLE',
-        checkpoint: 'IDLE'
-      });
-    }
+    if (token == null || !this.activeProcesses.has(token)) return false;
+    this.activeProcesses.delete(token);
+    this._refreshActiveProcessState();
+    return true;
   }
 
   destroy() {
@@ -210,6 +259,7 @@ export class FreezeDetector {
       } catch (e) {}
       this.worker = null;
     }
+    this.activeProcesses.clear();
     this.currentProcess = null;
     this.currentCheckpoint = null;
   }

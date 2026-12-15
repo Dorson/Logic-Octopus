@@ -85,7 +85,8 @@ class ComputroniumVM {
     );
 
     this.stress = 0;
-    this.activeAsyncCount = 0;
+    // In-flight promises cannot be forcibly cancelled here. Keep their slots
+    // accounted until they actually settle.
     this.running = false;
     
     // Automatically attempt a delayed recovery if tasks remain
@@ -278,14 +279,14 @@ class ComputroniumVM {
       tasksProcessedThisTick++;
       const taskLabel = `VMTask:${t.name || "Anonymous"}`;
       const tStart = performance.now();
+      let freezeProcessToken = null;
 
       try {
         Profiler.start(taskLabel, "", isAsyncCandidate);
-        GlobalFreezeDetector.startProcess(taskLabel);
+        freezeProcessToken = GlobalFreezeDetector.startProcess(taskLabel);
         const r = t.fn();
-        GlobalFreezeDetector.endProcess();
 
-        if (r instanceof Promise) {
+        if (r && typeof r.then === "function") {
           t.isAsync = true; // Mark for future re-enqueues
           this.activeAsyncCount++;
           if (Profiler && typeof Profiler.setAsync === "function") {
@@ -294,27 +295,26 @@ class ComputroniumVM {
           const isIntentionalLongTask = /sleep|consolidat|flywheel|hypothesis|forag|goal|benchmark|debate|explor|reflect|autonom|reason|ponder|meditat|weave|dream/i.test(t.name || taskLabel);
           const watchdogTimeout = isIntentionalLongTask ? 45000 : 15000;
           let resolved = false;
+          let watchdogExpired = false;
           const asyncTimer = setTimeout(() => {
             if (!resolved) {
-              resolved = true;
-              this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
-              this._drainAsyncWaitQueue();
-              Profiler.end(taskLabel, true);
-              console.warn(`[VM WATCHDOG] Async task '${taskLabel}' timed out after ${(watchdogTimeout / 1000).toFixed(0)}s; released concurrency slot.`);
-              if ((this.q.length > 0 || this.asyncWaitQueue.length > 0) && !this.running) {
-                this.running = true;
-                this._scheduleNext();
-              }
+              watchdogExpired = true;
+              GlobalFreezeDetector.markCheckpoint("WATCHDOG_TIMEOUT_STILL_RUNNING", freezeProcessToken);
+              console.warn(`[VM WATCHDOG] Async task '${taskLabel}' exceeded ${(watchdogTimeout / 1000).toFixed(0)}s. It remains active; retaining its concurrency slot until the promise settles.`);
             }
           }, watchdogTimeout);
 
-          r.then(() => {
+          Promise.resolve(r).then(() => {
             if (!resolved) {
               resolved = true;
               clearTimeout(asyncTimer);
               this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
               this._drainAsyncWaitQueue();
+              GlobalFreezeDetector.endProcess(freezeProcessToken);
               Profiler.end(taskLabel, true);
+              if (watchdogExpired) {
+                console.warn(`[VM WATCHDOG] Async task '${taskLabel}' settled after its watchdog deadline; concurrency slot safely released now.`);
+              }
               const dur = performance.now() - tStart;
               const warnThreshold = isIntentionalLongTask ? 45000 : 15000;
               if (dur > warnThreshold) {
@@ -345,6 +345,7 @@ class ComputroniumVM {
               clearTimeout(asyncTimer);
               this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
               this._drainAsyncWaitQueue();
+              GlobalFreezeDetector.endProcess(freezeProcessToken);
               Profiler.end(taskLabel, true);
               UI.log("ERR", `Async Task [${t.name}] Rejected: ${err?.message || err}`);
               this.errorCount++;
@@ -355,6 +356,7 @@ class ComputroniumVM {
             }
           });
         } else {
+          GlobalFreezeDetector.endProcess(freezeProcessToken);
           Profiler.end(taskLabel, true);
           const dur = performance.now() - tStart;
           if (dur > 80) {
@@ -376,7 +378,7 @@ class ComputroniumVM {
           }
         }
       } catch (e) {
-        GlobalFreezeDetector.endProcess();
+        GlobalFreezeDetector.endProcess(freezeProcessToken);
         Profiler.end(taskLabel, true);
         UI.log("ERR", `VM Task [${t.name}] threw: ${e?.message}`);
         this.errorCount++;

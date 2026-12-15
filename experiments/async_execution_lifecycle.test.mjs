@@ -36,6 +36,7 @@ test("concurrent processes keep explicit parentage and out-of-order active ident
   }, { ppid: 0 });
 
   const pcbB = await startedB.promise;
+  try {
   assert.equal(pcbA.ppid, 0);
   assert.equal(pcbB.ppid, 0, "a concurrent root must not inherit another task's PID");
   assert.deepEqual(processManager.getTelemetry().activePids, [pcbA.pid, pcbB.pid]);
@@ -52,6 +53,11 @@ test("concurrent processes keep explicit parentage and out-of-order active ident
   assert.equal(await taskB, "B done");
   assert.deepEqual(processManager.getTelemetry().activePids, []);
   assert.equal(processManager.getTelemetry().currentRunningPid, null);
+  } finally {
+    gateA.resolve();
+    gateB.resolve();
+    await Promise.allSettled([taskA, taskB]);
+  }
 });
 
 test("child parentage is explicit rather than inferred from a global async context", async () => {
@@ -72,12 +78,13 @@ test("child parentage is explicit rather than inferred from a global async conte
   }, { ppid: parentPcb.pid });
 
   const childPcb = await childStarted.promise;
-  assert.equal(childPcb.ppid, parentPcb.pid);
-
-  parentGate.resolve();
-  await parentTask;
-  childGate.resolve();
-  await childTask;
+  try {
+    assert.equal(childPcb.ppid, parentPcb.pid);
+  } finally {
+    parentGate.resolve();
+    childGate.resolve();
+    await Promise.allSettled([parentTask, childTask]);
+  }
 });
 
 test("cancellation is a request until async execution actually settles", async () => {
@@ -95,6 +102,7 @@ test("cancellation is a request until async execution actually settles", async (
   }, { ppid: 0 });
 
   const { pcb, signal } = await started.promise;
+  try {
   assert.ok(signal, "managed processes must receive an AbortSignal");
   assert.equal(signal.aborted, false);
 
@@ -116,4 +124,29 @@ test("cancellation is a request until async execution actually settles", async (
   assert.equal(completed.state, ProcessState.TASK_KILLED);
   assert.notEqual(completed.state, ProcessState.TASK_TERMINATED);
   assert.deepEqual(processManager.getTelemetry().activePids, []);
+  } finally {
+    gate.resolve();
+    await Promise.allSettled([task]);
+  }
+});
+
+test("freeze detector keeps concurrent process labels until each token ends", async () => {
+  const { FreezeDetector } = await import("../src/core/FreezeDetector.js");
+  const detector = new FreezeDetector();
+  const tokenA = detector.startProcess("freeze-A");
+  const tokenB = detector.startProcess("freeze-B");
+
+  assert.match(detector.currentProcess, /freeze-A/);
+  assert.match(detector.currentProcess, /freeze-B/);
+  detector.markCheckpoint("B_WAITING", tokenB);
+  assert.equal(detector.currentCheckpoint, "B_WAITING");
+
+  detector.endProcess(tokenA);
+  assert.doesNotMatch(detector.currentProcess || "", /freeze-A/);
+  assert.match(detector.currentProcess || "", /freeze-B/);
+
+  detector.endProcess(tokenB);
+  assert.equal(detector.currentProcess, null);
+  assert.equal(detector.activeProcesses.size, 0);
+  detector.destroy();
 });

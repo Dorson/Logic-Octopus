@@ -119,7 +119,7 @@ class ProcessManagerEngine {
    * @param {number} [options.quantumMs] Time slice in ms before yield check
    * @param {number} [options.maxBudgetMs] Hard timeout in ms
    * @param {number} [options.ppid] Explicit parent PID; omitted means root process.
-   * @returns {Promise<any}>
+   * @returns {Promise<any>}
    */
   async spawn(name, fn, options = {}) {
     const pid = this._nextPid++;
@@ -146,7 +146,7 @@ class ProcessManagerEngine {
     const yieldCheck = async (detail = null) => {
       if (detail) {
         pcb.detail = detail;
-        freezeDetector.markCheckpoint(detail);
+        freezeDetector.markCheckpoint(detail, pcb.freezeProcessToken);
       }
       return this.yieldIfNeed(pid);
     };
@@ -191,7 +191,7 @@ class ProcessManagerEngine {
     pcb.sliceCpuTimeMs = 0;
 
     // Keep monitoring identity tied to this process's full asynchronous lifetime.
-    freezeDetector.startProcess(`PID[${pcb.pid}]: ${pcb.name}`);
+    pcb.freezeProcessToken = freezeDetector.startProcess(`PID[${pcb.pid}]: ${pcb.name}`);
 
     try {
       if (pcb.cancellationToken.isCancelled) {
@@ -235,7 +235,7 @@ class ProcessManagerEngine {
         const remaining = Array.from(this._activePids);
         this._currentRunningPid = remaining.length ? remaining[remaining.length - 1] : null;
       }
-      freezeDetector.endProcess();
+      freezeDetector.endProcess(pcb.freezeProcessToken);
 
       this._archiveProcess(pcb);
       bus.emit("PROC_EXIT", { pid: pcb.pid, name: pcb.name, state: pcb.state, cpuTimeMs: pcb.cpuTimeMs });
