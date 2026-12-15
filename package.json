@@ -28,7 +28,8 @@
     "test:vfs-commit:browser": "node experiments/vfs_indexeddb_commit_browser.mjs",
     "test:user-task-provenance:logic": "node experiments/user_task_provenance_logic_bench.mjs",
     "test:user-task-provenance:browser": "node experiments/user_task_provenance_browser.mjs",
-    "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs"
+    "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs",
+    "test:self-awareness:logic": "node --test experiments/self_awareness_perseveration.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
