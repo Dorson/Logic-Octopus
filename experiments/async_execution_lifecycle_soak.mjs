@@ -497,6 +497,9 @@ try {
     await closeWithin("Chromium browser close", () => browser.close(), 5_000);
   }
   await stopApplicationServer();
+  // Cleanup failures invalidate an otherwise passing run; never emit a green
+  // report if Chromium could not be closed within its deadline.
+  if (report.failures.length > 0) report.status = "FAIL";
   report.generatedAt = new Date().toISOString();
   report.pageErrors = pageErrors;
   report.consoleErrors = consoleErrors;
