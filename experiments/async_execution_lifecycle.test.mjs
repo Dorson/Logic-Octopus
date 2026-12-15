@@ -271,3 +271,44 @@ test("a stale freeze checkpoint token cannot overwrite another active process ch
   detector.endProcess(liveToken);
   detector.destroy();
 });
+
+
+test("VM admission control also bounds promises returned by non-async functions", async () => {
+  const { ComputroniumVM } = await import("../src/core/VM.js");
+  const vm = new ComputroniumVM();
+  vm.ch?.port1?.unref?.();
+  vm.ch?.port2?.unref?.();
+  vm.maxAsyncConcurrency = 1;
+
+  let resolveFirst;
+  let secondCalls = 0;
+  const first = new Promise((resolve) => { resolveFirst = resolve; });
+  try {
+    vm.schedule(() => first, "thenable-first");
+    await vm.loop();
+    assert.equal(vm.activeAsyncCount, 1);
+
+    // This function is not declared async, but returns a Promise.
+    vm.schedule(() => {
+      secondCalls += 1;
+      return Promise.resolve("second");
+    }, "thenable-second");
+    await vm.loop();
+    assert.equal(secondCalls, 0, "a non-async function must not bypass the concurrency ceiling");
+    assert.equal(vm.asyncWaitQueue.length, 1);
+
+    resolveFirst("first");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(vm.activeAsyncCount, 0);
+    assert.ok(vm.q.length > 0, "settlement should release admission for queued work");
+
+    await vm.loop();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(secondCalls, 1);
+    assert.equal(vm.activeAsyncCount, 0);
+  } finally {
+    resolveFirst("cleanup");
+    vm.ch?.port1?.close?.();
+    vm.ch?.port2?.close?.();
+  }
+});

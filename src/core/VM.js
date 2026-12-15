@@ -270,8 +270,10 @@ class ComputroniumVM {
       scanned++;
 
       const isAsyncCandidate = t.isAsync || t.fn.constructor.name === "AsyncFunction";
-      // If async concurrency limit is reached and this is explicitly an async task, route to asyncWaitQueue
-      if (isAsyncCandidate && this.activeAsyncCount >= this.maxAsyncConcurrency) {
+      // A regular function can return a Promise or thenable. Since its return
+      // type is unknown until invocation, conservatively apply async admission
+      // control to every task when all async slots are occupied.
+      if (this.activeAsyncCount >= this.maxAsyncConcurrency) {
         this.asyncWaitQueue.push(t);
         continue;
       }
