@@ -104,6 +104,8 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     const recoveries = () => harness.logs.filter(x => /Workspace divergence observed.*detector rearmed/i.test(x.msg));
 
     assert.equal(detections().length, 1, "the initial attractor should trigger exactly one intervention");
+    assert.equal(harness.engine.perseverationInterventionCount, 1);
+    assert.equal(harness.engine.perseverationRecoveryCount, 0);
     assert.equal(harness.engine.recoveryPending, true, "the detector must wait for recovery evidence");
     assert.equal(harness.engine.recoveryDivergenceStreak, 0);
     assert.equal(harness.engine.recentAttractors.length, 1, "history must be reset to the post-intervention state");
@@ -138,11 +140,16 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.recoveryPending, false);
     assert.equal(harness.engine.recoveryAnchor, null);
     assert.equal(recoveries().length, 1);
+    assert.equal(harness.engine.perseverationInterventionCount, 1);
+    assert.equal(harness.engine.perseverationRecoveryCount, 1);
+    assert.equal(harness.engine.recoveryUnresolvedWarningCount, 1);
     assert.equal(crystallizations.length, 0, "internal divergence observation is not external factual evidence");
 
     // A genuinely new, persistent attractor should be detectable after rearm.
     for (let i = 0; i < 3; i++) evaluate(harness.engine, divergent);
     assert.equal(detections().length, 2, "re-arming must preserve detection of a later distinct attractor");
+    assert.equal(harness.engine.perseverationInterventionCount, 2);
+    assert.equal(harness.engine.perseverationRecoveryCount, 1);
     assert.equal(harness.engine.recoveryPending, true);
   } finally {
     NaturalLanguageSynthesizer.crystallizeSentenceToLattice = originalCrystallize;
@@ -248,6 +255,8 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     assert.equal(engine.recoveryPending, false, "two consecutive changed real broadcasts should verify divergence");
     assert.ok(logs.some(msg => /Workspace divergence observed.*detector rearmed/i.test(msg)));
     assert.equal(logs.filter(msg => /(?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(msg)).length, 1);
+    assert.equal(engine.perseverationInterventionCount, 1);
+    assert.equal(engine.perseverationRecoveryCount, 1);
   } finally {
     unsubscribe();
     engine.destroy();
