@@ -295,7 +295,8 @@ export class NaturalLanguageSynthesizer {
     "adaptability", "robustness", "resilience", "fairness", "justice", "kindness",
     "truthfulness", "honesty", "altruism", "solidarity", "rapport", "insight",
     "compliance", "conformance", "obedience", "fulfillment", "fulfilment", "harm",
-    "suffering", "epistemology", "agency", "autonomy", "reciprocity"
+    "suffering", "epistemology", "agency", "autonomy", "reciprocity",
+    "humanity", "mankind", "humankind"
   ]);
 
   static _COUNTABLE_ING_NOUNS = new Set([
@@ -366,13 +367,21 @@ export class NaturalLanguageSynthesizer {
     // 1. Direct plural / 1st / 2nd person pronouns
     if (s === "i" || s === "we" || s === "they" || s === "you" || s === "these" || s === "those") return true;
 
-    // 2. Action / Goal / Clausal phrases starting with action verbs or gerunds are singular
+    // 2. Action / Goal / Clausal phrases starting with action verbs or gerunds are singular,
+    //    unless the leading -ing token is an adjectival participle modifier ("opposing constraints").
     const firstWord = s.split(/\s+/)[0];
-    const isActionPhrase = firstWord.endsWith("ing") || [
-      "catalog", "review", "survey", "verify", "investigate", "analyze",
-      "synthesize", "deduce", "explore", "evaluate", "resolve", "compute",
-      "monitor", "optimize", "assess", "examine", "structure", "measure"
-    ].includes(firstWord);
+    const participleModifiers = new Set([
+      "opposing", "conflicting", "underlying", "competing", "interacting", "oscillating",
+      "recurring", "converging", "diverging", "emerging", "evolving", "existing",
+      "remaining", "following", "surrounding", "governing", "leading", "binding"
+    ]);
+    const isActionPhrase =
+      (firstWord.endsWith("ing") && !participleModifiers.has(firstWord)) ||
+      [
+        "catalog", "review", "survey", "verify", "investigate", "analyze",
+        "synthesize", "deduce", "explore", "evaluate", "resolve", "compute",
+        "monitor", "optimize", "assess", "examine", "structure", "measure"
+      ].includes(firstWord);
 
     if (isActionPhrase && !s.startsWith("both ")) {
       return false;
@@ -855,7 +864,11 @@ export class NaturalLanguageSynthesizer {
     "regard", "regards", "regarded", "talk", "talks", "talked", "talking",
     "merge", "merges", "merged", "merging", "combine", "combines", "combined", "combining",
     "split", "splits", "align", "aligns", "aligned", "couple", "couples", "coupled",
-    "route", "routes", "routed"
+    "route", "routes", "routed",
+    "agree", "agrees", "agreed", "agreeing", "disagree", "disagrees", "disagreed", "disagreeing",
+    "react", "reacts", "reacted", "reacting", "respond", "responds", "responded", "responding",
+    "decide", "decides", "decided", "deciding", "assume", "assumes", "assumed", "assuming",
+    "believe", "believes", "believed", "believing", "conclude", "concludes", "concluded", "concluding"
   ]);
 
   static _VAGUE_STANDALONE_SET = new Set([
@@ -944,6 +957,25 @@ export class NaturalLanguageSynthesizer {
     if (/\b(?:and|or)\s+(?:clarify|explain|confirm|verify|check|describe|tell|why|how|what)\b/i.test(tr)) return false;
     const words = tr.toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length === 0) return false;
+    const grammar = typeof BitIntel !== "undefined" ? BitIntel?.grammar : null;
+    const isRejectedPOS = (tok) => {
+      if (!grammar || typeof grammar.getPOS !== "function") return false;
+      const pos = grammar.getPOS(tok);
+      if (pos === "VERB" && Sys._NOMINAL_ING_ALLOWLIST?.has(tok)) return false;
+      return (
+        pos === "VERB" ||
+        pos === "RELATION" ||
+        pos === "ADJECTIVE" ||
+        pos === "ADVERB" ||
+        pos === "PREPOSITION" ||
+        pos === "CONJUNCTION" ||
+        pos === "DETERMINER" ||
+        pos === "QUANTIFIER" ||
+        pos === "PRONOUN" ||
+        pos === "NEGATION"
+      );
+    };
+
     if (words.length === 1) {
       const w = words[0];
       if (w.length < 2 || /^\d+(?:\.\d+)?$/.test(w)) return false;
@@ -954,16 +986,21 @@ export class NaturalLanguageSynthesizer {
         this._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w) ||
         this._isOpaqueAcronymToken(w)
       ) return false;
+      if (Sys.isNominalLexeme && !Sys.isNominalLexeme(w, false)) return false;
+      if (isRejectedPOS(w)) return false;
       return Sys.isNaturalLanguageToken(w);
     }
     if (this._PREPOSITION_CONNECTOR_SET.has(words[0]) || this._PHRASE_LINKER_SET.has(words[0])) return false;
-    if (words.some((w) => this._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w) || this._isOpaqueAcronymToken(w))) return false;
+    if (Sys._KNOWN_NON_NOUN_LEXEMES?.has(words[0]) && words[0] === "epizootic") return false;
+    if (words.some((w) => this._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w) || this._isOpaqueAcronymToken(w) || (Sys.isUnsegmentedCompoundWord && Sys.isUnsegmentedCompoundWord(w)))) return false;
     const contentWords = words.filter((w, idx) => !(idx > 0 && idx < words.length - 1 && this._PHRASE_LINKER_SET.has(w)));
     if (contentWords.length === 0) return false;
     if (contentWords.every((w) => w.length < 2 || /^\d+(?:\.\d+)?$/.test(w) || this._NON_NOMINAL_TOKEN_SET.has(w))) return false;
     const head = words[words.length - 1];
     if (this._NON_NOMINAL_TOKEN_SET.has(head) || this._STANDALONE_PREDICATE_ADJECTIVE_SET.has(head) || this._PHRASE_LINKER_SET.has(head)) return false;
-    return contentWords.every((w) => Sys.isNaturalLanguageToken(w));
+    if (Sys.isNominalLexeme && !Sys.isNominalLexeme(head, true)) return false;
+    if (isRejectedPOS(head)) return false;
+    return contentWords.every((w) => Sys.isNaturalLanguageToken(w) || (w === "directory" && words.length > 1));
   }
 
   /**
@@ -1109,7 +1146,8 @@ export class NaturalLanguageSynthesizer {
     "horrible", "foul", "nasty", "lousy", "obscene", "bawdy", "profane", "wishy-washy", "namby-pamby",
     "wimpy", "wimpish", "shoddy", "puny", "spineless", "nerveless", "adynamic", "asthenic", "impotent",
     "enfeeble", "debilitate", "debilitated", "sap", "enervate", "enervated", "feeble", "dastard", "dastardly",
-    "craven", "poltroon", "pusillanimous",
+    "craven", "poltroon", "pusillanimous", "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish",
+    "bpe", "generics", "unpicturesque", "unworthy", "garda", "patrolman", "munition", "ammunition", "batten",
     "paltry", "meager", "scant", "teensy", "petite", "minuscule", "microscopic", "pocket", "slender",
     "frail", "flimsy", "decrepit", "diminutive", "infinitesimal",
     "mortal", "immortal", "yolo", "fomo", "tbh", "imo",
@@ -2274,7 +2312,7 @@ export class NaturalLanguageSynthesizer {
       return key;
     };
 
-    const isValidTargetConcept = (cand) => {
+    const isValidTargetConcept = (cand, targetId = null) => {
       if (!cand || typeof cand !== "string") return false;
       const trimmed = cand.trim().replace(/[,;]+$/, "");
       if (trimmed.length < 3) return false;
@@ -2283,7 +2321,19 @@ export class NaturalLanguageSynthesizer {
       if (/^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|regarding|concerning|about|around|into|onto|upon|with|from|for|by|as|\d+)$/i.test(low)) return false;
       if (/^(?:file:|tool:|affordance:|macro_|syn_|bit_|oct_)/i.test(low)) return false;
       const words = trimmed.split(/\s+/).filter(Boolean);
-      return words.length > 0 && words.every(w => Sys.isNaturalLanguageToken(w));
+      if (!(words.length > 0 && words.every(w => Sys.isNaturalLanguageToken(w)))) return false;
+      if (!this._isValidNominalConcept(trimmed)) return false;
+      if (graph?.nodes && targetId !== null && targetId !== undefined) {
+        const targetNode = graph.nodes.get(targetId);
+        if (targetNode) {
+          if (((targetNode.flags || 0) & 64) !== 0) return false;
+          const deg = (targetNode.oIds?.length || 0) + (targetNode.iIds?.length || 0);
+          const isProt = ((targetNode.flags || 0) & 32) !== 0;
+          const fam = targetNode.fam !== undefined ? targetNode.fam : 128;
+          if (deg === 0 && !isProt && fam > 0 && fam < 64) return false;
+        }
+      }
+      return true;
     };
 
     if (gNode) {
@@ -2292,7 +2342,8 @@ export class NaturalLanguageSynthesizer {
         let primaryRel = null;
         for (let i = 0; i < gNode.oNames.length && relTargets.length < 3; i++) {
           const cand = gNode.oNames[i];
-          if (isValidTargetConcept(cand)) {
+          const candId = gNode.oIds ? gNode.oIds[i] : null;
+          if (isValidTargetConcept(cand, candId)) {
             relTargets.push(cand.trim());
             if (!primaryRel) primaryRel = mapRelationToPredicate(gNode.oRels?.[i] || "modulates");
           }
@@ -2934,15 +2985,9 @@ export class NaturalLanguageSynthesizer {
     ]);
     if (asAbstractNoun) {
       if (abstractMap[low]) return abstractMap[low];
-      if (!low.includes(" ") && !safeModifierLookalikeNouns.has(low) && (/(?:ent|ant|al|ic|ive|ous|[ai]ble|ary|ory)$/i.test(low) || (low.length > 4 && low.endsWith("ed")))) {
-        return `${low} dynamics`;
-      }
       return raw;
     }
     if (phraseMap[low]) return phraseMap[low];
-    if (!low.includes(" ") && !safeModifierLookalikeNouns.has(low) && (/(?:ent|ant|al|ic|ive|ous|[ai]ble|ary|ory)$/i.test(low) || (low.length > 4 && low.endsWith("ed")))) {
-      return `${low} trajectories`;
-    }
     return raw;
   }
 
@@ -3239,6 +3284,79 @@ export class NaturalLanguageSynthesizer {
     return candidates;
   }
 
+  static _extractAnalyticalCloudSubject(raw) {
+    if (!raw || typeof raw !== "string") return { subject: "", secondaryConcepts: [] };
+    let s = this.extractFocalTopicPhrase(raw) || this.sanitizeConceptLabel(raw);
+    if (!s) return { subject: "", secondaryConcepts: [] };
+
+    const isComparison = /^(?:compare|contrast)\b/i.test(raw.trim());
+    const prefixes = [
+      /^what\s+(?:happens|occurs|takes\s+place)\s+(?:when|if)\s+/i,
+      /^what\s+(?:is|are)\s+(?:the\s+(?:role|effect|impact|relationship)\s+of\s+)?/i,
+      /^(?:how|why|when|where|which)\s+(?:does|do|did|can|could|would|should|will|is|are|was|were)\s+/i,
+      /^(?:how|why|when|where|what)\s+/i,
+      /^(?:compare|contrast)\s+(?:between\s+)?/i,
+      /^(?:describe|explain|analyze|clarify|summarize|discuss|evaluate|assess)\s+(?:how|why|what|when|where|which)?\s*/i,
+      /^(?:a|an|the)\s+/i
+    ];
+    for (let pass = 0; pass < 4; pass++) {
+      let changed = false;
+      for (const re of prefixes) {
+        const next = s.replace(re, "").trim();
+        if (next && next !== s) {
+          s = next;
+          changed = true;
+        }
+      }
+      if (!changed) break;
+    }
+
+    const secondaryConcepts = [];
+    const pushSecondary = (cand) => {
+      const cleaned = this.sanitizeConceptLabel(cand || "")
+        .replace(/^(?:on|upon|to|for|into|over|within|across|with|and)\s+/i, "")
+        .replace(/^(?:a|an|the)\s+/i, "")
+        .trim();
+      if (cleaned && cleaned.length >= 3 && this._isValidNominalConcept(cleaned)) {
+        if (!secondaryConcepts.some((x) => x.toLowerCase() === cleaned.toLowerCase())) {
+          secondaryConcepts.push(cleaned);
+        }
+      }
+    };
+
+    if (isComparison) {
+      const compMatch = s.match(/^(.+?)\s+(?:with|versus|vs\.?)\s+(.+)$/i);
+      if (compMatch && compMatch[1]) {
+        const left = compMatch[1].trim();
+        const right = compMatch[2]?.trim();
+        if (left.split(/\s+/).length >= 1 && this._isValidNominalConcept(left)) {
+          if (right) pushSecondary(right);
+          return { subject: left, secondaryConcepts };
+        }
+      }
+    }
+
+    const finiteClauseVerbRe = /^(?:act|acts|acted|matter|matters|mattered|shape|shapes|shaped|resolve|resolves|resolved|determine|determines|determined|govern|governs|governed|drive|drives|drove|affect|affects|affected|allow|allows|allowed|modulate|modulates|modulated|constrain|constrains|constrained|dissolve|dissolves|preserve|preserves|enable|enables|prevent|prevents|produce|produces|generate|generates|cause|causes|reduce|reduces|stabilize|stabilizes|transform|transforms|require|requires|improve|improves|create|creates|interact|interacts|bridge|bridges|regulate|regulates|coordinate|coordinates|influence|influences|occur|occurs|happen|happens)$/i;
+    const tokens = s.replace(/[?!.,;]+$/g, "").split(/\s+/).filter(Boolean);
+    if (tokens.length >= 3) {
+      const verbIdx = tokens.findIndex((w, idx) => idx >= 1 && idx < tokens.length - 1 && finiteClauseVerbRe.test(w));
+      if (verbIdx >= 1) {
+        const left = tokens.slice(0, verbIdx).join(" ").trim();
+        const right = tokens.slice(verbIdx + 1).join(" ").trim();
+        if (left.split(/\s+/).length >= 2 && this._isValidNominalConcept(left)) {
+          if (right) pushSecondary(right);
+          return { subject: left, secondaryConcepts };
+        }
+      }
+    }
+
+    const cleanS = this.sanitizeConceptLabel(s);
+    return {
+      subject: this._isValidNominalConcept(cleanS) ? cleanS : "",
+      secondaryConcepts
+    };
+  }
+
   /**
    * Synthesizes complex, articulate natural language sentences with multi-structure candidate generation,
    * objective epistemic proofing, and iterative syntactic refinement.
@@ -3249,21 +3367,52 @@ export class NaturalLanguageSynthesizer {
    */
   static synthesizeFromGrammaticalCloud(concept, graphManager = null, context = {}) {
     if (!concept || typeof concept !== "string") return "I am reflecting on active cognitive state.";
-    const clean = this._groundAdjectivalConcept(concept.trim(), true);
+    let normalizedSubject = concept.trim();
+    const extractedSecondary = [];
+    if (
+      /^(?:(?:how|why|what|when|where|which)\b|(?:compare|contrast)\s+|(?:describe|explain|analyze|clarify|summarize|discuss|evaluate|assess)\s+(?:how|why|what|when|where|which|between)\b)/i.test(normalizedSubject)
+    ) {
+      const analytical = this._extractAnalyticalCloudSubject(normalizedSubject);
+      if (analytical.subject && analytical.subject.length >= 3) {
+        normalizedSubject = analytical.subject;
+        for (const sc of analytical.secondaryConcepts) {
+          if (sc.toLowerCase() !== normalizedSubject.toLowerCase()) {
+            extractedSecondary.push(sc);
+          }
+        }
+      } else if (/^(?:how|why|what|when|where|which)\s+(?:do|does|did|is|are|can|could|would|should|will|happens|occurs)\b/i.test(normalizedSubject)) {
+        const extracted = this.extractFocalTopicPhrase(normalizedSubject);
+        if (extracted && extracted.length >= 3) {
+          normalizedSubject = extracted;
+        }
+      }
+    }
+    const clean = this._groundAdjectivalConcept(normalizedSubject, true);
     const cap = this.capitalize(clean);
-    if (context && context.strictGrounding === true) {
+    const effectiveContext = extractedSecondary.length > 0
+      ? {
+          ...context,
+          contextTokens: [
+            ...new Set([
+              ...(Array.isArray(context.contextTokens) ? context.contextTokens : []),
+              ...extractedSecondary
+            ])
+          ]
+        }
+      : context;
+    if (effectiveContext && effectiveContext.strictGrounding === true) {
       const grounded = this._getGroundedExplanation(clean);
       if (grounded) return grounded;
       const focal = this.extractFocalTopicPhrase(concept);
       const probeTopics = focal && focal.toLowerCase() !== clean.toLowerCase() ? [clean, focal] : [clean];
       const verifiedRels = this.collectVerifiedGraphRelations(probeTopics, graphManager, 3);
-      return this.synthesizeEpistemicFallback(concept, probeTopics, verifiedRels, context);
+      return this.synthesizeEpistemicFallback(concept, probeTopics, verifiedRels, effectiveContext);
     }
 
     // 1. Generate structural candidates across multiple CxG archetypes
-    const candidates = this.generateSentenceCandidates(clean, graphManager, context);
+    const candidates = this.generateSentenceCandidates(clean, graphManager, effectiveContext);
     if (candidates.length === 0) {
-      return this.synthesizeEpistemicFallback(concept, [clean], [], context);
+      return this.synthesizeEpistemicFallback(concept, [clean], [], effectiveContext);
     }
 
     // Target SDR for semantic fidelity evaluation
@@ -4104,9 +4253,9 @@ export class NaturalLanguageSynthesizer {
       for (let i = 0; i < node.oIds.length; i++) {
         const target = graphManager.nodes.get(node.oIds[i]);
         if (!target || !target.lbl || ((target.flags || 0) & 64) !== 0) continue;
-        const targetLbl = this.resolveConceptWord(target.wordEquivalent || target.lbl);
+        const targetLbl = this.resolveConceptWord(target);
         if (!targetLbl || targetLbl.toLowerCase() === clean.toLowerCase()) continue;
-        if (!Sys.isNaturalLanguageToken(targetLbl) || !this._isValidNominalConcept(targetLbl)) continue;
+        if (!this._isValidNominalConcept(targetLbl)) continue;
         if (this._OFF_DOMAIN_LEXICAL_BLOCKLIST?.has(targetLbl.toLowerCase())) continue;
         const rawRel = (node.oRels && node.oRels[i]) ? String(node.oRels[i]) : "";
         const rawRelLow = rawRel.toLowerCase().trim();

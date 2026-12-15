@@ -976,7 +976,13 @@ export class BitwiseSemanticCloud {
       "sonoluminescence", "timbre", "reverberation", "echolocation", "chlorophyll", "photosynthesis",
       "cytoplasm", "flagellum", "vacuole", "lysosome", "centrosome", "histone", "haplotype",
       "sham", "pretender", "charlatan", "impostor", "imposter", "quack", "humbug", "phoney", "phony",
-      "bogus", "counterfeit", "postiche", "fudge", "discharge", "wangle", "make-believe"
+      "bogus", "counterfeit", "postiche", "fudge", "discharge", "wangle", "make-believe",
+      "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish",
+      "agree", "agrees", "agreed", "agreeing", "disagree", "disagrees", "disagreed", "disagreeing",
+      "react", "reacts", "reacted", "reacting", "respond", "responds", "responded", "responding",
+      "decide", "decides", "decided", "deciding", "assume", "assumes", "assumed", "assuming",
+      "believe", "believes", "believed", "believing", "conclude", "concludes", "concluded", "concluding",
+      "times", "bpe", "generics", "unpicturesque", "unworthy", "garda", "patrolman", "munition", "ammunition", "batten"
     ]);
     const vagueStandaloneWords = new Set([
       "core", "input", "output", "item", "items", "thing", "things", "stuff", "aspect", "aspects",
@@ -998,7 +1004,7 @@ export class BitwiseSemanticCloud {
       }
       return false;
     };
-    const isCleanDomainToken = (lbl) => {
+    const isCleanDomainToken = (lbl, tokenOpts = {}) => {
       if (!lbl || typeof lbl !== "string") return false;
       const tr = lbl.trim();
       if (tr.length < 3) return false;
@@ -1006,12 +1012,59 @@ export class BitwiseSemanticCloud {
       if (/_/.test(tr)) return false;
       if (/^(?:ii|iii|iv|vi|vii|viii|ix|xi|xii)$/i.test(tr)) return false;
       if (/^(?:sentence:|flywheel_|meta_domain|invariant_l|octet_forest|macro_rl|hash_|concept\s*\(|file:|tool:|affordance:)/i.test(tr)) return false;
+      const allowActionPhrase = Boolean(tokenOpts.allowActionPhrase);
       const lowTr = tr.toLowerCase();
       if (nonSubstantiveNeighborStop.has(lowTr) || vagueStandaloneWords.has(lowTr)) return false;
+      if (Sys.isUnsegmentedCompoundWord && Sys.isUnsegmentedCompoundWord(lowTr)) return false;
+
       const parts = lowTr.split(/[\s_-]+/).filter(Boolean);
+      if (parts.length === 0) return false;
       if (parts.length === 1 && vagueStandaloneWords.has(parts[0])) return false;
       if (parts.some((part) => nonSubstantiveNeighborStop.has(part) || isOpaqueAcronymPart(part))) return false;
-      return Sys.isNaturalLanguageToken(tr);
+      if (parts.some((part) => Sys.isUnsegmentedCompoundWord && Sys.isUnsegmentedCompoundWord(part))) return false;
+
+      if (parts.length === 1) {
+        return Sys.isNaturalLanguageToken(parts[0]);
+      }
+
+      // Multi-word phrases: validate parts individually instead of passing whitespace to single-token check
+      return parts.every((part) => {
+        if (Sys.isNaturalLanguageToken(part)) return true;
+        if (allowActionPhrase && /^[a-z]{3,22}$/.test(part) && !Sys.stopWords.has(part) && !Sys.ethicalFilterSet.has(part)) {
+          return true;
+        }
+        return false;
+      });
+    };
+
+    const grammar = BitIntel?.grammar;
+    const isNominalNeighborOrCurated = (lbl, isCuratedAdj = false) => {
+      if (!lbl || typeof lbl !== "string") return false;
+      const low = lbl.trim().toLowerCase();
+      if (isCuratedAdj) return true;
+      const parts = low.split(/\s+/).filter(Boolean);
+      const head = parts[parts.length - 1];
+      if (!head) return false;
+      if (Sys.isNominalLexeme && !Sys.isNominalLexeme(head)) return false;
+      if (parts.some((p) => Sys.isUnsegmentedCompoundWord && Sys.isUnsegmentedCompoundWord(p))) return false;
+      if (grammar && typeof grammar.getPOS === "function") {
+        const pos = grammar.getPOS(head);
+        if (
+          pos === "VERB" ||
+          pos === "RELATION" ||
+          pos === "ADJECTIVE" ||
+          pos === "ADVERB" ||
+          pos === "PREPOSITION" ||
+          pos === "CONJUNCTION" ||
+          pos === "DETERMINER" ||
+          pos === "QUANTIFIER" ||
+          pos === "PRONOUN" ||
+          pos === "NEGATION"
+        ) {
+          return false;
+        }
+      }
+      return true;
     };
 
     const contextGroundMap = {
@@ -1090,11 +1143,14 @@ export class BitwiseSemanticCloud {
     };
     const subjLow = subjectStr.toLowerCase();
     const subjGroundedLow = (contextGroundMap[subjLow] || subjLow);
+    const subjectTokens = subjLow.split(/[\s_-]+/).filter((w) => w.length >= 4);
     if (Array.isArray(options.contextTokens)) {
       for (const ct of options.contextTokens) {
         if (isCleanDomainToken(ct) && ct.toLowerCase() !== subjLow) {
           const ctLow = ct.trim().toLowerCase();
-          const groundedCt = contextGroundMap[ctLow] || ct.trim();
+          const mappedCt = contextGroundMap[ctLow];
+          if (!isNominalNeighborOrCurated(ct, Boolean(mappedCt))) continue;
+          const groundedCt = mappedCt || ct.trim();
           const gLow = groundedCt.toLowerCase();
           if (gLow !== subjLow && gLow !== subjGroundedLow) {
             if (!result.relatedConcepts.some(x => x.toLowerCase() === gLow)) result.relatedConcepts.push(groundedCt);
@@ -1113,12 +1169,16 @@ export class BitwiseSemanticCloud {
           if (!isCleanDomainToken(targetLbl) || ((targetNode.flags || 0) & 64) !== 0) {
             continue;
           }
-          const groundedTarget = contextGroundMap[targetLbl.trim().toLowerCase()] || targetLbl;
-          const gtLow = groundedTarget.toLowerCase();
-          if (gtLow === subjLow || gtLow === subjGroundedLow) continue;
+          const tLow = targetLbl.trim().toLowerCase();
+          const mappedTarget = contextGroundMap[tLow];
           const rel = (node.oRels && node.oRels[i]) ? node.oRels[i].toLowerCase() : "relates_to";
-          if (!result.relatedConcepts.some(x => x.toLowerCase() === gtLow)) result.relatedConcepts.push(groundedTarget);
-          if (!result.objects.some(x => x.toLowerCase() === gtLow)) result.objects.push(groundedTarget);
+          if (isNominalNeighborOrCurated(targetLbl, Boolean(mappedTarget))) {
+            const groundedTarget = mappedTarget || targetLbl;
+            const gtLow = groundedTarget.toLowerCase();
+            if (gtLow === subjLow || gtLow === subjGroundedLow) continue;
+            if (!result.relatedConcepts.some(x => x.toLowerCase() === gtLow)) result.relatedConcepts.push(groundedTarget);
+            if (!result.objects.some(x => x.toLowerCase() === gtLow)) result.objects.push(groundedTarget);
+          }
 
           if (rel === "causes" || rel === "leads_to" || rel === "triggers") {
             result.verbs.push("drives", "triggers", "induces");
@@ -1137,8 +1197,8 @@ export class BitwiseSemanticCloud {
 
     // 1b. Salient Noun-Phrase Deconstruction for Compound Action Goals
     if (subjectStr.includes(" ")) {
-      const stopWords = new Set(["for", "and", "or", "to", "in", "the", "a", "an", "between", "of", "with"]);
-      const actionLeadWords = new Set(["catalog", "survey", "explore", "investigate", "verify", "analyze", "review", "deduce", "synthesize"]);
+      const stopWords = new Set(["for", "and", "or", "to", "in", "the", "a", "an", "between", "of", "with", "regarding", "concerning", "about"]);
+      const actionLeadWords = new Set(["catalog", "survey", "explore", "investigate", "verify", "analyze", "review", "deduce", "synthesize", "compare", "explain", "describe", "summarize"]);
       const tokens = subjectStr.replace(/[\[\]]/g, "").split(/\s+/);
       const salientChunks = [];
       let currentChunk = [];
@@ -1158,28 +1218,75 @@ export class BitwiseSemanticCloud {
       if (currentChunk.length > 0) salientChunks.push(currentChunk.join(" "));
 
       for (const chunk of salientChunks) {
-        if (isCleanDomainToken(chunk) && !result.objects.includes(chunk) && chunk.toLowerCase() !== subjectStr.toLowerCase()) {
+        const allowActionPhrase = chunk.includes(" ");
+        if (
+          isCleanDomainToken(chunk, { allowActionPhrase }) &&
+          isNominalNeighborOrCurated(chunk, Boolean(contextGroundMap[chunk.trim().toLowerCase()])) &&
+          !result.objects.some((o) => o.toLowerCase() === chunk.toLowerCase()) &&
+          chunk.toLowerCase() !== subjectStr.toLowerCase()
+        ) {
           result.objects.push(chunk);
           result.relatedConcepts.push(chunk);
         }
       }
     }
 
-    // 2. LSH Neighborhood Semantic Expansion with Gated Similarity & Topical Hygiene
+    // 2. LSH Neighborhood Semantic Expansion with POS Gating & Topical Anchoring
     if (BitIntel && BitIntel.lsh && graphManager && graphManager.nodes) {
-      const minSim = 0.62;
-      const neighbors = BitIntel.findNeighbors(seedSDR, graphManager.nodes, 6);
+      const baseMinSim = 0.62;
+      const isolatedMinSim = 0.90;
+      const neighbors = BitIntel.findNeighbors(seedSDR, graphManager.nodes, 12);
       for (const nb of neighbors) {
         const sim = nb.sim !== undefined ? nb.sim : (nb.sdr ? seedSDR.hybridSimilarity(nb.sdr) : 0);
-        if (sim >= minSim && isCleanDomainToken(nb.lbl) && nb.lbl.toLowerCase() !== subjLow) {
-          const groundedNb = contextGroundMap[nb.lbl.trim().toLowerCase()] || nb.lbl;
-          const gNbLow = groundedNb.toLowerCase();
-          if (gNbLow !== subjLow && gNbLow !== subjGroundedLow && !result.objects.some(x => x.toLowerCase() === gNbLow)) {
-            result.objects.push(groundedNb);
-            if (!result.relatedConcepts.some(x => x.toLowerCase() === gNbLow)) {
-              result.relatedConcepts.push(groundedNb);
-            }
+        if (sim < baseMinSim) continue;
+        if (!nb.lbl || !isCleanDomainToken(nb.lbl)) continue;
+
+        const nbTrim = nb.lbl.trim();
+        const nbLow = nbTrim.toLowerCase();
+        if (nbLow === subjLow || nbLow === subjGroundedLow) continue;
+
+        // Reject hyphenated phrasal slang ("get-up") unless directly anchored in subject
+        const sharesToken = subjectTokens.some((sw) => nbLow.includes(sw));
+        if (nbLow.includes("-") && !sharesToken) continue;
+
+        const mappedNb = contextGroundMap[nbLow];
+        if (!isNominalNeighborOrCurated(nbTrim, Boolean(mappedNb))) continue;
+
+        const nbNode = nb.node || (nb.id !== undefined ? graphManager.nodes.get(nb.id) : null);
+        const degree = (nbNode?.oIds?.length || 0) + (nbNode?.iIds?.length || 0);
+        const isProtected = ((nbNode?.flags || 0) & 32) !== 0;
+        const famVal = nbNode?.fam !== undefined ? nbNode.fam : 128;
+        const isSynonymDumpOnly =
+          degree > 0 &&
+          !isProtected &&
+          Array.isArray(nbNode?.oRels) &&
+          nbNode.oRels.length > 0 &&
+          nbNode.oRels.every((r) => r === "semantic_prototype" || r === "synonymous_octet");
+
+        // Block unlearned dictionary/synonym star-cluster noise from hijacking thought synthesis via random LSH collisions
+        if (isSynonymDumpOnly && !sharesToken && !mappedNb) {
+          continue;
+        }
+        // Prevent isolated unlinked dictionary dump nodes from entering via low SimHash variance
+        if (degree === 0 && !isProtected && famVal < 64 && !sharesToken && sim < isolatedMinSim) {
+          continue;
+        }
+        if (degree === 0 && !isProtected && !sharesToken && sim < isolatedMinSim && !mappedNb) {
+          continue;
+        }
+        // Extra guard against 3-char dictionary fragments (e.g. "ost") lacking graph support
+        if (nbLow.length <= 3 && degree === 0 && !isProtected && !sharesToken) {
+          continue;
+        }
+
+        const groundedNb = mappedNb || nbTrim;
+        const gNbLow = groundedNb.toLowerCase();
+        if (gNbLow !== subjLow && gNbLow !== subjGroundedLow && !result.objects.some(x => x.toLowerCase() === gNbLow)) {
+          result.objects.push(groundedNb);
+          if (!result.relatedConcepts.some(x => x.toLowerCase() === gNbLow)) {
+            result.relatedConcepts.push(groundedNb);
           }
+          if (result.objects.length >= 6) break;
         }
       }
     }

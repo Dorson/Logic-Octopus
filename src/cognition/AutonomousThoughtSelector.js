@@ -52,6 +52,8 @@ export class AutonomousThoughtSelector {
     // Used for anti-rumination and cycle-breaking. Max 32 entries.
     this.visitedSignatures = [];
     this.maxVisitedSignatures = 32;
+    this.attractorBitmask = SDR.acquire();
+    this._attractorBitCounts = new Float32Array(256);
 
     // Historical record of inquiries and their actual verified yields
     this.inquiryHistory = [];
@@ -244,6 +246,21 @@ export class AutonomousThoughtSelector {
 
       const circularityPenalty = Number((maxCircularity > 0.65 ? (maxCircularity - 0.5) * 2.5 : 0.0).toFixed(3));
 
+      // 5b. Orthogonal Novelty Repulsion against accumulated attractor bitmask
+      let orthogonalOverlapPenalty = 0.0;
+      if (this.attractorBitmask) {
+        const maskPop = Bitwise.popcount256(this.attractorBitmask.b, 0);
+        if (maskPop > 0) {
+          const candPop = typeof candSDR.popcount === "function" ? candSDR.popcount() : Bitwise.popcount256(candSDR.b, 0);
+          if (candPop > 0) {
+            const overlapFrac = Bitwise.popcountAnd(candSDR.b, this.attractorBitmask.b) / candPop;
+            if (overlapFrac > 0.28) {
+              orthogonalOverlapPenalty = Number(((overlapFrac - 0.28) / 0.72).toFixed(3));
+            }
+          }
+        }
+      }
+
       // 6. Active Goal Alignment
       let goalAlignment = 0.2;
       if (activeGoalSDR) {
@@ -285,6 +302,7 @@ export class AutonomousThoughtSelector {
         mdlReward -
         mdlPenalty -
         (this.weights.circularityPenalty * circularityPenalty) -
+        (1.45 * orthogonalOverlapPenalty) -
         (this.weights.superficialPenalty * superficialPenaltyScale) -
         (this.weights.complexityCost * complexityCost);
 
@@ -303,6 +321,7 @@ export class AutonomousThoughtSelector {
         verificationYield: compositeYieldScore,
         circularityScore: maxCircularity,
         circularityPenalty,
+        orthogonalOverlapPenalty,
         goalAlignment,
         mdlEval,
         isMerelyInterestingAssociation,
@@ -743,20 +762,7 @@ export class AutonomousThoughtSelector {
     }
 
     // 2. Add the inquiry to the anti-circularity signatures regardless of verification.
-    const visitedSDR = inquiry.sdr ? inquiry.sdr.clone() : SDR.simHash(inquiry.seed || "");
-    this.visitedSignatures.push({
-      seed: inquiry.seed || "",
-      type: inqType,
-      sdr: visitedSDR,
-      timestamp: Date.now()
-    });
-
-    if (this.visitedSignatures.length > this.maxVisitedSignatures) {
-      const removed = this.visitedSignatures.shift();
-      if (removed && removed.sdr) {
-        try { SDR.release(removed.sdr); } catch (e) {}
-      }
-    }
+    this.recordVisitedSignature(inquiry.seed || "", inquiry.sdr || null, inqType);
 
     // 3. Wisdom progression is gated by independent evidence, not internal labels.
     let wisdomDelta = 0;
@@ -896,6 +902,46 @@ export class AutonomousThoughtSelector {
     };
   }
 
+  /**
+   * Records a visited cognitive signature and updates the decaying 256-bit orthogonal
+   * attractor repulsion bitmask (bits reaching cumulative saturation >= 1.5 trigger repulsion).
+   * @param {string} seed
+   * @param {SDR|null} [sdr]
+   * @param {string} [inqType]
+   */
+  recordVisitedSignature(seed, sdr = null, inqType = "FRONTIER_EXPLORATION") {
+    const visitedSDR = sdr ? sdr.clone() : SDR.simHash(seed || "");
+    this.visitedSignatures.push({
+      seed: seed || "",
+      type: inqType,
+      sdr: visitedSDR,
+      timestamp: Date.now()
+    });
+
+    if (this.visitedSignatures.length > this.maxVisitedSignatures) {
+      const removed = this.visitedSignatures.shift();
+      if (removed && removed.sdr) {
+        try { SDR.release(removed.sdr); } catch (e) {}
+      }
+    }
+
+    if (this._attractorBitCounts && this.attractorBitmask && visitedSDR?.b) {
+      for (let w = 0; w < 8; w++) {
+        const word = visitedSDR.b[w] >>> 0;
+        let outWord = 0;
+        const base = w << 5;
+        for (let bit = 0; bit < 32; bit++) {
+          const idx = base + bit;
+          const decayed = this._attractorBitCounts[idx] * 0.85;
+          const next = ((word >>> bit) & 1) ? decayed + 1.0 : decayed;
+          this._attractorBitCounts[idx] = next;
+          if (next >= 1.5) outWord |= (1 << bit);
+        }
+        this.attractorBitmask.b[w] = outWord >>> 0;
+      }
+    }
+  }
+
   destroy() {
     for (const item of this.visitedSignatures) {
       if (item && item.sdr) {
@@ -903,6 +949,11 @@ export class AutonomousThoughtSelector {
       }
     }
     this.visitedSignatures = [];
+    if (this.attractorBitmask) {
+      try { SDR.release(this.attractorBitmask); } catch (e) {}
+      this.attractorBitmask = null;
+    }
+    this._attractorBitCounts = null;
     this.inquiryHistory = [];
     this.yieldByType.clear();
     this._graphScanSource = null;

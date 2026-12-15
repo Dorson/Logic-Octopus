@@ -1191,6 +1191,7 @@ export class DeductionEngine {
 
         const n = nodesMap.get(step.value);
         if (!n || !n.sdr || !(n.act > 0.7)) continue;
+        if (n.lbl && !n.lbl.includes("_") && !NaturalLanguageSynthesizer._isValidNominalConcept(n.lbl)) continue;
 
         const lastChecked = this._ruleCooldowns?.get(n.id);
         const onCooldown = !bypassCooldown && lastChecked !== undefined && (t0 - lastChecked) < cooldownMs;
@@ -1211,6 +1212,18 @@ export class DeductionEngine {
       }
 
       if (priorityQueue.length === 0) return 0;
+
+      const isValidRuleTarget = (cand) => {
+        if (!cand || !cand.sdr) return false;
+        const lbl = cand.lbl ? cand.lbl.trim() : "";
+        if (!lbl) return false;
+        if (!lbl.includes("_") && !NaturalLanguageSynthesizer._isValidNominalConcept(lbl)) return false;
+        const deg = (cand.oIds?.length || 0) + (cand.iIds?.length || 0);
+        const isProt = ((cand.flags || 0) & 32) !== 0;
+        const fam = cand.fam !== undefined ? cand.fam : 128;
+        if (deg === 0 && !isProt && fam > 0 && fam < 64) return false;
+        return true;
+      };
 
       let induced = 0;
       let fallbackCalls = 0;
@@ -1234,7 +1247,7 @@ export class DeductionEngine {
               const candId = lshIds[j];
               if (candId === node.id) continue;
               const cand = nodesMap.get(candId);
-              if (!cand || !cand.sdr) continue;
+              if (!isValidRuleTarget(cand)) continue;
               const sim = prediction.hybridSimilarity(cand.sdr);
               if (sim > 0.85 && sim > bestSim) {
                 bestSim = sim;
@@ -1245,10 +1258,14 @@ export class DeductionEngine {
 
           if (!targetNode && fallbackCalls < 2 && (performance.now() - t0) < budgetMs * 0.75) {
             fallbackCalls++;
-            const neighbors = BitIntel.findNeighbors(prediction, nodesMap, 1);
-            if (neighbors.length > 0 && neighbors[0].sim > 0.85 && neighbors[0].id !== node.id) {
-              targetNode = nodesMap.get(neighbors[0].id) || null;
-              bestSim = neighbors[0].sim;
+            const neighbors = BitIntel.findNeighbors(prediction, nodesMap, 4);
+            for (const nb of neighbors) {
+              if (nb.sim <= 0.85 || nb.id === node.id) continue;
+              const cand = nodesMap.get(nb.id) || null;
+              if (!isValidRuleTarget(cand)) continue;
+              targetNode = cand;
+              bestSim = nb.sim;
+              break;
             }
           }
 

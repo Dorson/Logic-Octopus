@@ -692,7 +692,51 @@ export class BitwiseGrammarEngine {
       "transfer", "transfers", "transferred", "transferring",
       "transform", "transforms", "transformed", "transforming",
       "transmit", "transmits", "transmitted", "transmitting",
-      "evolve", "evolves", "evolved", "evolving"
+      "evolve", "evolves", "evolved", "evolving",
+      "divulge", "divulges", "divulged", "divulging",
+      "persuade", "persuades", "persuaded", "persuading",
+      "convince", "convinces", "convinced", "convincing",
+      "purport", "purports", "purported", "purporting",
+      "compare", "compares", "compared", "comparing",
+      "traverse", "traverses", "traversed", "traversing",
+      "inform", "informs", "informed", "informing",
+      "assimilate", "assimilates", "assimilated", "assimilating",
+      "reconcile", "reconciles", "reconciled", "reconciling",
+      "stabilize", "stabilizes", "stabilized", "stabilizing",
+      "coordinate", "coordinates", "coordinated", "coordinating",
+      "clarify", "clarifies", "clarified", "clarifying",
+      "confirm", "confirms", "confirmed", "confirming",
+      "absorb", "absorbs", "absorbed", "absorbing",
+      "modulate", "modulates", "modulated", "modulating",
+      "constrain", "constrains", "constrained", "constraining",
+      "govern", "governs", "governed", "governing",
+      "regulate", "regulates", "regulated", "regulating",
+      "derive", "derives", "derived", "deriving",
+      "evaluate", "evaluates", "evaluated", "evaluating",
+      "explore", "explores", "explored", "exploring",
+      "verify", "verifies", "verified", "verifying",
+      "validate", "validates", "validated", "validating",
+      "analyze", "analyzes", "analyzed", "analyzing",
+      "consolidate", "consolidates", "consolidated", "consolidating",
+      "harmonize", "harmonizes", "harmonized", "harmonizing",
+      "discern", "discerns", "discerned", "discerning",
+      "shape", "shapes", "shaped", "shaping",
+      "resolve", "resolves", "resolved", "resolving",
+      "reduce", "reduces", "reduced", "reducing",
+      "eliminate", "eliminates", "eliminated", "eliminating",
+      "preserve", "preserves", "preserved", "preserving",
+      "imply", "implies", "implied", "implying",
+      "entail", "entails", "entailed", "entailing",
+      "bridge", "bridges", "bridged", "bridging",
+      "calibrate", "calibrates", "calibrated", "calibrating",
+      "agree", "agrees", "agreed", "agreeing",
+      "disagree", "disagrees", "disagreed", "disagreeing",
+      "react", "reacts", "reacted", "reacting",
+      "respond", "responds", "responded", "responding",
+      "decide", "decides", "decided", "deciding",
+      "assume", "assumes", "assumed", "assuming",
+      "believe", "believes", "believed", "believing",
+      "conclude", "concludes", "concluded", "concluding"
     ].forEach((w) => pos.set(w, "VERB"));
 
     // Adjectives
@@ -727,7 +771,29 @@ export class BitwiseGrammarEngine {
       "clear",
       "rich",
       "structural",
-      "functional"
+      "functional",
+      "adaptive",
+      "causal",
+      "systemic",
+      "epistemic",
+      "theoretical",
+      "reciprocal",
+      "emergent",
+      "latent",
+      "sparse",
+      "dense",
+      "stochastic",
+      "probabilistic",
+      "redundant",
+      "uncalibrated",
+      "sampled",
+      "opposing",
+      "epizootic",
+      "polysynthetic",
+      "flabbergasted",
+      "thickheaded",
+      "deliquescent",
+      "amalgamated"
     ].forEach((w) => pos.set(w, "ADJECTIVE"));
 
     // Adverbs
@@ -769,7 +835,24 @@ export class BitwiseGrammarEngine {
       "dog", "bird", "tree", "water", "light", "truth", "nature", "science",
       "philosophy", "structure", "function", "form", "meaning", "reality",
       "dimension", "relation", "information", "matter", "energy", "object",
-      "property", "attribute", "network", "canopy", "root", "context"
+      "property", "attribute", "network", "canopy", "root", "context",
+      "consolidation", "equilibrium", "calibration", "directory", "artifact", "artifacts",
+      "stability", "verification", "validation", "coherence", "divergence", "convergence",
+      "ambiguity", "compression", "evidence", "constraint", "constraints",
+      "boundary", "boundaries", "invariant", "invariants", "mechanism", "mechanisms",
+      "dynamics", "hypothesis", "hypotheses", "synthesis", "analysis",
+      "topology", "manifold", "feedback", "signal", "signals",
+      "observation", "observations", "trajectory", "trajectories", "entropy",
+      "cognition", "resonance", "foundation", "framework", "condition", "conditions",
+      "heuristic", "heuristics", "deduction", "induction", "epistemology", "ontology",
+      "dialectic", "representation", "representations", "architecture", "workspace",
+      "attractor", "attractors", "perturbation", "perturbations", "prediction", "predictions",
+      "inference", "perception", "semantics", "syntax", "proposition", "propositions",
+      "axiom", "axioms", "theorem", "theorems", "domain", "domains",
+      "concepts", "node", "nodes", "graphs", "cluster", "clusters",
+      "metric", "metrics", "baseline", "baselines", "candidate", "candidates",
+      "threshold", "thresholds", "latency", "variance", "gradient", "gradients",
+      "flow", "flows", "tangent", "tangents", "consistency", "horizon"
     ].forEach((w) => pos.set(w, "NOUN"));
 
     // Negation
@@ -859,24 +942,28 @@ export class BitwiseGrammarEngine {
   _extractMorphologySDR(word) {
     const clean = "<" + String(word).toLowerCase().trim() + ">";
     const sdr = SDR.acquire();
+    const grams = [];
     const len = clean.length;
-    let count = 0;
-    
+
+    // Emphasize derivational suffix n-grams from word tail alongside leading onset n-gram
+    if (len >= 3) grams.push({ gram: clean.slice(0, 3), shift: 0 });
+    const tailStart = Math.max(0, len - 8);
     for (let n = 3; n <= 4; n++) {
-      for (let i = 0; i <= len - n; i++) {
-        const gram = clean.slice(i, i + n);
-        const gramSDR = SDR.simHash(gram);
-        const shift = (i * 7) & 255;
-        const shifted = SDR.acquire();
-        Bitwise.permute(gramSDR.b, shifted.b, shift);
-        sdr.or(shifted);
-        SDR.release(gramSDR);
-        SDR.release(shifted);
-        count++;
-        if (count >= 16) break;
+      for (let i = tailStart; i <= len - n; i++) {
+        grams.push({ gram: clean.slice(i, i + n), shift: ((i - tailStart + 1) * 11) & 255 });
       }
-      if (count >= 16) break;
     }
+
+    const capped = grams.slice(-8);
+    for (const item of capped) {
+      const gramSDR = SDR.simHash(item.gram);
+      const shifted = SDR.acquire();
+      Bitwise.permute(gramSDR.b, shifted.b, item.shift);
+      Bitwise.or(sdr.b, shifted.b, sdr.b);
+      SDR.release(gramSDR);
+      SDR.release(shifted);
+    }
+    sdr.sparsify(28);
     return sdr;
   }
 
@@ -992,72 +1079,128 @@ export class BitwiseGrammarEngine {
    * Leverages high-dimensional semantic centroid projections and subword morphological VSA,
    * completely replacing crude suffix string matching.
    */
+  _classifyDerivationalPOS(token) {
+    if (!token || token.length < 4) return null;
+    if (
+      /(?:ation|ition|ution|sion|ment|ments|ness|nesses|ity|ities|ence|ences|ance|ances|ology|ologies|ism|isms|ship|hood|rium|ory|ories|ics)$/.test(token)
+    ) {
+      return "NOUN";
+    }
+    if (/(?:izes|ises|ifies|ates|izing|ising|ifying)$/.test(token)) {
+      return "VERB";
+    }
+    if (
+      token.length >= 5 &&
+      token.endsWith("ly") &&
+      !/(?:anomaly|assembly|family|supply|reply|ally|monopoly)$/.test(token)
+    ) {
+      return "ADVERB";
+    }
+    if (
+      /(?:ous|ious|eous|ful|less|able|ible|ical)$/.test(token) ||
+      (/(?:ic|tic)$/.test(token) && !Sys._NOMINAL_IC_ALLOWLIST?.has(token))
+    ) {
+      return "ADJECTIVE";
+    }
+    return null;
+  }
+
   getPOS(token) {
     if (!token || typeof token !== "string") return "NOUN";
     const t = token.toLowerCase().trim();
     if (this.commonPOS.has(t)) return this.commonPOS.get(t);
     if (this.learnedPOS.has(t)) return this.learnedPOS.get(t);
 
-    // 1. Semantic Vector Centroid Classification
+    // 1. High-Precision Derivational Morphology Gate before centroid similarity
+    const derivationalPOS = this._classifyDerivationalPOS(t);
+    if (derivationalPOS) {
+      this.learnedPOS.set(t, derivationalPOS);
+      return derivationalPOS;
+    }
+
+    // 2. Semantic Vector Centroid Classification (calibrated open-class only)
     const refined = this._refineFromSemanticSpace(t);
     if (refined) {
       this.learnedPOS.set(t, refined);
       return refined;
     }
 
-    // 2. Vector Symbolic Subword Morphological Classification
-    // (Replaced naive endsWith("ing"), endsWith("ly") heuristics with distributed n-gram VSA projection)
+    // 3. Vector Symbolic Subword Morphological Classification (calibrated threshold)
     const morphPOS = this._classifyFromMorphology(t);
     if (morphPOS) {
       this.learnedPOS.set(t, morphPOS);
       return morphPOS;
     }
 
-    // Default to NOUN for unknown vocabulary
+    // Default to NOUN for unknown open-class vocabulary
     return "NOUN";
   }
 
   _refineFromSemanticSpace(token) {
-    if (!token) return null;
-    let ctxSDR = null;
-    if (semanticSpace) {
-      ctxSDR = semanticSpace.getContextVector(token);
-    }
-    if (!ctxSDR || ctxSDR.popcount() < 4) {
-      if (ctxSDR && ctxSDR.isTemporary) SDR.release(ctxSDR);
+    if (!token || !semanticSpace || !semanticSpace.wordToIndex?.has(token)) return null;
+    const ctxSDR = semanticSpace.getContextVector(token);
+    if (!ctxSDR) return null;
+    const ctxPop = ctxSDR.popcount();
+    if (ctxPop < 4) {
+      if (ctxSDR.isTemporary) SDR.release(ctxSDR);
       return null;
     }
 
     let bestPOS = null;
-    let maxSim = 0.28; // Calibrated similarity threshold for semantic POS assignment
+    let bestSim = 0;
+    let secondBest = 0;
+    const openClassPOS = new Set(["NOUN", "VERB", "ADJECTIVE", "ADVERB"]);
 
     for (const [pos, centroidSDR] of this.posCentroidSDRs.entries()) {
-      const sim = ctxSDR.hybridSimilarity(centroidSDR);
-      if (sim > maxSim) {
-        maxSim = sim;
+      if (!openClassPOS.has(pos) || !centroidSDR) continue;
+      const centPop = centroidSDR.popcount();
+      if (centPop === 0) continue;
+      const overlap = Bitwise.popcountAnd(ctxSDR.b, centroidSDR.b);
+      const sim = overlap / Math.sqrt(ctxPop * centPop);
+      if (sim > bestSim) {
+        secondBest = bestSim;
+        bestSim = sim;
         bestPOS = pos;
+      } else if (sim > secondBest) {
+        secondBest = sim;
       }
     }
 
     if (ctxSDR.isTemporary) SDR.release(ctxSDR);
-    return bestPOS;
+    if (bestSim >= 0.45 && (bestSim - secondBest) >= 0.08) return bestPOS;
+    return null;
   }
 
   _classifyFromMorphology(token) {
-    if (!token || token.length < 2) return null;
+    if (!token || token.length < 3) return null;
     const morphSDR = this._extractMorphologySDR(token);
+    const morphPop = morphSDR.popcount();
+    if (morphPop === 0) {
+      SDR.release(morphSDR);
+      return null;
+    }
     let bestPOS = null;
-    let maxSim = 0.25;
+    let bestSim = 0;
+    let secondBest = 0;
+    const openClassPOS = new Set(["NOUN", "VERB", "ADJECTIVE", "ADVERB"]);
 
     for (const [pos, morphCentroid] of this.morphCentroidSDRs.entries()) {
-      const sim = morphSDR.hybridSimilarity(morphCentroid);
-      if (sim > maxSim) {
-        maxSim = sim;
+      if (!openClassPOS.has(pos) || !morphCentroid) continue;
+      const centPop = morphCentroid.popcount();
+      if (centPop === 0) continue;
+      const overlap = Bitwise.popcountAnd(morphSDR.b, morphCentroid.b);
+      const sim = overlap / Math.sqrt(morphPop * centPop);
+      if (sim > bestSim) {
+        secondBest = bestSim;
+        bestSim = sim;
         bestPOS = pos;
+      } else if (sim > secondBest) {
+        secondBest = sim;
       }
     }
     SDR.release(morphSDR);
-    return bestPOS;
+    if (bestSim >= 0.52 && (bestSim - secondBest) >= 0.08) return bestPOS;
+    return null;
   }
 
   /**

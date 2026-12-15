@@ -84,12 +84,28 @@ export class FocusedThoughtChainEngine {
       "potential", "limiting", "allow", "allows", "enable", "enables", "prevent", "prevents",
       "modulate", "modulates", "constrain", "constrains", "dissolve", "dissolves",
       "preserve", "preserves", "cause", "causes", "promote", "promotes", "produce", "produces",
-      "trigger", "triggers", "represent", "represents", "invariance", "relationship"
+      "trigger", "triggers", "represent", "represents", "invariance", "relationship",
+      "happen", "happens", "happened", "happening", "resolve", "resolves", "resolved", "resolving",
+      "oppose", "opposes", "opposed", "opposing", "shape", "shapes", "shaped", "shaping",
+      "matter", "matters", "mattered", "act", "acts", "acted", "acting",
+      "compare", "compares", "compared", "explain", "explains", "explained",
+      "describe", "describes", "described", "summarize", "summarizes", "summarized"
     ]);
 
     const cleanInput = FocusedThoughtChainEngine.distillCoreConcept(text);
+    const grammar = BitIntel?.grammar;
     const tokens = Sys.tokenize((cleanInput || text).toLowerCase())
-      .filter(t => t.length > 2 && !STOP_WORDS.has(t) && Sys.isNaturalLanguageToken(t));
+      .filter((t) => {
+        if (t.length <= 2 || STOP_WORDS.has(t) || !Sys.isNaturalLanguageToken(t)) return false;
+        if (!NaturalLanguageSynthesizer._isValidNominalConcept(t)) return false;
+        if (grammar && typeof grammar.getPOS === "function") {
+          const pos = grammar.getPOS(t);
+          if (pos === "VERB" || pos === "ADJECTIVE" || pos === "ADVERB" || pos === "CONJUNCTION" || pos === "PREPOSITION") {
+            return false;
+          }
+        }
+        return true;
+      });
     if (tokens.length === 0 && cleanInput && cleanInput.length > 2) {
       const groundedFallback = NaturalLanguageSynthesizer._groundAdjectivalConcept(cleanInput, true);
       if (groundedFallback && !STOP_WORDS.has(groundedFallback.toLowerCase())) {
@@ -161,29 +177,41 @@ export class FocusedThoughtChainEngine {
       "/notes/knowledge.txt"
     ];
 
+    // Batch-read VFS candidate files once per forage invocation instead of per-token sequential I/O
+    const vfsContents = await Promise.all(
+      vfsCandidates.map(async (filePath) => {
+        try {
+          const content = await VFS.read(filePath);
+          return { filePath, content: typeof content === "string" ? content : null };
+        } catch {
+          return { filePath, content: null };
+        }
+      })
+    );
+
+    if (!this._wikiForageCache) this._wikiForageCache = new Map();
+    const isTestEnv = typeof process !== "undefined" && (process.env?.NODE_ENV === "test" || process.argv?.some(a => a.includes("benchmark") || a.includes("test")));
+    let netProbes = 0;
+
     for (const item of unknownList) {
       const word = item.word;
+      const wordLow = String(word || "").toLowerCase();
       let foundDefinition = null;
       let source = "none";
 
       // 1. Check Virtual File System (VFS) first
-      for (const filePath of vfsCandidates) {
-        try {
-          const content = await VFS.read(filePath);
-          if (content && content.toLowerCase().includes(word)) {
-            const lines = content.split("\n");
-            for (const line of lines) {
-              if (line.toLowerCase().includes(word) && line.trim().length > 10) {
-                foundDefinition = line.trim();
-                source = `vfs:${filePath}`;
-                break;
-              }
+      for (const { filePath, content } of vfsContents) {
+        if (content && content.toLowerCase().includes(wordLow)) {
+          const lines = content.split("\n");
+          for (const line of lines) {
+            if (line.toLowerCase().includes(wordLow) && line.trim().length > 10) {
+              foundDefinition = line.trim();
+              source = `vfs:${filePath}`;
+              break;
             }
           }
-          if (foundDefinition) break;
-        } catch (e) {
-          // File does not exist or read failed, continue search
         }
+        if (foundDefinition) break;
       }
 
       // 2. Check local grounded encyclopedic explanations
@@ -196,13 +224,21 @@ export class FocusedThoughtChainEngine {
         }
       }
 
-      // 3. Check internal Graph neighbor context
+      // 3. Check internal Graph neighbor context (O(1) active/hash lookup first, then bounded scan)
       if (!foundDefinition && this.agent?.graph?.nodes) {
-        for (const node of this.agent.graph.nodes.values()) {
-          if (node.lbl && node.lbl.toLowerCase().includes(word)) {
-            foundDefinition = `Associated with ${node.lbl} in semantic network`;
-            source = "graph_neighbors";
-            break;
+        const directNode = this.agent.graph.nodes.get(Sys.hash(wordLow));
+        if (directNode && directNode.lbl) {
+          foundDefinition = `Associated with ${directNode.lbl} in semantic network`;
+          source = "graph_neighbors";
+        } else {
+          let scanned = 0;
+          for (const node of this.agent.graph.nodes.values()) {
+            if (node.lbl && node.lbl.toLowerCase().includes(wordLow)) {
+              foundDefinition = `Associated with ${node.lbl} in semantic network`;
+              source = "graph_neighbors";
+              break;
+            }
+            if (++scanned >= 512) break;
           }
         }
       }
@@ -213,20 +249,30 @@ export class FocusedThoughtChainEngine {
       // source above or the external lookup below supplies grounding.
 
       // 5. Fallback: Check public CORS-enabled Wikipedia OpenSearch if online and not in test/offline mode
-      const isTestEnv = typeof process !== "undefined" && (process.env?.NODE_ENV === "test" || process.argv?.some(a => a.includes("benchmark") || a.includes("test")));
       if (!foundDefinition && typeof fetch === "function" && !this.agent?._metabolicPaused && !this.agent?._offline && !isTestEnv) {
-        try {
-          const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(word)}&limit=1&namespace=0&format=json&origin=*`;
-          const resp = await fetch(wikiUrl, { signal: AbortSignal.timeout(350) });
-          if (resp && resp.ok) {
-            const data = await resp.json();
-            if (Array.isArray(data) && data[1] && data[1].length > 0 && data[2] && data[2][0]) {
-              foundDefinition = `Wikipedia: ${data[2][0]}`;
-              source = "wikipedia_open_search";
-            }
+        if (this._wikiForageCache.has(wordLow)) {
+          const cached = this._wikiForageCache.get(wordLow);
+          if (cached) {
+            foundDefinition = cached;
+            source = "wikipedia_open_search";
           }
-        } catch (netErr) {
-          // Graceful fallback if offline or CORS unavailable
+        } else if (netProbes < 1) {
+          netProbes++;
+          try {
+            const wikiUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(word)}&limit=1&namespace=0&format=json&origin=*`;
+            const resp = await fetch(wikiUrl, { signal: AbortSignal.timeout(95) });
+            if (resp && resp.ok) {
+              const data = await resp.json();
+              if (Array.isArray(data) && data[1] && data[1].length > 0 && data[2] && data[2][0]) {
+                foundDefinition = `Wikipedia: ${data[2][0]}`;
+                source = "wikipedia_open_search";
+              }
+            }
+          } catch (netErr) {
+            // Graceful fallback if offline or CORS unavailable
+          }
+          if (this._wikiForageCache.size >= 256) this._wikiForageCache.clear();
+          this._wikiForageCache.set(wordLow, foundDefinition || null);
         }
       }
 
@@ -1083,12 +1129,15 @@ export class FocusedThoughtChainEngine {
       /^explore logical context for\s+/i,
       /^thought conclusion:\s*/i,
       /^grounded validation confirms that\s*/i,
+      /^what\s+(?:happens|occurs|takes\s+place)\s+(?:when|if)\s+/i,
+      /^what\s+(?:is|are)\s+(?:the\s+(?:role|effect|impact|relationship)\s+of\s+)?/i,
       /^what\s+if\s+/i,
       /^at\s+what\s+(?:critical\s+)?(?:state\s+density\s+)?(?:does\s+)?(?:the\s+relationship\s+between\s+)?/i,
       /^under\s+what\s+(?:boundary\s+conditions?\s+)?(?:does\s+)?/i,
       /^in\s+what\s+(?:way\s+)?/i,
       /^does\s+the\s+homomorphic\s+functor\s+mapping\s+for\s+/i,
       /^(?:how|why|when|where)\s+(?:does|do|did|can|could|would|should|might)\s+/i,
+      /^(?:how|why|when|where)\s+/i,
       /^(?:could|would|should|can|may|might|does|do|did|will|are|is|was|were)\s+/i,
       /^analyze how\s+/i,
       /^(?:explain|describe|compare|summarize|clarify|discuss|define)\s+(?:why|how|what|when|where|which)?\s*/i,
@@ -1152,14 +1201,14 @@ export class FocusedThoughtChainEngine {
       if (strongPrepIdx > 0) {
         str = words.slice(0, strongPrepIdx).join(" ");
       } else if (words.length > 4) {
-        const prepIdx = words.findIndex((w, idx) => idx > 0 && /^(?:for|in|of|with|during|under|across|to)$/i.test(w));
+        const prepIdx = words.findIndex((w, idx) => idx > 0 && /^(?:for|in|of|with|during|under|across|to|on)$/i.test(w));
         if (prepIdx > 0) {
           str = words.slice(0, prepIdx).join(" ");
         }
       }
     }
 
-    // 5. Deduplicate adjacent repetitive words & strip trailing orphaned finite/modal verbs, prepositions, or articles
+    // 5. Deduplicate adjacent repetitive words & resolve clause-level finite verb splits into a complete NP
     const finalWords = str.replace(/[?.,!]+$/g, "").split(/\s+/).filter(w => w.length > 0);
     const deduped = [];
     for (let i = 0; i < finalWords.length; i++) {
@@ -1167,20 +1216,43 @@ export class FocusedThoughtChainEngine {
         deduped.push(finalWords[i]);
       }
     }
-    const trailingOrphanRegex = /^(?:allow|allows|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|enable|enables|prevent|prevents|promote|promotes|produce|produces|trigger|triggers|generate|generates|represent|represents|shape|shapes|affect|affects|matter|matters|could|would|should|does|not|of|with|for|to|in|on|at|or|and|the|a|an|regarding|concerning|about|around|into|onto|upon|towards?|through|from|by|as|interconnected|relative|associated|coupled|adaptive)$/i;
-    while (deduped.length > 1 && trailingOrphanRegex.test(deduped[deduped.length - 1])) {
-      deduped.pop();
-    }
-    while (deduped.length > 1 && /^(?:the|a|an)$/i.test(deduped[0])) {
-      deduped.shift();
+
+    const trailingOrphanRegex = /^(?:allow|allows|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|enable|enables|prevent|prevents|promote|promotes|produce|produces|trigger|triggers|generate|generates|represent|represents|shape|shapes|affect|affects|matter|matters|resolve|resolves|act|acts|could|would|should|does|not|of|with|for|to|in|on|at|or|and|the|a|an|regarding|concerning|about|around|into|onto|upon|towards?|through|from|by|as|interconnected|relative|associated|coupled|adaptive)$/i;
+
+    const finiteClauseVerbRegex = /^(?:shape|shapes|shaped|resolve|resolves|resolved|determine|determines|determined|govern|governs|governed|drive|drives|drove|act|acts|acted|matter|matters|affect|affects|affected|allow|allows|allowed|modulate|modulates|modulated|constrain|constrains|constrained|dissolve|dissolves|preserve|preserves|enable|enables|prevent|prevents|produce|produces|generate|generates|cause|causes|reduce|reduces|stabilize|stabilizes|transform|transforms|require|requires|improve|improves|create|creates|interact|interacts|bridge|bridges|regulate|regulates|coordinate|coordinates)$/i;
+    let resolvedTerms = deduped;
+    if (resolvedTerms.length >= 3) {
+      const verbIdx = resolvedTerms.findIndex((w, idx) => idx >= 1 && idx < resolvedTerms.length - 1 && finiteClauseVerbRegex.test(w));
+      if (verbIdx >= 1) {
+        const leftTerms = resolvedTerms.slice(0, verbIdx);
+        const rightTerms = resolvedTerms.slice(verbIdx + 1).filter((w, idx) => !(idx === 0 && /^(?:a|an|the|on|upon|to|for|into|over|within|across)$/i.test(w)));
+        if (leftTerms.length >= 2) {
+          resolvedTerms = leftTerms;
+        } else if (rightTerms.length >= 2) {
+          resolvedTerms = rightTerms;
+        } else if (leftTerms.length > 0 && !trailingOrphanRegex.test(leftTerms[leftTerms.length - 1])) {
+          resolvedTerms = leftTerms;
+        }
+      }
     }
 
-    let clean = deduped.join(" ").trim();
-    if (clean.length === 0 || trailingOrphanRegex.test(clean)) return "adaptive cognition";
-    const terms = clean.split(/\s+/);
-    if (terms.length > 4) {
-      clean = terms.slice(0, 4).join(" ");
+    while (resolvedTerms.length > 1 && trailingOrphanRegex.test(resolvedTerms[resolvedTerms.length - 1])) {
+      resolvedTerms.pop();
     }
+    while (resolvedTerms.length > 1 && /^(?:the|a|an)$/i.test(resolvedTerms[0])) {
+      resolvedTerms.shift();
+    }
+
+    if (resolvedTerms.length > 4) {
+      resolvedTerms = resolvedTerms.slice(0, 4);
+      const trailingModifierTailRegex = /^(?:adaptive|theoretical|empirical|systemic|causal|coherent|dynamic|structural|single|opposing|reciprocal|underlying)$/i;
+      while (resolvedTerms.length > 2 && (trailingOrphanRegex.test(resolvedTerms[resolvedTerms.length - 1]) || trailingModifierTailRegex.test(resolvedTerms[resolvedTerms.length - 1]))) {
+        resolvedTerms.pop();
+      }
+    }
+
+    const clean = resolvedTerms.join(" ").trim();
+    if (clean.length === 0 || trailingOrphanRegex.test(clean)) return "adaptive cognition";
     return clean.toLowerCase();
   }
 
@@ -1248,20 +1320,65 @@ export class FocusedThoughtChainEngine {
 
     // Provocation of Next Thought: Seed for the subsequent cycle
     let nextThoughtSeed;
-    const bareVerbOrNumberRegex = /^(?:allow|allows|enable|enables|prevent|prevents|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|promote|promotes|produce|produces|trigger|triggers|represent|represents|operate|operates|function|functions|synthesize|integrate|evaluate|analyze|explore|verify|validate|reconcile|compute|construct|coordinate|orchestrate|derive|infer|deduce|review|catalog|survey|examine|assess|measure|consolidate|refine|compress|recombine|perturb|generalize|establish|resolve|monitor|optimize|harmonize|explain|describe|compare|summarize|clarify|define|epistemic|foundational|retroactive|empirical|structural|operational|systemic|contextual|regarding|concerning|about|around|into|onto|upon|towards?|through|within|without|between|across|from|by|as|for|with|and|or|but|that|this|these|those|zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
-    const cleanTargetConcept = NaturalLanguageSynthesizer._groundAdjectivalConcept(targetConcept, true);
-    if (frontierConcepts.length > 0 && !bareVerbOrNumberRegex.test(frontierConcepts[0].trim()) && frontierConcepts[0].toLowerCase() !== cleanTargetConcept.toLowerCase()) {
-      const rawFrontier = FocusedThoughtChainEngine.distillCoreConcept(frontierConcepts[0]);
-      const cleanFrontier = NaturalLanguageSynthesizer._groundAdjectivalConcept(rawFrontier, true);
-      if (cleanFrontier && !bareVerbOrNumberRegex.test(cleanFrontier) && cleanFrontier.toLowerCase() !== cleanTargetConcept.toLowerCase()) {
-        nextThoughtSeed = `Investigate relational dynamics between ${cleanFrontier} and ${cleanTargetConcept}`;
-      } else {
-        nextThoughtSeed = `Synthesize deeper principles of ${cleanTargetConcept} for adaptive decision making`;
+    const bareVerbOrNumberRegex = /^(?:allow|allows|enable|enables|prevent|prevents|modulate|modulates|constrain|constrains|dissolve|dissolves|preserve|preserves|cause|causes|promote|promotes|produce|produces|trigger|triggers|represent|represents|operate|operates|function|functions|synthesize|integrate|evaluate|analyze|explore|verify|validate|reconcile|compute|construct|coordinate|orchestrate|derive|infer|deduce|review|catalog|survey|examine|assess|measure|consolidate|refine|compress|recombine|perturb|generalize|establish|resolve|resolves|monitor|optimize|harmonize|explain|describe|compare|summarize|clarify|define|happen|happens|inform|informs|assimilate|assimilates|divulge|divulges|persuade|persuades|convince|convinces|purport|purports|traverse|traverses|get|opposing|epistemic|foundational|retroactive|empirical|structural|operational|systemic|contextual|regarding|concerning|about|around|into|onto|upon|towards?|through|within|without|between|across|from|by|as|for|with|and|or|but|that|this|these|those|zero|one|two|three|four|five|six|seven|eight|nine|ten)$/i;
+    const strippedTargetConcept = String(targetConcept || "").replace(/\s+(?:within|across|between|through|under|over|into|onto|upon|with|for|of|by|to|from|at|on|in)$/i, "").trim() || "adaptive cognition";
+    const cleanTargetConcept = NaturalLanguageSynthesizer._groundAdjectivalConcept(strippedTargetConcept, true);
+    const grammar = BitIntel?.grammar;
+    const isValidNominalPhrase = (phrase) => {
+      if (!phrase || typeof phrase !== "string") return false;
+      const tr = phrase.trim();
+      if (!NaturalLanguageSynthesizer._isValidNominalConcept(tr)) return false;
+      const parts = tr.toLowerCase().split(/\s+/).filter(Boolean);
+      const head = parts[parts.length - 1];
+      if (bareVerbOrNumberRegex.test(head)) return false;
+      if (grammar && typeof grammar.getPOS === "function") {
+        const pos = grammar.getPOS(head);
+        if (pos === "VERB" || pos === "ADJECTIVE" || pos === "ADVERB" || pos === "CONJUNCTION" || pos === "PREPOSITION") {
+          return false;
+        }
       }
+      return true;
+    };
+
+    const rawFrontierCand = frontierConcepts.length > 0 ? FocusedThoughtChainEngine.distillCoreConcept(frontierConcepts[0]) : "";
+    const cleanFrontier = rawFrontierCand ? NaturalLanguageSynthesizer._groundAdjectivalConcept(rawFrontierCand, true) : "";
+    if (
+      cleanFrontier &&
+      isValidNominalPhrase(cleanFrontier) &&
+      cleanFrontier.toLowerCase() !== cleanTargetConcept.toLowerCase() &&
+      !cleanFrontier.toLowerCase().includes(cleanTargetConcept.toLowerCase()) &&
+      !cleanTargetConcept.toLowerCase().includes(cleanFrontier.toLowerCase())
+    ) {
+      nextThoughtSeed = `Investigate relational dynamics between ${cleanFrontier} and ${cleanTargetConcept}`;
     } else if (this.learningDesires.length > 0) {
-      nextThoughtSeed = this.learningDesires.shift();
+      let pickedDesire = null;
+      const isLearnableDesireTarget = (candTerm) => {
+        const t = String(candTerm || "").trim();
+        if (t.length < 3 || /^\d+(?:\.\d+)?$/.test(t)) return false;
+        const low = t.toLowerCase();
+        if (bareVerbOrNumberRegex.test(low)) return false;
+        if (Sys._KNOWN_NON_NOUN_LEXEMES?.has(low) || NaturalLanguageSynthesizer._NON_NOMINAL_TOKEN_SET?.has(low)) return false;
+        if (/^(?:happens|occurs|resolves|opposing|adaptive|theoretical|regarding|concerning)$/i.test(low)) return false;
+        if (grammar && typeof grammar.getPOS === "function") {
+          const pos = grammar.getPOS(low);
+          if (pos === "VERB" || pos === "ADJECTIVE" || pos === "ADVERB" || pos === "CONJUNCTION" || pos === "PREPOSITION" || pos === "DETERMINER" || pos === "QUANTIFIER" || pos === "PRONOUN") {
+            return false;
+          }
+        }
+        return true;
+      };
+      while (this.learningDesires.length > 0) {
+        const candDesire = this.learningDesires.shift();
+        const m = String(candDesire || "").match(/^Learn unknown concept:\s*(.+)$/i);
+        if (!m || isLearnableDesireTarget(m[1])) {
+          pickedDesire = candDesire;
+          break;
+        }
+      }
+      nextThoughtSeed = pickedDesire || `Synthesize deeper principles of ${cleanTargetConcept} for adaptive decision making`;
     } else {
-      // Actively find the strongest semantically-related adjacent neighbor or active concept
+      // Actively find the strongest semantically-related adjacent nominal concept with novelty repulsion
+      if (!Array.isArray(this._recentAdjacentConcepts)) this._recentAdjacentConcepts = [];
       const isValidAdjacentConcept = (lbl) => {
         if (!lbl || typeof lbl !== "string") return false;
         const cleanLbl = lbl.trim();
@@ -1269,14 +1386,11 @@ export class FocusedThoughtChainEngine {
         const low = cleanLbl.toLowerCase();
         if (low === cleanTargetConcept.toLowerCase() || low.includes(cleanTargetConcept.toLowerCase()) || cleanTargetConcept.toLowerCase().includes(low)) return false;
         if (bareVerbOrNumberRegex.test(low)) return false;
-        const tokens = cleanLbl.split(/\s+/).filter(Boolean);
-        if (tokens.some(t => bareVerbOrNumberRegex.test(t) && tokens.length === 1)) return false;
-        if (bareVerbOrNumberRegex.test(tokens[tokens.length - 1])) return false;
-        return tokens.length > 0 && tokens.every(t => Sys.isNaturalLanguageToken(t));
+        return isValidNominalPhrase(cleanLbl);
       };
 
       let adjacentConcept = null;
-      let bestSim = -1;
+      let bestScore = -1;
       if (this.agent?.graph) {
         const topNode = revisedSteps[0]?.node;
         const candidates = [];
@@ -1289,29 +1403,38 @@ export class FocusedThoughtChainEngine {
         if (candidates.length === 0 && this.agent.graph.activeNodeSet?.size > 0) {
           let checked = 0;
           for (const nid of this.agent.graph.activeNodeSet) {
-            if (checked++ >= 16) break;
+            if (checked++ >= 24) break;
             const actNode = this.agent.graph.nodes.get(nid);
             if (actNode && isValidAdjacentConcept(actNode.lbl)) candidates.push(actNode);
           }
         }
         for (const cand of candidates) {
-          const sim = (topNode?.sdr && cand.sdr) ? topNode.sdr.hybridSimilarity(cand.sdr) : 0.25;
-          if (sim >= 0.15 && sim > bestSim) {
-            bestSim = sim;
+          const sim = (topNode?.sdr && cand.sdr) ? topNode.sdr.hybridSimilarity(cand.sdr) : 0.30;
+          if (sim < 0.28) continue;
+          const recentIdx = this._recentAdjacentConcepts.lastIndexOf(cand.lbl.toLowerCase());
+          const recencyPenalty = recentIdx >= 0 ? 0.35 * ((recentIdx + 1) / this._recentAdjacentConcepts.length) : 0;
+          const score = sim - recencyPenalty;
+          if (score > bestScore) {
+            bestScore = score;
             adjacentConcept = cand.lbl;
           }
         }
+      }
+
+      if (adjacentConcept) {
+        this._recentAdjacentConcepts.push(adjacentConcept.toLowerCase());
+        if (this._recentAdjacentConcepts.length > 8) this._recentAdjacentConcepts.shift();
       }
 
       const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal();
       const cleanGoalDesc = activeGoal?.desc ? FocusedThoughtChainEngine.distillCoreConcept(activeGoal.desc) : null;
 
       if (adjacentConcept) {
-        nextThoughtSeed = `Explore associative implications of ${targetConcept} interconnected with ${adjacentConcept}`;
-      } else if (cleanGoalDesc && cleanGoalDesc !== targetConcept && !cleanGoalDesc.includes(targetConcept)) {
-        nextThoughtSeed = `Analyze how ${targetConcept} advances autonomous goal of ${cleanGoalDesc}`;
+        nextThoughtSeed = `Explore associative implications of ${cleanTargetConcept} interconnected with ${adjacentConcept}`;
+      } else if (cleanGoalDesc && cleanGoalDesc !== cleanTargetConcept && !cleanGoalDesc.includes(cleanTargetConcept) && isValidNominalPhrase(cleanGoalDesc)) {
+        nextThoughtSeed = `Analyze how ${cleanTargetConcept} advances autonomous goal of ${cleanGoalDesc}`;
       } else {
-        nextThoughtSeed = `Synthesize deeper principles of ${targetConcept} for adaptive decision making`;
+        nextThoughtSeed = `Synthesize deeper principles of ${cleanTargetConcept} for adaptive decision making`;
       }
     }
 
@@ -1436,7 +1559,8 @@ export class FocusedThoughtChainEngine {
         flywheel.stepCycle({
           internalSupportSteps: provenSteps.length,
           functorFidelity: 0.95,
-          evidenceValidation
+          evidenceValidation,
+          provisionalContextPartition: verificationStatus === "CONTEXT_PARTITIONED" && !evidenceValidation
         });
       } catch (e) {}
     }

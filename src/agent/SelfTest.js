@@ -15081,58 +15081,65 @@ export class SelfTest {
       if (!gov) {
         throw new Error("CognitiveGovernor not instantiated on agent");
       }
+      const savedRolling = Array.isArray(gov.rollingEvents) ? gov.rollingEvents.slice() : [];
+      const savedStreak = gov.consecutiveLowRatioStreak || 0;
 
-      // 1. Verify Nominal Efficiency
-      gov.rollingEvents = [];
-      gov.recordYield("TEST");
-      gov.recordInference("TEST");
-      gov.recordYield("TEST");
-      gov.recordInference("TEST");
-      const iyrNominal = gov.calculateIYR();
-      if (iyrNominal < 0.4) {
-        throw new Error(`Expected nominal IYR around 0.5, got ${iyrNominal}`);
-      }
+      try {
+        // 1. Verify Nominal Efficiency
+        gov.rollingEvents = [];
+        gov.recordYield("TEST");
+        gov.recordInference("TEST");
+        gov.recordYield("TEST");
+        gov.recordInference("TEST");
+        const iyrNominal = gov.calculateIYR();
+        if (iyrNominal < 0.4) {
+          throw new Error(`Expected nominal IYR around 0.5, got ${iyrNominal}`);
+        }
 
-      // 2. Drive IYR below efficiency threshold (< 0.25)
-      gov.rollingEvents = [];
-      gov.recordYield("COOP");
-      for (let i = 0; i < 8; i++) {
-        gov.recordInference("INFER_BURST");
-      }
-      const iyrLow = gov.calculateIYR();
-      if (iyrLow > gov.minEfficiencyThreshold) {
-        throw new Error(`Failed to simulate low IYR: ${iyrLow}`);
-      }
+        // 2. Drive IYR below efficiency threshold (< 0.25)
+        gov.rollingEvents = [];
+        gov.recordYield("COOP");
+        for (let i = 0; i < 8; i++) {
+          gov.recordInference("INFER_BURST");
+        }
+        const iyrLow = gov.calculateIYR();
+        if (iyrLow > gov.minEfficiencyThreshold) {
+          throw new Error(`Failed to simulate low IYR: ${iyrLow}`);
+        }
 
-      // 3. Test checkAndGovern No-Op Injection
-      const prevNoOps = gov.totalNoOpsInjected;
-      const govRes = await gov.checkAndGovern("REASONING");
-      if (!govRes.governed || (govRes.action !== "NO_OP" && govRes.action !== "STATE_RESET")) {
-        throw new Error(`Cognitive Governor failed to govern on low IYR: ${JSON.stringify(govRes)}`);
-      }
-      if (gov.totalNoOpsInjected <= prevNoOps && gov.totalStateResetsInjected === 0) {
-        throw new Error(`Cognitive Governor failed to increment injection counters`);
-      }
+        // 3. Test checkAndGovern No-Op Injection
+        const prevNoOps = gov.totalNoOpsInjected;
+        const govRes = await gov.checkAndGovern("REASONING");
+        if (!govRes.governed || (govRes.action !== "NO_OP" && govRes.action !== "STATE_RESET")) {
+          throw new Error(`Cognitive Governor failed to govern on low IYR: ${JSON.stringify(govRes)}`);
+        }
+        if (gov.totalNoOpsInjected <= prevNoOps && gov.totalStateResetsInjected === 0) {
+          throw new Error(`Cognitive Governor failed to increment injection counters`);
+        }
 
-      // 4. Test State-Reset Injection on Critical Breach
-      gov.rollingEvents = [];
-      for (let i = 0; i < 20; i++) {
-        gov.recordInference("HEAVY_DEDUCTION");
-      }
-      const resetRes = await gov.checkAndGovern("STUCK_RUMINATION");
-      if (!resetRes.governed || resetRes.action !== "STATE_RESET") {
-        throw new Error(`Cognitive Governor failed to inject state reset on critical breach: ${JSON.stringify(resetRes)}`);
-      }
+        // 4. Test State-Reset Injection on Critical Breach
+        gov.rollingEvents = [];
+        for (let i = 0; i < 20; i++) {
+          gov.recordInference("HEAVY_DEDUCTION");
+        }
+        const resetRes = await gov.checkAndGovern("STUCK_RUMINATION");
+        if (!resetRes.governed || resetRes.action !== "STATE_RESET") {
+          throw new Error(`Cognitive Governor failed to inject state reset on critical breach: ${JSON.stringify(resetRes)}`);
+        }
 
-      // 5. Verify Telemetry & Status Reporting
-      const status = gov.getStatus();
-      if (typeof status.iyr !== "number" || status.totalInferences < 10 || status.totalYields < 1) {
-        throw new Error(`Cognitive Governor status reporting invalid statistics: ${JSON.stringify(status)}`);
+        // 5. Verify Telemetry & Status Reporting
+        const status = gov.getStatus();
+        if (typeof status.iyr !== "number" || status.totalInferences < 10 || status.totalYields < 1) {
+          throw new Error(`Cognitive Governor status reporting invalid statistics: ${JSON.stringify(status)}`);
+        }
+
+        await VFS.append("/memory/scratchpad.txt", `\n[Phase 625 Test] Verified Cognitive Governor: Hard monitor calculating Inference-to-Yield Ratio (IYR), injecting no-op cycles and state-reset commands on efficiency breaches.\n`);
+
+        return "Phase 625 verified: Cognitive Governor & Inference-to-Yield Ratio hard monitor operational; verified rolling IYR calculation, automated No-Op cycle injection, and critical State-Reset command intervention.";
+      } finally {
+        gov.rollingEvents = savedRolling;
+        gov.consecutiveLowRatioStreak = savedStreak;
       }
-
-      await VFS.append("/memory/scratchpad.txt", `\n[Phase 625 Test] Verified Cognitive Governor: Hard monitor calculating Inference-to-Yield Ratio (IYR), injecting no-op cycles and state-reset commands on efficiency breaches.\n`);
-
-      return "Phase 625 verified: Cognitive Governor & Inference-to-Yield Ratio hard monitor operational; verified rolling IYR calculation, automated No-Op cycle injection, and critical State-Reset command intervention.";
     });
 
     this.registerTest("Phase 627: Starvation-Free Task Queue Priority Scheduler Verification", async (agent) => {

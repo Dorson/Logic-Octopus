@@ -1217,6 +1217,100 @@ export const Sys = {
     if (!Array.isArray(tokens)) return [];
     return tokens.filter((t) => Sys.isNaturalLanguageToken(t));
   },
+
+  isUnsegmentedCompoundWord: (token) => {
+    if (!token || typeof token !== "string") return false;
+    const w = token.trim().toLowerCase();
+    if (w.length < 12 || !/^[a-z]+$/.test(w)) return false;
+    const compoundRoots = [
+      "garbage", "collection", "memory", "consolidation", "knowledge", "graph",
+      "thought", "chain", "working", "bitwise", "semantic", "cloud", "adaptive",
+      "cognition", "causal", "discovery", "boundary", "condition", "conditions",
+      "system", "stability", "neural", "network", "state", "space", "global",
+      "workspace", "active", "inference", "feedback", "loop", "error", "handler",
+      "data", "base", "word", "salad", "logic", "model", "domain", "concept",
+      "learning", "reasoning", "evidence", "entropy", "coherence", "dynamic",
+      "dynamics", "epistemic", "dialectic", "synthesis", "pattern", "process"
+    ];
+    for (const r1 of compoundRoots) {
+      if (!w.startsWith(r1)) continue;
+      const rest = w.slice(r1.length);
+      if (rest.length < 4) continue;
+      for (const r2 of compoundRoots) {
+        if (rest === r2 || (rest.startsWith(r2) && rest.length - r2.length >= 4 && compoundRoots.includes(rest.slice(r2.length)))) {
+          return true;
+        }
+      }
+    }
+    return false;
+  },
+
+  _KNOWN_NON_NOUN_LEXEMES: new Set([
+    "divulge", "divulges", "divulged", "divulging",
+    "persuade", "persuades", "persuaded", "persuading",
+    "convince", "convinces", "convinced", "convincing",
+    "purport", "purports", "purported", "purporting",
+    "compare", "compares", "compared", "comparing",
+    "traverse", "traverses", "traversed", "traversing",
+    "inform", "informs", "informed", "informing",
+    "assimilate", "assimilates", "assimilated", "assimilating",
+    "reconcile", "reconciles", "reconciled", "reconciling",
+    "stabilize", "stabilizes", "stabilized", "stabilizing",
+    "clarify", "clarifies", "clarified", "clarifying",
+    "confirm", "confirms", "confirmed", "confirming",
+    "absorb", "absorbs", "absorbed", "absorbing",
+    "happens", "happen", "happened", "happening",
+    "resolves", "resolve", "resolved", "resolving",
+    "opposing", "opposed", "oppose", "opposes",
+    "epizootic", "polysynthetic", "flabbergasted", "thickheaded",
+    "deliquescent", "amalgamated", "smelted", "stewing", "ice-clogged",
+    "get-up", "check-in", "dumper", "preponderance", "kprobe", "peptide",
+    "fossilization", "flanger", "ost",
+    "agree", "agrees", "agreed", "agreeing",
+    "disagree", "disagrees", "disagreed", "disagreeing",
+    "react", "reacts", "reacted", "reacting",
+    "respond", "responds", "responded", "responding",
+    "decide", "decides", "decided", "deciding",
+    "assume", "assumes", "assumed", "assuming",
+    "believe", "believes", "believed", "believing",
+    "conclude", "concludes", "concluded", "concluding",
+    "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish"
+  ]),
+
+  _NOMINAL_ING_ALLOWLIST: new Set([
+    "reasoning", "learning", "meaning", "understanding", "thinking", "encoding",
+    "decoding", "routing", "coupling", "sensing", "binding", "timing", "scaling",
+    "sampling", "planning", "modeling", "tracking", "training", "computing",
+    "processing", "grounding", "pruning", "clustering", "branching", "foraging",
+    "mapping", "filtering", "masking", "ranking", "gating", "pacing", "feeling",
+    "being", "finding", "warning", "setting", "string", "ring", "wing", "spring"
+  ]),
+
+  _NOMINAL_ED_ALLOWLIST: new Set([
+    "seed", "feed", "speed", "need", "deed", "weed", "reed", "breed", "creed",
+    "thread", "head", "bed", "shed", "sled"
+  ]),
+
+  _NOMINAL_IC_ALLOWLIST: new Set([
+    "logic", "topic", "metric", "fabric", "critic", "heuristic", "clinic",
+    "ethic", "static", "panic", "mosaic", "dialectic", "arithmetic", "rhetoric",
+    "dynamic", "semantic", "music", "physics", "mathematics", "statistics",
+    "diagnostics", "semantics", "dynamics", "economics", "mechanics",
+    "robotics", "informatics", "cybernetics", "thermodynamics", "mechatronics"
+  ]),
+
+  isNominalLexeme: (token, allowPhraseHead = false) => {
+    if (!token || typeof token !== "string") return false;
+    const w = token.trim().toLowerCase();
+    if (!w || w.length < 2) return false;
+    if (Sys._KNOWN_NON_NOUN_LEXEMES.has(w)) return false;
+    if (Sys.isUnsegmentedCompoundWord(w)) return false;
+    if (w.endsWith("ed") && w.length > 4 && !Sys._NOMINAL_ED_ALLOWLIST.has(w)) return false;
+    if (w.endsWith("ing") && w.length > 5 && !allowPhraseHead && !Sys._NOMINAL_ING_ALLOWLIST.has(w)) return false;
+    if (w.endsWith("ic") && w.length > 4 && !Sys._NOMINAL_IC_ALLOWLIST.has(w)) return false;
+    if (/(?:ous|ify|ize|ise)$/i.test(w) && w.length > 5) return false;
+    return true;
+  },
 };
 
 // Precomputed Shannon Entropy for any popcount in [0, 256]. Bypasses all Math.log2 / float division calls.

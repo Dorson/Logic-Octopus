@@ -25,12 +25,17 @@ export class GlobalWorkspaceOrchestrator {
     this.episodicTrace = [];
     this.maxTraceLength = 8;
     this.continuityIndex = 1.0;
+    this._recentAttractorMask = SDR.acquire();
   }
 
   destroy() {
     if (this.globalWorkspaceSDR) {
       SDR.release(this.globalWorkspaceSDR);
       this.globalWorkspaceSDR = null;
+    }
+    if (this._recentAttractorMask) {
+      SDR.release(this._recentAttractorMask);
+      this._recentAttractorMask = null;
     }
     for (const candidate of this.candidates.values()) {
       if (candidate && candidate.sdr) {
@@ -48,7 +53,7 @@ export class GlobalWorkspaceOrchestrator {
    * Modules submit their current thought/state to the orchestrator.
    * Supports both (moduleName, candidateSDR, priority) and descriptor objects ({ source, sdr, salience, detail }).
    */
-  submitCandidate(moduleNameOrObj, candidateSDR = null, priority = 1.0, options = null) {
+  submitCandidate(moduleNameOrObj, candidateSDR = null, priority = 1.0, options = null, fallbackConcept = null) {
     let moduleName = moduleNameOrObj;
     let sdr = candidateSDR;
     let prio = priority;
@@ -68,6 +73,10 @@ export class GlobalWorkspaceOrchestrator {
       }
     } else if (options && typeof options === "object") {
       concept = options.concept || options.detail || options.desc || null;
+    } else if (typeof fallbackConcept === "string" && fallbackConcept.trim()) {
+      concept = fallbackConcept.trim();
+    } else if (typeof options === "string" && options.trim()) {
+      concept = options.trim();
     }
 
     if (!sdr || !sdr.b) {
@@ -279,23 +288,78 @@ export class GlobalWorkspaceOrchestrator {
                 }
               }
 
-              // 4. Anti-rumination: if same concept repeated in recent ignitions, branch to adjacent neighbor
+              // 4. Anti-rumination with fixed nodes.get lookup, POS/nominal hygiene, and orthogonal novelty repulsion
               if (!this._recentGroundedConcepts) this._recentGroundedConcepts = [];
-              if (groundedConcept && this._recentGroundedConcepts.slice(-2).every(c => c === groundedConcept)) {
-                const gNode = this.agent.graph.findId(groundedConcept);
+              const recentSlice = this._recentGroundedConcepts.slice(-4);
+              const isRepeating = Boolean(groundedConcept) && (
+                (this._recentGroundedConcepts.length >= 2 && this._recentGroundedConcepts.slice(-2).every(c => c === groundedConcept)) ||
+                recentSlice.filter(c => c === groundedConcept).length >= 2
+              );
+              if (isRepeating) {
+                const gId = typeof this.agent.graph.findId === "function" ? this.agent.graph.findId(groundedConcept) : Sys.hash(groundedConcept.toLowerCase());
+                const gNode = gId ? this.agent.graph.nodes.get(gId) : null;
+                const neighborPool = [];
                 if (gNode && gNode.oIds && gNode.oIds.length > 0) {
                   for (const nId of gNode.oIds) {
                     const neighbor = this.agent.graph.nodes.get(nId);
-                    if (neighbor && neighbor.lbl && neighbor.lbl !== groundedConcept && !this._recentGroundedConcepts.includes(neighbor.lbl)) {
-                      groundedConcept = neighbor.lbl;
-                      break;
+                    if (neighbor) neighborPool.push(neighbor);
+                  }
+                }
+                if (neighborPool.length === 0 && this.agent.graph.activeNodeSet?.size > 0) {
+                  let scanned = 0;
+                  for (const actId of this.agent.graph.activeNodeSet) {
+                    if (scanned++ >= 24) break;
+                    const actNode = this.agent.graph.nodes.get(actId);
+                    if (actNode) neighborPool.push(actNode);
+                  }
+                }
+
+                let bestNeighbor = null;
+                let bestNoveltyScore = -Infinity;
+                for (const neighbor of neighborPool) {
+                  const nLbl = neighbor?.lbl ? neighbor.lbl.trim() : "";
+                  if (!nLbl || nLbl.toLowerCase() === groundedConcept.toLowerCase()) continue;
+                  if (nLbl.includes("Module") || nLbl.includes("Engine") || nLbl.startsWith("tool:") || nLbl.startsWith("file:")) continue;
+                  if (nLbl.split(/\s+/).length > 4) continue;
+                  if (!NaturalLanguageSynthesizer._isValidNominalConcept(nLbl)) continue;
+
+                  const recentHit = this._recentGroundedConcepts.includes(nLbl);
+                  let maskOverlap = 0;
+                  if (neighbor.sdr && this._recentAttractorMask) {
+                    const nPop = typeof neighbor.sdr.popcount === "function" ? neighbor.sdr.popcount() : Bitwise.popcount256(neighbor.sdr.b, 0);
+                    if (nPop > 0) {
+                      maskOverlap = Bitwise.popcountAnd(neighbor.sdr.b, this._recentAttractorMask.b) / nPop;
                     }
                   }
+                  const degreeBonus = Math.min(0.25, ((neighbor.oIds?.length || 0) * 0.04));
+                  const score = (recentHit ? -1.5 : 1.0) - maskOverlap + degreeBonus;
+                  if (score > bestNoveltyScore) {
+                    bestNoveltyScore = score;
+                    bestNeighbor = nLbl;
+                  }
+                }
+                if (bestNeighbor) {
+                  groundedConcept = bestNeighbor;
                 }
               }
               if (groundedConcept) {
                 this._recentGroundedConcepts.push(groundedConcept);
                 if (this._recentGroundedConcepts.length > 8) this._recentGroundedConcepts.shift();
+                if (this._recentAttractorMask) {
+                  const selId = typeof this.agent.graph.findId === "function" ? this.agent.graph.findId(groundedConcept) : Sys.hash(groundedConcept.toLowerCase());
+                  const selNode = selId ? this.agent.graph.nodes.get(selId) : null;
+                  const selSDR = selNode?.sdr || SDR.simHash(groundedConcept);
+                  if (this._recentGroundedConcepts.length <= 1) {
+                    this._recentAttractorMask.copyFrom(selSDR);
+                  } else {
+                    for (let wi = 0; wi < 8; wi++) {
+                      // Retain saturated subspace bits across recent cycle while gradually rotating via blend
+                      this._recentAttractorMask.b[wi] = (this._recentAttractorMask.b[wi] | selSDR.b[wi]) >>> 0;
+                    }
+                    this._recentAttractorMask.sparsify(48);
+                  }
+                  if (!selNode?.sdr) SDR.release(selSDR);
+                }
               }
 
               const seedTopic = groundedConcept || "adaptive cognition";

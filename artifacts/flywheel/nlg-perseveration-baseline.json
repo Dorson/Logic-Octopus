@@ -1,0 +1,362 @@
+{
+  "label": "baseline",
+  "timestamp": "2026-12-15T01:33:22.497Z",
+  "bootTimeMs": 9608,
+  "pageErrors": [],
+  "latenciesMs": {
+    "thoughtChainP50": 70.5,
+    "thoughtChainP95": 429.3,
+    "semanticCloudP50": 2.2,
+    "semanticCloudP95": 3.2,
+    "workspaceOrchestrateP50": 5,
+    "workspaceOrchestrateP95": 5.8
+  },
+  "selfTests": {
+    "passed": 7,
+    "total": 9,
+    "results": [
+      {
+        "name": "Phase 625: Cognitive Governor & Inference-to-Yield Ratio Verification",
+        "found": true,
+        "passed": true,
+        "message": "Phase 625 verified: Cognitive Governor & Inference-to-Yield Ratio hard monitor operational; verified rolling IYR calculation, automated No-Op cycle injection, and critical State-Re"
+      },
+      {
+        "name": "Phase 637: Dialectic Contradiction Resolution, Higher-Order Synthesis & Causal Potentiation Verification",
+        "found": true,
+        "passed": true,
+        "message": "Phase 637 verified: Dialectic hypothesis generation operational; Pass 3 forms a triad, but context partitioning remains explicitly unverified and does not award wisdom or contract "
+      },
+      {
+        "name": "Phase 641: Provenance-Only Source Observation Ledger",
+        "found": true,
+        "passed": true,
+        "message": "Phase 641 verified: 2 source observations persisted and reloaded with provenance metadata; credential redaction and local-URL rejection passed; forged receipt rejected; validated e"
+      },
+      {
+        "name": "Phase 642: Epistemic Artifact Synthesis, Structured VFS Goal Production & Real-Time Thought Telemetry",
+        "found": true,
+        "passed": true,
+        "message": "Phase 642 verified: Epistemic artifact persistence and telemetry operational; unverified material remains provisional and cannot enter durable verified theorem / dialectic catalogs"
+      },
+      {
+        "name": "Phase 647: Clausal Subject Agreement & Preposition-Disambiguated Punctuation Reasoning",
+        "found": true,
+        "passed": true,
+        "message": "Phase 647 verified: Clausal Subject Agreement & Preposition-Disambiguated Punctuation Reasoning operational; confirmed 100% accurate 3rd-person singular verb agreement for action-g"
+      },
+      {
+        "name": "Phase 648: Alphanumeric Hash vs Semantic Token Disambiguator & Base-36 Invariant Protection",
+        "found": true,
+        "passed": true,
+        "message": "Phase 648 verified: Alphanumeric Hash vs Semantic Token Disambiguator operational; guaranteed 100% precision, zero false positives on natural vocabulary words, and verified base-36"
+      },
+      {
+        "name": "Phase 649: Salient Noun-Phrase Deconstruction & Gated Semantic Cloud Distillation",
+        "found": true,
+        "passed": false,
+        "error": "Failed to extract salient noun phrase chunks from action goal: [\"fossilization\",\"tenure\",\"hesitation\"]."
+      },
+      {
+        "name": "Phase 650: Thematic Role Adjective Nominalization & Epistemic Frame Inquiry Realizer",
+        "found": true,
+        "passed": true,
+        "message": "Phase 650 verified: Thematic Role Adjective Nominalization & Epistemic Frame Inquiry Realizer operational; verified 100% fluent noun phrase nominalization, zero \"a logical\" defects"
+      },
+      {
+        "name": "Epistemic Context & Semantic Anchoring",
+        "found": false,
+        "passed": false,
+        "error": "Test not found"
+      }
+    ]
+  },
+  "liveFeedAudit": {
+    "totalFeedLines": 150,
+    "uniqueFeedLinesCount": 112,
+    "repetitionRatio": 0.2533,
+    "perseverationLogCount": 0,
+    "governorNoOpCount": 2,
+    "gwIgnitionCount": 0,
+    "gwUniqueRatio": 1,
+    "verbInNounSlotFeedHits": 0,
+    "verbInNounSlotSamples": [],
+    "unsegmentedFeedHits": 1,
+    "unsegmentedSamples": [
+      {
+        "line": "[THK_CHAIN] [Thought Chain #13 Complete in 97.9ms | Status: INTERNAL_SUPPORT | Internal Progress: 0.83]\n  Tools Selected: [MEMORY_KNOWLEDGE_RETRIEVAL, CAUSAL_LOGIC]\n  Demand-Driven",
+        "hits": [
+          "garbagecollection"
+        ]
+      }
+    ],
+    "blindSuffixFeedHits": 0,
+    "offDomainFeedHits": 0,
+    "offDomainSamples": [],
+    "recentLines": [
+      "[EXPERIENCE] [Inquiry Recorded] Internal outcome CONTEXT_PARTITIONED is unverified; experience +1, wisdom unchanged (0).",
+      "[VFS] File saved to VFS: [/artifacts/epistemic_brief_art_1797298401786_94a1f261.json]. Available for on-demand chunk scanning and search.",
+      "[ARTIFACT] [Epistemic Artifact #16] Committed: /artifacts/epistemic_brief_art_1797298401786_94a1f261.json [UNVERIFIED_INTERNAL | Gain: 0]",
+      "[THK_CHAIN] [Thought Chain #16 Complete in 287.0ms | Status: CONTEXT_PARTITIONED | Internal Progress: 0.88]\n  Tools Selected: [LOGIC_CORE_DEDUCTION, CAUSAL_LOGIC]\n  Demand-Driven Core Updates: [logicCore]\n  Steps: 2 | Branches Evaluated: 6 | Mind-Changes: 1\n  Conclusion: Candidate dialectic synthesis (not factually resolved): Conditional scope separation reconciles thermodynamics with axioms under distinct boundary constraints (internal cloud coherence: 65.2%). Decision reached via LOGIC_CORE_DEDUCTION: ACCEPTED_BRANCH_ALPHA.\n  Next Seed: \"Learn unknown concept: axioms\"",
+      "[ARTIFACT] [Epistemic Artifact #17] Committed: /artifacts/epistemic_brief_art_1797298401790_e8f71e0b.json [UNVERIFIED_INTERNAL | Gain: 0]",
+      "[DEBATE] Initiating Internal Natural Language Dialectic Debate on: \"Explore logical context for [ice melt]\"",
+      "[DEBATE] Round 1 Dialectic:\n  Thesis: \"Explore logical context for [ice melt]\"\n  Antithesis: \"The premise explore might collapse when exposed to systemic effects of heat.\"\n  Bitwise Dissonance: 0.633",
+      "[DEBATE] Synthesized proposition Octet cloud coherence: 0.241",
+      "[DEBATE] Round 2 Dialectic:\n  Thesis: \"The premise explore might collapse when exposed to systemic effects of heat.\"\n  Antithesis: \"In alternative scenarios, premise produces inverse logical consequences.\"\n  Bitwise Dissonance: 0.412",
+      "[DEBATE] Dialectic Debate Concluded in 3 rounds. Higher-Order Synthesis: \"The premise explore might collapse when exposed to systemic effects of heat.\"",
+      "[SYS] [Cognitive Governor] Injected No-Op Cycle (IYR: 11.5% < 22%). Cooling scheduler load.",
+      "[DRIVE] Drives (PID Allostasis): C:0.50 S:0.30 P:0.18 O:0.43 [Load: 0.08]",
+      "[WORKSPACE] OctetForestMentalSpace broadcasted multi-tier SDR (Density: 22/256, Coherence: 0.72, Entropy: 0.42, Φ_MIP: 0.000).",
+      "[THK] Octet Forest SIMD Option Cloud: [L3:domain sentence thermodynamic -> L2:sentence thermodynamic dissipation -> L1:coherence -> L0:procedure] (Confidence: 0.57, Plausibility: 39%, Cloud: 32 paths)",
+      "[META] Global Workspace: Ignition in 'GoalManager' (Causal dependency bindings within function as a fundamental framework that influences mechatronics, thereby establishing balanced coherence. Consequently, this dynamic regulates mechatronics and a socialization within the context of active inferential reasoning.)."
+    ]
+  },
+  "nlgQualityAudit": {
+    "truncatedDistillCount": 1,
+    "truncatedDistills": [
+      {
+        "prompt": "How do boundary conditions shape adaptive system stability",
+        "distilled": "boundary conditions shape adaptive"
+      }
+    ],
+    "verbInNounSlotOutputCount": 0,
+    "unsegmentedOutputCount": 1,
+    "offDomainOutputCount": 1,
+    "epizooticNominalAccepted": true,
+    "divulgeNominalAccepted": true,
+    "compareNominalAccepted": true,
+    "garbagecollectionNominalAccepted": true,
+    "epizooticBlindGround": "epizootic trajectories"
+  },
+  "controlledSample": {
+    "poolDelta": 0,
+    "workspaceConceptsUsed": [
+      "causal dependency bindings",
+      "causal dependency bindings",
+      "causal dependency bindings",
+      "causal dependency bindings",
+      "causal dependency bindings",
+      "causal dependency bindings"
+    ],
+    "governorStatus": {
+      "iyr": 0.12,
+      "minEfficiencyThreshold": 0.22,
+      "criticalThreshold": 0.1,
+      "totalInferences": 59,
+      "totalYields": 15,
+      "totalNoOpsInjected": 8,
+      "totalStateResetsInjected": 4,
+      "consecutiveLowRatioStreak": 0,
+      "recentHistory": [
+        {
+          "action": "STATE_RESET",
+          "iyr": 0,
+          "timestamp": 1797298392913,
+          "reason": "Critical low Inference-to-Yield Ratio (0.0% < 24%) in state [ONLINE]"
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.125,
+          "timestamp": 1797298393252,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.2,
+          "timestamp": 1797298393584,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.23076923076923078,
+          "timestamp": 1797298394309,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.2222222222222222,
+          "timestamp": 1797298395815,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.22727272727272727,
+          "timestamp": 1797298396906,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.23076923076923078,
+          "timestamp": 1797298397998,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.22580645161290322,
+          "timestamp": 1797298399334,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "NO_OP",
+          "iyr": 0.1111111111111111,
+          "timestamp": 1797298401280,
+          "reason": "Inference-to-Yield Ratio fell below threshold; injecting No-Op cycle."
+        },
+        {
+          "action": "STATE_RESET",
+          "iyr": 0,
+          "timestamp": 1797298401283,
+          "reason": "Critical low Inference-to-Yield Ratio (0.0% < 22%) in state [STUCK_RUMINATION]"
+        },
+        {
+          "action": "STATE_RESET",
+          "iyr": 0.045454545454545456,
+          "timestamp": 1797298401351,
+          "reason": "Critical low Inference-to-Yield Ratio (4.5% < 22%) in state [ONLINE]"
+        },
+        {
+          "action": "STATE_RESET",
+          "iyr": 0.08333333333333333,
+          "timestamp": 1797298401698,
+          "reason": "Critical low Inference-to-Yield Ratio (8.3% < 22%) in state [ONLINE]"
+        }
+      ]
+    },
+    "continuousSeeds": [
+      "Explore associative implications of causal dependency bindings interconnected with memory",
+      "Explore associative implications of epistemic boundary conditions within interconnected with assimilate",
+      "Investigate relational dynamics between boundary and boundary conditions",
+      "Explore associative implications of memory consolidation interconnected with garbagecollection",
+      "Investigate relational dynamics between memory and memory directory",
+      "Explore associative implications of empirical evidence resolves theoretical interconnected with inform"
+    ],
+    "thoughtOutputs": [
+      {
+        "prompt": "How do boundary conditions shape adaptive system stability",
+        "distilled": "boundary conditions shape adaptive",
+        "conclusion": "Internally supported hypothesis: Boundary conditions shape adaptive functions as an essential foundation that bridges a traverse, thereby establishing balanced coherence. Decision reached via LOGIC_CORE_DEDUCTION: ACCEPTED_BRANCH_ALPHA.",
+        "nextSeed": "Investigate relational dynamics between boundary and boundary conditions shape adaptive",
+        "cloudSent": "How do boundary conditions shape an adaptive system stability coherently synthesizes dynamic ice-clogged trajectories within active inferential reasoning?",
+        "cloudObjects": [
+          "thickheaded",
+          "smelted",
+          "stewing",
+          "deliquescent",
+          "amalgamated"
+        ],
+        "cloudRelated": [
+          "thickheaded",
+          "smelted",
+          "stewing",
+          "deliquescent",
+          "amalgamated"
+        ]
+      },
+      {
+        "prompt": "Compare memory consolidation with semantic graph compression",
+        "distilled": "memory consolidation",
+        "conclusion": "Internally supported hypothesis: Memory consolidation adaptively integrates coherent flabbergasted trajectories within active inferential reasoning. Decision reached via CATEGORICAL_LOGIC: ACCEPTED_BRANCH_ALPHA.",
+        "nextSeed": "Explore associative implications of memory consolidation interconnected with garbagecollection",
+        "cloudSent": "Compare memory consolidation with semantic graph compression actively manifests emergent flabbergasted trajectories within the broader cognitive architecture. Consequently, this dynamic structures flabbergasted trajectories and a pathway relative to systemic causal models.",
+        "cloudObjects": [
+          "flabbergasted",
+          "development",
+          "pathway",
+          "flanger",
+          "ost"
+        ],
+        "cloudRelated": [
+          "flabbergasted",
+          "development",
+          "pathway",
+          "flanger",
+          "ost"
+        ]
+      },
+      {
+        "prompt": "Explain why causal invariant discovery matters for autonomous reasoning",
+        "distilled": "causal invariant discovery",
+        "conclusion": "Internally supported hypothesis: Causal invariant discovery functions as a fundamental principle that coordinates a dumper, thus supporting consistent stability. Decision reached via DIALECTIC_SYNTHESIS: ACCEPTED_BRANCH_BETA.",
+        "nextSeed": "Explore associative implications of causal invariant discovery interconnected with get",
+        "cloudSent": "Explain why causal invariant discovery matters for autonomous reasoning dynamically bridge a fundamental dumper within the broader cognitive architecture. Consequently, this dynamic generates a dumper and working memory across epistemic verification networks.",
+        "cloudObjects": [
+          "dumper",
+          "working memory"
+        ],
+        "cloudRelated": [
+          "dumper",
+          "working memory"
+        ]
+      },
+      {
+        "prompt": "What happens when opposing constraints act on a single system",
+        "distilled": "what happens when opposing",
+        "conclusion": "Frontier exploration generated preliminary semantic constraints for what happens when opposing (internal cloud coherence: 43.9%). Decision reached via WORLD_MODEL_SIMULATION: ACCEPTED_BRANCH_BETA.",
+        "nextSeed": "Learn unknown concept: happens",
+        "cloudSent": "The What happens when opposing constraints act on a single system coherently calibrates an underlying get-up within active inferential reasoning. Consequently, this dynamic reinforces a get-up and a persuade within epistemic verification networks.",
+        "cloudObjects": [
+          "get-up",
+          "persuade",
+          "convince",
+          "purport"
+        ],
+        "cloudRelated": [
+          "get-up",
+          "persuade",
+          "convince",
+          "purport"
+        ]
+      },
+      {
+        "prompt": "Describe how empirical evidence resolves theoretical ambiguity",
+        "distilled": "empirical evidence resolves theoretical",
+        "conclusion": "Internally supported hypothesis: Empirical evidence resolves theoretical reciprocally transforms vital catchment trajectories across active inferential reasoning. Decision reached via DIALECTIC_SYNTHESIS: ACCEPTED_BRANCH_ALPHA.",
+        "nextSeed": "Learn unknown concept: opposing",
+        "cloudSent": "Describe how empirical evidence resolves theoretical ambiguity reciprocally stabilizes an interconnected quantifier throughout the broader cognitive architecture. Consequently, this dynamic transforms a quantifier and polysynthetic trajectories via active inferential reasoning.",
+        "cloudObjects": [
+          "quantifier",
+          "polysynthetic"
+        ],
+        "cloudRelated": [
+          "quantifier",
+          "polysynthetic"
+        ]
+      },
+      {
+        "prompt": "Catalog memory directory for active artifacts",
+        "distilled": "memory directory",
+        "conclusion": "Internally supported hypothesis: Memory directory coherently regulates a fundamental superplanet across the broader cognitive architecture. Consequently, this dynamic manifests a pulsatance and an apogalacticum relative to active inferential reasoning. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_ALPHA.",
+        "nextSeed": "Learn unknown concept: resolves",
+        "cloudSent": "Catalog memory directory for active artifacts adaptively generates a vital fossilization relative to the broader cognitive architecture. Consequently, this dynamic coordinates a fossilization and a tenure within the context of systemic causal models.",
+        "cloudObjects": [
+          "fossilization",
+          "tenure",
+          "hesitation"
+        ],
+        "cloudRelated": [
+          "fossilization",
+          "tenure",
+          "hesitation"
+        ]
+      }
+    ]
+  },
+  "gates": {
+    "zeroPageErrors": true,
+    "phase649Passed": false,
+    "allTargetSelfTestsPassed": false,
+    "zeroTruncatedDistills": false,
+    "rejectsVerbAndCompoundNominals": false,
+    "noBlindUnknownAdjSuffixHallucination": false,
+    "zeroPerseverationLoopsInLiveFeed": true,
+    "zeroGovernorNoOpFlooding": false,
+    "zeroVerbInNounSlotDefects": true,
+    "zeroUnsegmentedCompoundLeaks": false,
+    "zeroOffDomainWordSaladLeaks": false,
+    "workspaceRotationDiversity": false,
+    "thoughtChainP95Under150ms": false,
+    "semanticCloudP95Under25ms": true
+  },
+  "passedGateCount": 4,
+  "totalGateCount": 14
+}

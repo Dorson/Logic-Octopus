@@ -403,7 +403,8 @@ export class SemanticDataLoader {
         "minus", "plus", "equals", "versus", "vla", "academy", "conservatory", "seminary", "monastery", "convent", "abbey",
         "socrates", "plato", "aristotle", "sheldon", "allah", "fulfill", "fulfil", "pander",
         "fermi", "kepler", "hubble", "chandra", "tisagenlecleucel", "axicabtagene", "scfv", "modify", "modifies", "modified", "pitch-black",
-        "amoc", "aabw", "enso", "daft", "gigantic", "oversized", "regard", "talk"
+        "amoc", "aabw", "enso", "daft", "gigantic", "oversized", "regard", "talk",
+        "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish"
       ]);
       for (let i = 0; i < subTotal; i++) {
         const line = linesToProcess[i];

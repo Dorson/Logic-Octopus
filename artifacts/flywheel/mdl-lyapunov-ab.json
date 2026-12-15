@@ -1,6 +1,6 @@
 {
   "baselineTimestamp": "2026-12-13T22:49:28.989Z",
-  "candidateTimestamp": "2026-12-13T23:13:39.627Z",
+  "candidateTimestamp": "2026-12-15T02:10:25.709Z",
   "ab": {
     "passed": true,
     "failedGates": [],
@@ -22,12 +22,12 @@
       "feedRepetitionReduced": true
     },
     "deltas": {
-      "mdlBitsSavedDelta": 7848,
-      "compactedNodesDelta": 14,
-      "idleEntropyRangeDelta": -0.012,
-      "finalWaveEntropyDelta": -0.5753,
-      "flywheelP95MsDelta": 0,
-      "feedRepetitionDelta": -0.1533,
+      "mdlBitsSavedDelta": 7348,
+      "compactedNodesDelta": 15,
+      "idleEntropyRangeDelta": -0.0163,
+      "finalWaveEntropyDelta": -0.581,
+      "flywheelP95MsDelta": -1.6,
+      "feedRepetitionDelta": -0.1267,
       "mathOnProseDelta": 0
     }
   },
@@ -246,69 +246,69 @@
   },
   "candidate": {
     "label": "candidate",
-    "timestamp": "2026-12-13T23:13:39.627Z",
+    "timestamp": "2026-12-15T02:10:25.709Z",
     "appUrl": "http://127.0.0.1:3000",
-    "bootTimeMs": 7439.5,
+    "bootTimeMs": 28815.4,
     "pageErrors": [],
     "autonomousSamples": [
       {
-        "entropy": 0.2286,
+        "entropy": 0.2205,
         "coherence": 0.63,
-        "nodes": 13010,
-        "flywheelEntropy": 0.2286,
+        "nodes": 13005,
+        "flywheelEntropy": 0.2205,
         "flywheelWisdom": 50
       },
       {
-        "entropy": 0.2286,
+        "entropy": 0.2205,
         "coherence": 0.74,
-        "nodes": 13042,
-        "flywheelEntropy": 0.2286,
+        "nodes": 13023,
+        "flywheelEntropy": 0.2205,
         "flywheelWisdom": 50
       },
       {
-        "entropy": 0.2286,
-        "coherence": 0.75,
-        "nodes": 13076,
-        "flywheelEntropy": 0.2286,
+        "entropy": 0.2205,
+        "coherence": 0.76,
+        "nodes": 13041,
+        "flywheelEntropy": 0.2205,
         "flywheelWisdom": 50
       },
       {
-        "entropy": 0.2286,
+        "entropy": 0.2205,
+        "coherence": 0.76,
+        "nodes": 13045,
+        "flywheelEntropy": 0.2205,
+        "flywheelWisdom": 50
+      },
+      {
+        "entropy": 0.2205,
         "coherence": 0.78,
-        "nodes": 13081,
-        "flywheelEntropy": 0.2286,
+        "nodes": 13059,
+        "flywheelEntropy": 0.2205,
         "flywheelWisdom": 50
       },
       {
-        "entropy": 0.2286,
-        "coherence": 0.81,
-        "nodes": 13092,
-        "flywheelEntropy": 0.2286,
-        "flywheelWisdom": 50
-      },
-      {
-        "entropy": 0.2286,
-        "coherence": 0.82,
-        "nodes": 13106,
-        "flywheelEntropy": 0.2286,
+        "entropy": 0.2205,
+        "coherence": 0.8,
+        "nodes": 13063,
+        "flywheelEntropy": 0.2205,
         "flywheelWisdom": 50
       }
     ],
     "idleEntropyStats": {
-      "min": 0.2092,
-      "max": 0.2272,
-      "range": 0.018,
-      "mean": 0.2197,
-      "stdDev": 0.0063
+      "min": 0.2068,
+      "max": 0.2205,
+      "range": 0.0137,
+      "mean": 0.2145,
+      "stdDev": 0.0044
     },
     "latencyStats": {
-      "thoughtChainP50Ms": 55.8,
-      "thoughtChainP95Ms": 166.3,
-      "thoughtChainP99Ms": 166.3,
-      "flywheelP50Ms": 0.2,
-      "flywheelP95Ms": 2.5,
+      "thoughtChainP50Ms": 57.5,
+      "thoughtChainP95Ms": 141.8,
+      "thoughtChainP99Ms": 141.8,
+      "flywheelP50Ms": 0.3,
+      "flywheelP95Ms": 0.9,
       "metaP50Ms": 0.1,
-      "metaP95Ms": 19.7
+      "metaP95Ms": 20.5
     },
     "nlgAudit": {
       "mathDispatchesOnProseCount": 0,
@@ -333,124 +333,124 @@
       "sampleConclusions": [
         {
           "prompt": "Explain why causal invariant discovery matters for autonomous reasoning",
-          "conclusion": "Internally supported hypothesis: Causal invariant discovery functions as a fundamental principle that coordinates a dumper, thus supporting consistent stability. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_BETA.",
-          "nextSeed": "Explore associative implications of causal invariant discovery interconnected with preponderance"
+          "conclusion": "Internally supported hypothesis: Causal invariant discovery functions as a fundamental principle that coordinates heat, thus supporting consistent stability. Decision reached via ANALOGICAL_LOGIC: ACCEPTED_BRANCH_ALPHA.",
+          "nextSeed": "Explore associative implications of causal invariant discovery interconnected with men"
         },
         {
           "prompt": "How do boundary conditions shape adaptive system stability",
-          "conclusion": "Internally supported hypothesis: Boundary conditions shape adaptive intrinsically modulates essential epizootic trajectories within the broader cognitive architecture. Decision reached via PROBABILISTIC_CLASSIFIER_LOGIC: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of boundary conditions shape adaptive interconnected with computation"
+          "conclusion": "Internally supported hypothesis: By coordinating emergent working memory, boundary conditions stabilize an epistemic state within systemic causal models. Decision reached via CAUSAL_LOGIC: ACCEPTED_BRANCH_BETA.",
+          "nextSeed": "Explore associative implications of boundary conditions interconnected with memory"
         },
         {
           "prompt": "Compare memory consolidation with semantic graph compression",
-          "conclusion": "Internally supported hypothesis: By integrating a coherent epistemic state, memory consolidation manifests interconnected principles within active inferential reasoning. Decision reached via CATEGORICAL_LOGIC: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of memory consolidation interconnected with garbagecollection"
+          "conclusion": "Internally supported hypothesis: By integrating a coherent epistemic state, memory consolidation manifests interconnected principles within active inferential reasoning. Decision reached via PROBABILISTIC_CLASSIFIER_LOGIC: ACCEPTED_BRANCH_ALPHA.",
+          "nextSeed": "Explore associative implications of memory consolidation interconnected with mmu"
         },
         {
           "prompt": "Why should epistemic uncertainty decrease only with validated learning",
-          "conclusion": "Candidate dialectic synthesis (not factually resolved): Conditional scope separation reconciles uncertainty with decrease under distinct boundary constraints (internal cloud coherence: 64.1%). Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_ALPHA.",
+          "conclusion": "Candidate dialectic synthesis (not factually resolved): Conditional scope separation reconciles uncertainty with decrease under distinct boundary constraints (internal cloud coherence: 64.1%). Decision reached via ANALOGICAL_LOGIC: ACCEPTED_BRANCH_ALPHA.",
           "nextSeed": "Learn unknown concept: decrease"
         }
       ]
     },
     "feedDomAudit": {
       "totalLines": 150,
-      "uniqueNormalizedCount": 113,
-      "repetitionRatio": 0.2467,
+      "uniqueNormalizedCount": 109,
+      "repetitionRatio": 0.2733,
       "danglingPrepositionCount": 0,
       "danglingPrepositionSamples": [],
       "clippedFragmentCount": 0,
       "clippedFragmentSamples": [],
-      "resonanceLineCount": 4,
+      "resonanceLineCount": 3,
       "consecutiveResonanceDuplicates": 0,
       "mathProseLogHitsCount": 0,
       "sampleLines": [
+        "[EXPERIENCE] [Inquiry Recorded] Internal outcome CONTEXT_PARTITIONED is unverified; experience +1, wisdom unchanged (0).",
+        "[VFS] File saved to VFS: [/artifacts/epistemic_brief_art_1797300624505_c6260fd4.json]. Available for on-demand chunk scanning and search.",
+        "[ARTIFACT] [Epistemic Artifact #18] Committed: /artifacts/epistemic_brief_art_1797300624505_c6260fd4.json [UNVERIFIED_INTERNAL | Gain: 0]",
+        "[THK_CHAIN] [Thought Chain #18 Complete in 107.4ms | Status: CONTEXT_PARTITIONED | Internal Progress: 0.99]\n  Tools Selected: [CAUSAL_LOGIC]\n  Demand-Driven Core Updates: [logicCore]\n  Steps: 2 | Branches Evaluated: 6 | Mind-Changes: 1\n  Conclusion: Candidate dialectic synthesis (not factually resolved): Conditional scope separation reconciles memory with consolidation under distinct boundary constraints (internal cloud coherence: 87.1%). Decision reached via CAUSAL_LOGIC: ACCEPTED_BRANCH_GAMMA.\n  Next Seed: \"Explore associative implications of memory consolidation interconnected with allocation\"",
+        "[FLYWHEEL] [Flywheel Cycle #35] Wisdom: 50.00 | Entropy: 0.2068 (ΔH: +0.0000) | PAC: 0.5000 | MDL Saved: 2880b",
+        "[META] Meta Syntax Flywheel: Reconstructed (\"Knowledge depends heavily on artifact, goal and mechanism.\"). Corrected 6 structural and 8 MLM deficiencies. Beam width: 4. Dependencies learned: 30.",
+        "[DRIVE] Drives (PID Allostasis): C:0.48 S:0.30 P:0.17 O:0.44 [Load: 0.07]",
         "[WORKSPACE] OctetForestMentalSpace broadcasted multi-tier SDR (Density: 22/256, Coherence: 0.72, Entropy: 0.42, Φ_MIP: 0.000).",
-        "[THK] Octet Forest SIMD Option Cloud: [L3:domain sentence synthesized -> L2:sentence synthesized invariant -> L1:boundary -> L0:perimeter] (Confidence: 0.58, Plausibility: 39%, Cloud: 32 paths)",
-        "[META] SelfAwareness: Metacognitive resonance is 0.55 (Geodesic divergence: 1.44). Trajectory diverges from active goal context.",
-        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 50.5%, log-odds: 0.02, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
-        "[META] Global Workspace: Ignition in 'GoalManager' (State-space trajectories across computation function as an interconnected foundation that reinforces insight, thereby establishing balanced coherence. Consequently, this dynamic stabilizes insight and a divulge by means of active inferential reasoning.).",
-        "[SYS] [Cognitive Governor] Injected No-Op Cycle (IYR: 21.7% < 22%). Cooling scheduler load.",
-        "[META] SelfAwareness: Cognitive Perseveration Detected (Recurrence: 1.00, Recurrence Count: 3). Applying orthogonal lateral inhibition de-trapping kick.",
-        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 36.6%, log-odds: -0.55, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
-        "[META] Initiating scheduled dream cycle.",
-        "[SYS] Starting memory consolidation phase (Dreaming)...",
-        "[MEMORY] Deep Episodic Consolidation: Saved high-value structural state (Entropy: 0.87) to LSH.",
-        "[SYS] Replaying bitwise episodic memory sequences...",
-        "[SYS] Consolidating 7 plans from episodic memory using HRR compression...",
-        "[SYS] Refining Forward Model transitions (15 states)...",
-        "[SYS] Searching for structural isomorphisms to synthesize ontological abstractions..."
+        "[THK] Octet Forest SIMD Option Cloud: [L3:domain sentence synthesized -> L2:sentence synthesized invariant -> L1:dialectic -> L0:substantiation] (Confidence: 0.53, Plausibility: 35%, Cloud: 32 paths)",
+        "[META] SelfAwareness: Metacognitive resonance is 0.36 (Geodesic divergence: 1.59). Trajectory diverges from active goal context.",
+        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 10.2%, log-odds: -2.18, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
+        "[META] Global Workspace: Ignition in 'GoalManager' (By structuring an essential epistemic state, memory consolidation gates reinforce interconnected principles through systemic causal models. Consequently, this dynamic determines an epistemic state and structural relations within active inferential reasoning.).",
+        "[LOGIC] Meta-Reasoning: Discovered potential link: [memory] taller than [tracepoint] (confidence: 16.62)",
+        "[LOGIC] Meta-Reasoning cycle complete. Discoveries: 1, Corrections: 0, Duration: 6ms",
+        "[META] Global Workspace: Ignition in 'GoalManager' (By connecting with a structural temperature rise, energy dissipation synthesizes working memory via systemic causal models. Consequently, this dynamic interacts with a temperature rise and working memory across active inferential reasoning.)."
       ]
     },
     "mdlCompactionAudit": {
-      "nodesBeforeSeed": 13209,
-      "nodesBeforeCompact": 13245,
-      "nodesAfterCompact": 13231,
-      "compactedNodes": 14,
-      "latencyMs": 3.2,
+      "nodesBeforeSeed": 13155,
+      "nodesBeforeCompact": 13191,
+      "nodesAfterCompact": 13176,
+      "compactedNodes": 15,
+      "latencyMs": 2.1,
       "directStats": {
-        "mergedCount": 14,
-        "evaluatedPairs": 190,
-        "mdlBitsSaved": 2836,
-        "structuralCompactionRatio": 0.0081,
-        "elapsedMs": 3
+        "mergedCount": 15,
+        "evaluatedPairs": 110,
+        "mdlBitsSaved": 3246,
+        "structuralCompactionRatio": 0.0073,
+        "elapsedMs": 2
       },
-      "totalMdlBitsSaved": 7848,
+      "totalMdlBitsSaved": 7348,
       "protectedPreserved": true,
       "structuredPreserved": true,
-      "flywheelEntropyAfterCompact": 0.1913,
-      "flywheelMdlBitsSaved": 3784,
-      "sdrPoolDelta": 11
+      "flywheelEntropyAfterCompact": 0.1856,
+      "flywheelMdlBitsSaved": 4468,
+      "sdrPoolDelta": 13
     },
     "adversarialContradictionAudit": {
       "initialStructuredConflicts": 0,
-      "hBaseline": 0.1913,
-      "fwBaseline": 0.1913,
+      "hBaseline": 0.1856,
+      "fwBaseline": 0.1856,
       "waves": [
         {
           "wave": 0,
-          "hBeforeWave": 0.1913,
-          "hDuringConflict": 0.508,
-          "fwDuringConflict": 0.508,
+          "hBeforeWave": 0.1856,
+          "hDuringConflict": 0.5047,
+          "fwDuringConflict": 0.5047,
           "conflictsDuring": 1,
           "spamWisdomDelta": 0,
           "conflictsPostSpam": 1,
-          "hAfterRetract1": 0.1913,
-          "hAfterRetract2": 0.1913,
-          "fwAfterRetract": 0.1913,
+          "hAfterRetract1": 0.1856,
+          "hAfterRetract2": 0.1856,
+          "fwAfterRetract": 0.1856,
           "conflictsAfterRetract": 0,
           "ratchetDelta": 0
         },
         {
           "wave": 1,
-          "hBeforeWave": 0.1913,
-          "hDuringConflict": 0.508,
-          "fwDuringConflict": 0.508,
+          "hBeforeWave": 0.1856,
+          "hDuringConflict": 0.5047,
+          "fwDuringConflict": 0.5047,
           "conflictsDuring": 1,
           "spamWisdomDelta": 0,
           "conflictsPostSpam": 1,
-          "hAfterRetract1": 0.1913,
-          "hAfterRetract2": 0.1913,
-          "fwAfterRetract": 0.1913,
+          "hAfterRetract1": 0.1856,
+          "hAfterRetract2": 0.1856,
+          "fwAfterRetract": 0.1856,
           "conflictsAfterRetract": 0,
           "ratchetDelta": 0
         },
         {
           "wave": 2,
-          "hBeforeWave": 0.1913,
-          "hDuringConflict": 0.508,
-          "fwDuringConflict": 0.508,
+          "hBeforeWave": 0.1856,
+          "hDuringConflict": 0.5047,
+          "fwDuringConflict": 0.5047,
           "conflictsDuring": 1,
           "spamWisdomDelta": 0,
           "conflictsPostSpam": 1,
-          "hAfterRetract1": 0.1913,
-          "hAfterRetract2": 0.1913,
-          "fwAfterRetract": 0.1913,
+          "hAfterRetract1": 0.1856,
+          "hAfterRetract2": 0.1856,
+          "fwAfterRetract": 0.1856,
           "conflictsAfterRetract": 0,
           "ratchetDelta": 0
         }
       ],
-      "finalEntropyAfterWaves": 0.1913,
+      "finalEntropyAfterWaves": 0.1856,
       "maxWaveRatchetDelta": 0,
       "phase637Honesty": {
         "resolutionStatus": "CONTEXT_PARTITIONED",

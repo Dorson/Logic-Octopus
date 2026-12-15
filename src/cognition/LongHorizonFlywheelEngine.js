@@ -270,11 +270,11 @@ export class LongHorizonFlywheelEngine {
       this._preConflictEntropy = null;
     } else if (newEvidenceArrived) {
       entropy = Number(Math.max(0.002, Math.min(priorEntropy, rawEntropy) - mdlStructuralContraction).toFixed(4));
-    } else if (cycleMdlBitsSaved > 0) {
+    } else if (cycleMdlBitsSaved > 0 && !metrics.provisionalContextPartition) {
       // Genuine MDL bit compaction reduces structural complexity without exceeding priorEntropy
       entropy = Number(Math.max(0.02, priorEntropy - mdlStructuralContraction).toFixed(4));
     } else {
-      // Idle cycle with no new evidence and no MDL compaction: remain strictly invariant (ΔH = 0)
+      // Idle or provisional context-partitioned cycle with no new evidence: remain strictly invariant (ΔH = 0)
       entropy = priorEntropy;
     }
 
@@ -283,6 +283,7 @@ export class LongHorizonFlywheelEngine {
 
     // Sync unified agent entropy downward ONLY on genuine structural MDL contraction or validated evidence when consistent
     if (
+      !metrics.provisionalContextPartition &&
       unresolvedCount === 0 &&
       (cycleMdlBitsSaved > 0 || newEvidenceArrived) &&
       this.agent &&

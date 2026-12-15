@@ -415,6 +415,10 @@ export class AutonomousScheduler {
         }
       }
     }
+
+    if (executedInTick > 0 && this.agent?.governor && typeof this.agent.governor.recordYield === "function") {
+      this.agent.governor.recordYield("SCHEDULER_COOP");
+    }
   }
 
   /**

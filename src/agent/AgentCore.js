@@ -1824,6 +1824,9 @@ export class AgentCore {
             if (this.scheduler) {
               await this.scheduler.orchestrate();
             }
+            if (this.governor && typeof this.governor.recordYield === "function") {
+              this.governor.recordYield("METABOLIC_LOOP_YIELD");
+            }
 
             // On-demand graph pruning
             const currentNodeCount = this.graph.nodes.size;

@@ -459,6 +459,10 @@ export class CognitionWorkerBridge {
         await this.agent.scheduler.orchestrate();
       }
 
+      if (this.agent?.governor && typeof this.agent.governor.recordYield === "function") {
+        this.agent.governor.recordYield("EVENT_LOOP_YIELD");
+      }
+
       // Periodic graph pruning
       const currentNodeCount = this.agent.graph?.nodes?.size || 0;
       if (currentNodeCount - (this.agent._lastPruneNodeCount || 0) >= 5000) {
@@ -639,6 +643,9 @@ export class CognitionWorkerBridge {
         this.agent.tick();
         if (this.agent.scheduler) {
           await this.agent.scheduler.orchestrate();
+        }
+        if (this.agent?.governor && typeof this.agent.governor.recordYield === "function") {
+          this.agent.governor.recordYield("EVENT_LOOP_YIELD");
         }
       } catch (e) {
         ErrorHandler.handleError("CognitionWorkerBridge", e, { action: "fallbackLoop" });
