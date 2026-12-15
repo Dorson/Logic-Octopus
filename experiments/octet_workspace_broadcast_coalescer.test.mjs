@@ -97,7 +97,7 @@ test("changed workspace metrics remain visible and clear flushes pending summari
     assert.equal(messages.length, 2, "an identical repeat is held for its summary window");
     space.clear();
     assert.equal(messages.length, 3, "clear flushes the pending repeat summary");
-    assert.match(messages[2], /^\[COALESCED\] 1 identical event over 1000ms:/);
+    assert.match(messages[2], /^\[COALESCED\] 1 identical events over 1000ms:/);
     assert.equal(space.workspaceLogCoalescer.getMetrics().entriesTracked, 0);
   } finally {
     unsubscribe();
