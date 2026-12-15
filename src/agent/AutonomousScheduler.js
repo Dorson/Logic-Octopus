@@ -515,6 +515,11 @@ export class AutonomousScheduler {
               detail: `Timed out; awaiting original execution settlement (${execution.id})`,
             });
           }
+          // Make the watchdog transition visible in the actual cognitive terminal.
+          // The task remains in-flight; this is not a completed cancellation.
+          if (typeof UI.log === "function") {
+            UI.log("WARN", `Scheduler task [${task.name}] timed out after ${maxTaskTimeoutMs}ms; original execution remains in-flight (${execution.id}).`);
+          }
           executionPromise.then(
             () => this._settleTimedOutExecution(task, execution, null),
             (lateError) => this._settleTimedOutExecution(task, execution, lateError)
@@ -546,6 +551,12 @@ export class AutonomousScheduler {
     execution.settledAt = performance.now();
     execution.lateError = lateError ? String(lateError?.message || lateError) : null;
     task.activeExecution = null;
+
+    // Surface late settlement in the live cognitive feed without crediting its result.
+    if (this.tasks.includes(task) && typeof UI.log === "function") {
+      const outcome = lateError ? "rejected" : "settled";
+      UI.log("SYS", `Scheduler task [${task.name}] execution #${execution.id} ${outcome} after timeout; result not credited.`);
+    }
 
     // Late settlement is not retroactively credited as a successful scheduled run.
     if (this.tasks.includes(task) && task.pid && typeof processManager !== "undefined") {
