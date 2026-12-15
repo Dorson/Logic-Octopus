@@ -265,29 +265,120 @@ class ComputroniumVM {
     return error;
   }
 
+  _createTaskAbortController() {
+    if (typeof AbortController !== "undefined") return new AbortController();
+
+    const listeners = new Set();
+    const signal = {
+      aborted: false,
+      reason: null,
+      addEventListener(type, handler) {
+        if (type === "abort" && typeof handler === "function") listeners.add(handler);
+      },
+      removeEventListener(type, handler) {
+        if (type === "abort") listeners.delete(handler);
+      },
+    };
+    return {
+      signal,
+      abort(reason) {
+        if (signal.aborted) return;
+        signal.aborted = true;
+        signal.reason = reason;
+        for (const listener of Array.from(listeners)) {
+          try { listener.call(signal, { type: "abort", target: signal }); } catch (_) {}
+        }
+        listeners.clear();
+      },
+    };
+  }
+
   _removeWorkerAbortListener(job) {
     if (job?.signal && job.abortHandler) {
-      job.signal.removeEventListener("abort", job.abortHandler);
+      job.signal.removeEventListener?.("abort", job.abortHandler);
       job.abortHandler = null;
+    }
+    if (job?.externalSignal && job.externalAbortHandler) {
+      job.externalSignal.removeEventListener?.("abort", job.externalAbortHandler);
+      job.externalAbortHandler = null;
     }
   }
 
-  _completeWorkerJob(record, job, error = null, result = undefined) {
-    if (!record || record.activeJob !== job) return false;
-
+  _settleHeavyTask(job, error = null, result = undefined) {
+    if (!job || job.callerSettled) return false;
+    job.callerSettled = true;
     if (job.timeoutId !== null) {
       clearTimeout(job.timeoutId);
       job.timeoutId = null;
     }
     if (this.workerCallbacks) this.workerCallbacks.delete(job.id);
     this._removeWorkerAbortListener(job);
+    if (error) job.reject(error);
+    else job.resolve(result);
+    return true;
+  }
+
+  _attachHeavyTaskAbort(job) {
+    job.abortHandler = () => {
+      const queuedIndex = this.workerQueue.indexOf(job);
+      if (queuedIndex >= 0) {
+        this.workerQueue.splice(queuedIndex, 1);
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+        this._dispatchWorkerQueue();
+        return;
+      }
+
+      const record = this.workerPool?.find((item) => item.activeJob === job);
+      if (record) {
+        this._failWorkerRecord(
+          record,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+        return;
+      }
+
+      // Single-thread fallback cannot be forcibly terminated. Reject its
+      // caller promptly, but leave the VM wrapper awaiting the underlying
+      // Promise so its concurrency slot remains occupied until true settlement.
+      if (job.fallbackStarted) {
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+      } else if (job.fallbackQueued) {
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+      }
+    };
+    job.signal.addEventListener?.("abort", job.abortHandler, { once: true });
+
+    if (job.externalSignal) {
+      job.externalAbortHandler = () => {
+        job.controller.abort(job.externalSignal.reason || "External cancellation");
+      };
+      job.externalSignal.addEventListener?.("abort", job.externalAbortHandler, { once: true });
+    }
+  }
+
+  _completeWorkerJob(record, job, error = null, result = undefined) {
+    if (!record || record.activeJob !== job) return false;
 
     record.activeJob = null;
     record.busy = false;
-
-    if (error) job.reject(error);
-    else job.resolve(result);
-
+    this._settleHeavyTask(job, error, result);
     this._dispatchWorkerQueue();
     return true;
   }
@@ -297,15 +388,6 @@ class ComputroniumVM {
     record.failed = true;
 
     const job = record.activeJob;
-    if (job) {
-      if (job.timeoutId !== null) {
-        clearTimeout(job.timeoutId);
-        job.timeoutId = null;
-      }
-      if (this.workerCallbacks) this.workerCallbacks.delete(job.id);
-      this._removeWorkerAbortListener(job);
-    }
-
     try {
       record.worker?.terminate();
     } catch (_) {}
@@ -314,7 +396,7 @@ class ComputroniumVM {
     record.activeJob = null;
     record.busy = false;
 
-    if (job) job.reject(error);
+    if (job) this._settleHeavyTask(job, error);
 
     // Replace a failed/terminated worker when possible. A job that failed in a
     // worker is rejected, not silently replayed: generic jobs are not assumed
@@ -331,7 +413,6 @@ class ComputroniumVM {
       this.hasWorkers = false;
       const pending = this.workerQueue.splice(0);
       for (const queuedJob of pending) {
-        this._removeWorkerAbortListener(queuedJob);
         this._runHeavyTaskFallback(queuedJob);
       }
     } else {
@@ -342,10 +423,7 @@ class ComputroniumVM {
   _dispatchWorkerQueue() {
     if (!this.workerPool || this.workerPool.length === 0) {
       const pending = this.workerQueue.splice(0);
-      for (const job of pending) {
-        this._removeWorkerAbortListener(job);
-        this._runHeavyTaskFallback(job);
-      }
+      for (const job of pending) this._runHeavyTaskFallback(job);
       return;
     }
 
@@ -355,8 +433,7 @@ class ComputroniumVM {
 
       const job = this.workerQueue.shift();
       if (job.signal?.aborted) {
-        this._removeWorkerAbortListener(job);
-        job.reject(this._makeWorkerAbortError(job.signal.reason));
+        this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal.reason));
         continue;
       }
 
@@ -372,11 +449,9 @@ class ComputroniumVM {
           payload: job.payload,
         });
       } catch (error) {
-        // Structured-clone errors can be recoverable on the local fallback.
         record.activeJob = null;
         record.busy = false;
         this.workerCallbacks.delete(job.id);
-        this._removeWorkerAbortListener(job);
         this._runHeavyTaskFallback(job);
         continue;
       }
@@ -384,31 +459,75 @@ class ComputroniumVM {
       const timeoutMs = job.timeoutMs;
       if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
         job.timeoutId = setTimeout(() => {
-          this._failWorkerRecord(
-            record,
-            new Error(`Worker task [${job.taskName}] timed out after ${timeoutMs}ms and its worker was terminated.`)
+          job.timedOut = true;
+          job.timeoutError = new Error(
+            `Worker task [${job.taskName}] timed out after ${timeoutMs}ms and its worker was terminated.`
           );
+          this._failWorkerRecord(record, job.timeoutError);
         }, timeoutMs);
       }
     }
   }
 
   _runHeavyTaskFallback(job) {
-    this._removeWorkerAbortListener(job);
+    if (job.callerSettled) return;
     if (job.signal?.aborted) {
-      job.reject(this._makeWorkerAbortError(job.signal.reason));
+      this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal.reason));
       return;
     }
 
+    job.fallbackQueued = true;
     this.schedule(async () => {
+      if (job.callerSettled || job.signal?.aborted) {
+        this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal?.reason));
+        return;
+      }
+
+      job.fallbackQueued = false;
+      job.fallbackStarted = true;
+      const timeoutMs = job.timeoutMs;
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        job.timeoutId = setTimeout(() => {
+          job.timedOut = true;
+          job.timeoutError = new Error(
+            `Fallback task [${job.taskName}] timed out after ${timeoutMs}ms. It remains active until its Promise settles.`
+          );
+          // This aborts cooperative work. Non-cooperative work keeps the VM
+          // execution slot until fallbackPromise actually resolves/rejects.
+          job.controller.abort(job.timeoutError.message);
+        }, timeoutMs);
+      }
+
       try {
-        const result = await job.fallbackFn(job.payload, job.signal || null);
-        if (job.signal?.aborted) {
-          throw this._makeWorkerAbortError(job.signal.reason);
+        const fallbackPromise = Promise.resolve(job.fallbackFn(job.payload, job.signal || null));
+        job.fallbackPromise = fallbackPromise;
+        const result = await fallbackPromise;
+        if (job.timedOut || job.signal?.aborted) {
+          this._settleHeavyTask(
+            job,
+            job.timedOut
+              ? job.timeoutError
+              : this._makeWorkerAbortError(job.signal?.reason)
+          );
+        } else {
+          this._settleHeavyTask(job, null, result);
         }
-        job.resolve(result);
       } catch (error) {
-        job.reject(error);
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : job.signal?.aborted
+              ? this._makeWorkerAbortError(job.signal.reason)
+              : error
+        );
+      } finally {
+        job.fallbackSettled = true;
+        if (job.timeoutId !== null) {
+          clearTimeout(job.timeoutId);
+          job.timeoutId = null;
+        }
+        this._removeWorkerAbortListener(job);
       }
     }, job.taskName);
   }
@@ -420,6 +539,13 @@ class ComputroniumVM {
         return;
       }
 
+      const externalSignal = options?.signal || null;
+      if (externalSignal?.aborted) {
+        reject(this._makeWorkerAbortError(externalSignal.reason));
+        return;
+      }
+
+      const controller = this._createTaskAbortController();
       const job = {
         id: ++this.workerTaskId,
         taskName: String(taskName || "HeavyTask"),
@@ -427,17 +553,20 @@ class ComputroniumVM {
         fallbackFn,
         resolve,
         reject,
-        signal: options?.signal || null,
+        controller,
+        signal: controller.signal,
+        externalSignal,
         timeoutMs: options?.timeoutMs ?? this.workerTaskTimeoutMs,
         timeoutId: null,
         abortHandler: null,
+        externalAbortHandler: null,
         record: null,
+        callerSettled: false,
+        timedOut: false,
+        fallbackQueued: false,
+        fallbackStarted: false,
+        fallbackSettled: false,
       };
-
-      if (job.signal?.aborted) {
-        reject(this._makeWorkerAbortError(job.signal.reason));
-        return;
-      }
 
       if (this.hasWorkers) {
         if (!this.workerPool) this.initWorkerPool();
@@ -446,35 +575,43 @@ class ComputroniumVM {
             reject(new Error(`Worker queue is full (${this.workerQueueLimit} pending jobs).`));
             return;
           }
-
-          if (job.signal) {
-            job.abortHandler = () => {
-              const queuedIndex = this.workerQueue.indexOf(job);
-              if (queuedIndex >= 0) {
-                this.workerQueue.splice(queuedIndex, 1);
-                this._removeWorkerAbortListener(job);
-                job.reject(this._makeWorkerAbortError(job.signal.reason));
-                this._dispatchWorkerQueue();
-                return;
-              }
-              const record = this.workerPool?.find((item) => item.activeJob === job);
-              if (record) {
-                this._failWorkerRecord(record, this._makeWorkerAbortError(job.signal.reason));
-              }
-            };
-            job.signal.addEventListener("abort", job.abortHandler, { once: true });
-          }
-
+          this._attachHeavyTaskAbort(job);
           this.workerQueue.push(job);
           this._dispatchWorkerQueue();
           return;
         }
       }
 
-      // Single-thread fallback is cooperative only. Its task is not reported
-      // complete until fallbackFn itself settles and observes any abort signal.
+      // Single-thread fallback uses the same cancellation signal and timeout
+      // contract, but cannot forcibly stop non-cooperative JavaScript.
+      this._attachHeavyTaskAbort(job);
       this._runHeavyTaskFallback(job);
     });
+  }
+
+  destroyWorkerPool(reason = "VM worker pool destroyed") {
+    this.hasWorkers = false;
+    const error = this._makeWorkerAbortError(reason);
+
+    const queued = this.workerQueue.splice(0);
+    for (const job of queued) this._settleHeavyTask(job, error);
+
+    for (const record of this.workerPool || []) {
+      const job = record.activeJob;
+      record.failed = true;
+      try { record.worker?.terminate(); } catch (_) {}
+      if (job) this._settleHeavyTask(job, error);
+      record.activeJob = null;
+      record.busy = false;
+    }
+
+    this.workerPool = [];
+    if (this.workerCallbacks) this.workerCallbacks.clear();
+
+    if (this.workerScriptUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
+      try { URL.revokeObjectURL(this.workerScriptUrl); } catch (_) {}
+      this.workerScriptUrl = null;
+    }
   }
 
   async loop() {
