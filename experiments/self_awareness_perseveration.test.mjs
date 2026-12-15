@@ -30,11 +30,12 @@ after(() => {
   if (OriginalMessageChannel) globalThis.MessageChannel = OriginalMessageChannel;
 });
 
-const [{ SDR }, { bus }, { NaturalLanguageSynthesizer }, { SelfAwarenessEngine }] = await Promise.all([
+const [{ SDR }, { bus }, { NaturalLanguageSynthesizer }, { SelfAwarenessEngine }, { OctetMentalSpace }] = await Promise.all([
   import("../src/core/structs.js"),
   import("../src/core/bus.js"),
   import("../src/cognition/NaturalLanguageSynthesizer.js"),
   import("../src/engine/SelfAwarenessEngine.js"),
+  import("../src/cognition/OctetMentalSpace.js"),
 ]);
 
 function makeHarness() {
@@ -182,5 +183,76 @@ test("non-repeating workspace states do not trigger the attractor intervention",
     SDR.release(harness.ctxSDR);
     for (const loaded of harness.loads) SDR.release(loaded);
     globalThis.setInterval = originalSetInterval;
+  }
+});
+
+
+test("real OctetMentalSpace broadcast retains the intervention and verifies observed recovery", () => {
+  const stable = SDR.simHash("octet workspace attractor: stable causal inference");
+  const ctxSDR = SDR.simHash("current task context");
+  const octetSpace = new OctetMentalSpace();
+  octetSpace.lastCoherence = 0.72;
+  octetSpace.lastEntropy = 0.42;
+  octetSpace.loadContext(stable);
+
+  const agent = {
+    ctxSDR,
+    stress: 0,
+    workingMemory: {
+      contextSDR: stable,
+      octetSpace,
+      sdm: { read: () => null },
+    },
+  };
+  const engine = new SelfAwarenessEngine(agent);
+  const logs = [];
+  const unsubscribe = bus.on("SYS_LOG", payload => {
+    if (payload?.msg) logs.push(String(payload.msg));
+  });
+  const broadcastAndEvaluate = () => {
+    const sample = octetSpace.broadcast();
+    try {
+      engine.evaluateWorkspace(sample);
+      return sample.clone();
+    } finally {
+      SDR.release(sample);
+    }
+  };
+
+  try {
+    for (let i = 0; i < 4; i++) {
+      const current = broadcastAndEvaluate();
+      SDR.release(current);
+    }
+
+    assert.equal(engine.recoveryPending, true, "the real workspace should detect the repeated attractor");
+    assert.ok(engine.recoveryAnchor);
+    const postIntervention = octetSpace.broadcast();
+    try {
+      const similarityToOldAttractor = postIntervention.hybridSimilarity(engine.recoveryAnchor);
+      assert.ok(
+        similarityToOldAttractor < engine.perseverationThreshold,
+        `loadContext/broadcast must retain the de-trapped state (similarity was ${similarityToOldAttractor.toFixed(3)})`
+      );
+    } finally {
+      SDR.release(postIntervention);
+    }
+
+    const firstPostKick = broadcastAndEvaluate();
+    SDR.release(firstPostKick);
+    assert.equal(engine.recoveryPending, true, "one changed sample is not enough to re-arm");
+    assert.equal(engine.recoveryDivergenceStreak, 1);
+
+    const secondPostKick = broadcastAndEvaluate();
+    SDR.release(secondPostKick);
+    assert.equal(engine.recoveryPending, false, "two consecutive changed real broadcasts should verify divergence");
+    assert.ok(logs.some(msg => /Workspace divergence observed.*detector rearmed/i.test(msg)));
+    assert.equal(logs.filter(msg => /Cognitive Perseveration Detected/.test(msg)).length, 1);
+  } finally {
+    unsubscribe();
+    engine.destroy();
+    octetSpace.destroy();
+    SDR.release(stable);
+    SDR.release(ctxSDR);
   }
 });
