@@ -1,0 +1,62 @@
+name: Async execution lifecycle regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/core/VM.js"
+      - "src/core/ProcessManager.js"
+      - "src/core/FreezeDetector.js"
+      - "src/agent/AutonomousScheduler.js"
+      - "experiments/async_execution_lifecycle*"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/async-execution-lifecycle.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: async-execution-lifecycle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lifecycle-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install Playwright runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Check changed JavaScript syntax
+        run: |
+          node --check src/core/VM.js
+          node --check src/core/ProcessManager.js
+          node --check src/core/FreezeDetector.js
+          node --check src/agent/AutonomousScheduler.js
+          node --check experiments/async_execution_lifecycle.test.mjs
+          node --check experiments/async_execution_lifecycle_browser.mjs
+      - name: Run deterministic async lifecycle unit tests
+        run: npm run test:async-execution
+      - name: Run real Chromium async lifecycle integration
+        run: npm run test:async-execution:browser
+      - name: Build production bundle
+        run: npm run build
+      - name: Upload lifecycle browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: async-execution-lifecycle-evidence
+          path: artifacts/async-execution-lifecycle/*.json
+          if-no-files-found: warn
+          retention-days: 7

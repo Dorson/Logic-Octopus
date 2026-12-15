@@ -60,6 +60,7 @@ export class AutonomousScheduler {
     this.totalBoosts = 0;
     this.totalDemotions = 0;
     this.totalPromotions = 0;
+    this.executionCounter = 0;
   }
 
   /**
@@ -102,9 +103,17 @@ export class AutonomousScheduler {
     const initialLevel = this._inferInitialLevel(category, priority);
     const existingIdx = this.tasks.findIndex((t) => t.name === name);
 
-    // Register or retrieve PCB from ProcessManager
+    // Re-registration updates the existing task instead of creating an orphan PCB.
     let pcb = null;
-    if (typeof processManager !== "undefined") {
+    if (existingIdx >= 0) {
+      const existing = this.tasks[existingIdx];
+      pcb = existing.pcb || null;
+      if (pcb && !existing.activeExecution && pcb.state === ProcessState.TASK_KILLED) {
+        pcb.resetCancellation();
+        pcb.state = ProcessState.TASK_READY;
+        pcb.detail = "Re-registered";
+      }
+    } else if (typeof processManager !== "undefined") {
       pcb = processManager.registerPcb({
         name: `SchedTask:${name}`,
         subsystem: category === "cognition" ? ProcessSubsystem.AUTONOMY : category === "epistemic" ? ProcessSubsystem.REASONING : category === "maintenance" ? ProcessSubsystem.MEMORY : ProcessSubsystem.KERNEL,
@@ -131,16 +140,19 @@ export class AutonomousScheduler {
       demotions: 0,
       promotions: 0,
       pid: pcb ? pcb.pid : null,
+      pcb,
+      disabled: false,
       lastRun: performance.now() - RNG.next() * intervalMs, // Stagger initial starts
       urgency: 0,
       backoff: 0,
       runCount: 0,
       errorCount: 0,
       avgDurationMs: 0,
+      activeExecution: existingIdx >= 0 ? this.tasks[existingIdx].activeExecution || null : null,
     };
 
     if (existingIdx >= 0) {
-      this.tasks[existingIdx] = taskObj;
+      Object.assign(this.tasks[existingIdx], taskObj);
     } else {
       this.tasks.push(taskObj);
     }
@@ -165,7 +177,36 @@ export class AutonomousScheduler {
    */
   unregisterTask(name) {
     const task = this.tasks.find((t) => t.name === name);
-    if (task && task.pid && typeof processManager !== "undefined") {
+    if (task?.activeExecution) {
+      const execution = task.activeExecution;
+      const reason = "Task unregistered";
+      execution.cancelRequested = true;
+      execution.controller.abort(reason);
+      if (task.pid && typeof processManager !== "undefined") {
+        processManager.updatePcb(task.pid, {
+          state: ProcessState.TASK_CANCELLING,
+          detail: `Cancellation requested: ${reason}`,
+        });
+      }
+      execution.promise.then(
+        () => {
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              detail: `Cancelled after settlement: ${reason}`,
+            });
+          }
+        },
+        () => {
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              detail: `Cancelled after settlement: ${reason}`,
+            });
+          }
+        }
+      );
+    } else if (task?.pid && typeof processManager !== "undefined") {
       processManager.kill(task.pid, "Task unregistered");
     }
     this.tasks = this.tasks.filter((t) => t.name !== name);
@@ -252,6 +293,16 @@ export class AutonomousScheduler {
 
     // 1. Calculate Urgency with MLFQ Level Scaling, Category Multipliers, and Priority Aging
     for (const task of this.tasks) {
+      // A timed-out Promise still owns the task until it truly settles.
+      if (task.disabled || task.pcb?.state === ProcessState.TASK_KILLED) {
+        task.disabled = true;
+        task.urgency = 0;
+        continue;
+      }
+      if (task.activeExecution) {
+        task.urgency = 0;
+        continue;
+      }
       if (task.conditionFn) {
         try {
           if (!task.conditionFn()) {
@@ -317,32 +368,67 @@ export class AutonomousScheduler {
       const tStart = performance.now();
       const currentLevelCfg = MLFQ_CONFIG[task.mlfqLevel];
 
-      // Update PCB state to RUNNING
-      if (task.pid && typeof processManager !== "undefined") {
-        processManager.updatePcb(task.pid, {
-          state: ProcessState.TASK_RUNNING,
-          burstStartTime: Date.now(),
-          mlfqLevel: task.mlfqLevel,
-          detail: `Running in MLFQ [${currentLevelCfg.name}]`,
-        });
-      }
+      // Update PCB state to RUNNING and reuse its cancellation controller.
+      const runningPcb = task.pid && typeof processManager !== "undefined"
+        ? processManager.updatePcb(task.pid, {
+            state: ProcessState.TASK_RUNNING,
+            burstStartTime: Date.now(),
+            mlfqLevel: task.mlfqLevel,
+            detail: `Running in MLFQ [${currentLevelCfg.name}]`,
+          })
+        : null;
 
+      let execution = null;
+      let executionPromise = null;
+      let taskTimer = null;
       try {
-        // Circuit breaker: Bound task execution to prevent unbounded stalls
+        // Each attempt owns one AbortController and one Promise identity.
+        // Timeout requests cooperative cancellation but does not release the task
+        // for retry until the original Promise has actually settled.
         const maxTaskTimeoutMs = task.maxTimeoutMs || (task.category === "cognition" ? 30000 : Math.max(5000, Math.min(60000, task.maxBudgetMs * 200)));
-        let taskTimer = null;
+        const controller = runningPcb?.abortController || new AbortController();
+        execution = {
+          id: ++this.executionCounter,
+          controller,
+          startedAt: tStart,
+          timedOut: false,
+          cancelRequested: false,
+          settled: false,
+        };
+        task.activeExecution = execution;
+        executionPromise = Promise.resolve().then(() => task.executeFn(controller.signal));
+        execution.promise = executionPromise;
+
         const timeoutPromise = new Promise((_, reject) => {
-          taskTimer = setTimeout(
-            () => reject(new Error(`Scheduler task [${task.name}] timed out after ${maxTaskTimeoutMs}ms`)),
-            maxTaskTimeoutMs
-          );
+          taskTimer = setTimeout(() => {
+            execution.timedOut = true;
+            execution.timedOutAt = performance.now();
+            const reason = `Scheduler task [${task.name}] timed out after ${maxTaskTimeoutMs}ms`;
+            controller.abort(reason);
+            reject(new Error(reason));
+          }, maxTaskTimeoutMs);
         });
         timeoutPromise.catch(() => {});
 
-        try {
-          await Promise.race([task.executeFn(), timeoutPromise]);
-        } finally {
-          if (taskTimer) clearTimeout(taskTimer);
+        await Promise.race([executionPromise, timeoutPromise]);
+        execution.settled = true;
+        if (task.activeExecution === execution) task.activeExecution = null;
+
+        if (
+          execution.cancelRequested ||
+          (execution.controller.signal?.aborted && !execution.timedOut) ||
+          !this.tasks.includes(task)
+        ) {
+          if (execution.controller.signal?.aborted && !execution.timedOut && this.tasks.includes(task)) {
+            task.disabled = true;
+          }
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              detail: "Cancelled after execution settlement; result not credited.",
+            });
+          }
+          continue;
         }
 
         const duration = performance.now() - tStart;
@@ -365,7 +451,7 @@ export class AutonomousScheduler {
           this.totalDemotions++;
           task.timeSpentAtLevel = 0;
           task.fastStreak = 0;
-        } 
+        }
         // Rule 4: Fast-Yield & I/O Promotion
         else if (duration < currentLevelCfg.baseQuantumMs * 0.35) {
           task.fastStreak++;
@@ -401,23 +487,75 @@ export class AutonomousScheduler {
 
         executedInTick++;
       } catch (e) {
-        console.error(`AutonomousScheduler: Error in task [${task.name}]`, e);
         task.lastRun = performance.now();
         task.errorCount++;
-        task.backoff = Math.min(3.0, task.backoff + 0.5); // Back off failing tasks
+        task.backoff = Math.min(3.0, task.backoff + 0.5);
 
-        if (task.pid && typeof processManager !== "undefined") {
-          processManager.updatePcb(task.pid, {
-            state: ProcessState.TASK_READY,
-            error: String(e),
-            detail: `Error: ${e.message || String(e)}`,
-          });
+        if (
+          (execution?.cancelRequested || execution?.controller.signal?.aborted) &&
+          !execution?.timedOut
+        ) {
+          if (task.activeExecution === execution) task.activeExecution = null;
+          task.disabled = this.tasks.includes(task);
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              error: String(e),
+              detail: "Cancelled after execution settlement; result not credited.",
+            });
+          }
+        } else if (execution?.timedOut && executionPromise) {
+          // Keep the execution attached to the task. Repeated orchestration
+          // ticks skip it until this exact Promise settles, even if it ignores
+          // the AbortSignal.
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_CANCELLING,
+              error: String(e),
+              detail: `Timed out; awaiting original execution settlement (${execution.id})`,
+            });
+          }
+          executionPromise.then(
+            () => this._settleTimedOutExecution(task, execution, null),
+            (lateError) => this._settleTimedOutExecution(task, execution, lateError)
+          );
+        } else {
+          if (task.activeExecution === execution) task.activeExecution = null;
+          console.error(`AutonomousScheduler: Error in task [${task.name}]`, e);
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_READY,
+              error: String(e),
+              detail: `Error: ${e.message || String(e)}`,
+            });
+          }
         }
+      } finally {
+        if (taskTimer) clearTimeout(taskTimer);
       }
     }
 
     if (executedInTick > 0 && this.agent?.governor && typeof this.agent.governor.recordYield === "function") {
       this.agent.governor.recordYield("SCHEDULER_COOP");
+    }
+  }
+
+  _settleTimedOutExecution(task, execution, lateError = null) {
+    if (task.activeExecution !== execution) return;
+    execution.settled = true;
+    execution.settledAt = performance.now();
+    execution.lateError = lateError ? String(lateError?.message || lateError) : null;
+    task.activeExecution = null;
+
+    // Late settlement is not retroactively credited as a successful scheduled run.
+    if (this.tasks.includes(task) && task.pid && typeof processManager !== "undefined") {
+      processManager.updatePcb(task.pid, {
+        state: ProcessState.TASK_READY,
+        ...(lateError ? { error: execution.lateError } : {}),
+        detail: lateError
+          ? `Timed-out execution ${execution.id} settled late with an error; retry remains eligible.`
+          : `Timed-out execution ${execution.id} settled late; result was not credited.`,
+      });
     }
   }
 
@@ -444,6 +582,8 @@ export class AutonomousScheduler {
         mlfqLevelName: MLFQ_CONFIG[t.mlfqLevel].name,
         urgency: Number(t.urgency.toFixed(2)),
         runCount: t.runCount,
+        inFlight: Boolean(t.activeExecution),
+        executionId: t.activeExecution?.id ?? null,
         avgDurationMs: Number(t.avgDurationMs.toFixed(1)),
         backoff: Number(t.backoff.toFixed(2)),
         demotions: t.demotions,
@@ -460,6 +600,23 @@ export class AutonomousScheduler {
    * Complete lifecycle destruction.
    */
   destroy() {
+    for (const task of this.tasks) {
+      const execution = task.activeExecution;
+      if (!execution) continue;
+      const reason = "Scheduler destroyed";
+      execution.cancelRequested = true;
+      execution.controller.abort(reason);
+      if (task.pid && typeof processManager !== "undefined") {
+        processManager.updatePcb(task.pid, {
+          state: ProcessState.TASK_CANCELLING,
+          detail: `Cancellation requested: ${reason}`,
+        });
+      }
+      execution.promise.then(
+        () => processManager.updatePcb(task.pid, { state: ProcessState.TASK_KILLED, detail: `Cancelled after settlement: ${reason}` }),
+        () => processManager.updatePcb(task.pid, { state: ProcessState.TASK_KILLED, detail: `Cancelled after settlement: ${reason}` })
+      );
+    }
     this.tasks = [];
     this.agent = null;
   }
