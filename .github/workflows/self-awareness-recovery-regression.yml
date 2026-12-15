@@ -7,8 +7,6 @@ on:
       - "src/engine/SelfAwarenessEngine.js"
       - "experiments/self_awareness_perseveration.test.mjs"
       - "experiments/async_execution_lifecycle_soak.mjs"
-      - "package.json"
-      - "package-lock.json"
       - ".github/workflows/self-awareness-recovery-regression.yml"
 
 permissions:
@@ -42,7 +40,7 @@ jobs:
           node --check experiments/self_awareness_perseveration.test.mjs
           node --check experiments/async_execution_lifecycle_soak.mjs
       - name: Run deterministic perseveration and recovery regressions
-        run: npm run test:self-awareness:logic
+        run: node --test experiments/self_awareness_perseveration.test.mjs
       - name: Type-check candidate
         run: npm run lint
       - name: Build production bundle
