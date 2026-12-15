@@ -14,6 +14,9 @@ on:
       - "src/UI.js"
       - "src/ui/FeedDedupeTracker.js"
       - "experiments/feed_dedupe_tracker.test.mjs"
+      - "src/cognition/HypothesisProposalGate.js"
+      - "experiments/hypothesis_proposal_gate.test.mjs"
+      - "src/agent/CognitionManager.js"
       - ".github/workflows/self-awareness-recovery-regression.yml"
 
 permissions:
@@ -48,6 +51,9 @@ jobs:
           node --check experiments/async_execution_lifecycle_soak.mjs
           node --check src/cognition/CognitiveLogCoalescer.js
           node --check experiments/cognitive_log_coalescer.test.mjs
+          node --check src/cognition/HypothesisProposalGate.js
+          node --check experiments/hypothesis_proposal_gate.test.mjs
+          node --check src/agent/CognitionManager.js
           node --check experiments/octet_workspace_broadcast_coalescer.test.mjs
           node --check src/UI.js
           node --check src/ui/FeedDedupeTracker.js
@@ -56,6 +62,8 @@ jobs:
         run: node --test --test-timeout=20000 --test-force-exit experiments/self_awareness_perseveration.test.mjs
       - name: Run deterministic cognitive log coalescer regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/cognitive_log_coalescer.test.mjs
+      - name: Run deterministic hypothesis proposal single-flight regressions
+        run: node --test --test-timeout=20000 --test-force-exit experiments/hypothesis_proposal_gate.test.mjs
       - name: Run Octet workspace broadcast coalescer regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/octet_workspace_broadcast_coalescer.test.mjs
       - name: Run bounded terminal feed deduplication regressions

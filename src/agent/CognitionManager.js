@@ -7,6 +7,10 @@ import { bus } from "../bus.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
 import { CognitiveActorCritic } from "./CognitiveActorCritic.js";
 import { CortexInterplayEngine } from "../cognition/CortexInterplayEngine.js";
+import {
+  createHypothesisProposalSignature,
+  HypothesisProposalGate,
+} from "../cognition/HypothesisProposalGate.js";
 import { HierarchicalBinder } from "../HierarchicalBinder.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { BitwiseFuzzyLogicGate, BelnapState } from "../intel/BitwiseFuzzyLogicGate.js";
@@ -55,6 +59,10 @@ export class CognitionManager {
     this.reflectionHistory = [];
     this.rl = new CognitiveActorCritic();
     this.interplayEngine = new CortexInterplayEngine(agent);
+    this.hypothesisProposalGate = new HypothesisProposalGate({
+      windowMs: 30_000,
+      maxEntries: 512,
+    });
     this.metrics = {
       lastFitness: 0,
       lastCoherence: 0,
@@ -255,6 +263,7 @@ export class CognitionManager {
   }
 
   destroy() {
+    if (this.hypothesisProposalGate) this.hypothesisProposalGate.clear();
     if (this.interplayEngine) {
       try {
         this.interplayEngine.destroy();
@@ -1816,6 +1825,36 @@ export class CognitionManager {
         result.includes("certainty") &&
         !result.includes("Cannot deduce")
       ) {
+        let thoughtSdr = null;
+        let proposalReservation = null;
+        if (this.interplayEngine) {
+          thoughtSdr = n1.sdr.bind(n2.sdr);
+          const proposalSignature = createHypothesisProposalSignature({
+            hypothesis,
+            proofResult: result,
+            subjectId: n1.id,
+            objectId: n2.id,
+            referenceId: refNode.id,
+            commonNeighborIds: commonNeighbors,
+            subjectSdr: n1.sdr,
+            objectSdr: n2.sdr,
+            referenceSdr: refNode.sdr,
+            beliefs: [n1.blf, n2.blf, refNode.blf],
+          });
+          const gateDecision = this.hypothesisProposalGate.reserve(proposalSignature);
+          if (!gateDecision.allowed) {
+            SDR.release(thoughtSdr);
+            if (gateDecision.suppressedCount === 1 || gateDecision.suppressedCount % 25 === 0) {
+              UI.log(
+                "THK",
+                `Hypothesis proposal gate coalesced ${gateDecision.suppressedCount} unchanged repeat(s) for [${clean1}] -> [${clean2}] (${gateDecision.reason}).`,
+              );
+            }
+            return;
+          }
+          proposalReservation = gateDecision.reservation;
+        }
+
         UI.log("ACT", `Hypothesis Proven: ${hypothesis} -> ${result}`);
         ThoughtLogger.appendScratchpad(`[Autonomous Hypothesis Proven] ${hypothesis} => ${result} (PMA Link: ${clean1} - ${clean2})`).catch(() => {});
 
@@ -1829,9 +1868,12 @@ export class CognitionManager {
 
         // Broadcast to cortexes for interplay review
         if (this.interplayEngine) {
-          const thoughtSdr = n1.sdr.bind(n2.sdr);
           if (a.globalWorkspace) {
-            a.globalWorkspace.submitCandidate("CognitionManager_Hypothesis", thoughtSdr, 1.3);
+            try {
+              a.globalWorkspace.submitCandidate("CognitionManager_Hypothesis", thoughtSdr, 1.3);
+            } catch (workspaceError) {
+              UI.log("WARN", `Hypothesis workspace submission skipped: ${workspaceError.message}`);
+            }
           }
           this.interplayEngine
             .proposeThought(thoughtSdr, "Hypothesis", hypothesis)
@@ -1887,6 +1929,7 @@ export class CognitionManager {
               a.curiosity = Math.min(1, a.curiosity + 0.05);
             })
             .finally(() => {
+              this.hypothesisProposalGate.commit(proposalReservation);
               SDR.release(thoughtSdr);
             });
         } else {
