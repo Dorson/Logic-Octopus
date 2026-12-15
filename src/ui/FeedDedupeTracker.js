@@ -9,25 +9,10 @@ function monotonicNow() {
 }
 
 function normalizeMessage(type, message) {
-  let normalized = message
-    .replace(/\d+(\.\d+)?/g, "#")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLowerCase();
-
-  if (normalized.startsWith("dreaming: discovered conceptual bridge!")) {
-    normalized = "dreaming: discovered conceptual bridge!";
-  } else if (type === "VFS" && normalized.startsWith("file saved to vfs:")) {
-    normalized = "vfs:file saved to vfs";
-  } else if (
-    type === "INTERPLAY" &&
-    normalized.includes("weakly entailed; lacks contextual support")
-  ) {
-    normalized = "interplay:weakly entailed";
-  } else if (normalized.startsWith("tot path discovered:")) {
-    normalized = "tot:path discovered";
-  }
-
+  // Preserve semantically meaningful values: confidence, entropy, counts,
+  // timestamps, file paths and case remain part of the signature.
+  // Only inconsequential whitespace is canonicalized.
+  const normalized = message.replace(/\s+/g, " ").trim();
   return String(type) + ":" + normalized;
 }
 

@@ -45,10 +45,10 @@ test("512-entry TTL map fixes duplicate leaks after more than 32 unique messages
 
   now += 100;
   const legacyEmitsDuplicate = legacyArrayEmit(legacy, "INTERPLAY", repeated, now);
-  const candidate = tracker.process("INTERPLAY", repeated.replace("0.40", "0.44"), now);
+  const candidate = tracker.process("INTERPLAY", repeated, now);
 
-  assert.equal(legacyEmitsDuplicate, true, "the old 32-entry ring leaks a duplicate");
-  assert.equal(candidate.emit, false, "the bounded map retains the signature for its full TTL");
+  assert.equal(legacyEmitsDuplicate, true, "the old 32-entry ring leaks an exact duplicate");
+  assert.equal(candidate.emit, false, "the bounded map retains the exact signature for its full TTL");
   assert.equal(tracker.getMetrics().coalescedEvents, 1);
 });
 
@@ -67,7 +67,7 @@ test("1024-entry tracker retains a signature across 700 unique live signatures",
   }
 
   now += 10;
-  const duplicate = tracker.process("INTERPLAY", repeated.replace("0.50", "0.55"), now);
+  const duplicate = tracker.process("INTERPLAY", repeated, now);
   const metrics = tracker.getMetrics();
 
   assert.equal(duplicate.emit, false, "the first signature must remain tracked beyond the measured 572-signature peak");
@@ -76,19 +76,27 @@ test("1024-entry tracker retains a signature across 700 unique live signatures",
   assert.equal(metrics.coalescedEvents, 1);
 });
 
-test("suppressed bursts produce a summary with the latest numeric sample", () => {
+test("suppressed bursts summarize whitespace-equivalent exact content", () => {
   const tracker = new FeedDedupeTracker({ windowMs: 15_000, maxEntries: 32 });
   assert.equal(tracker.process("INTERPLAY", "Logic confidence 0.40", 0).emit, true);
-  assert.equal(tracker.process("INTERPLAY", "Logic confidence 0.44", 1_000).emit, false);
-  assert.equal(tracker.process("INTERPLAY", "Logic confidence 0.48", 2_000).emit, false);
+  assert.equal(tracker.process("INTERPLAY", "Logic  confidence 0.40", 1_000).emit, false);
+  assert.equal(tracker.process("INTERPLAY", "Logic confidence  0.40", 2_000).emit, false);
 
   const next = tracker.process("SYS", "new event after window", 15_001);
   assert.equal(next.emit, true);
   assert.equal(next.summaries.length, 1);
   assert.match(next.summaries[0].message, /suppressed 2 repeated entries/);
-  assert.match(next.summaries[0].message, /Logic confidence 0\.48/);
+  assert.ok(next.summaries[0].message.includes("Logic confidence 0.40"));
 });
 
+test("numeric confidence changes and case-sensitive paths remain distinct", () => {
+  const tracker = new FeedDedupeTracker();
+  assert.equal(tracker.process("INTERPLAY", "Logical confidence: 0.40", 0).emit, true);
+  assert.equal(tracker.process("INTERPLAY", "Logical confidence: 0.44", 1).emit, true);
+  assert.equal(tracker.process("VFS", "File saved: /memory/Alpha.txt", 2).emit, true);
+  assert.equal(tracker.process("VFS", "File saved: /memory/alpha.txt", 3).emit, true);
+  assert.equal(tracker.getMetrics().coalescedEvents, 0);
+});
 test("errors, warnings and thought-chain messages are never compacted", () => {
   const tracker = new FeedDedupeTracker();
   for (const type of ["ERR", "WARN", "THK_CHAIN"]) {
@@ -101,7 +109,7 @@ test("errors, warnings and thought-chain messages are never compacted", () => {
 test("the signature map stays bounded and summarizes a repeated entry on capacity eviction", () => {
   const tracker = new FeedDedupeTracker({ windowMs: 60_000, maxEntries: 3 });
   tracker.process("INTERPLAY", "repeat me 0.40", 0);
-  tracker.process("INTERPLAY", "repeat me 0.44", 1);
+  tracker.process("INTERPLAY", "repeat   me 0.40", 1);
   tracker.process("META", "unique one", 2);
   tracker.process("META", "unique two", 3);
   const overflow = tracker.process("META", "unique three", 4);
