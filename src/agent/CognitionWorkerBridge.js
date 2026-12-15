@@ -6,11 +6,11 @@
  * across multiple compute isolation tiers:
  * - Tier 1: Blob Web Worker (Dedicated background thread via URL.createObjectURL)
  * - Tier 2: Data URI Worker (Bypasses URL.createObjectURL restrictions in sandboxed iframes)
- * - Tier 3: MessageChannel Multiplexer (Zero-latency microtask multiplexing, 100% universal compatibility)
- * - Tier 4: Inline Microtask/Timer (Headless/Node environment fallback)
- * 
- * Guarantees zero cognitive stalls (0.0ms delay) and silky 60fps UI responsiveness
- * across restricted iframes, file:// URLs, and production deployments.
+ * - Tier 3: MessageChannel (asynchronous main-thread dispatch; not a CPU thread)
+ * - Tier 4: Inline timer fallback (also executes on the main thread)
+ *
+ * Dedicated Workers isolate the small registered compute operations. The
+ * cognitive tick itself remains on the main thread in every tier.
  */
 
 import { bus } from "../bus.js";
@@ -165,10 +165,11 @@ export class CognitionWorkerBridge {
             }
             break;
 
-          case "OFFLOAD_COMPUTE":
+          case "OFFLOAD_COMPUTE": {
             const start = Date.now();
             let result = null;
             const payload = data.payload || {};
+            try {
             if (payload.type === "BITWISE_REDUCTION") {
               const arr = payload.words || [];
               let acc = 0;
@@ -229,7 +230,15 @@ export class CognitionWorkerBridge {
               durationMs: Date.now() - start,
               result: result
             });
+            } catch (error) {
+              self.postMessage({
+                type: "COMPUTE_FAILED",
+                taskId: data.taskId,
+                error: error && error.message ? error.message : String(error)
+              });
+            }
             break;
+          }
         }
       };
 
@@ -468,7 +477,8 @@ export class CognitionWorkerBridge {
 
   /**
    * Attempts Tier 3: MessageChannel Multiplexer.
-   * Universal microtask queue with zero thread-instantiation overhead.
+   * Main-thread asynchronous message queue. This yields to the event loop but
+   * does not provide additional CPU-core capacity.
    */
   attemptMessageChannel() {
     if (typeof MessageChannel !== "undefined") {
@@ -482,7 +492,7 @@ export class CognitionWorkerBridge {
 
         decoupledUIQueue.enqueue({
           type: "SYS",
-          msg: "Cognition Worker Bridge [Tier 3: MESSAGE_CHANNEL] online: Microtask multiplexer active."
+          msg: "Cognition Worker Bridge [Tier 3: MESSAGE_CHANNEL] online: main-thread asynchronous fallback (no CPU isolation)."
         });
         return;
       } catch (err) {
@@ -881,10 +891,11 @@ export class CognitionWorkerBridge {
         ErrorHandler.handleError("CognitionWorkerBridge", e, { action: "fallbackLoop" });
       }
 
+      if (this._destroyed || this._paused || !this._started || !this.agent) return;
       const metrics = this.agent.metaprocess?.metrics;
       const load = metrics?.load || 0.2;
       const nextDelay = 250 + load * 350;
-      if (!this._destroyed && !this._paused && this._started) this.startFallbackLoop(nextDelay);
+      this.startFallbackLoop(nextDelay);
     }, delay);
   }
 
