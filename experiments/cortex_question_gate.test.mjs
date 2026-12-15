@@ -21,7 +21,7 @@ function sig(overrides = {}) {
   });
 }
 
-test("unchanged question and context are suppressed during cooldown", () => {
+test("unchanged question and context are suppressed during a fixed cooldown", () => {
   let now = 0;
   const gate = new CortexQuestionGate({ windowMs: 15_000, clock: () => now });
   assert.equal(gate.shouldAsk(sig()).allowed, true);
@@ -30,9 +30,12 @@ test("unchanged question and context are suppressed during cooldown", () => {
   assert.equal(suppressed.allowed, false);
   assert.equal(suppressed.reason, "unchanged-question-context");
   assert.equal(suppressed.suppressedCount, 1);
+
+  // Suppressed repeats must not slide the expiry forward indefinitely.
   now = 15_001;
   assert.equal(gate.shouldAsk(sig()).allowed, true);
   assert.equal(gate.getMetrics().suppressed, 1);
+  assert.equal(gate.getMetrics().expired, 1);
 });
 
 test("changed proposal SDR or relevant context SDR triggers a fresh question", () => {
@@ -78,7 +81,7 @@ test("bounded gate evicts the oldest completed signature and clears on teardown"
   assert.equal(gate.getMetrics().entriesTracked, 0);
 });
 
-test("all three proposal listeners gate only the mid-confidence question branch", async () => {
+test("all three proposal listeners gate actual question dispatch by proposal and context", async () => {
   const [episodic, selfAwareness, deduction] = await Promise.all([
     readFile(new URL("../src/agent/EpisodicMemory.js", import.meta.url), "utf8"),
     readFile(new URL("../src/engine/SelfAwarenessEngine.js", import.meta.url), "utf8"),
@@ -89,9 +92,12 @@ test("all three proposal listeners gate only the mid-confidence question branch"
     [selfAwareness, "Decision"],
     [deduction, "Logic"],
   ]) {
-    assert.match(source, /CortexQuestionGate/);
-    assert.match(source, /createCortexQuestionSignature/);
-    assert.match(source, /unchanged proposal\/context|same thought\/context/i, label);
+    assert.match(source, /new CortexQuestionGate\(\{\s*windowMs:\s*15_000,\s*maxEntries:\s*512\s*\}\)/, `${label} gate must be bounded`);
+    assert.match(source, /this\.questionGate\.shouldAsk\(createCortexQuestionSignature\(/, `${label} must sign the proposal and context`);
+    assert.match(source, /decision\.allowed/, `${label} must use the gate decision before dispatch`);
+    assert.match(source, /decision\.suppressedCount/, `${label} must account for suppressed repeats`);
+    assert.match(source, /bus\.emit\("CORTEX_QUESTION"/, `${label} must dispatch a question on the allowed path`);
+    assert.match(source, /bus\.emit\("CORTEX_OPINION"/, `${label} must emit a neutral opinion on the suppressed path`);
   }
   assert.ok(episodic.includes('target: "Logic"'));
   assert.ok(selfAwareness.includes('target: "Logic"'));
