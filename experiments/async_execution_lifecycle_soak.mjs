@@ -395,7 +395,9 @@ try {
 
   while (Date.now() - startAt < DURATION_MS) {
     const remaining = DURATION_MS - (Date.now() - startAt);
-    await page.waitForTimeout(Math.min(SAMPLE_INTERVAL_MS, remaining));
+    // Keep the sampling clock in Node: a frozen Chromium page timer must not
+    // prevent the independent page-evaluation watchdog from ever running.
+    await delay(Math.min(SAMPLE_INTERVAL_MS, remaining));
     const sample = await withTimeout(
       () => page.evaluate(() => window.__logicOctopusSoak.sample()),
       PAGE_EVALUATE_TIMEOUT_MS,
