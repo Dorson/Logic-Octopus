@@ -598,3 +598,113 @@ test("worker pool abort removes queued jobs and terminates active worker jobs", 
     URL.createObjectURL = originalCreateObjectURL;
   }
 });
+
+
+test("single-thread fallback timeout rejects its caller but retains VM capacity until actual settlement", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => { const timer = originalSetInterval(...args); timer?.unref?.(); return timer; };
+  const gate = deferred();
+  const started = deferred();
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    vm.hasWorkers = false;
+    const pending = vm.runHeavyTask("fallback-timeout", {}, async (_payload, signal) => {
+      started.resolve(signal);
+      await gate.promise;
+      return "late";
+    }, { timeoutMs: 15 });
+    const signal = await started.promise;
+    await assert.rejects(pending, /Fallback task .* timed out/i);
+    assert.equal(signal.aborted, true);
+    assert.equal(vm.activeAsyncCount, 1);
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(vm.activeAsyncCount, 0);
+  } finally {
+    gate.resolve();
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.setInterval = originalSetInterval;
+  }
+});
+
+test("single-thread fallback external cancellation rejects promptly without releasing live capacity", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => { const timer = originalSetInterval(...args); timer?.unref?.(); return timer; };
+  const gate = deferred();
+  const started = deferred();
+  const controller = new AbortController();
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    vm.hasWorkers = false;
+    const pending = vm.runHeavyTask("fallback-cancel", {}, async (_payload, signal) => {
+      started.resolve(signal);
+      await gate.promise;
+      return "late";
+    }, { signal: controller.signal, timeoutMs: 1000 });
+    const signal = await started.promise;
+    controller.abort("no longer needed");
+    await assert.rejects(pending, (error) => error.name === "AbortError");
+    assert.equal(signal.aborted, true);
+    assert.equal(vm.activeAsyncCount, 1);
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(vm.activeAsyncCount, 0);
+  } finally {
+    gate.resolve();
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.setInterval = originalSetInterval;
+  }
+});
+
+test("destroying worker pool rejects active and queued jobs and releases its script URL", async () => {
+  const originalWorker = globalThis.Worker;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalSetInterval = globalThis.setInterval;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const createdWorkers = [];
+  let revoked = null;
+  class FakeWorker {
+    constructor(url) { this.url = url; this.messages = []; this.terminated = false; createdWorkers.push(this); }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+  }
+  globalThis.Worker = FakeWorker;
+  globalThis.setInterval = (...args) => { const timer = originalSetInterval(...args); timer?.unref?.(); return timer; };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { hardwareConcurrency: 2 } });
+  URL.createObjectURL = () => "blob:destroy-test";
+  URL.revokeObjectURL = (url) => { revoked = url; };
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    const active = vm.runHeavyTask("destroy-active", {}, () => "never");
+    const queued = vm.runHeavyTask("destroy-queued", {}, () => "never");
+    assert.equal(createdWorkers.length, 1);
+    assert.equal(vm.workerQueue.length, 1);
+    vm.destroyWorkerPool("test teardown");
+    await assert.rejects(active, (error) => error.name === "AbortError");
+    await assert.rejects(queued, (error) => error.name === "AbortError");
+    assert.equal(createdWorkers[0].terminated, true);
+    assert.equal(vm.workerPool.length, 0);
+    assert.equal(vm.workerQueue.length, 0);
+    assert.equal(vm.workerCallbacks.size, 0);
+    assert.equal(revoked, "blob:destroy-test");
+  } finally {
+    vm?.destroyWorkerPool("test cleanup");
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.Worker = originalWorker;
+    globalThis.setInterval = originalSetInterval;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+  }
+});

@@ -396,7 +396,13 @@ class ComputroniumVM {
     record.activeJob = null;
     record.busy = false;
 
-    if (job) this._settleHeavyTask(job, error);
+    if (job) {
+      // A worker failure or timeout ends this job's execution environment.
+      if (!job.signal?.aborted) {
+        try { job.controller.abort(error?.message || "Worker execution terminated"); } catch (_) {}
+      }
+      this._settleHeavyTask(job, error);
+    }
 
     // Replace a failed/terminated worker when possible. A job that failed in a
     // worker is rejected, not silently replayed: generic jobs are not assumed
@@ -600,7 +606,12 @@ class ComputroniumVM {
       const job = record.activeJob;
       record.failed = true;
       try { record.worker?.terminate(); } catch (_) {}
-      if (job) this._settleHeavyTask(job, error);
+      if (job) {
+        if (!job.signal?.aborted) {
+          try { job.controller.abort(reason); } catch (_) {}
+        }
+        this._settleHeavyTask(job, error);
+      }
       record.activeJob = null;
       record.busy = false;
     }

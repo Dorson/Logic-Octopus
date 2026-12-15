@@ -375,3 +375,11 @@ cannot assume that an arbitrary computation is idempotent.
 `signal` and `timeoutMs`. Worker termination can stop the isolated worker
 task; single-thread fallback remains cooperative and does not claim to force
 stop arbitrary JavaScript.
+
+
+The single-thread fallback follows the same caller deadline and cancellation
+contract: timeout or abort rejects the caller and aborts its cooperative signal,
+but a non-cooperative fallback Promise keeps its VM execution slot until it
+actually settles. Worker-pool destruction terminates active workers, rejects
+active and queued work, clears callback ownership, and revokes the worker script
+URL.
