@@ -498,10 +498,16 @@ export class SelfAwarenessEngine {
         this.perseverationCandidateSamples++;
       }
 
+      // Preserve the original fast first response. Only after an intervention
+      // has already occurred must a new attractor prove a 60-second dwell.
+      const requiredDwellMs = this.perseverationInterventionCount > 0
+        ? this.perseverationMinDurationMs
+        : 0;
+      const requiredCandidateSamples = requiredDwellMs > 0 ? 3 : 1;
       const candidateAgeMs = now - this.perseverationCandidateStartedAt;
       if (
-        this.perseverationCandidateSamples >= 3 &&
-        candidateAgeMs >= this.perseverationMinDurationMs
+        this.perseverationCandidateSamples >= requiredCandidateSamples &&
+        candidateAgeMs >= requiredDwellMs
       ) {
         this._clearPerseverationCandidate();
         this._interveneOnPerseveration(

@@ -64,7 +64,6 @@ function makeHarness() {
     },
   };
   const engine = new SelfAwarenessEngine(agent);
-  engine.perseverationMinDurationMs = 0;
   const logs = [];
   const unsubscribe = bus.on("SYS_LOG", payload => {
     if (payload?.msg) logs.push({ type: payload.type, msg: String(payload.msg) });
@@ -162,6 +161,9 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.recoveryPending, false);
     assert.equal(harness.engine.perseverationInterventionCount, 1);
 
+    // This part tests baseline re-arming independently of the timed dwell gate.
+    harness.engine.perseverationMinDurationMs = 0;
+
     // One transient departure must not discard the recovered baseline.
     assert.ok(nextDistinct.hybridSimilarity(divergent) < 0.88, "new regime fixture must be distinct");
     evaluate(harness.engine, nextDistinct);
@@ -209,6 +211,7 @@ test("a recurrent state must persist for the configured dwell time before interv
   Date.now = () => fakeNow;
 
   try {
+    harness.engine.perseverationInterventionCount = 1; // Model a previously recovered episode.
     harness.engine.perseverationMinDurationMs = 60_000;
     for (let i = 0; i < 4; i++) evaluate(harness.engine, stable);
     assert.equal(harness.engine.perseverationInterventionCount, 0);
@@ -281,7 +284,6 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     },
   };
   const engine = new SelfAwarenessEngine(agent);
-  engine.perseverationMinDurationMs = 0;
   const logs = [];
   const unsubscribe = bus.on("SYS_LOG", payload => {
     if (payload?.msg) logs.push(String(payload.msg));
