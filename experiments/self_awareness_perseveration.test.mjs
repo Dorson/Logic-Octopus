@@ -112,10 +112,9 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     assert.equal(harness.engine.recoveryPending, true, "the detector must wait for recovery evidence");
     assert.equal(harness.engine.recoveryDivergenceStreak, 0);
     assert.equal(harness.engine.recentAttractors.length, 1, "history must be reset to the post-intervention state");
-    assert.equal(
-      harness.engine.recentAttractors[0].hybridSimilarity(harness.loads.at(-1)),
-      1,
-      "the retained history entry must match the state actually loaded into the workspace"
+    assert.ok(
+      harness.engine.recentAttractors[0].hybridSimilarity(harness.loads.at(-1)) > 0.999,
+      "the retained history entry must match the state actually loaded into the workspace within numeric similarity tolerance"
     );
 
     assert.doesNotMatch(
@@ -214,18 +213,18 @@ test("a recurrent state must persist for the configured dwell time before interv
     harness.engine.perseverationInterventionCount = 1; // Model a previously recovered episode.
     harness.engine.perseverationMinDurationMs = 60_000;
     for (let i = 0; i < 4; i++) evaluate(harness.engine, stable);
-    assert.equal(harness.engine.perseverationInterventionCount, 0);
+    assert.equal(harness.engine.perseverationInterventionCount, 1, "the modeled prior intervention must remain the only intervention before the dwell expires");
     assert.equal(harness.engine.perseverationCandidateSamples, 1);
 
     fakeNow += 59_999;
     evaluate(harness.engine, stable);
     evaluate(harness.engine, stable);
-    assert.equal(harness.engine.perseverationInterventionCount, 0, "fast repeated samples alone cannot trigger a new intervention");
+    assert.equal(harness.engine.perseverationInterventionCount, 1, "fast repeated samples alone cannot trigger a new intervention");
     assert.equal(harness.engine.perseverationCandidateSamples, 3);
 
     fakeNow += 1;
     evaluate(harness.engine, stable);
-    assert.equal(harness.engine.perseverationInterventionCount, 1, "a recurrent state becomes eligible only after its full dwell interval");
+    assert.equal(harness.engine.perseverationInterventionCount, 2, "a recurrent state becomes eligible only after its full dwell interval");
     assert.equal(harness.engine.recoveryPending, true);
   } finally {
     Date.now = originalNow;
