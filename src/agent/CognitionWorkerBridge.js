@@ -809,34 +809,34 @@ export class CognitionWorkerBridge {
   /**
    * Offloads SDR matrix multiplication (2D/3D tensor contraction).
    */
-  multiplySdrMatrix(A, B, dim = 3) {
+  multiplySdrMatrix(A, B, dim = 3, options = {}) {
     return this.dispatchCompute({
       type: "SDR_MATRIX_MULTIPLY",
       A,
       B,
       dim
-    });
+    }, options);
   }
 
   /**
    * Offloads simplicial topological incidence reduction.
    */
-  reduceTopologicalIncidence(batches) {
+  reduceTopologicalIncidence(batches, options = {}) {
     return this.dispatchCompute({
       type: "TOPOLOGICAL_REDUCTION",
       batches
-    });
+    }, options);
   }
 
   /**
    * Offloads batch Hamming distance calculations.
    */
-  computeBatchHamming(query, candidates) {
+  computeBatchHamming(query, candidates, options = {}) {
     return this.dispatchCompute({
       type: "BITWISE_HAMMING_DISTANCE",
       query,
       candidates
-    });
+    }, options);
   }
 
   resolveComputeTask(taskId, result, durationMs) {
