@@ -159,7 +159,14 @@ try {
     window.Octopus && window.Octopus._booted && window.Octopus.scheduler && window.Octopus.governor
   ), { timeout: READY_TIMEOUT_MS });
   const bootTimeMs = Date.now() - navigationStartedAt;
-  await page.waitForSelector("#terminal-log .t-msg", { timeout: READY_TIMEOUT_MS });
+  await page.waitForFunction(
+    () => {
+      const terminal = document.getElementById("terminal-log");
+      return Boolean(terminal && terminal.querySelector(".t-msg"));
+    },
+    null,
+    { timeout: READY_TIMEOUT_MS }
+  );
 
   await page.evaluate(async () => {
     const [processModule, vmModule] = await Promise.all([

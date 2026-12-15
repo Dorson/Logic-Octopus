@@ -46,6 +46,7 @@ jobs:
           node --check src/agent/AutonomousScheduler.js
           node --check experiments/async_execution_lifecycle.test.mjs
           node --check experiments/async_execution_lifecycle_browser.mjs
+          node --check experiments/async_execution_lifecycle_soak.mjs
       - name: Run deterministic async lifecycle unit tests
         run: npm run test:async-execution
       - name: Run real Chromium async lifecycle integration
