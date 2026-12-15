@@ -170,6 +170,7 @@ export class SelfAwarenessEngine {
       this.recoveryDivergenceStreak = 0;
       this.recoverySamples = 0;
       this.recoveryWarningEmitted = false;
+      this.perseverationRecoveryCount++;
 
       // A new episode starts from the observed post-intervention workspace,
       // never from stale pre-intervention attractors.
@@ -185,6 +186,7 @@ export class SelfAwarenessEngine {
       !this.recoveryWarningEmitted
     ) {
       this.recoveryWarningEmitted = true;
+      this.recoveryUnresolvedWarningCount++;
       bus.emit("SYS_LOG", {
         type: "WARN",
         msg: `SelfAwareness: De-trapping recovery not yet observed after ${this.recoverySamples} samples (old-attractor similarity: ${recoverySimilarity.toFixed(2)}); retaining recovery-pending state and suppressing repeat interventions.`
@@ -203,6 +205,7 @@ export class SelfAwarenessEngine {
     this.recoveryDivergenceStreak = 0;
     this.recoverySamples = 0;
     this.recoveryWarningEmitted = false;
+    this.perseverationInterventionCount++;
 
     bus.emit("SYS_LOG", {
       type: "META",
@@ -260,6 +263,9 @@ export class SelfAwarenessEngine {
     this.recoverySamples = 0;
     this.maxRecoverySamplesBeforeWarning = 12;
     this.recoveryWarningEmitted = false;
+    this.perseverationInterventionCount = 0;
+    this.perseverationRecoveryCount = 0;
+    this.recoveryUnresolvedWarningCount = 0;
     this.lastTrendAnalysisTime = 0;
   }
 
