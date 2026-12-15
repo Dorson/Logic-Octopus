@@ -191,9 +191,8 @@ class ProcessManagerEngine {
     pcb.sliceCpuTimeMs = 0;
 
     // Keep monitoring identity tied to this process's full asynchronous lifetime.
-    pcb.freezeProcessToken = freezeDetector.startProcess(`PID[${pcb.pid}]: ${pcb.name}`);
-
     try {
+      pcb.freezeProcessToken = freezeDetector.startProcess(`PID[${pcb.pid}]: ${pcb.name}`);
       if (pcb.cancellationToken.isCancelled) {
         throw new Error(`Process cancelled before start: ${pcb.cancellationToken.reason}`);
       }
@@ -235,7 +234,9 @@ class ProcessManagerEngine {
         const remaining = Array.from(this._activePids);
         this._currentRunningPid = remaining.length ? remaining[remaining.length - 1] : null;
       }
-      freezeDetector.endProcess(pcb.freezeProcessToken);
+      if (pcb.freezeProcessToken != null) {
+        freezeDetector.endProcess(pcb.freezeProcessToken);
+      }
 
       this._archiveProcess(pcb);
       bus.emit("PROC_EXIT", { pid: pcb.pid, name: pcb.name, state: pcb.state, cpuTimeMs: pcb.cpuTimeMs });

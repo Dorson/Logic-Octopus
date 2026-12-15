@@ -37,22 +37,22 @@ test("concurrent processes keep explicit parentage and out-of-order active ident
 
   const pcbB = await startedB.promise;
   try {
-  assert.equal(pcbA.ppid, 0);
-  assert.equal(pcbB.ppid, 0, "a concurrent root must not inherit another task's PID");
-  assert.deepEqual(processManager.getTelemetry().activePids, [pcbA.pid, pcbB.pid]);
-  assert.equal(processManager.getTelemetry().currentRunningPid, pcbB.pid);
+    assert.equal(pcbA.ppid, 0);
+    assert.equal(pcbB.ppid, 0, "a concurrent root must not inherit another task's PID");
+    assert.deepEqual(processManager.getTelemetry().activePids, [pcbA.pid, pcbB.pid]);
+    assert.equal(processManager.getTelemetry().currentRunningPid, pcbB.pid);
 
-  // Complete A first, while B remains suspended. B must remain the active
-  // telemetry identity; A's stale prior context must not overwrite it.
-  gateA.resolve();
-  assert.equal(await taskA, "A done");
-  assert.deepEqual(processManager.getTelemetry().activePids, [pcbB.pid]);
-  assert.equal(processManager.getTelemetry().currentRunningPid, pcbB.pid);
+    // Complete A first, while B remains suspended. B must remain the active
+    // telemetry identity; A's stale prior context must not overwrite it.
+    gateA.resolve();
+    assert.equal(await taskA, "A done");
+    assert.deepEqual(processManager.getTelemetry().activePids, [pcbB.pid]);
+    assert.equal(processManager.getTelemetry().currentRunningPid, pcbB.pid);
 
-  gateB.resolve();
-  assert.equal(await taskB, "B done");
-  assert.deepEqual(processManager.getTelemetry().activePids, []);
-  assert.equal(processManager.getTelemetry().currentRunningPid, null);
+    gateB.resolve();
+    assert.equal(await taskB, "B done");
+    assert.deepEqual(processManager.getTelemetry().activePids, []);
+    assert.equal(processManager.getTelemetry().currentRunningPid, null);
   } finally {
     gateA.resolve();
     gateB.resolve();
@@ -103,27 +103,27 @@ test("cancellation is a request until async execution actually settles", async (
 
   const { pcb, signal } = await started.promise;
   try {
-  assert.ok(signal, "managed processes must receive an AbortSignal");
-  assert.equal(signal.aborted, false);
+    assert.ok(signal, "managed processes must receive an AbortSignal");
+    assert.equal(signal.aborted, false);
 
-  assert.equal(processManager.kill(pcb.pid, "regression-test"), true);
-  assert.equal(signal.aborted, true);
-  assert.equal(
-    processManager.getActiveProcesses().find((item) => item.pid === pcb.pid)?.state,
-    ProcessState.TASK_CANCELLING
-  );
+    assert.equal(processManager.kill(pcb.pid, "regression-test"), true);
+    assert.equal(signal.aborted, true);
+    assert.equal(
+      processManager.getActiveProcesses().find((item) => item.pid === pcb.pid)?.state,
+      ProcessState.TASK_CANCELLING
+    );
 
-  // The promise is still live while user code is awaiting. The manager must
-  // not free the process identity or report terminal cancellation yet.
-  assert.ok(processManager.getTelemetry().activePids.includes(pcb.pid));
-  gate.resolve();
-  await assert.rejects(task, /cancel/i);
+    // The promise is still live while user code is awaiting. The manager must
+    // not free the process identity or report terminal cancellation yet.
+    assert.ok(processManager.getTelemetry().activePids.includes(pcb.pid));
+    gate.resolve();
+    await assert.rejects(task, /cancel/i);
 
-  assert.equal(bodyResumed, true);
-  const completed = processManager.getRecentProcesses().find((item) => item.pid === pcb.pid);
-  assert.equal(completed.state, ProcessState.TASK_KILLED);
-  assert.notEqual(completed.state, ProcessState.TASK_TERMINATED);
-  assert.deepEqual(processManager.getTelemetry().activePids, []);
+    assert.equal(bodyResumed, true);
+    const completed = processManager.getRecentProcesses().find((item) => item.pid === pcb.pid);
+    assert.equal(completed.state, ProcessState.TASK_KILLED);
+    assert.notEqual(completed.state, ProcessState.TASK_TERMINATED);
+    assert.deepEqual(processManager.getTelemetry().activePids, []);
   } finally {
     gate.resolve();
     await Promise.allSettled([task]);

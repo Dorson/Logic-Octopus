@@ -166,7 +166,7 @@ export class FreezeDetector {
     }
   }
 
-  _refreshActiveProcessState() {
+  _refreshActiveProcessState(sendPing = true) {
     const active = Array.from(this.activeProcesses.values());
     const latest = active.length ? active[active.length - 1] : null;
     const visibleLabels = active.slice(-6).map((entry) => entry.name);
@@ -179,12 +179,16 @@ export class FreezeDetector {
     this.processStartTime = latest?.startedAt || 0;
     this.checkpointStartTime = latest?.checkpointAt || Date.now();
 
-    if (this.worker && !this.isDocumentHidden) {
-      this.worker.postMessage({
-        type: "PING",
-        process: this.currentProcess || "IDLE",
-        checkpoint: this.currentCheckpoint || "IDLE"
-      });
+    if (sendPing && this.worker && !this.isDocumentHidden) {
+      try {
+        this.worker.postMessage({
+          type: "PING",
+          process: this.currentProcess || "IDLE",
+          checkpoint: this.currentCheckpoint || "IDLE"
+        });
+      } catch (error) {
+        console.warn("FreezeDetector heartbeat unavailable:", error);
+      }
     }
   }
 
@@ -212,7 +216,7 @@ export class FreezeDetector {
     if (process) {
       process.checkpoint = checkpointName || "UNKNOWN";
       process.checkpointAt = Date.now();
-      this._refreshActiveProcessState();
+      this._refreshActiveProcessState(false);
       if (this.worker && !this.isDocumentHidden) {
         this.worker.postMessage({
           type: "CHECKPOINT",

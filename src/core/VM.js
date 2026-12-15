@@ -378,7 +378,9 @@ class ComputroniumVM {
           }
         }
       } catch (e) {
-        GlobalFreezeDetector.endProcess(freezeProcessToken);
+        if (freezeProcessToken != null) {
+          GlobalFreezeDetector.endProcess(freezeProcessToken);
+        }
         Profiler.end(taskLabel, true);
         UI.log("ERR", `VM Task [${t.name}] threw: ${e?.message}`);
         this.errorCount++;
