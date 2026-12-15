@@ -60,7 +60,7 @@ test("projection matches imperative contraction simulation across 100,000 valid 
     const targetIds = sampleUnique(28);
     const sourceIds = sampleUnique(28);
     if (random() < 0.25 && targetIds.length < 28) targetIds.push("source");
-    if (random() < 0.25) sourceIds.push("target");
+    if (random() < 0.25 && sourceIds.length < 28) sourceIds.push("target");
     const target = { id: "target", oIds: targetIds };
     const source = { id: "source", oIds: sourceIds };
 
