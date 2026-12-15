@@ -380,10 +380,13 @@ export class CognitionWorkerBridge {
     this._restartHeartbeat();
   }
 
-  _handleChannelFailure(error) {
+  _handleChannelFailure(error, primaryTaskId = null) {
     if (this._destroyed) return;
-    const reason = this._makeTaskError(`Cognition MessageChannel failed: ${error?.message || error || "unknown channel error"}`);
-    this._rejectPendingComputeTasks(reason);
+    const reason = this._makeTaskError(
+      `Cognition MessageChannel failed: ${error?.message || error || "unknown channel error"}`,
+      error?.name === "AbortError" ? "AbortError" : "Error"
+    );
+    this._rejectPendingComputeTasks(reason, primaryTaskId);
     if (this.messageChannel) {
       try {
         this.messageChannel.port1.close();
@@ -517,6 +520,9 @@ export class CognitionWorkerBridge {
     if (data.type === "PULSE_TICK") {
       this.executeCognitiveTick();
     } else if (data.type === "OFFLOAD_COMPUTE") {
+      // Cancellation/deadline may win while this message is waiting in the
+      // MessageChannel queue. Never execute a task whose owner has settled.
+      if (!this._pendingTasks.has(data.taskId)) return;
       const start = Date.now();
       try {
         const result = CognitionWorkerBridge.executeTaskLocally(data.payload);
@@ -786,8 +792,16 @@ export class CognitionWorkerBridge {
           }, 0);
         }
       } catch (error) {
-        // DataCloneError and closed-port failures must not leave orphan map entries.
-        this.rejectComputeTask(taskId, error);
+        // A structured-clone error belongs to this payload, not the transport.
+        if (error?.name === "DataCloneError") {
+          this.rejectComputeTask(taskId, error);
+        } else if (this._isWorkerTier()) {
+          this._handleWorkerFailure(error, this._workerSource, taskId);
+        } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL) {
+          this._handleChannelFailure(error, taskId);
+        } else {
+          this.rejectComputeTask(taskId, error);
+        }
       }
     });
   }
