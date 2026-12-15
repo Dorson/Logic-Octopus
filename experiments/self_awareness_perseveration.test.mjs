@@ -100,7 +100,7 @@ test("a persistent attractor triggers one intervention, waits for observed diver
     // Four identical observations give the detector three prior matches.
     for (let i = 0; i < 4; i++) evaluate(harness.engine, stable);
 
-    const detections = () => harness.logs.filter(x => /Cognitive Perseveration Detected/.test(x.msg));
+    const detections = () => harness.logs.filter(x => /(?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(x.msg));
     const recoveries = () => harness.logs.filter(x => /Workspace divergence observed.*detector rearmed/i.test(x.msg));
 
     assert.equal(detections().length, 1, "the initial attractor should trigger exactly one intervention");
@@ -247,7 +247,7 @@ test("real OctetMentalSpace broadcast retains the intervention and verifies obse
     SDR.release(secondPostKick);
     assert.equal(engine.recoveryPending, false, "two consecutive changed real broadcasts should verify divergence");
     assert.ok(logs.some(msg => /Workspace divergence observed.*detector rearmed/i.test(msg)));
-    assert.equal(logs.filter(msg => /Cognitive Perseveration Detected/.test(msg)).length, 1);
+    assert.equal(logs.filter(msg => /(?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(msg)).length, 1);
   } finally {
     unsubscribe();
     engine.destroy();
