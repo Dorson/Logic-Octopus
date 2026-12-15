@@ -1,7 +1,6 @@
 import { bus } from "../bus.js";
 import { Bitwise, RNG } from "../utils.js";
 import { SDR } from "../structs.js";
-import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 
 /**
@@ -121,14 +120,127 @@ export class SelfAwarenessEngine {
         } catch (e) {}
       });
     }
-    if (this.recentAttractors) {
-      for (const att of this.recentAttractors) {
-        if (att) {
-          try { SDR.release(att); } catch (e) {}
+    this._clearAttractorHistory();
+    if (this.recoveryAnchor) {
+      try { SDR.release(this.recoveryAnchor); } catch (e) {}
+      this.recoveryAnchor = null;
+    }
+    this.recoveryPending = false;
+    this.recoveryDivergenceStreak = 0;
+    this.recoverySamples = 0;
+  }
+
+  _clearAttractorHistory() {
+    for (const attractor of this.recentAttractors || []) {
+      if (attractor) {
+        try { SDR.release(attractor); } catch (e) {}
+      }
+    }
+    if (this.recentAttractors) this.recentAttractors.length = 0;
+  }
+
+  _appendAttractor(sdr) {
+    this.recentAttractors.push(sdr.clone());
+    if (this.recentAttractors.length > this.maxAttractorHistory) {
+      const oldest = this.recentAttractors.shift();
+      if (oldest) SDR.release(oldest);
+    }
+  }
+
+  _observePerseverationRecovery(octetSpaceSDR) {
+    if (!this.recoveryPending) return false;
+
+    this.recoverySamples++;
+    const recoverySimilarity = this.recoveryAnchor
+      ? octetSpaceSDR.hybridSimilarity(this.recoveryAnchor)
+      : 0;
+
+    if (recoverySimilarity < this.perseverationThreshold) {
+      this.recoveryDivergenceStreak++;
+    } else {
+      this.recoveryDivergenceStreak = 0;
+    }
+
+    if (this.recoveryDivergenceStreak >= this.recoveryStreakRequired) {
+      this.recoveryPending = false;
+      if (this.recoveryAnchor) {
+        SDR.release(this.recoveryAnchor);
+        this.recoveryAnchor = null;
+      }
+      this.recoveryDivergenceStreak = 0;
+      this.recoverySamples = 0;
+      this.recoveryWarningEmitted = false;
+
+      // A new episode starts from the observed post-intervention workspace,
+      // never from stale pre-intervention attractors.
+      this._clearAttractorHistory();
+      this._appendAttractor(octetSpaceSDR);
+
+      bus.emit("SYS_LOG", {
+        type: "META",
+        msg: `SelfAwareness: Workspace divergence observed after de-trapping (${this.recoveryStreakRequired} consecutive samples); recurrence detector rearmed.`
+      });
+    } else if (
+      this.recoverySamples >= this.maxRecoverySamplesBeforeWarning &&
+      !this.recoveryWarningEmitted
+    ) {
+      this.recoveryWarningEmitted = true;
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `SelfAwareness: De-trapping recovery not yet observed after ${this.recoverySamples} samples (old-attractor similarity: ${recoverySimilarity.toFixed(2)}); retaining recovery-pending state and suppressing repeat interventions.`
+      });
+    }
+
+    return true;
+  }
+
+  _interveneOnPerseveration(octetSpaceSDR, matchingAttractors, maxRecurrence, perseveratingCount) {
+    // Preserve the old attractor as a recovery anchor. Do not call this
+    // "resolved" until subsequent workspace observations demonstrate change.
+    if (this.recoveryAnchor) SDR.release(this.recoveryAnchor);
+    this.recoveryAnchor = octetSpaceSDR.clone();
+    this.recoveryPending = true;
+    this.recoveryDivergenceStreak = 0;
+    this.recoverySamples = 0;
+    this.recoveryWarningEmitted = false;
+
+    bus.emit("SYS_LOG", {
+      type: "META",
+      msg: `SelfAwareness: Persistent cognitive attractor detected (Recurrence: ${maxRecurrence.toFixed(2)}, Recurrence Count: ${perseveratingCount}). Applying one de-trapping intervention; recovery verification pending.`
+    });
+
+    // Excise only the subspace shared by the attractors that crossed the
+    // recurrence threshold; unrelated items in the rolling history must not
+    // participate in the inhibition mask.
+    const mask = SDR.acquire();
+    try {
+      mask.copyFrom(octetSpaceSDR);
+      for (const previous of matchingAttractors) {
+        for (let i = 0; i < 8; i++) {
+          mask.b[i] = (mask.b[i] & previous.b[i]) >>> 0;
         }
       }
-      this.recentAttractors = [];
+
+      for (let i = 0; i < 8; i++) {
+        const trapped = mask.b[i];
+        octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~trapped) >>> 0;
+        octetSpaceSDR.b[i] ^= (RNG.nextUint32() & 0x07070707) >>> 0;
+      }
+      octetSpaceSDR.sparsify(28);
+    } finally {
+      SDR.release(mask);
     }
+
+    this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
+    if (this.agent?.ctxSDR) {
+      this.agent.ctxSDR.blendMut(octetSpaceSDR, 0.45);
+      this.agent.ctxSDR.sparsify(30);
+    }
+
+    // Replace the pre-kick history with the actual state written to the
+    // workspace. The recovery anchor above retains the original attractor.
+    this._clearAttractorHistory();
+    this._appendAttractor(octetSpaceSDR);
   }
 
   constructor(agent) {
@@ -141,7 +253,13 @@ export class SelfAwarenessEngine {
     this.recentAttractors = [];
     this.maxAttractorHistory = 8;
     this.perseverationThreshold = 0.88;
-    this.lastPerseverationTime = 0;
+    this.recoveryPending = false;
+    this.recoveryAnchor = null;
+    this.recoveryDivergenceStreak = 0;
+    this.recoveryStreakRequired = 2;
+    this.recoverySamples = 0;
+    this.maxRecoverySamplesBeforeWarning = 12;
+    this.recoveryWarningEmitted = false;
     this.lastTrendAnalysisTime = 0;
   }
 
@@ -279,66 +397,34 @@ export class SelfAwarenessEngine {
       SDR.release(semanticBase);
     }
 
-    // 3. Cognitive Perseveration & Attractor Trap Diagnostics
-    // Detects when the cognitive agent is trapped in cyclic attractor basins
+    // 3. Cognitive perseveration and recovery verification.
+    // Once an intervention is issued, do not kick again until workspace
+    // divergence from the original attractor has been observed consecutively.
+    if (this._observePerseverationRecovery(octetSpaceSDR)) return;
+
     let maxRecurrence = 0;
     let perseveratingCount = 0;
-    for (const prev of this.recentAttractors) {
-      const sim = octetSpaceSDR.hybridSimilarity(prev);
-      if (sim > maxRecurrence) maxRecurrence = sim;
-      if (sim >= this.perseverationThreshold) perseveratingCount++;
-    }
-
-    this.recentAttractors.push(octetSpaceSDR.clone());
-    if (this.recentAttractors.length > this.maxAttractorHistory) {
-      const oldest = this.recentAttractors.shift();
-      if (oldest) SDR.release(oldest);
-    }
-
-    const now = Date.now();
-    if (perseveratingCount >= 3 && (now - this.lastPerseverationTime) > 3000) {
-      this.lastPerseverationTime = now;
-      const awarenessSentence = `Self-Awareness Metacognitive Resolution: Detected and resolved cognitive perseveration loop (Recurrence: ${maxRecurrence.toFixed(2)}, Iterations: ${perseveratingCount}) via orthogonal lateral inhibition de-trapping.`;
-
-      bus.emit("SYS_LOG", {
-        type: "META",
-        msg: `SelfAwareness: Cognitive Perseveration Detected (Recurrence: ${maxRecurrence.toFixed(2)}, Recurrence Count: ${perseveratingCount}). Applying orthogonal lateral inhibition de-trapping kick.`
-      });
-
-      if (this.agent?.graph) {
-        NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-          awarenessSentence,
-          this.agent.graph,
-          { blf: 0.96, selfAwareness: true }
-        );
-      }
-
-      // Find perseverating overlapping subspace across recent attractors
-      const mask = SDR.acquire();
-      mask.copyFrom(octetSpaceSDR);
-      for (const prev of this.recentAttractors) {
-        for (let i = 0; i < 8; i++) {
-          mask.b[i] = (mask.b[i] & prev.b[i]) >>> 0;
-        }
-      }
-
-      // Orthogonal lateral inhibition: excise trapped subspace, inject exploratory perturbation
-      for (let i = 0; i < 8; i++) {
-        const trapped = mask.b[i];
-        octetSpaceSDR.b[i] = (octetSpaceSDR.b[i] & ~trapped) >>> 0;
-        // Inject sparse exploratory bit-flips using true 32-bit unsigned PRNG
-        octetSpaceSDR.b[i] ^= (RNG.nextUint32() & 0x07070707) >>> 0;
-      }
-      octetSpaceSDR.sparsify(28);
-      SDR.release(mask);
-
-      // Re-load de-trapped dynamic exploratory state into OctetMentalSpace and agent context
-      this.agent.workingMemory.octetSpace.loadContext(octetSpaceSDR);
-      if (this.agent?.ctxSDR) {
-        this.agent.ctxSDR.blendMut(octetSpaceSDR, 0.45);
-        this.agent.ctxSDR.sparsify(30);
+    const matchingAttractors = [];
+    for (const previous of this.recentAttractors) {
+      const similarity = octetSpaceSDR.hybridSimilarity(previous);
+      if (similarity > maxRecurrence) maxRecurrence = similarity;
+      if (similarity >= this.perseverationThreshold) {
+        perseveratingCount++;
+        matchingAttractors.push(previous);
       }
     }
+
+    if (perseveratingCount >= 3) {
+      this._interveneOnPerseveration(
+        octetSpaceSDR,
+        matchingAttractors,
+        maxRecurrence,
+        perseveratingCount
+      );
+      return;
+    }
+
+    this._appendAttractor(octetSpaceSDR);
   }
 }
 
