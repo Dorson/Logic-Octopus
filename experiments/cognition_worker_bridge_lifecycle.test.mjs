@@ -5,6 +5,7 @@ import { processManager } from "../src/core/ProcessManager.js";
 import { VM } from "../src/core/VM.js";
 
 const GLOBAL_KEYS = ["window", "Worker", "Blob", "MessageChannel"];
+const NativeMessageChannel = globalThis.MessageChannel;
 const originalGlobals = new Map(GLOBAL_KEYS.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
 const originalCreateObjectURL = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
 const originalRevokeObjectURL = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
@@ -65,7 +66,7 @@ function installWorkerEnvironment() {
   setGlobal("window", {});
   setGlobal("Worker", FakeWorker);
   setGlobal("Blob", FakeBlob);
-  setGlobal("MessageChannel", MessageChannel);
+  setGlobal("MessageChannel", NativeMessageChannel);
   URL.createObjectURL = () => "blob:cognition-worker-bridge-test";
   URL.revokeObjectURL = () => {};
 }

@@ -42,12 +42,12 @@
 
     let bridge;
     try {
+      const yields = [];
       const agent = {
         ticks: 0,
-        yields: [],
         tick() { this.ticks += 1; },
         scheduler: { async orchestrate() {} },
-        governor: { recordYield(reason) { this.yields.push(reason); } },
+        governor: { recordYield(reason) { yields.push(reason); } },
         metaprocess: { metrics: { load: 0.2 } },
       };
 
@@ -62,7 +62,7 @@
 
       bridge.start(10);
       check("worker heartbeat produces a cognitive tick", await waitFor(() => agent.ticks > 0));
-      check("cognitive tick records the governor yield", agent.yields.includes("EVENT_LOOP_YIELD"));
+      check("cognitive tick records the governor yield", yields.includes("EVENT_LOOP_YIELD"));
 
       const matrix = await bridge.multiplySdrMatrix([1, 2, 3, 4], [5, 6, 7, 8], 2, { timeoutMs: 2000 });
       check("real Worker matrix multiplication returns the correct matrix", JSON.stringify(matrix.C) === JSON.stringify([19, 22, 43, 50]));
