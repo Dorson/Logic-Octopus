@@ -150,3 +150,66 @@ test("freeze detector keeps concurrent process labels until each token ends", as
   assert.equal(detector.activeProcesses.size, 0);
   detector.destroy();
 });
+
+
+test("scheduler never overlaps a timed-out task with its late original execution", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+
+  let scheduler;
+  let vmModule;
+  try {
+    const schedulerModule = await import("../src/agent/AutonomousScheduler.js");
+    vmModule = await import("../src/core/VM.js");
+    vmModule.VM.ch?.port1?.unref?.();
+    vmModule.VM.ch?.port2?.unref?.();
+    const agent = {
+      state: "ONLINE",
+      curiosity: 0.5,
+      boredom: 0,
+      metaprocess: {
+        goalManager: { taskQueue: [{}] },
+        metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 }
+      }
+    };
+    scheduler = new schedulerModule.AutonomousScheduler(agent);
+
+    const gate = deferred();
+    const started = deferred();
+    let calls = 0;
+    let observedSignal;
+    scheduler.registerTask("async-timeout-race", 1, async (signal) => {
+      calls += 1;
+      observedSignal = signal;
+      started.resolve();
+      await gate.promise;
+      return "late result";
+    }, { category: "cognition", priority: 10000, maxTimeoutMs: 10 });
+
+    await started.promise.catch(() => {});
+    await scheduler.orchestrate();
+    assert.equal(calls, 1, "first orchestration should launch exactly one invocation");
+    assert.ok(observedSignal, "scheduler should pass an AbortSignal to task code");
+    assert.equal(observedSignal.aborted, true, "watchdog should request cooperative cancellation");
+    assert.ok(scheduler.tasks[0].activeExecution, "timed-out Promise must remain attached to its task");
+
+    await scheduler.orchestrate();
+    assert.equal(calls, 1, "a later tick must not re-launch a still-live timed-out Promise");
+
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(scheduler.tasks[0].activeExecution, null, "task becomes eligible only after original Promise settlement");
+    assert.equal(scheduler.getMetrics().tasks[0].inFlight, false);
+  } finally {
+    gateResolveFallback();
+  }
+
+  function gateResolveFallback() {
+    scheduler?.destroy();
+    globalThis.setInterval = originalSetInterval;
+  }
+});
