@@ -274,6 +274,12 @@ test("a stale freeze checkpoint token cannot overwrite another active process ch
 
 
 test("VM admission control also bounds promises returned by non-async functions", async () => {
+  const originalSetInterval = globalThis.setInterval;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
   const { ComputroniumVM } = await import("../src/core/VM.js");
   const vm = new ComputroniumVM();
   vm.ch?.port1?.unref?.();
@@ -310,6 +316,7 @@ test("VM admission control also bounds promises returned by non-async functions"
     resolveFirst("cleanup");
     vm.ch?.port1?.close?.();
     vm.ch?.port2?.close?.();
+    globalThis.setInterval = originalSetInterval;
   }
 });
 
@@ -524,5 +531,66 @@ test("ProcessManager kill cancels the exact active scheduler execution", async (
     gate.resolve();
     scheduler?.destroy();
     globalThis.setInterval = originalSetInterval;
+  }
+});
+
+
+test("worker pool abort removes queued jobs and terminates active worker jobs", async () => {
+  const originalWorker = globalThis.Worker;
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const originalSetInterval = globalThis.setInterval;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const createdWorkers = [];
+
+  class FakeWorker {
+    constructor() { this.messages = []; this.terminated = false; createdWorkers.push(this); }
+    postMessage(message) { this.messages.push(message); }
+    terminate() { this.terminated = true; }
+    complete(result = "ok") {
+      const message = this.messages[0];
+      this.onmessage?.({ data: { id: message.id, result, success: true } });
+    }
+  }
+
+  globalThis.Worker = FakeWorker;
+  globalThis.setInterval = (...args) => {
+    const timer = originalSetInterval(...args);
+    timer?.unref?.();
+    return timer;
+  };
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { hardwareConcurrency: 2 } });
+  URL.createObjectURL = () => "blob:fake-worker";
+
+  let vm;
+  try {
+    const { ComputroniumVM } = await import("../src/core/VM.js");
+    vm = new ComputroniumVM();
+    const first = vm.runHeavyTask("worker-active", {}, () => "first");
+    const queuedController = new AbortController();
+    const queued = vm.runHeavyTask("worker-queued-abort", {}, () => "queued", { signal: queuedController.signal });
+    queuedController.abort("queued no longer needed");
+    await assert.rejects(queued, (error) => error.name === "AbortError");
+    assert.equal(vm.workerQueue.length, 0, "aborted queued work must be removed before dispatch");
+
+    const activeController = new AbortController();
+    const active = vm.runHeavyTask("worker-active-abort", {}, () => "active", { signal: activeController.signal });
+    const firstWorker = createdWorkers[0];
+    firstWorker.complete("first");
+    assert.equal(await first, "first");
+    const activeWorker = createdWorkers[0];
+    activeController.abort("active no longer needed");
+    await assert.rejects(active, (error) => error.name === "AbortError");
+    assert.equal(activeWorker.terminated, true, "abort must terminate the worker executing that isolated task");
+    assert.ok(vm.workerPool.length > 0, "pool should replace a terminated worker");
+    assert.equal(vm.workerCallbacks.size, 0);
+  } finally {
+    vm?.workerPool?.forEach((record) => record.worker.terminate());
+    vm?.ch?.port1?.close?.();
+    vm?.ch?.port2?.close?.();
+    globalThis.Worker = originalWorker;
+    globalThis.setInterval = originalSetInterval;
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+    else delete globalThis.navigator;
+    URL.createObjectURL = originalCreateObjectURL;
   }
 });
