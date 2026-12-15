@@ -8,7 +8,7 @@ const UI = {
 };
 
 
-class ComputroniumVM {
+export class ComputroniumVM {
   constructor() {
     this.q = new RingQueue(8192);
     this.asyncWaitQueue = new RingQueue(8192);
@@ -29,7 +29,15 @@ class ComputroniumVM {
     this.maxAsyncConcurrency = isMobile ? 4 : 8; // Prevent async promise flooding
     this.tickCounter = 0;
     this.taskIdCounter = 0;
-    
+    this.workerTaskId = 0;
+    this.workerPool = null;
+    this.workerCallbacks = null;
+    this.workerQueue = [];
+    this.workerQueueLimit = 128;
+    this.workerTaskTimeoutMs = 30000;
+    this.workerPoolSize = 0;
+    this.workerScriptUrl = null;
+
     this.hasWorkers = typeof Worker !== "undefined";
     this.hasIdleCallback = typeof requestIdleCallback !== "undefined";
     this.hasMessageChannel = typeof MessageChannel !== "undefined";
@@ -85,7 +93,8 @@ class ComputroniumVM {
     );
 
     this.stress = 0;
-    this.activeAsyncCount = 0;
+    // In-flight promises cannot be forcibly cancelled here. Keep their slots
+    // accounted until they actually settle.
     this.running = false;
     
     // Automatically attempt a delayed recovery if tasks remain
@@ -160,9 +169,12 @@ class ComputroniumVM {
     if (!this.hasWorkers || this.workerPool) return;
     this.workerPool = [];
     this.workerCallbacks = new Map();
-    this.workerTaskId = 0;
-    
-    // Create a generic Worker blob that can execute pure functions
+    this.workerQueue = this.workerQueue || [];
+    this.workerTaskId = this.workerTaskId || 0;
+
+    // Workers receive pure-function jobs with immutable payload snapshots.
+    // One active job per worker bounds internal message queues and makes
+    // timeout/termination ownership unambiguous.
     const workerScript = `
       self.onmessage = async function(e) {
         const { id, fnStr, payload } = e.data;
@@ -171,76 +183,446 @@ class ComputroniumVM {
           const result = await fn(payload);
           self.postMessage({ id, result, success: true });
         } catch (err) {
-          self.postMessage({ id, error: err.message, success: false });
+          self.postMessage({
+            id,
+            error: err && err.message ? err.message : String(err),
+            success: false
+          });
         }
       };
     `;
+
     try {
       const blob = new Blob([workerScript], { type: "application/javascript" });
-      const url = URL.createObjectURL(blob);
-      
-      const poolSize = Math.min(
-        2,
-        Math.max(1, (navigator.hardwareConcurrency || 2) - 1)
-      );
-      for (let i = 0; i < poolSize; i++) {
-        const worker = new Worker(url);
-        worker.onmessage = (e) => {
-          const { id, result, error, success } = e.data;
-          const cb = this.workerCallbacks.get(id);
-          if (cb) {
-            this.workerCallbacks.delete(id);
-            if (success) cb.resolve(result);
-            else cb.reject(new Error(error));
-          }
-        };
-        worker.onerror = (err) => {
-          console.error("Worker Pool error:", err);
-        };
-        this.workerPool.push(worker);
+      this.workerScriptUrl = URL.createObjectURL(blob);
+      const cores =
+        (typeof navigator !== "undefined" && navigator.hardwareConcurrency) || 2;
+      this.workerPoolSize = Math.min(2, Math.max(1, cores - 1));
+
+      for (let i = 0; i < this.workerPoolSize; i++) {
+        try {
+          this._createWorkerRecord();
+        } catch (error) {
+          console.warn("Worker creation failed:", error);
+          break;
+        }
       }
-    } catch (e) {
-      console.warn("Web Worker pool initialization failed, using micro-sliced fallback:", e);
+      this.hasWorkers = this.workerPool.length > 0;
+    } catch (error) {
+      console.warn("Web Worker pool initialization failed, using single-thread fallback:", error);
       this.hasWorkers = false;
     }
   }
 
-  runHeavyTask(taskName, payload, fallbackFn) {
-    return new Promise(async (resolve, reject) => {
+  _createWorkerRecord() {
+    if (!this.workerScriptUrl || typeof Worker === "undefined") {
+      throw new Error("Worker runtime is unavailable");
+    }
+
+    const record = {
+      worker: new Worker(this.workerScriptUrl),
+      busy: false,
+      activeJob: null,
+      failed: false,
+    };
+
+    record.worker.onmessage = (event) => {
+      const job = record.activeJob;
+      const data = event?.data || {};
+      if (!job || data.id !== job.id) {
+        // A stale or foreign message must never settle a different task.
+        console.warn("[VM WORKER] Ignoring stale worker result:", data.id);
+        return;
+      }
+
+      if (data.success) {
+        this._completeWorkerJob(record, job, null, data.result);
+      } else {
+        this._completeWorkerJob(
+          record,
+          job,
+          new Error(data.error || `Worker task ${job.id} failed`)
+        );
+      }
+    };
+
+    record.worker.onerror = (event) => {
+      const message = event?.message || "Worker execution error";
+      this._failWorkerRecord(record, new Error(message));
+    };
+
+    record.worker.onmessageerror = () => {
+      this._failWorkerRecord(record, new Error("Worker message deserialization failed"));
+    };
+
+    this.workerPool.push(record);
+    return record;
+  }
+
+  _makeWorkerAbortError(reason = "Worker task aborted") {
+    const error = new Error(String(reason));
+    error.name = "AbortError";
+    return error;
+  }
+
+  _createTaskAbortController() {
+    if (typeof AbortController !== "undefined") return new AbortController();
+
+    const listeners = new Set();
+    const signal = {
+      aborted: false,
+      reason: null,
+      addEventListener(type, handler) {
+        if (type === "abort" && typeof handler === "function") listeners.add(handler);
+      },
+      removeEventListener(type, handler) {
+        if (type === "abort") listeners.delete(handler);
+      },
+    };
+    return {
+      signal,
+      abort(reason) {
+        if (signal.aborted) return;
+        signal.aborted = true;
+        signal.reason = reason;
+        for (const listener of Array.from(listeners)) {
+          try { listener.call(signal, { type: "abort", target: signal }); } catch (_) {}
+        }
+        listeners.clear();
+      },
+    };
+  }
+
+  _removeWorkerAbortListener(job) {
+    if (job?.signal && job.abortHandler) {
+      job.signal.removeEventListener?.("abort", job.abortHandler);
+      job.abortHandler = null;
+    }
+    if (job?.externalSignal && job.externalAbortHandler) {
+      job.externalSignal.removeEventListener?.("abort", job.externalAbortHandler);
+      job.externalAbortHandler = null;
+    }
+  }
+
+  _settleHeavyTask(job, error = null, result = undefined) {
+    if (!job || job.callerSettled) return false;
+    job.callerSettled = true;
+    if (job.timeoutId !== null) {
+      clearTimeout(job.timeoutId);
+      job.timeoutId = null;
+    }
+    if (this.workerCallbacks) this.workerCallbacks.delete(job.id);
+    this._removeWorkerAbortListener(job);
+    if (error) job.reject(error);
+    else job.resolve(result);
+    return true;
+  }
+
+  _attachHeavyTaskAbort(job) {
+    job.abortHandler = () => {
+      const queuedIndex = this.workerQueue.indexOf(job);
+      if (queuedIndex >= 0) {
+        this.workerQueue.splice(queuedIndex, 1);
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+        this._dispatchWorkerQueue();
+        return;
+      }
+
+      const record = this.workerPool?.find((item) => item.activeJob === job);
+      if (record) {
+        this._failWorkerRecord(
+          record,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+        return;
+      }
+
+      // Single-thread fallback cannot be forcibly terminated. Reject its
+      // caller promptly, but leave the VM wrapper awaiting the underlying
+      // Promise so its concurrency slot remains occupied until true settlement.
+      if (job.fallbackStarted) {
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+      } else if (job.fallbackQueued) {
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : this._makeWorkerAbortError(job.signal.reason)
+        );
+      }
+    };
+    job.signal.addEventListener?.("abort", job.abortHandler, { once: true });
+
+    if (job.externalSignal) {
+      job.externalAbortHandler = () => {
+        job.controller.abort(job.externalSignal.reason || "External cancellation");
+      };
+      job.externalSignal.addEventListener?.("abort", job.externalAbortHandler, { once: true });
+    }
+  }
+
+  _completeWorkerJob(record, job, error = null, result = undefined) {
+    if (!record || record.activeJob !== job) return false;
+
+    record.activeJob = null;
+    record.busy = false;
+    this._settleHeavyTask(job, error, result);
+    this._dispatchWorkerQueue();
+    return true;
+  }
+
+  _failWorkerRecord(record, error) {
+    if (!record || record.failed) return;
+    record.failed = true;
+
+    const job = record.activeJob;
+    try {
+      record.worker?.terminate();
+    } catch (_) {}
+
+    this.workerPool = (this.workerPool || []).filter((item) => item !== record);
+    record.activeJob = null;
+    record.busy = false;
+
+    if (job) {
+      // A worker failure or timeout ends this job's execution environment.
+      if (!job.signal?.aborted) {
+        try { job.controller.abort(error?.message || "Worker execution terminated"); } catch (_) {}
+      }
+      this._settleHeavyTask(job, error);
+    }
+
+    // Replace a failed/terminated worker when possible. A job that failed in a
+    // worker is rejected, not silently replayed: generic jobs are not assumed
+    // to be idempotent.
+    if (this.hasWorkers && this.workerPool.length < this.workerPoolSize) {
+      try {
+        this._createWorkerRecord();
+      } catch (replacementError) {
+        console.warn("Could not replace failed worker:", replacementError);
+      }
+    }
+
+    if (this.workerPool.length === 0) {
+      this.hasWorkers = false;
+      const pending = this.workerQueue.splice(0);
+      for (const queuedJob of pending) {
+        this._runHeavyTaskFallback(queuedJob);
+      }
+    } else {
+      this._dispatchWorkerQueue();
+    }
+  }
+
+  _dispatchWorkerQueue() {
+    if (!this.workerPool || this.workerPool.length === 0) {
+      const pending = this.workerQueue.splice(0);
+      for (const job of pending) this._runHeavyTaskFallback(job);
+      return;
+    }
+
+    for (const record of this.workerPool) {
+      if (this.workerQueue.length === 0) break;
+      if (record.failed || record.busy) continue;
+
+      const job = this.workerQueue.shift();
+      if (job.signal?.aborted) {
+        this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal.reason));
+        continue;
+      }
+
+      record.busy = true;
+      record.activeJob = job;
+      job.record = record;
+      this.workerCallbacks.set(job.id, job);
+
+      try {
+        record.worker.postMessage({
+          id: job.id,
+          fnStr: job.fallbackFn.toString(),
+          payload: job.payload,
+        });
+      } catch (error) {
+        record.activeJob = null;
+        record.busy = false;
+        this.workerCallbacks.delete(job.id);
+        this._runHeavyTaskFallback(job);
+        continue;
+      }
+
+      const timeoutMs = job.timeoutMs;
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        job.timeoutId = setTimeout(() => {
+          job.timedOut = true;
+          job.timeoutError = new Error(
+            `Worker task [${job.taskName}] timed out after ${timeoutMs}ms and its worker was terminated.`
+          );
+          this._failWorkerRecord(record, job.timeoutError);
+        }, timeoutMs);
+      }
+    }
+  }
+
+  _runHeavyTaskFallback(job) {
+    if (job.callerSettled) return;
+    if (job.signal?.aborted) {
+      this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal.reason));
+      return;
+    }
+
+    job.fallbackQueued = true;
+    this.schedule(async () => {
+      if (job.callerSettled || job.signal?.aborted) {
+        this._settleHeavyTask(job, this._makeWorkerAbortError(job.signal?.reason));
+        return;
+      }
+
+      job.fallbackQueued = false;
+      job.fallbackStarted = true;
+      const timeoutMs = job.timeoutMs;
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        job.timeoutId = setTimeout(() => {
+          job.timedOut = true;
+          job.timeoutError = new Error(
+            `Fallback task [${job.taskName}] timed out after ${timeoutMs}ms. It remains active until its Promise settles.`
+          );
+          // This aborts cooperative work. Non-cooperative work keeps the VM
+          // execution slot until fallbackPromise actually resolves/rejects.
+          job.controller.abort(job.timeoutError.message);
+        }, timeoutMs);
+      }
+
+      try {
+        const fallbackPromise = Promise.resolve(job.fallbackFn(job.payload, job.signal || null));
+        job.fallbackPromise = fallbackPromise;
+        const result = await fallbackPromise;
+        if (job.timedOut || job.signal?.aborted) {
+          this._settleHeavyTask(
+            job,
+            job.timedOut
+              ? job.timeoutError
+              : this._makeWorkerAbortError(job.signal?.reason)
+          );
+        } else {
+          this._settleHeavyTask(job, null, result);
+        }
+      } catch (error) {
+        this._settleHeavyTask(
+          job,
+          job.timedOut
+            ? job.timeoutError
+            : job.signal?.aborted
+              ? this._makeWorkerAbortError(job.signal.reason)
+              : error
+        );
+      } finally {
+        job.fallbackSettled = true;
+        if (job.timeoutId !== null) {
+          clearTimeout(job.timeoutId);
+          job.timeoutId = null;
+        }
+        this._removeWorkerAbortListener(job);
+      }
+    }, job.taskName);
+  }
+
+  runHeavyTask(taskName, payload, fallbackFn, options = {}) {
+    return new Promise((resolve, reject) => {
+      if (typeof fallbackFn !== "function") {
+        reject(new TypeError("runHeavyTask requires a fallback function"));
+        return;
+      }
+
+      const externalSignal = options?.signal || null;
+      if (externalSignal?.aborted) {
+        reject(this._makeWorkerAbortError(externalSignal.reason));
+        return;
+      }
+
+      const controller = this._createTaskAbortController();
+      const job = {
+        id: ++this.workerTaskId,
+        taskName: String(taskName || "HeavyTask"),
+        payload,
+        fallbackFn,
+        resolve,
+        reject,
+        controller,
+        signal: controller.signal,
+        externalSignal,
+        timeoutMs: options?.timeoutMs ?? this.workerTaskTimeoutMs,
+        timeoutId: null,
+        abortHandler: null,
+        externalAbortHandler: null,
+        record: null,
+        callerSettled: false,
+        timedOut: false,
+        fallbackQueued: false,
+        fallbackStarted: false,
+        fallbackSettled: false,
+      };
+
       if (this.hasWorkers) {
         if (!this.workerPool) this.initWorkerPool();
-        
         if (this.workerPool && this.workerPool.length > 0) {
-          const workerId = this.workerTaskId % this.workerPool.length;
-          const worker = this.workerPool[workerId];
-          const id = this.workerTaskId++;
-          
-          this.workerCallbacks.set(id, { resolve, reject });
-          
-          try {
-            worker.postMessage({
-              id,
-              fnStr: fallbackFn.toString(),
-              payload,
-            });
+          if (this.workerQueue.length >= this.workerQueueLimit) {
+            reject(new Error(`Worker queue is full (${this.workerQueueLimit} pending jobs).`));
             return;
-          } catch (e) {
-            // Fallback if structured cloning fails
-            this.workerCallbacks.delete(id);
           }
+          this._attachHeavyTaskAbort(job);
+          this.workerQueue.push(job);
+          this._dispatchWorkerQueue();
+          return;
         }
       }
 
-      // Micro-sliced async single-thread execution fallback
-      this.schedule(async () => {
-        try {
-          const res = await fallbackFn(payload);
-          resolve(res);
-        } catch (e) {
-          reject(e);
-        }
-      }, taskName);
+      // Single-thread fallback uses the same cancellation signal and timeout
+      // contract, but cannot forcibly stop non-cooperative JavaScript.
+      this._attachHeavyTaskAbort(job);
+      this._runHeavyTaskFallback(job);
     });
+  }
+
+  destroyWorkerPool(reason = "VM worker pool destroyed") {
+    this.hasWorkers = false;
+    const error = this._makeWorkerAbortError(reason);
+
+    const queued = this.workerQueue.splice(0);
+    for (const job of queued) this._settleHeavyTask(job, error);
+
+    for (const record of this.workerPool || []) {
+      const job = record.activeJob;
+      record.failed = true;
+      try { record.worker?.terminate(); } catch (_) {}
+      if (job) {
+        if (!job.signal?.aborted) {
+          try { job.controller.abort(reason); } catch (_) {}
+        }
+        this._settleHeavyTask(job, error);
+      }
+      record.activeJob = null;
+      record.busy = false;
+    }
+
+    this.workerPool = [];
+    if (this.workerCallbacks) this.workerCallbacks.clear();
+
+    if (this.workerScriptUrl && typeof URL !== "undefined" && URL.revokeObjectURL) {
+      try { URL.revokeObjectURL(this.workerScriptUrl); } catch (_) {}
+      this.workerScriptUrl = null;
+    }
   }
 
   async loop() {
@@ -269,8 +651,10 @@ class ComputroniumVM {
       scanned++;
 
       const isAsyncCandidate = t.isAsync || t.fn.constructor.name === "AsyncFunction";
-      // If async concurrency limit is reached and this is explicitly an async task, route to asyncWaitQueue
-      if (isAsyncCandidate && this.activeAsyncCount >= this.maxAsyncConcurrency) {
+      // A regular function can return a Promise or thenable. Since its return
+      // type is unknown until invocation, conservatively apply async admission
+      // control to every task when all async slots are occupied.
+      if (this.activeAsyncCount >= this.maxAsyncConcurrency) {
         this.asyncWaitQueue.push(t);
         continue;
       }
@@ -278,14 +662,14 @@ class ComputroniumVM {
       tasksProcessedThisTick++;
       const taskLabel = `VMTask:${t.name || "Anonymous"}`;
       const tStart = performance.now();
+      let freezeProcessToken = null;
 
       try {
         Profiler.start(taskLabel, "", isAsyncCandidate);
-        GlobalFreezeDetector.startProcess(taskLabel);
+        freezeProcessToken = GlobalFreezeDetector.startProcess(taskLabel);
         const r = t.fn();
-        GlobalFreezeDetector.endProcess();
 
-        if (r instanceof Promise) {
+        if (r && typeof r.then === "function") {
           t.isAsync = true; // Mark for future re-enqueues
           this.activeAsyncCount++;
           if (Profiler && typeof Profiler.setAsync === "function") {
@@ -294,27 +678,26 @@ class ComputroniumVM {
           const isIntentionalLongTask = /sleep|consolidat|flywheel|hypothesis|forag|goal|benchmark|debate|explor|reflect|autonom|reason|ponder|meditat|weave|dream/i.test(t.name || taskLabel);
           const watchdogTimeout = isIntentionalLongTask ? 45000 : 15000;
           let resolved = false;
+          let watchdogExpired = false;
           const asyncTimer = setTimeout(() => {
             if (!resolved) {
-              resolved = true;
-              this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
-              this._drainAsyncWaitQueue();
-              Profiler.end(taskLabel, true);
-              console.warn(`[VM WATCHDOG] Async task '${taskLabel}' timed out after ${(watchdogTimeout / 1000).toFixed(0)}s; released concurrency slot.`);
-              if ((this.q.length > 0 || this.asyncWaitQueue.length > 0) && !this.running) {
-                this.running = true;
-                this._scheduleNext();
-              }
+              watchdogExpired = true;
+              GlobalFreezeDetector.markCheckpoint("WATCHDOG_TIMEOUT_STILL_RUNNING", freezeProcessToken);
+              console.warn(`[VM WATCHDOG] Async task '${taskLabel}' exceeded ${(watchdogTimeout / 1000).toFixed(0)}s. It remains active; retaining its concurrency slot until the promise settles.`);
             }
           }, watchdogTimeout);
 
-          r.then(() => {
+          Promise.resolve(r).then(() => {
             if (!resolved) {
               resolved = true;
               clearTimeout(asyncTimer);
               this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
               this._drainAsyncWaitQueue();
+              GlobalFreezeDetector.endProcess(freezeProcessToken);
               Profiler.end(taskLabel, true);
+              if (watchdogExpired) {
+                console.warn(`[VM WATCHDOG] Async task '${taskLabel}' settled after its watchdog deadline; concurrency slot safely released now.`);
+              }
               const dur = performance.now() - tStart;
               const warnThreshold = isIntentionalLongTask ? 45000 : 15000;
               if (dur > warnThreshold) {
@@ -345,6 +728,7 @@ class ComputroniumVM {
               clearTimeout(asyncTimer);
               this.activeAsyncCount = Math.max(0, this.activeAsyncCount - 1);
               this._drainAsyncWaitQueue();
+              GlobalFreezeDetector.endProcess(freezeProcessToken);
               Profiler.end(taskLabel, true);
               UI.log("ERR", `Async Task [${t.name}] Rejected: ${err?.message || err}`);
               this.errorCount++;
@@ -355,6 +739,7 @@ class ComputroniumVM {
             }
           });
         } else {
+          GlobalFreezeDetector.endProcess(freezeProcessToken);
           Profiler.end(taskLabel, true);
           const dur = performance.now() - tStart;
           if (dur > 80) {
@@ -376,7 +761,9 @@ class ComputroniumVM {
           }
         }
       } catch (e) {
-        GlobalFreezeDetector.endProcess();
+        if (freezeProcessToken != null) {
+          GlobalFreezeDetector.endProcess(freezeProcessToken);
+        }
         Profiler.end(taskLabel, true);
         UI.log("ERR", `VM Task [${t.name}] threw: ${e?.message}`);
         this.errorCount++;
@@ -409,15 +796,18 @@ class ComputroniumVM {
     this._drainAsyncWaitQueue();
 
     if (this.q.length || this.asyncWaitQueue.length) {
-      let delay = this.stress > 0.1 ? Math.floor(this.stress * 30) : 0;
-      // If concurrency limit reached and no sync tasks in q, delay 16ms
+      // If all async slots are occupied and every remaining task is waiting
+      // for admission, park the VM instead of polling. Promise settlement
+      // drains the wait queue and restarts the loop.
       if (this.activeAsyncCount >= this.maxAsyncConcurrency && this.q.length === 0) {
-        delay = Math.max(16, delay);
-      }
-      if (delay > 0) {
-        this._scheduleDelayed(delay);
+        this.running = false;
       } else {
-        this._scheduleNext();
+        const delay = this.stress > 0.1 ? Math.floor(this.stress * 30) : 0;
+        if (delay > 0) {
+          this._scheduleDelayed(delay);
+        } else {
+          this._scheduleNext();
+        }
       }
     } else {
       this.running = false;

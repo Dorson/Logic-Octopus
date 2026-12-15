@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Logic Octopus Async Execution Lifecycle Browser Regression</title>
+</head>
+<body id="root" data-status="RUNNING">
+  <h1>Async execution lifecycle browser regression</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    import { processManager, ProcessState } from "/src/core/ProcessManager.js";
+    import { FreezeDetector } from "/src/core/FreezeDetector.js";
+    import { AutonomousScheduler } from "/src/agent/AutonomousScheduler.js";
+    import { ComputroniumVM } from "/src/core/VM.js";
+
+    const assertions = [];
+    const failures = [];
+    const browserErrors = [];
+    window.addEventListener("error", event => browserErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event => browserErrors.push(String(event.reason?.message || event.reason || "unhandled rejection")));
+
+    function check(name, condition, detail = "") {
+      assertions.push({ name, pass: Boolean(condition), detail });
+      if (!condition) throw new Error(name + (detail ? ": " + detail : ""));
+    }
+    function deferred() {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+      return { promise, resolve, reject };
+    }
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    async function waitFor(predicate, timeoutMs = 1500) {
+      const start = performance.now();
+      while (performance.now() - start < timeoutMs) {
+        if (predicate()) return true;
+        await sleep(5);
+      }
+      return false;
+    }
+
+    const report = {
+      status: "FAIL",
+      testType: "real Chromium async execution lifecycle integration",
+      browser: navigator.userAgent,
+      assertions,
+      failures,
+      browserErrors,
+    };
+
+    let scheduler = null;
+    let workerVm = null;
+    let fallbackVm = null;
+    let detector = null;
+
+    try {
+      // ProcessManager: real overlapping Promises, explicit parentage and
+      // completion out of launch order.
+      const gateA = deferred();
+      const gateB = deferred();
+      const startedA = deferred();
+      const startedB = deferred();
+
+      const taskA = processManager.spawn("browser-root-A", async pcb => {
+        startedA.resolve(pcb);
+        await gateA.promise;
+        return "A";
+      }, { ppid: 0 });
+      const pcbA = await startedA.promise;
+
+      const taskB = processManager.spawn("browser-root-B", async pcb => {
+        startedB.resolve(pcb);
+        await gateB.promise;
+        return "B";
+      }, { ppid: 0 });
+      const pcbB = await startedB.promise;
+
+      check("concurrent root processes keep explicit parentage", pcbA.ppid === 0 && pcbB.ppid === 0);
+      check("both overlapping processes are tracked", processManager.getTelemetry().activePids.includes(pcbA.pid) && processManager.getTelemetry().activePids.includes(pcbB.pid));
+
+      gateA.resolve();
+      check("first process settles successfully", await taskA === "A");
+      check("out-of-order completion preserves the still-live process", processManager.getTelemetry().currentRunningPid === pcbB.pid && processManager.getTelemetry().activePids.includes(pcbB.pid));
+
+      gateB.resolve();
+      check("active process registry clears after both settle", await taskB === "B" && processManager.getTelemetry().activePids.length === 0);
+
+      // Cancellation: a request is visible as CANCELLING until the underlying
+      // Promise actually settles; late return cannot become success.
+      const cancelGate = deferred();
+      const cancelStarted = deferred();
+      const cancelTask = processManager.spawn("browser-cancel-during-await", async (pcb, _yield, signal) => {
+        cancelStarted.resolve({ pcb, signal });
+        await cancelGate.promise;
+        return "late-result";
+      }, { ppid: 0 });
+      const { pcb: cancelPcb, signal } = await cancelStarted.promise;
+      check("managed process receives an AbortSignal", Boolean(signal));
+      processManager.kill(cancelPcb.pid, "browser regression cancellation");
+      check("kill dispatches cancellation to the live operation", signal.aborted === true);
+      check("process remains CANCELLING until Promise settlement", processManager.getActiveProcesses().find(item => item.pid === cancelPcb.pid)?.state === ProcessState.TASK_CANCELLING);
+      cancelGate.resolve();
+      let cancelled = false;
+      try { await cancelTask; } catch (error) { cancelled = /cancel/i.test(error?.message || String(error)); }
+      check("late process result finalizes as KILLED, not completed", cancelled && processManager.getRecentProcesses().find(item => item.pid === cancelPcb.pid)?.state === ProcessState.TASK_KILLED);
+
+      // FreezeDetector: separate tokens prevent one task from clearing another.
+      detector = new FreezeDetector();
+      const tokenA = detector.startProcess("browser-freeze-A");
+      const tokenB = detector.startProcess("browser-freeze-B");
+      detector.markCheckpoint("B_WAITING", tokenB);
+      check("freeze detector tracks simultaneous process tokens", detector.activeProcesses.size === 2);
+      check("freeze checkpoint is owned by its token", detector.activeProcesses.get(tokenB)?.checkpoint === "B_WAITING");
+      check("stale token cannot overwrite an active checkpoint", detector.markCheckpoint("STALE", "missing-token") === false && detector.currentCheckpoint === "B_WAITING");
+      detector.endProcess(tokenA);
+      check("ending A does not mark B idle", detector.currentProcess?.includes("browser-freeze-B"));
+      detector.endProcess(tokenB);
+      check("freeze detector returns to idle after final token", detector.currentProcess === null);
+      detector.destroy();
+
+      // Scheduler: watchdog requests cancellation but does not permit a second
+      // invocation while the original Promise remains alive.
+      const schedulerYields = [];
+      scheduler = new AutonomousScheduler({
+        state: "ONLINE",
+        curiosity: 0.5,
+        boredom: 0,
+        metaprocess: {
+          goalManager: { taskQueue: [{}] },
+          metrics: { load: 0.2, novelty: 0.5, surprise: 0.5 },
+        },
+        governor: {
+          recordYield: reason => schedulerYields.push(reason),
+        },
+      });
+      const scheduleGate = deferred();
+      let schedulerCalls = 0;
+      let schedulerSignal = null;
+      scheduler.registerTask("browser-timeout-overlap", 1, async abortSignal => {
+        schedulerCalls += 1;
+        schedulerSignal = abortSignal;
+        await scheduleGate.promise;
+        return "late";
+      }, { category: "cognition", priority: 10000, maxTimeoutMs: 40 });
+      scheduler.tasks[0].lastRun = performance.now() - 10_000;
+
+      await scheduler.orchestrate();
+      check("scheduler watchdog executes one attempt", schedulerCalls === 1);
+      check("scheduler timeout aborts the task signal", schedulerSignal?.aborted === true);
+      check("timed-out Promise remains attached to its task", Boolean(scheduler.tasks[0].activeExecution));
+      scheduler.tasks[0].lastRun = performance.now() - 10_000;
+      await scheduler.orchestrate();
+      check("scheduler does not overlap a retry with a live Promise", schedulerCalls === 1);
+
+      scheduleGate.resolve();
+      check("scheduler releases in-flight ownership only after settlement", await waitFor(() => scheduler.tasks[0].activeExecution === null));
+      scheduler.unregisterTask("browser-timeout-overlap");
+      scheduler.registerTask("browser-governor-cooperative-yield", 1, async () => "completed", {
+        category: "cognition",
+        priority: 10000,
+        maxTimeoutMs: 1000,
+      });
+      const successfulSchedulerTask = scheduler.tasks.find(task => task.name === "browser-governor-cooperative-yield");
+      successfulSchedulerTask.lastRun = performance.now() - 10_000;
+      await scheduler.orchestrate();
+      check("successful scheduler execution reports SCHEDULER_COOP to the governor", schedulerYields.includes("SCHEDULER_COOP"));
+      scheduler.destroy();
+      scheduler = null;
+
+      // Worker pool: real Chromium Workers, per-worker ownership and bounded
+      // backpressure under multiple simultaneous jobs.
+      workerVm = new ComputroniumVM();
+      workerVm.workerQueueLimit = 8;
+      const initialJob = workerVm.runHeavyTask(
+        "browser-worker-0",
+        { value: 0, delayMs: 35 },
+        payload => new Promise(resolve => setTimeout(() => resolve(payload.value), payload.delayMs)),
+        { timeoutMs: 5000 }
+      );
+      const poolSize = workerVm.workerPoolSize;
+      check("browser runtime created a real worker pool", poolSize >= 1 && workerVm.workerPool.length === poolSize);
+      const workerJobs = [initialJob];
+      for (let index = 1; index < poolSize + 1; index += 1) {
+        workerJobs.push(workerVm.runHeavyTask(
+          `browser-worker-${index}`,
+          { value: index, delayMs: 35 },
+          payload => new Promise(resolve => setTimeout(() => resolve(payload.value), payload.delayMs)),
+          { timeoutMs: 5000 }
+        ));
+      }
+      check("worker pool keeps one active job per worker", workerVm.workerPool.every(record => record.busy && record.activeJob));
+      check("excess worker work waits in the bounded host queue", workerVm.workerQueue.length === 1);
+      const workerResults = await Promise.all(workerJobs);
+      check("worker results return to their exact task owners", workerResults.length === poolSize + 1 && workerResults.every((value, index) => value === index));
+      check("worker queue and callbacks clear after all jobs settle", workerVm.workerQueue.length === 0 && workerVm.workerCallbacks.size === 0);
+
+      // A deliberately non-terminating worker is killed by its deadline; the
+      // main page must remain responsive and receive a rejected Promise.
+      let timedOut = false;
+      try {
+        await workerVm.runHeavyTask("browser-worker-timeout", {}, () => { while (true) {} }, { timeoutMs: 60 });
+      } catch (error) {
+        timedOut = /timed out/i.test(error?.message || String(error));
+      }
+      check("worker deadline terminates non-responsive worker and rejects caller", timedOut);
+      check("worker pool replaces a timed-out execution environment", workerVm.workerPool.length >= 1);
+
+      // Single-thread fallback: timeout ends the caller wait, not the live JS
+      // operation; its concurrency slot remains owned until true settlement.
+      fallbackVm = new ComputroniumVM();
+      fallbackVm.hasWorkers = false;
+      const fallbackGate = deferred();
+      const fallbackStarted = deferred();
+      const fallbackPromise = fallbackVm.runHeavyTask("browser-fallback-timeout", {}, async (_payload, abortSignal) => {
+        fallbackStarted.resolve(abortSignal);
+        await fallbackGate.promise;
+        return "late-fallback";
+      }, { timeoutMs: 30 });
+      const fallbackSignal = await fallbackStarted.promise;
+      let fallbackTimedOut = false;
+      try { await fallbackPromise; } catch (error) { fallbackTimedOut = /Fallback task .* timed out/i.test(error?.message || String(error)); }
+      check("fallback caller receives timeout promptly", fallbackTimedOut);
+      check("fallback timeout aborts cooperative signal", fallbackSignal.aborted === true);
+      check("fallback keeps capacity while underlying Promise is still live", fallbackVm.activeAsyncCount === 1);
+      fallbackGate.resolve();
+      check("fallback releases capacity only after actual settlement", await waitFor(() => fallbackVm.activeAsyncCount === 0));
+
+      workerVm.destroyWorkerPool("browser regression complete");
+      fallbackVm.ch?.port1?.close?.();
+      fallbackVm.ch?.port2?.close?.();
+      workerVm.ch?.port1?.close?.();
+      workerVm.ch?.port2?.close?.();
+
+      report.status = failures.length === 0 && browserErrors.length === 0 ? "PASS" : "FAIL";
+    } catch (error) {
+      failures.push({ name: "browser integration", message: error?.stack || error?.message || String(error) });
+      report.status = "FAIL";
+    } finally {
+      try { scheduler?.destroy(); } catch (_) {}
+      try { workerVm?.destroyWorkerPool("browser test cleanup"); } catch (_) {}
+      try { fallbackVm?.ch?.port1?.close?.(); fallbackVm?.ch?.port2?.close?.(); } catch (_) {}
+      try { workerVm?.ch?.port1?.close?.(); workerVm?.ch?.port2?.close?.(); } catch (_) {}
+      try { detector?.destroy(); } catch (_) {}
+      try { processManager.destroy("browser regression teardown"); } catch (_) {}
+
+      report.assertions = assertions;
+      report.failures = failures;
+      report.browserErrors = browserErrors;
+      report.completedAssertions = assertions.filter(item => item.pass).length;
+      report.failedAssertions = assertions.filter(item => !item.pass).length;
+      document.getElementById("status").textContent = report.status;
+      document.body.dataset.status = report.status;
+      document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+    }
+  </script>
+</body>
+</html>
