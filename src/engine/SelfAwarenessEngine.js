@@ -1,6 +1,7 @@
 import { bus } from "../bus.js";
 import { Bitwise, RNG } from "../utils.js";
 import { SDR } from "../structs.js";
+import { createCortexQuestionSignature, CortexQuestionGate } from "../cognition/CortexQuestionGate.js";
 
 /**
  * SelfAwarenessEngine
@@ -41,15 +42,34 @@ export class SelfAwarenessEngine {
             message: "Low metacognitive resonance. Possible hallucination or divergence."
           });
         } else {
-          // Medium confidence - ask Logic Cortex!
-          bus.emit("CORTEX_QUESTION", {
-            id,
-            sdr,
+          // Medium confidence - ask Logic Cortex, but don't repeat an
+          // identical review when the proposal and goal context are unchanged.
+          const message = "Metacognitive resonance is neutral. Logic, does this have logical consistency with our context?";
+          const contextSdr = this.agent?.workingMemory?.contextSDR || null;
+          const decision = this.questionGate.shouldAsk(createCortexQuestionSignature({
             source: "Decision",
             target: "Logic",
             questionType: "contradiction",
-            message: "Metacognitive resonance is neutral. Logic, does this have logical consistency with our context?"
-          });
+            message,
+            questionSdr: sdr,
+            contextSdr,
+          }));
+          if (decision.allowed) {
+            bus.emit("CORTEX_QUESTION", {
+              id, sdr, source: "Decision", target: "Logic", questionType: "contradiction", message
+            });
+          } else {
+            if (decision.suppressedCount === 1 || decision.suppressedCount % 25 === 0) {
+              bus.emit("SYS_LOG", {
+                type: "INTERPLAY",
+                msg: `[Decision] cortex question gate coalesced ${decision.suppressedCount} unchanged review(s) (same proposal and working-memory context).`
+              });
+            }
+            bus.emit("CORTEX_OPINION", {
+              id, sdr, source: "Decision", confidence: 0.5,
+              message: "Neutral metacognitive alignment; identical Logic review was coalesced for unchanged thought/context."
+            });
+          }
         }
       })
     );
@@ -112,6 +132,7 @@ export class SelfAwarenessEngine {
   }
 
   destroy() {
+    if (this.questionGate) this.questionGate.clear();
     if (this._unsubs) {
       this._unsubs.forEach((unsub) => {
         try {
@@ -303,6 +324,7 @@ export class SelfAwarenessEngine {
   }
 
   constructor(agent) {
+    this.questionGate = new CortexQuestionGate({ windowMs: 15_000, maxEntries: 512 });
     this._bindInterplay();
     this.agent = agent;
     this.contradictionThreshold = 0.7; // Sensitivity to contradictions

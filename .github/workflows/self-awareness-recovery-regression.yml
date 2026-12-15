@@ -16,6 +16,10 @@ on:
       - "experiments/feed_dedupe_tracker.test.mjs"
       - "src/cognition/HypothesisProposalGate.js"
       - "experiments/hypothesis_proposal_gate.test.mjs"
+      - "src/cognition/CortexQuestionGate.js"
+      - "experiments/cortex_question_gate.test.mjs"
+      - "src/agent/EpisodicMemory.js"
+      - "src/engine/DeductionEngine.js"
       - "src/cognition/GoalCortexNotifier.js"
       - "experiments/goal_cortex_notifier.test.mjs"
       - "src/cognition/GoalManager.js"
@@ -56,6 +60,10 @@ jobs:
           node --check experiments/cognitive_log_coalescer.test.mjs
           node --check src/cognition/HypothesisProposalGate.js
           node --check experiments/hypothesis_proposal_gate.test.mjs
+          node --check src/cognition/CortexQuestionGate.js
+          node --check experiments/cortex_question_gate.test.mjs
+          node --check src/agent/EpisodicMemory.js
+          node --check src/engine/DeductionEngine.js
           node --check src/cognition/GoalCortexNotifier.js
           node --check experiments/goal_cortex_notifier.test.mjs
           node --check src/cognition/GoalManager.js
@@ -70,6 +78,8 @@ jobs:
         run: node --test --test-timeout=20000 --test-force-exit experiments/cognitive_log_coalescer.test.mjs
       - name: Run deterministic hypothesis proposal single-flight regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/hypothesis_proposal_gate.test.mjs
+      - name: Run context-sensitive cortex question gate regressions
+        run: node --test --test-timeout=20000 --test-force-exit experiments/cortex_question_gate.test.mjs
       - name: Run deterministic GoalManager cortex-dispatch regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/goal_cortex_notifier.test.mjs
       - name: Run Octet workspace broadcast coalescer regressions
