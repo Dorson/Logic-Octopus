@@ -318,6 +318,7 @@ try {
         const vm = vmModule.VM;
         const awareness = agent?.reasoning?.selfAwareness || null;
         const interplayLog = agent?.cognition?.interplayEngine?.getInterplayLogMetrics?.() || null;
+        const workspaceLog = agent?.workingMemory?.octetSpace?.workspaceLogCoalescer?.getMetrics?.() || null;
         const addedLines = state.added.splice(0);
         const selfAwarenessEvents = state.selfAwarenessEvents.splice(0);
         return {
@@ -355,6 +356,7 @@ try {
             graphNodes: agent?.graph?.nodes?.size ?? null,
           },
           interplayLog,
+          workspaceLog,
           selfAwareness: {
             interventionCount: awareness?.perseverationInterventionCount ?? null,
             recoveryCount: awareness?.perseverationRecoveryCount ?? null,
@@ -483,6 +485,38 @@ try {
       ? Number(((1 - (interplayDisplayRowsDelta / interplayEventsSeenDelta)) * 100).toFixed(2))
       : null,
   };
+  const workspaceLogStart = first.workspaceLog;
+  const workspaceLogEnd = finalSample.workspaceLog;
+  const workspaceLogEventsSeenDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.eventsSeen - workspaceLogStart.eventsSeen
+    : null;
+  const workspaceLogRawMessagesDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.rawMessagesEmitted - workspaceLogStart.rawMessagesEmitted
+    : null;
+  const workspaceLogCoalescedEventsDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.coalescedEvents - workspaceLogStart.coalescedEvents
+    : null;
+  const workspaceLogSummaryMessagesDelta = workspaceLogStart && workspaceLogEnd
+    ? workspaceLogEnd.summaryMessagesEmitted - workspaceLogStart.summaryMessagesEmitted
+    : null;
+  const workspaceLogDisplayRowsDelta = workspaceLogRawMessagesDelta === null
+    ? null
+    : workspaceLogRawMessagesDelta + workspaceLogSummaryMessagesDelta;
+  report.workspaceLog = {
+    start: workspaceLogStart,
+    end: workspaceLogEnd,
+    eventsSeenDelta: workspaceLogEventsSeenDelta,
+    rawMessagesEmittedDelta: workspaceLogRawMessagesDelta,
+    coalescedEventsDelta: workspaceLogCoalescedEventsDelta,
+    summaryMessagesEmittedDelta: workspaceLogSummaryMessagesDelta,
+    displayRowsEmittedDelta: workspaceLogDisplayRowsDelta,
+    accountingConsistent:
+      workspaceLogEventsSeenDelta !== null &&
+      workspaceLogEventsSeenDelta === workspaceLogRawMessagesDelta + workspaceLogCoalescedEventsDelta,
+    displayReductionPercent: workspaceLogEventsSeenDelta > 0
+      ? Number(((1 - (workspaceLogDisplayRowsDelta / workspaceLogEventsSeenDelta)) * 100).toFixed(2))
+      : null,
+  };
   const interventionDelta = (finalSample.selfAwareness?.interventionCount ?? 0) - (first.selfAwareness?.interventionCount ?? 0);
   const recoveryDelta = (finalSample.selfAwareness?.recoveryCount ?? 0) - (first.selfAwareness?.recoveryCount ?? 0);
   const pendingAtStart = first.selfAwareness?.recoveryPending ?? null;
@@ -522,6 +556,10 @@ try {
     interplayLogCompressionEffective:
       (interplayCoalescedEventsDelta ?? 0) > 0 &&
       (interplayDisplayRowsDelta ?? Infinity) < (interplayEventsSeenDelta ?? 0),
+    workspaceLogAccountingConsistent: report.workspaceLog.accountingConsistent,
+    workspaceLogCompressionEffective:
+      (workspaceLogCoalescedEventsDelta ?? 0) > 0 &&
+      (workspaceLogDisplayRowsDelta ?? Infinity) < (workspaceLogEventsSeenDelta ?? 0) * 0.25,
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {

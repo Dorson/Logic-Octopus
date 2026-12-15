@@ -45,10 +45,13 @@ jobs:
           node --check experiments/async_execution_lifecycle_soak.mjs
           node --check src/cognition/CognitiveLogCoalescer.js
           node --check experiments/cognitive_log_coalescer.test.mjs
+          node --check experiments/octet_workspace_broadcast_coalescer.test.mjs
       - name: Run deterministic perseveration and recovery regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/self_awareness_perseveration.test.mjs
       - name: Run deterministic cognitive log coalescer regressions
         run: node --test --test-timeout=20000 --test-force-exit experiments/cognitive_log_coalescer.test.mjs
+      - name: Run Octet workspace broadcast coalescer regressions
+        run: node --test --test-timeout=20000 --test-force-exit experiments/octet_workspace_broadcast_coalescer.test.mjs
       - name: Type-check candidate
         run: npm run lint
       - name: Build production bundle
