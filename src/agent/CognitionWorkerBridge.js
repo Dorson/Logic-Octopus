@@ -40,13 +40,27 @@ export class CognitionWorkerBridge {
     // Metrics for compute isolation
     this._taskIdCounter = 0;
     this._pendingTasks = new Map();
+    this.maxPendingComputeTasks = 64;
+    this.defaultComputeTimeoutMs = 10000;
+    this._workerSource = null;
+    this._started = false;
+    this._paused = false;
+    this._initialDelay = 250;
     this.stats = {
       tier: IsolationTier.INLINE_TIMER,
       pulsesDelivered: 0,
       tasksDispatched: 0,
       tasksCompleted: 0,
+      tasksFailed: 0,
+      tasksTimedOut: 0,
+      workerErrors: 0,
+      workerRestarts: 0,
+      maxObservedPendingTasks: 0,
+      computeIsolationAvailable: false,
       averageTaskDurationMs: 0.0,
-      zeroStallGuaranteed: true
+      // A timer/worker bridge cannot guarantee that all cognitive work is stall-free:
+      // AgentCore.tick() and the MESSAGE_CHANNEL/INLINE fallbacks still execute on the main thread.
+      zeroStallGuaranteed: false
     };
 
     this.initComputeBridge();
@@ -230,6 +244,8 @@ export class CognitionWorkerBridge {
       }
     `;
 
+    this._workerSource = workerSource;
+
     // Attempt Tier 1: Blob Worker
     if (typeof window !== "undefined" && typeof Worker !== "undefined" && typeof Blob !== "undefined") {
       try {
@@ -237,16 +253,19 @@ export class CognitionWorkerBridge {
         this.workerUrl = URL.createObjectURL(blob);
         this.worker = new Worker(this.workerUrl);
 
-        this.worker.onmessage = (e) => this.handleWorkerMessage(e);
+        const ownedWorker = this.worker;
+        this.worker.onmessage = (e) => {
+          if (this.worker === ownedWorker) this.handleWorkerMessage(e);
+        };
         this.worker.onerror = (err) => {
-          console.warn("[CognitionWorkerBridge] Blob Worker failed, cascading to Tier 2 (Data URI):", err);
-          this.destroyWorker();
-          this.attemptDataUriWorker(workerSource);
+          if (this.worker === ownedWorker) this._handleWorkerFailure(err, workerSource);
+        };
+        this.worker.onmessageerror = (err) => {
+          if (this.worker === ownedWorker) this._handleWorkerFailure(err, workerSource);
         };
 
         this.activeTier = IsolationTier.BLOB_WORKER;
-        this.isWorkerActive = true;
-        this.stats.tier = this.activeTier;
+        this._updateTierMetrics();
 
         decoupledUIQueue.enqueue({
           type: "SYS",
@@ -263,6 +282,152 @@ export class CognitionWorkerBridge {
     this.attemptDataUriWorker(workerSource);
   }
 
+  _isWorkerTier() {
+    return this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER;
+  }
+
+  _updateTierMetrics() {
+    this.isWorkerActive = this._isWorkerTier();
+    this.stats.tier = this.activeTier;
+    this.stats.computeIsolationAvailable = this.isWorkerActive;
+    // Do not claim a zero-stall guarantee: the primary cognitive tick still runs on the main thread.
+    this.stats.zeroStallGuaranteed = false;
+  }
+
+  _makeTaskError(message, name = "Error") {
+    const error = new Error(String(message || name));
+    error.name = name;
+    return error;
+  }
+
+  _settleComputeTask(taskId, error = null, result = undefined, durationMs = null) {
+    const task = this._pendingTasks.get(taskId);
+    if (!task) return false;
+
+    this._pendingTasks.delete(taskId);
+    if (task.timeoutId) clearTimeout(task.timeoutId);
+    if (task.signal && task.abortHandler) {
+      task.signal.removeEventListener?.("abort", task.abortHandler);
+      task.abortHandler = null;
+    }
+
+    if (error) {
+      this.stats.tasksFailed++;
+      task.reject(error);
+      return true;
+    }
+
+    this.stats.tasksCompleted++;
+    const duration = Number.isFinite(durationMs) ? durationMs : Date.now() - task.start;
+    this.stats.averageTaskDurationMs = (this.stats.averageTaskDurationMs * 0.9) + (duration * 0.1);
+    task.resolve(result);
+    return true;
+  }
+
+  resolveComputeTask(taskId, result, durationMs) {
+    return this._settleComputeTask(taskId, null, result, durationMs);
+  }
+
+  rejectComputeTask(taskId, error) {
+    return this._settleComputeTask(taskId, error instanceof Error ? error : new Error(String(error)));
+  }
+
+  _rejectPendingComputeTasks(error, primaryTaskId = null) {
+    for (const taskId of Array.from(this._pendingTasks.keys())) {
+      const taskError = taskId === primaryTaskId
+        ? error
+        : this._makeTaskError(`Worker reset while compute task ${taskId} was pending: ${error?.message || error}`);
+      this._settleComputeTask(taskId, taskError);
+    }
+  }
+
+  _activateInlineTier() {
+    this.activeTier = IsolationTier.INLINE_TIMER;
+    this._updateTierMetrics();
+    decoupledUIQueue.enqueue({
+      type: "SYS",
+      msg: "Cognition Worker Bridge [Tier 4: INLINE_TIMER] active. Compute fallback runs on the main thread."
+    });
+  }
+
+  _handleWorkerFailure(error, workerSource = this._workerSource, primaryTaskId = null) {
+    if (this._destroyed) return;
+    const failedTier = this.activeTier;
+    const reason = this._makeTaskError(
+      `Cognition worker failed in ${failedTier}: ${error?.message || error || "unknown worker error"}`
+    );
+    this.stats.workerErrors++;
+    this.stats.workerRestarts++;
+    this._rejectPendingComputeTasks(reason, primaryTaskId);
+    this.destroyWorker();
+
+    if (failedTier === IsolationTier.BLOB_WORKER) {
+      this.attemptDataUriWorker(workerSource || "");
+    } else {
+      this.attemptMessageChannel();
+    }
+    this._updateTierMetrics();
+    this._restartHeartbeat();
+  }
+
+  _handleChannelFailure(error) {
+    if (this._destroyed) return;
+    const reason = this._makeTaskError(`Cognition MessageChannel failed: ${error?.message || error || "unknown channel error"}`);
+    this._rejectPendingComputeTasks(reason);
+    if (this.messageChannel) {
+      try {
+        this.messageChannel.port1.close();
+        this.messageChannel.port2.close();
+      } catch (_) {}
+      this.messageChannel = null;
+    }
+    this._activateInlineTier();
+    this._restartHeartbeat();
+  }
+
+  _scheduleHeartbeat(delay = this._initialDelay) {
+    if (this._destroyed || !this._started || this._paused) return;
+
+    if (this._channelTimer) {
+      clearTimeout(this._channelTimer);
+      this._channelTimer = null;
+    }
+    if (this._fallbackTimer) {
+      clearTimeout(this._fallbackTimer);
+      this._fallbackTimer = null;
+    }
+
+    if (this._isWorkerTier() && this.worker) {
+      try {
+        this.worker.postMessage({ type: "START", delay });
+      } catch (error) {
+        this._handleWorkerFailure(error, this._workerSource);
+      }
+      return;
+    }
+
+    if (this.activeTier === IsolationTier.MESSAGE_CHANNEL && this.messageChannel) {
+      this._channelTimer = setTimeout(() => {
+        this._channelTimer = null;
+        if (this._destroyed || this._paused || !this.messageChannel) return;
+        try {
+          this.messageChannel.port2.postMessage({ type: "PULSE_TICK" });
+        } catch (error) {
+          this._handleChannelFailure(error);
+        }
+      }, Math.max(0, delay));
+      return;
+    }
+
+    this.startFallbackLoop(Math.max(0, delay));
+  }
+
+  _restartHeartbeat() {
+    if (this._started && !this._paused && !this._destroyed) {
+      this._scheduleHeartbeat(this._initialDelay);
+    }
+  }
+
   /**
    * Attempts Tier 2: Data URI Worker.
    */
@@ -272,16 +437,19 @@ export class CognitionWorkerBridge {
         const dataUri = "data:application/javascript;charset=utf-8," + encodeURIComponent(workerSource);
         this.worker = new Worker(dataUri);
 
-        this.worker.onmessage = (e) => this.handleWorkerMessage(e);
+        const ownedWorker = this.worker;
+        this.worker.onmessage = (e) => {
+          if (this.worker === ownedWorker) this.handleWorkerMessage(e);
+        };
         this.worker.onerror = (err) => {
-          console.warn("[CognitionWorkerBridge] Data URI Worker failed, cascading to Tier 3 (MessageChannel):", err);
-          this.destroyWorker();
-          this.attemptMessageChannel();
+          if (this.worker === ownedWorker) this._handleWorkerFailure(err, workerSource);
+        };
+        this.worker.onmessageerror = (err) => {
+          if (this.worker === ownedWorker) this._handleWorkerFailure(err, workerSource);
         };
 
         this.activeTier = IsolationTier.DATA_URI_WORKER;
-        this.isWorkerActive = true;
-        this.stats.tier = this.activeTier;
+        this._updateTierMetrics();
 
         decoupledUIQueue.enqueue({
           type: "SYS",
@@ -307,10 +475,10 @@ export class CognitionWorkerBridge {
       try {
         this.messageChannel = new MessageChannel();
         this.messageChannel.port1.onmessage = (e) => this.handleChannelMessage(e);
+        this.messageChannel.port1.onmessageerror = (e) => this._handleChannelFailure(e);
 
         this.activeTier = IsolationTier.MESSAGE_CHANNEL;
-        this.isWorkerActive = true;
-        this.stats.tier = this.activeTier;
+        this._updateTierMetrics();
 
         decoupledUIQueue.enqueue({
           type: "SYS",
@@ -322,15 +490,9 @@ export class CognitionWorkerBridge {
       }
     }
 
-    // Tier 4: Safe inline timer fallback
-    this.activeTier = IsolationTier.INLINE_TIMER;
-    this.isWorkerActive = false;
-    this.stats.tier = this.activeTier;
-
-    decoupledUIQueue.enqueue({
-      type: "SYS",
-      msg: "Cognition Worker Bridge [Tier 4: INLINE_TIMER] online: Inline timer pacing active."
-    });
+    // Tier 4: Safe inline timer fallback. This is asynchronous scheduling,
+    // not background-thread execution.
+    this._activateInlineTier();
   }
 
   /**
@@ -345,8 +507,13 @@ export class CognitionWorkerBridge {
       this.executeCognitiveTick();
     } else if (data.type === "OFFLOAD_COMPUTE") {
       const start = Date.now();
-      const result = CognitionWorkerBridge.executeTaskLocally(data.payload);
-      this.resolveComputeTask(data.taskId, result, Date.now() - start);
+      try {
+        const result = CognitionWorkerBridge.executeTaskLocally(data.payload);
+        if (result === null) throw new Error(`Unsupported compute operation: ${data.payload?.type || "unknown"}`);
+        this.resolveComputeTask(data.taskId, result, Date.now() - start);
+      } catch (error) {
+        this.rejectComputeTask(data.taskId, error);
+      }
     }
   }
 
@@ -433,6 +600,8 @@ export class CognitionWorkerBridge {
       await this.executeCognitiveTick();
     } else if (data.type === "COMPUTE_COMPLETE") {
       this.resolveComputeTask(data.taskId, data.result, data.durationMs || 0);
+    } else if (data.type === "COMPUTE_FAILED") {
+      this.rejectComputeTask(data.taskId, new Error(data.error || "Worker compute operation failed"));
     }
   }
 
@@ -487,14 +656,9 @@ export class CognitionWorkerBridge {
         });
         this.worker.postMessage({ type: "TICK_ACK" });
       } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL) {
-        // Schedule next channel pulse with adaptive delay
+        // MessageChannel yields to the main event loop; it does not create a CPU thread.
         const delay = Math.max(50, 250 + (load * 350) + (stress * 1000));
-        if (this._channelTimer) clearTimeout(this._channelTimer);
-        this._channelTimer = setTimeout(() => {
-          if (!this._destroyed && this.messageChannel) {
-            this.messageChannel.port2.postMessage({ type: "PULSE_TICK" });
-          }
-        }, delay);
+        this._scheduleHeartbeat(delay);
       }
     } catch (err) {
       ErrorHandler.handleError("CognitionWorkerBridge", err, { action: "executeCognitiveTick" });
@@ -510,37 +674,109 @@ export class CognitionWorkerBridge {
    * Dispatches offloaded compute task to the active isolation tier.
    * Non-blocking, returns a Promise.
    */
-  dispatchCompute(payload) {
+  dispatchCompute(payload, options = {}) {
     if (this._destroyed) {
       return Promise.reject(new Error("CognitionWorkerBridge is destroyed"));
     }
 
+    const supportedTypes = new Set([
+      "BITWISE_REDUCTION",
+      "SDR_MATRIX_MULTIPLY",
+      "TOPOLOGICAL_REDUCTION",
+      "BITWISE_HAMMING_DISTANCE"
+    ]);
+    if (!payload || !supportedTypes.has(payload.type)) {
+      return Promise.reject(new TypeError(`Unsupported compute operation: ${payload?.type || "unknown"}`));
+    }
+    if (this._pendingTasks.size >= this.maxPendingComputeTasks) {
+      return Promise.reject(new Error(`Cognition compute queue is full (${this.maxPendingComputeTasks} pending tasks).`));
+    }
+
+    const signal = options?.signal || null;
+    if (signal?.aborted) {
+      return Promise.reject(this._makeTaskError(signal.reason || "Compute task cancelled", "AbortError"));
+    }
+
     const taskId = ++this._taskIdCounter;
+    const timeoutMs = options?.timeoutMs ?? this.defaultComputeTimeoutMs;
     this.stats.tasksDispatched++;
 
     return new Promise((resolve, reject) => {
-      this._pendingTasks.set(taskId, { resolve, reject, start: Date.now() });
+      const task = {
+        resolve,
+        reject,
+        start: Date.now(),
+        signal,
+        timeoutId: null,
+        abortHandler: null
+      };
+      this._pendingTasks.set(taskId, task);
+      this.stats.maxObservedPendingTasks = Math.max(
+        this.stats.maxObservedPendingTasks,
+        this._pendingTasks.size
+      );
 
-      if (this.worker && (this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER)) {
-        this.worker.postMessage({
-          type: "OFFLOAD_COMPUTE",
-          taskId,
-          payload
-        });
-      } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL && this.messageChannel) {
-        // Microtask postMessage via port2
-        this.messageChannel.port2.postMessage({
-          type: "OFFLOAD_COMPUTE",
-          taskId,
-          payload
-        });
-      } else {
-        // Inline immediate execution
-        setTimeout(() => {
-          const start = Date.now();
-          const result = CognitionWorkerBridge.executeTaskLocally(payload);
-          this.resolveComputeTask(taskId, result, Date.now() - start);
-        }, 0);
+      if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+        task.timeoutId = setTimeout(() => {
+          if (!this._pendingTasks.has(taskId)) return;
+          this.stats.tasksTimedOut++;
+          const timeoutError = new Error(`Compute task ${taskId} (${payload.type}) timed out after ${timeoutMs}ms`);
+          if (this._isWorkerTier()) {
+            // A synchronous worker operation cannot receive a cooperative cancel
+            // message while it is running. Terminate that worker and reject every
+            // outstanding task it may have already dequeued.
+            this._handleWorkerFailure(timeoutError, this._workerSource, taskId);
+          } else {
+            this.rejectComputeTask(taskId, timeoutError);
+          }
+        }, timeoutMs);
+      }
+
+      if (signal) {
+        task.abortHandler = () => {
+          const abortError = this._makeTaskError(signal.reason || "Compute task cancelled", "AbortError");
+          if (this._isWorkerTier()) {
+            // The worker processes synchronous operations; terminate to guarantee
+            // that a cancelled CPU-bound job cannot continue in the background.
+            this._handleWorkerFailure(abortError, this._workerSource, taskId);
+          } else {
+            this.rejectComputeTask(taskId, abortError);
+          }
+        };
+        signal.addEventListener?.("abort", task.abortHandler, { once: true });
+      }
+
+      try {
+        if (this._isWorkerTier() && this.worker) {
+          this.worker.postMessage({
+            type: "OFFLOAD_COMPUTE",
+            taskId,
+            payload
+          });
+        } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL && this.messageChannel) {
+          this.messageChannel.port2.postMessage({
+            type: "OFFLOAD_COMPUTE",
+            taskId,
+            payload
+          });
+        } else {
+          // Inline fallback is cooperative only; catch all failures so callers
+          // never wait forever on a Promise whose timer callback threw.
+          setTimeout(() => {
+            if (!this._pendingTasks.has(taskId)) return;
+            const computeStart = Date.now();
+            try {
+              const result = CognitionWorkerBridge.executeTaskLocally(payload);
+              if (result === null) throw new Error(`Unsupported compute operation: ${payload.type}`);
+              this.resolveComputeTask(taskId, result, Date.now() - computeStart);
+            } catch (error) {
+              this.rejectComputeTask(taskId, error);
+            }
+          }, 0);
+        }
+      } catch (error) {
+        // DataCloneError and closed-port failures must not leave orphan map entries.
+        this.rejectComputeTask(taskId, error);
       }
     });
   }
@@ -579,61 +815,55 @@ export class CognitionWorkerBridge {
   }
 
   resolveComputeTask(taskId, result, durationMs) {
-    const task = this._pendingTasks.get(taskId);
-    if (!task) return;
+    return this._settleComputeTask(taskId, null, result, durationMs);
+  }
 
-    this._pendingTasks.delete(taskId);
-    this.stats.tasksCompleted++;
-    this.stats.averageTaskDurationMs = (this.stats.averageTaskDurationMs * 0.9) + (durationMs * 0.1);
-    task.resolve(result);
+  rejectComputeTask(taskId, error) {
+    return this._settleComputeTask(taskId, error instanceof Error ? error : new Error(String(error)));
   }
 
   /**
    * Starts the metabolic heartbeat loop.
    */
   start(initialDelay = 250) {
-    if (this.worker && (this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER)) {
-      this.worker.postMessage({ type: "START", delay: initialDelay });
-    } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL) {
-      if (this._channelTimer) clearTimeout(this._channelTimer);
-      this._channelTimer = setTimeout(() => {
-        if (!this._destroyed && this.messageChannel) {
-          this.messageChannel.port2.postMessage({ type: "PULSE_TICK" });
-        }
-      }, initialDelay);
-    } else {
-      this.startFallbackLoop(initialDelay);
-    }
+    if (this._destroyed) return;
+    this._started = true;
+    this._paused = false;
+    this._initialDelay = Math.max(0, Number(initialDelay) || 0);
+    this._scheduleHeartbeat(this._initialDelay);
   }
 
   pause() {
-    if (this.worker && (this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER)) {
-      this.worker.postMessage({ type: "PAUSE" });
-    } else if (this._channelTimer) {
+    if (this._destroyed) return;
+    this._paused = true;
+    if (this._channelTimer) {
       clearTimeout(this._channelTimer);
       this._channelTimer = null;
-    } else if (this._fallbackTimer) {
+    }
+    if (this._fallbackTimer) {
       clearTimeout(this._fallbackTimer);
       this._fallbackTimer = null;
+    }
+    if (this._isWorkerTier() && this.worker) {
+      try { this.worker.postMessage({ type: "PAUSE" }); }
+      catch (error) { this._handleWorkerFailure(error, this._workerSource); }
     }
   }
 
   resume() {
-    if (this.worker && (this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER)) {
-      this.worker.postMessage({ type: "RESUME" });
-    } else if (this.activeTier === IsolationTier.MESSAGE_CHANNEL) {
-      this.start(250);
-    } else {
-      this.startFallbackLoop(250);
-    }
+    if (this._destroyed) return;
+    this._started = true;
+    this._paused = false;
+    this._scheduleHeartbeat(250);
   }
 
   startFallbackLoop(delay = 250) {
-    if (this._destroyed) return;
+    if (this._destroyed || this._paused || !this._started) return;
     if (this._fallbackTimer) clearTimeout(this._fallbackTimer);
 
     this._fallbackTimer = setTimeout(async () => {
-      if (this._destroyed) return;
+      this._fallbackTimer = null;
+      if (this._destroyed || this._paused || !this._started) return;
       if (typeof window !== "undefined" && window.isPaused) {
         this._fallbackTimer = setTimeout(() => this.startFallbackLoop(1000), 1000);
         return;
@@ -654,7 +884,7 @@ export class CognitionWorkerBridge {
       const metrics = this.agent.metaprocess?.metrics;
       const load = metrics?.load || 0.2;
       const nextDelay = 250 + load * 350;
-      this.startFallbackLoop(nextDelay);
+      if (!this._destroyed && !this._paused && this._started) this.startFallbackLoop(nextDelay);
     }, delay);
   }
 
@@ -676,6 +906,9 @@ export class CognitionWorkerBridge {
 
   destroy() {
     this._destroyed = true;
+    this._started = false;
+    this._paused = true;
+    this._rejectPendingComputeTasks(new Error("Bridge destroyed"));
     this.destroyWorker();
 
     if (this.messageChannel) {
@@ -695,11 +928,7 @@ export class CognitionWorkerBridge {
       this._fallbackTimer = null;
     }
 
-    for (const [taskId, task] of this._pendingTasks) {
-      task.reject(new Error("Bridge destroyed"));
-    }
     this._pendingTasks.clear();
-
     this.agent = null;
   }
 }
