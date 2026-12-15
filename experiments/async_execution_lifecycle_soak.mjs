@@ -102,7 +102,37 @@ function summarizeFeed(lines, startAt, endAt) {
   const recoveryMs = [];
   let timeoutCount = 0;
   let lateSettlementCount = 0;
+  let perseverationInterventionCount = 0;
+  let perseverationRecoveryCount = 0;
+  let unresolvedRecoveryWarningCount = 0;
+  let repeatedInterventionWithoutRecovery = false;
+  let recoveryWithoutIntervention = false;
+  let perseverationEpisodePending = false;
+  const perseverationTimeline = [];
+  const recoveryLatencyMs = [];
+
   for (const item of lines) {
+    const isIntervention = /SelfAwareness: (?:Persistent cognitive attractor detected|Cognitive Perseveration Detected)/i.test(item.text);
+    const isRecovery = /SelfAwareness: Workspace divergence observed after de-trapping.*detector rearmed/i.test(item.text);
+    const isUnresolvedWarning = /SelfAwareness: De-trapping recovery not yet observed/i.test(item.text);
+
+    if (isIntervention) {
+      if (perseverationEpisodePending) repeatedInterventionWithoutRecovery = true;
+      perseverationEpisodePending = true;
+      perseverationInterventionCount++;
+      perseverationTimeline.push({ ts: item.ts, type: "intervention", message: item.text });
+    } else if (isRecovery) {
+      if (!perseverationEpisodePending) recoveryWithoutIntervention = true;
+      perseverationEpisodePending = false;
+      perseverationRecoveryCount++;
+      const lastIntervention = [...perseverationTimeline].reverse().find(event => event.type === "intervention");
+      if (lastIntervention) recoveryLatencyMs.push(item.ts - lastIntervention.ts);
+      perseverationTimeline.push({ ts: item.ts, type: "recovery", message: item.text });
+    } else if (isUnresolvedWarning) {
+      unresolvedRecoveryWarningCount++;
+      perseverationTimeline.push({ ts: item.ts, type: "unresolved-warning", message: item.text });
+    }
+
     const timeout = item.text.match(/timed out after \d+ms; original execution remains in-flight \((\d+)\)/i);
     if (timeout) {
       timeoutCount++;
@@ -136,6 +166,17 @@ function summarizeFeed(lines, startAt, endAt) {
     ),
     recoveryLatencyP50Ms: percentile(recoveryMs, 50),
     recoveryLatencyP95Ms: percentile(recoveryMs, 95),
+    selfAwareness: {
+      interventionCount: perseverationInterventionCount,
+      recoveryCount: perseverationRecoveryCount,
+      unresolvedWarningCount: unresolvedRecoveryWarningCount,
+      openEpisodeAtEnd: perseverationEpisodePending,
+      repeatedInterventionWithoutRecovery,
+      recoveryWithoutIntervention,
+      recoveryLatencyP50Ms: percentile(recoveryLatencyMs, 50),
+      recoveryLatencyP95Ms: percentile(recoveryLatencyMs, 95),
+      timeline: perseverationTimeline.slice(-30),
+    },
     recentLines: lines.slice(-20).map(item => item.text),
   };
 }
@@ -304,6 +345,9 @@ try {
     feedProgress: feed.addedLines >= 10,
     schedulerProgress: scheduler.totalExecutedDelta >= 1,
     noExtendedFeedSilence: feed.maxFeedSilenceMs <= 120_000,
+    selfAwarenessOneInterventionPerEpisode: !feed.selfAwareness.repeatedInterventionWithoutRecovery,
+    selfAwarenessRecoveryVerified: !feed.selfAwareness.openEpisodeAtEnd,
+    selfAwarenessNoOrphanRecovery: !feed.selfAwareness.recoveryWithoutIntervention,
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {
