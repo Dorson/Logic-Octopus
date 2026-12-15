@@ -173,6 +173,8 @@ export class AutonomousScheduler {
     if (task?.activeExecution) {
       const execution = task.activeExecution;
       const reason = "Task unregistered";
+      execution.cancelRequested = true;
+      execution.cancelRequested = true;
       execution.controller.abort(reason);
       if (task.pid && typeof processManager !== "undefined") {
         processManager.updatePcb(task.pid, {
@@ -379,6 +381,7 @@ export class AutonomousScheduler {
           controller,
           startedAt: tStart,
           timedOut: false,
+          cancelRequested: false,
           settled: false,
         };
         task.activeExecution = execution;
@@ -399,6 +402,16 @@ export class AutonomousScheduler {
         await Promise.race([executionPromise, timeoutPromise]);
         execution.settled = true;
         if (task.activeExecution === execution) task.activeExecution = null;
+
+        if (execution.cancelRequested || !this.tasks.includes(task)) {
+          if (task.pid && typeof processManager !== "undefined") {
+            processManager.updatePcb(task.pid, {
+              state: ProcessState.TASK_KILLED,
+              detail: "Cancelled after execution settlement; result not credited.",
+            });
+          }
+          continue;
+        }
 
         const duration = performance.now() - tStart;
 

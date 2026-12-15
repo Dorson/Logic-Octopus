@@ -160,11 +160,11 @@ test("scheduler never overlaps a timed-out task with its late original execution
     return timer;
   };
 
+  const gate = deferred();
   let scheduler;
-  let vmModule;
   try {
     const schedulerModule = await import("../src/agent/AutonomousScheduler.js");
-    vmModule = await import("../src/core/VM.js");
+    const vmModule = await import("../src/core/VM.js");
     vmModule.VM.ch?.port1?.unref?.();
     vmModule.VM.ch?.port2?.unref?.();
     const agent = {
@@ -178,19 +178,15 @@ test("scheduler never overlaps a timed-out task with its late original execution
     };
     scheduler = new schedulerModule.AutonomousScheduler(agent);
 
-    const gate = deferred();
-    const started = deferred();
     let calls = 0;
     let observedSignal;
     scheduler.registerTask("async-timeout-race", 1, async (signal) => {
       calls += 1;
       observedSignal = signal;
-      started.resolve();
       await gate.promise;
       return "late result";
     }, { category: "cognition", priority: 10000, maxTimeoutMs: 10 });
 
-    await started.promise.catch(() => {});
     await scheduler.orchestrate();
     assert.equal(calls, 1, "first orchestration should launch exactly one invocation");
     assert.ok(observedSignal, "scheduler should pass an AbortSignal to task code");
@@ -205,10 +201,7 @@ test("scheduler never overlaps a timed-out task with its late original execution
     assert.equal(scheduler.tasks[0].activeExecution, null, "task becomes eligible only after original Promise settlement");
     assert.equal(scheduler.getMetrics().tasks[0].inFlight, false);
   } finally {
-    gateResolveFallback();
-  }
-
-  function gateResolveFallback() {
+    gate.resolve();
     scheduler?.destroy();
     globalThis.setInterval = originalSetInterval;
   }
