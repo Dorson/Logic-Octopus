@@ -138,3 +138,43 @@ test("cooldown uses the injected monotonic clock", () => {
   monotonic += 1;
   assert.equal(gate.reserve(signature()).allowed, true);
 });
+
+
+test("successful proposal commits the cooldown only after review resolves", async () => {
+  let now = 100;
+  const gate = new HypothesisProposalGate({ windowMs: 30_000, clock: () => now });
+  const first = gate.reserve(signature());
+  assert.equal(first.allowed, true);
+
+  const { settleHypothesisProposalReservation } = await import("../src/cognition/HypothesisProposalGate.js");
+  const result = await settleHypothesisProposalReservation(
+    gate,
+    first.reservation,
+    Promise.resolve({ consensusReached: true })
+  );
+  assert.equal(result.consensusReached, true);
+  assert.equal(gate.getMetrics().committed, 1);
+  assert.equal(gate.getMetrics().released, 0);
+  assert.equal(gate.reserve(signature()).reason, "cooldown");
+});
+
+test("rejected proposal releases its reservation and allows immediate retry", async () => {
+  const gate = new HypothesisProposalGate();
+  const first = gate.reserve(signature());
+  assert.equal(first.allowed, true);
+
+  const { settleHypothesisProposalReservation } = await import("../src/cognition/HypothesisProposalGate.js");
+  await assert.rejects(
+    settleHypothesisProposalReservation(
+      gate,
+      first.reservation,
+      Promise.reject(new Error("peer review failed"))
+    ),
+    /peer review failed/
+  );
+
+  assert.equal(gate.getMetrics().released, 1);
+  assert.equal(gate.getMetrics().committed, 0);
+  const retry = gate.reserve(signature());
+  assert.equal(retry.allowed, true);
+});

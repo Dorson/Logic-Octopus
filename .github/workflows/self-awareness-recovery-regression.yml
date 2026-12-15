@@ -81,12 +81,12 @@ jobs:
       - name: Build production bundle
         run: npm run build
       - name: Run five-minute full-app self-awareness recovery soak
-        timeout-minutes: 13
+        timeout-minutes: 9
         env:
           COGNITIVE_FEED_SOAK_MS: 300000
           COGNITIVE_FEED_SAMPLE_MS: 10000
           COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS: 45000
-        run: timeout --signal=TERM --kill-after=15s 720s node experiments/async_execution_lifecycle_soak.mjs
+        run: timeout --signal=TERM --kill-after=10s 480s node experiments/async_execution_lifecycle_soak.mjs
       - name: Upload self-awareness recovery evidence
         if: always()
         uses: actions/upload-artifact@v7.0.2

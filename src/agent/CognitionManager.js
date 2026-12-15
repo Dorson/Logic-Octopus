@@ -10,6 +10,7 @@ import { CortexInterplayEngine } from "../cognition/CortexInterplayEngine.js";
 import {
   createHypothesisProposalSignature,
   HypothesisProposalGate,
+  settleHypothesisProposalReservation,
 } from "../cognition/HypothesisProposalGate.js";
 import { HierarchicalBinder } from "../HierarchicalBinder.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
@@ -1875,8 +1876,16 @@ export class CognitionManager {
               UI.log("WARN", `Hypothesis workspace submission skipped: ${workspaceError.message}`);
             }
           }
-          this.interplayEngine
-            .proposeThought(thoughtSdr, "Hypothesis", hypothesis)
+          const proposalPromise = this.interplayEngine.proposeThought(
+            thoughtSdr,
+            "Hypothesis",
+            hypothesis
+          );
+          settleHypothesisProposalReservation(
+            this.hypothesisProposalGate,
+            proposalReservation,
+            proposalPromise
+          )
             .then((consensusResult) => {
               if (consensusResult && consensusResult.consensusReached) {
                 bus.emit("SYS_LOG", {
@@ -1929,7 +1938,6 @@ export class CognitionManager {
               a.curiosity = Math.min(1, a.curiosity + 0.05);
             })
             .finally(() => {
-              this.hypothesisProposalGate.commit(proposalReservation);
               SDR.release(thoughtSdr);
             });
         } else {

@@ -198,3 +198,22 @@ export class HypothesisProposalGate {
     };
   }
 }
+
+
+/**
+ * Start the proposal cooldown only when the peer review actually resolves.
+ * A rejection/error releases the reservation so an immediate retry is not
+ * blocked by a failed review.
+ */
+export function settleHypothesisProposalReservation(gate, reservation, proposal) {
+  return Promise.resolve(proposal).then(
+    (result) => {
+      gate.commit(reservation);
+      return result;
+    },
+    (error) => {
+      gate.release(reservation);
+      throw error;
+    }
+  );
+}
