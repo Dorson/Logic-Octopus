@@ -152,6 +152,13 @@ export class SelfAwarenessEngine {
     }
   }
 
+  _monotonicNow() {
+    if (typeof performance !== "undefined" && typeof performance.now === "function") {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
   _clearPerseverationCandidate() {
     if (this.perseverationCandidateAnchor) {
       try { SDR.release(this.perseverationCandidateAnchor); } catch (e) {}
@@ -481,7 +488,7 @@ export class SelfAwarenessEngine {
     }
 
     if (perseveratingCount >= 3) {
-      const now = Date.now();
+      const now = this._monotonicNow();
       const candidateSimilarity = this.perseverationCandidateAnchor
         ? octetSpaceSDR.hybridSimilarity(this.perseverationCandidateAnchor)
         : 0;

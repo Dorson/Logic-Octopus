@@ -9,6 +9,7 @@ const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
 const DURATION_MS = Math.max(60_000, Number(process.env.COGNITIVE_FEED_SOAK_MS || 300_000));
 const SAMPLE_INTERVAL_MS = Math.max(1_000, Number(process.env.COGNITIVE_FEED_SAMPLE_MS || 10_000));
 const READY_TIMEOUT_MS = Math.max(30_000, Number(process.env.COGNITIVE_FEED_READY_TIMEOUT_MS || 120_000));
+const PAGE_EVALUATE_TIMEOUT_MS = Math.max(2_000, Number(process.env.COGNITIVE_FEED_PAGE_EVALUATE_TIMEOUT_MS || 15_000));
 const REPORT_PATH = path.join(ROOT, "artifacts/async-execution-lifecycle/cognitive-feed-soak.json");
 
 let server = null;
@@ -24,6 +25,7 @@ const report = {
   appUrl: APP_URL,
   durationTargetMs: DURATION_MS,
   sampleIntervalMs: SAMPLE_INTERVAL_MS,
+  pageEvaluateTimeoutMs: PAGE_EVALUATE_TIMEOUT_MS,
   generatedAt: null,
   failures: [],
   pageErrors,
@@ -40,6 +42,35 @@ function rememberServerOutput(chunk) {
 }
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+function withTimeout(task, ms, label) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms; Chromium page execution may be blocked.`));
+    }, ms);
+    Promise.resolve()
+      .then(task)
+      .then(
+        value => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+  });
+}
+async function closeWithin(label, task, timeoutMs) {
+  try {
+    await withTimeout(task, timeoutMs, label);
+  } catch (error) {
+    report.failures.push({
+      stage: "browser teardown",
+      message: error?.stack || error?.message || String(error),
+    });
+  }
 }
 async function startApplicationServer() {
   server = spawn("npm", ["run", "dev"], {
@@ -245,7 +276,8 @@ try {
     { timeout: READY_TIMEOUT_MS }
   );
 
-  await page.evaluate(async () => {
+  await withTimeout(
+    () => page.evaluate(async () => {
     const [processModule, vmModule, busModule] = await Promise.all([
       import("/src/core/ProcessManager.js"),
       import("/src/core/VM.js"),
@@ -336,10 +368,17 @@ try {
         unsubscribeSelfAwareness();
       },
     };
-  });
+    }),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "install cognitive-feed observers"
+  );
 
   const startAt = Date.now();
-  const first = await page.evaluate(() => window.__logicOctopusSoak.sample());
+  const first = await withTimeout(
+    () => page.evaluate(() => window.__logicOctopusSoak.sample()),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "initial cognitive-feed sample"
+  );
   samples.push({ elapsedMs: 0, ...first });
   const baselineExecuted = first.scheduler.totalExecuted;
   let latestExecuted = baselineExecuted;
@@ -354,7 +393,11 @@ try {
   while (Date.now() - startAt < DURATION_MS) {
     const remaining = DURATION_MS - (Date.now() - startAt);
     await page.waitForTimeout(Math.min(SAMPLE_INTERVAL_MS, remaining));
-    const sample = await page.evaluate(() => window.__logicOctopusSoak.sample());
+    const sample = await withTimeout(
+      () => page.evaluate(() => window.__logicOctopusSoak.sample()),
+      PAGE_EVALUATE_TIMEOUT_MS,
+      `cognitive-feed sample ${samples.length + 1}`
+    );
     samples.push({ elapsedMs: Date.now() - startAt, ...sample });
     if (sample.addedLines.length) allLines.push(...sample.addedLines);
     if (sample.selfAwarenessEvents?.length) allSelfAwarenessEvents.push(...sample.selfAwarenessEvents);
@@ -367,10 +410,14 @@ try {
   }
 
   const endAt = Date.now();
-  const finalSample = await page.evaluate(() => {
-    window.__logicOctopusSoak.stop();
-    return window.__logicOctopusSoak.sample();
-  });
+  const finalSample = await withTimeout(
+    () => page.evaluate(() => {
+      window.__logicOctopusSoak.stop();
+      return window.__logicOctopusSoak.sample();
+    }),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "final cognitive-feed sample"
+  );
   if (finalSample.addedLines.length) allLines.push(...finalSample.addedLines);
   if (finalSample.selfAwarenessEvents?.length) allSelfAwarenessEvents.push(...finalSample.selfAwarenessEvents);
   latestExecuted = finalSample.scheduler.totalExecuted;
@@ -443,8 +490,12 @@ try {
   });
   report.status = "FAIL";
 } finally {
-  if (page) await page.close().catch(() => {});
-  if (browser) await browser.close().catch(() => {});
+  if (page) {
+    await closeWithin("Chromium page close", () => page.close(), 3_000);
+  }
+  if (browser) {
+    await closeWithin("Chromium browser close", () => browser.close(), 5_000);
+  }
   await stopApplicationServer();
   report.generatedAt = new Date().toISOString();
   report.pageErrors = pageErrors;

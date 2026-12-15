@@ -205,8 +205,9 @@ test("a recurrent state must persist for the configured dwell time before interv
   const harness = makeHarness();
   const stable = SDR.simHash("persistent attractor dwell: repeated causal inference");
   const originalNow = Date.now;
-  let fakeNow = 100_000;
-  Date.now = () => fakeNow;
+  let fakeMonotonicNow = 100_000;
+  Date.now = () => 100_000;
+  harness.engine._monotonicNow = () => fakeMonotonicNow;
 
   try {
     harness.engine.perseverationInterventionCount = 1; // Model a previously recovered episode.
@@ -215,13 +216,14 @@ test("a recurrent state must persist for the configured dwell time before interv
     assert.equal(harness.engine.perseverationInterventionCount, 1, "the modeled prior intervention must remain the only intervention before the dwell expires");
     assert.equal(harness.engine.perseverationCandidateSamples, 1);
 
-    fakeNow += 59_999;
+    fakeMonotonicNow += 59_999;
+    Date.now = () => -3_600_000; // A wall-clock correction must not accelerate or rewind elapsed dwell.
     evaluate(harness.engine, stable);
     evaluate(harness.engine, stable);
     assert.equal(harness.engine.perseverationInterventionCount, 1, "fast repeated samples alone cannot trigger a new intervention");
     assert.equal(harness.engine.perseverationCandidateSamples, 3);
 
-    fakeNow += 1;
+    fakeMonotonicNow += 1;
     evaluate(harness.engine, stable);
     assert.equal(harness.engine.perseverationInterventionCount, 2, "a recurrent state becomes eligible only after its full dwell interval");
     assert.equal(harness.engine.recoveryPending, true);
