@@ -15,6 +15,7 @@ import { CognitiveSwarmEngine } from "../engine/CognitiveSwarmEngine.js";
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
+import { notifyCortexesForStoredGoal } from "./GoalCortexNotifier.js";
 
 export class GoalManager {
   constructor(agent) {
@@ -314,17 +315,6 @@ export class GoalManager {
     }
 
     let adjustedPriority = priority;
-    // Asynchronous peer cortex notification (Non-blocking: Autonomous goal dispatch)
-    if (this.agent && this.agent.cognition && this.agent.cognition.interplayEngine) {
-       const cleanProposalDesc = description.replace(/^(?:proposing\s+goal\s*:\s*)+/i, "").trim();
-       this.agent.cognition.interplayEngine.proposeThought(sdr, "GoalManager", cleanProposalDesc)
-         .then((consensusResult) => {
-           if (consensusResult && consensusResult.sdr) {
-             SDR.release(consensusResult.sdr);
-           }
-         }).catch(() => {});
-    }
-
     // Check for duplicates using hybrid Cosine & Poincaré Hyperbolic Geodesic Distance
     // Opposing actions (e.g. enable vs disable) are NOT duplicates!
     const descLower = description.toLowerCase();
@@ -405,6 +395,9 @@ export class GoalManager {
     // Bind only after the new goal survives the active-goal capacity limit.
     const createdGoal = this.goals.find((goal) => goal.id === id);
     if (createdGoal) {
+      // Only a goal that survived duplicate detection and capacity eviction
+      // is novel enough to justify an expensive peer-cortex review.
+      notifyCortexesForStoredGoal(this.agent, createdGoal);
       const taskLedger = this.agent?.userTaskLedger;
       if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal, this);
       if (parentId) {
