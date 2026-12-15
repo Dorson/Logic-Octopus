@@ -648,15 +648,18 @@ class ComputroniumVM {
     this._drainAsyncWaitQueue();
 
     if (this.q.length || this.asyncWaitQueue.length) {
-      let delay = this.stress > 0.1 ? Math.floor(this.stress * 30) : 0;
-      // If concurrency limit reached and no sync tasks in q, delay 16ms
+      // If all async slots are occupied and every remaining task is waiting
+      // for admission, park the VM instead of polling. Promise settlement
+      // drains the wait queue and restarts the loop.
       if (this.activeAsyncCount >= this.maxAsyncConcurrency && this.q.length === 0) {
-        delay = Math.max(16, delay);
-      }
-      if (delay > 0) {
-        this._scheduleDelayed(delay);
+        this.running = false;
       } else {
-        this._scheduleNext();
+        const delay = this.stress > 0.1 ? Math.floor(this.stress * 30) : 0;
+        if (delay > 0) {
+          this._scheduleDelayed(delay);
+        } else {
+          this._scheduleNext();
+        }
       }
     } else {
       this.running = false;

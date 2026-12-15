@@ -302,6 +302,7 @@ test("VM admission control also bounds promises returned by non-async functions"
     await vm.loop();
     assert.equal(secondCalls, 0, "a non-async function must not bypass the concurrency ceiling");
     assert.equal(vm.asyncWaitQueue.length, 1);
+    assert.equal(vm.running, false, "VM should park rather than poll while every task awaits admission");
 
     resolveFirst("first");
     await new Promise((resolve) => setTimeout(resolve, 0));
