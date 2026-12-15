@@ -21,7 +21,8 @@ jobs:
       - name: Install Playwright test runner
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        timeout-minutes: 5
+        run: npx playwright install chromium
       - name: Check JavaScript syntax
         run: |
           node --check src/cognition/ActionOutcomeContract.js
