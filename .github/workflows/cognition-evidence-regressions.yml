@@ -15,6 +15,8 @@ on:
       - "experiments/contextual_truth_scope.test.mjs"
       - "experiments/provenance_goal_boundary.test.mjs"
       - "experiments/goal_priority_admission.test.mjs"
+      - "experiments/production_cognitive_feed_audit.mjs"
+      - "experiments/production_cognitive_feed_audit.test.mjs"
       - "experiments/action_stream_world_fact_gate.test.mjs"
       - "experiments/global_workspace_grounding.test.mjs"
       - "package.json"
@@ -49,6 +51,8 @@ jobs:
         run: npm run test:provenance-goal-boundary
       - name: Bound hierarchical subgoal priority and task admission
         run: npm run test:goal-priority-admission
+      - name: Keep production cognitive audit read-only
+        run: npm run test:production-cognitive-audit
       - name: Enforce closed-world external fact ingestion
         run: npm run test:action-stream-world-fact-gate
       - name: Keep global workspace narration grounded and ephemeral
