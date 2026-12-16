@@ -45,14 +45,32 @@ export class GraphManager {
     this.totalCompactedNodes = 0;
     this.structuralCompactionRatio = 0;
 
+    this._profilerEscapeHandler = null;
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
-      Profiler.registerEscapeHandler((reason) => {
+      this._profilerEscapeHandler = (reason) => {
         this._isUpdatingIncremental = false;
         this._isRebuildingLSH = false;
         if (this.dirtySet.size > 200) {
           this.dirtySet.clear();
         }
-      });
+      };
+      Profiler.registerEscapeHandler(this._profilerEscapeHandler);
+    }
+  }
+
+  /**
+   * Releases global profiler registration owned by this graph instance.
+   * GraphManager data can then be collected when its owning AgentCore or fixture
+   * drops the reference; this method deliberately does not clear a live graph.
+   */
+  destroy() {
+    if (
+      this._profilerEscapeHandler &&
+      typeof Profiler !== "undefined" &&
+      typeof Profiler.unregisterEscapeHandler === "function"
+    ) {
+      Profiler.unregisterEscapeHandler(this._profilerEscapeHandler);
+      this._profilerEscapeHandler = null;
     }
   }
 
@@ -355,7 +373,7 @@ export class GraphManager {
     return false;
   }
 
-  updateNodeBelief(id, newBlf, triggerCascade = true) {
+  updateNodeBelief(id, newBlf, triggerCascade = true, cascadeOptions = {}) {
     const node = this.nodes.get(id);
     if (!node) return false;
     const oldBlf = node.blf || 0.5;
@@ -365,7 +383,7 @@ export class GraphManager {
     this.markDirty(id);
     this.updateMicroFeatures(node);
     if (triggerCascade && Math.abs(delta) > 0.005) {
-      CascadingBeliefPropagator.propagateCascade(this, id, delta);
+      CascadingBeliefPropagator.propagateCascade(this, id, delta, cascadeOptions);
     }
     return true;
   }

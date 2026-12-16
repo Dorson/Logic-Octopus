@@ -1084,6 +1084,9 @@ export class AgentCore {
     if (this.ctxSDR) {
       try { SDR.release(this.ctxSDR); } catch (e) {}
     }
+    if (this.graph && typeof this.graph.destroy === "function") {
+      try { this.graph.destroy(); } catch (e) {}
+    }
   }
 
   _initScheduler() {
