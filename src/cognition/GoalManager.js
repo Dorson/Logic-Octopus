@@ -39,6 +39,11 @@ export class GoalManager {
     this.lastNewGoalLogTime = 0;
     this._goalImperativeCycle = 0;
 
+    // Prevent the autonomous fallback from completing and recreating the same
+    // operational task several times in one session. Explicit user-task tickets
+    // and other goal drives are deliberately outside this cooldown.
+    this._recentlyCompletedProactiveGoals = new Map();
+
     // Step 30: Distributed Problem Solving
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("swarm_delegation_res", (e) => {
@@ -170,6 +175,9 @@ export class GoalManager {
         priority: g.priority,
         created: g.created,
         desc: g.desc,
+        drive: g.drive || null,
+        userTaskTicket: g.userTaskTicket || null,
+        isSyntheticGoal: Boolean(g.isSyntheticGoal),
         actionHistory: g.actionHistory,
         subGoals: g.subGoals,
         parentId: g.parentId,
@@ -197,6 +205,84 @@ export class GoalManager {
     } catch (error) {
       ErrorHandler.handleError("GoalManager._saveToVFS", error);
     }
+  }
+
+  static PROACTIVE_GOAL_COOLDOWN_MS = 120_000;
+  static MAX_RECENTLY_COMPLETED_PROACTIVE_GOALS = 128;
+  static PROACTIVE_GOAL_SUPPRESSION_LOG_INTERVAL_MS = 30_000;
+
+  _isCooldownManagedProactiveDrive(drive) {
+    return drive === "proactive_operational_action" || drive === "proactive_action";
+  }
+
+  _getProactiveGoalCooldownKey(description) {
+    return String(description || "")
+      .normalize("NFKC")
+      .trim()
+      .toLowerCase()
+      .replace(/\\s+/g, " ");
+  }
+
+  _pruneRecentlyCompletedProactiveGoals(now = Date.now()) {
+    const cooldownMs = GoalManager.PROACTIVE_GOAL_COOLDOWN_MS;
+    for (const [key, record] of this._recentlyCompletedProactiveGoals) {
+      if (!record || now - record.completedAt >= cooldownMs) {
+        this._recentlyCompletedProactiveGoals.delete(key);
+      }
+    }
+
+    while (this._recentlyCompletedProactiveGoals.size > GoalManager.MAX_RECENTLY_COMPLETED_PROACTIVE_GOALS) {
+      const oldestKey = this._recentlyCompletedProactiveGoals.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._recentlyCompletedProactiveGoals.delete(oldestKey);
+    }
+  }
+
+  _rememberCompletedProactiveGoal(goal) {
+    if (
+      !goal ||
+      !this._isCooldownManagedProactiveDrive(goal.drive) ||
+      goal.userTaskTicket
+    ) {
+      return false;
+    }
+
+    const key = this._getProactiveGoalCooldownKey(goal.desc);
+    if (!key) return false;
+    const now = Date.now();
+    this._pruneRecentlyCompletedProactiveGoals(now);
+    this._recentlyCompletedProactiveGoals.delete(key);
+    this._recentlyCompletedProactiveGoals.set(key, {
+      completedAt: now,
+      lastSuppressionLogAt: 0,
+    });
+    this._pruneRecentlyCompletedProactiveGoals(now);
+    return true;
+  }
+
+  _isRecentlyCompletedProactiveGoal(description, drive, userTaskTicket) {
+    if (!this._isCooldownManagedProactiveDrive(drive) || userTaskTicket) {
+      return false;
+    }
+
+    const key = this._getProactiveGoalCooldownKey(description);
+    if (!key) return false;
+
+    const now = Date.now();
+    this._pruneRecentlyCompletedProactiveGoals(now);
+    const record = this._recentlyCompletedProactiveGoals.get(key);
+    if (!record || now - record.completedAt >= GoalManager.PROACTIVE_GOAL_COOLDOWN_MS) {
+      return false;
+    }
+
+    if (now - (record.lastSuppressionLogAt || 0) >= GoalManager.PROACTIVE_GOAL_SUPPRESSION_LOG_INTERVAL_MS) {
+      record.lastSuppressionLogAt = now;
+      bus.emit("SYS_LOG", {
+        type: "GOAL",
+        msg: `Coalesced recently completed proactive goal for ${Math.ceil((GoalManager.PROACTIVE_GOAL_COOLDOWN_MS - (now - record.completedAt)) / 1000)}s: "${description}".`,
+      });
+    }
+    return true;
   }
 
   /**
@@ -391,6 +477,14 @@ export class GoalManager {
       }
     }
 
+    // Only the autonomous operational fallback is cooled down after successful
+    // completion. User-task tickets and other internal/research drives can still
+    // reopen the same topic immediately when their own admission rules allow it.
+    if (this._isRecentlyCompletedProactiveGoal(description, drive, userTaskTicket)) {
+      SDR.release(sdr);
+      return null;
+    }
+
     const id = Sys.uuid();
     this.goals.push({
       id,
@@ -406,6 +500,7 @@ export class GoalManager {
       delegatorId,
       reqId,
       drive, // Track which drive generated this goal
+      userTaskTicket: userTaskTicket || null,
       commitment: commitment || "OPEN_MINDED",
       commitmentCycles: 0,
       dependsOn: dependsOn || null,
@@ -638,6 +733,7 @@ export class GoalManager {
         );
       }
 
+      this._rememberCompletedProactiveGoal(g);
       this.goals.splice(bestIdx, 1);
       if (g.sdr) SDR.release(g.sdr);
       this.requestSave();
@@ -4367,6 +4463,7 @@ export class GoalManager {
     }
     this.goals = [];
     this.clearTasks();
+    this._recentlyCompletedProactiveGoals.clear();
 
     if (this._driveCentroids) {
       for (const s of Object.values(this._driveCentroids)) {
