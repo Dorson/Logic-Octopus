@@ -221,30 +221,44 @@ export class OctetPathSphereCondenser {
    * @returns {Object} { condensedSDR, survivingPaths, meanCoherence, topPathIndex, summary }
    */
   condenseHolographicThought(alphaCut = 0.55, options = {}) {
-    if (this.activePathCount === 0) {
+    const activePaths = this.activePathCount;
+
+    const abstain = (reason, survivingPaths = 0, meanCoherence = 0) => {
+      const emptySDR = SDR.acquire();
+      const sentence = reason === "no-active-paths"
+        ? "Octet Path Sphere: No active paths available; abstaining without synthesizing a thought."
+        : reason === "no-verified-paths"
+          ? `Octet Path Sphere: No verified paths survived alpha-cut (${(alphaCut * 100).toFixed(0)}%); abstaining without synthesizing a thought.`
+          : "Octet Path Sphere: Verified paths produced no majority-vote signal; abstaining without synthesizing a thought.";
       return {
-        condensedSDR: SDR.acquire(),
-        survivingPaths: 0,
-        meanCoherence: 0,
+        condensedSDR: emptySDR,
+        survivingPaths,
+        meanCoherence,
         topPathIndex: -1,
-        condenserSentence: "Octet Path Sphere: No active paths to condense.",
-        summary: "Octet Path Sphere: No active paths to condense."
+        abstained: true,
+        abstentionReason: reason,
+        condenserSentence: sentence,
+        summary: sentence,
       };
+    };
+
+    if (activePaths === 0) {
+      return abstain("no-active-paths");
     }
 
-    // Bit-level vote accumulator across 256 bit positions (8 words x 32 bits)
+    // Only TRUE Belnap paths that also meet the alpha-cut can vote.
+    // NEITHER is unknown, not a weakly acceptable path.
     const bitVotes = new Uint16Array(256);
     let survivingPaths = 0;
     let totalSurvivingScore = 0;
     let topPathIndex = -1;
     let maxScore = -1;
 
-    for (let p = 0; p < this.activePathCount; p++) {
+    for (let p = 0; p < activePaths; p++) {
       const score = this.pathScores[p];
       const belnapState = this.pathBelnapStates[p];
 
-      // Reject false/contradictory paths (Belnap BOTH or FALSE) or paths below alphaCut
-      if (belnapState === 3 || belnapState === 2 || score < alphaCut) {
+      if (belnapState !== BelnapState.TRUE || score < alphaCut) {
         continue;
       }
 
@@ -257,7 +271,6 @@ export class OctetPathSphereCondenser {
       }
 
       const offset = p * 8;
-      // SWAR bitwise vote accumulation
       for (let w = 0; w < 8; w++) {
         const wordVal = this.pathBuffer[offset + w];
         if (wordVal === 0) continue;
@@ -269,42 +282,40 @@ export class OctetPathSphereCondenser {
       }
     }
 
-    // Holographic Majority Voting Thresholding
-    const voteThreshold = Math.max(1, Math.floor(survivingPaths * 0.35));
-    const resultSDR = SDR.acquire();
+    const meanCoherence = survivingPaths > 0
+      ? totalSurvivingScore / survivingPaths
+      : 0;
 
-    if (survivingPaths > 0) {
-      for (let w = 0; w < 8; w++) {
-        let word = 0;
-        for (let b = 0; b < 32; b++) {
-          if (bitVotes[w * 32 + b] >= voteThreshold) {
-            word |= (1 << b);
-          }
-        }
-        resultSDR.b[w] = word;
-      }
-    } else {
-      // Fallback: If all paths failed alphaCut, select top scoring uncontradicted path
-      let bestFallback = 0;
-      let bestFallbackScore = -1;
-      for (let p = 0; p < this.activePathCount; p++) {
-        if (this.pathBelnapStates[p] !== 3 && this.pathScores[p] > bestFallbackScore) {
-          bestFallbackScore = this.pathScores[p];
-          bestFallback = p;
-        }
-      }
-      const offset = bestFallback * 8;
-      for (let w = 0; w < 8; w++) {
-        resultSDR.b[w] = this.pathBuffer[offset + w];
-      }
-      topPathIndex = bestFallback;
+    // There is no "best rejected path" fallback. If every candidate failed,
+    // the correct output is abstention, not a synthetic SDR that bypasses
+    // the same threshold the evaluator just applied.
+    if (survivingPaths === 0) {
+      return abstain("no-verified-paths");
     }
 
-    const meanCoherence = survivingPaths > 0 ? (totalSurvivingScore / survivingPaths) : 0;
-    const condenserSentence = `Octet Path Sphere Holographic Condensation: Condensed ${this.activePathCount} parallel thinking paths into pristine thought with ${survivingPaths} paths surviving alpha-cut (Mean Coherence: ${(meanCoherence * 100).toFixed(1)}%).`;
+    const voteThreshold = Math.max(1, Math.floor(survivingPaths * 0.35));
+    const resultSDR = SDR.acquire();
+    for (let w = 0; w < 8; w++) {
+      let word = 0;
+      for (let b = 0; b < 32; b++) {
+        if (bitVotes[w * 32 + b] >= voteThreshold) {
+          word |= (1 << b);
+        }
+      }
+      resultSDR.b[w] = word >>> 0;
+    }
+
+    // Passing paths are not enough: the aggregate must contain an actual signal.
+    if (resultSDR.popcount() === 0) {
+      SDR.release(resultSDR);
+      return abstain("empty-majority-vote", survivingPaths, meanCoherence);
+    }
+
+    const condenserSentence =
+      `Octet Path Sphere Holographic Condensation: Condensed ${activePaths} parallel paths into a thought using ${survivingPaths} verified paths (Mean Coherence: ${(meanCoherence * 100).toFixed(1)}%).`;
 
     const graph = options.graph || this.agent?.graph;
-    if (graph && survivingPaths > 0) {
+    if (graph) {
       NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
         condenserSentence,
         graph,
@@ -317,8 +328,10 @@ export class OctetPathSphereCondenser {
       survivingPaths,
       meanCoherence,
       topPathIndex,
+      abstained: false,
+      abstentionReason: null,
       condenserSentence,
-      summary: `Octet Path Sphere: Condensed ${this.activePathCount} thinking paths -> ${survivingPaths} verified paths surviving alpha-cut (${(alphaCut*100).toFixed(0)}%). Mean coherence: ${(meanCoherence*100).toFixed(1)}%. Synthesized 256-bit holographic thought.`
+      summary: `Octet Path Sphere: ${survivingPaths}/${activePaths} verified paths survived alpha-cut (${(alphaCut * 100).toFixed(0)}%). Mean coherence: ${(meanCoherence * 100).toFixed(1)}%. Synthesized a non-empty 256-bit thought.`,
     };
   }
 }
