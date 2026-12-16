@@ -304,6 +304,10 @@ export class GoalManager {
       }
     }
 
+    // Freeze the canonical topic before MDL can paraphrase or truncate the display text.
+    // Deduplication must use the original requested intent, not a rewritten sentence.
+    const canonicalTopic = extractCanonicalTopic(description);
+
     // Active Inference MDL Parataxis Compaction: Prune rhetorical padding while preserving 100% semantic intent
     if (description.length > 25 && !description.startsWith("[")) {
       const mdlEval = BitwiseActiveInference.evaluateMDLExpression(description);
@@ -313,7 +317,6 @@ export class GoalManager {
     }
 
     const sdr = SDR.simHash(description);
-    const canonicalTopic = extractCanonicalTopic(description);
     const isSyntheticGoal = Boolean(
       !userTaskTicket &&
       (
@@ -425,18 +428,28 @@ export class GoalManager {
       this._logEviction(removed.desc);
     }
 
-    // Bind only after the new goal survives the active-goal capacity limit.
+    // A lower-priority candidate can be the item evicted by the capacity cap.
+    // Do not return a phantom ID or run persistence, peer-review, episodic,
+    // swarm, decomposition, or task-queue side effects for a goal not stored.
     const createdGoal = this.goals.find((goal) => goal.id === id);
-    if (createdGoal) {
-      // Only a goal that survived duplicate detection and capacity eviction
-      // is novel enough to justify an expensive peer-cortex review.
-      notifyCortexesForStoredGoal(this.agent, createdGoal);
-      const taskLedger = this.agent?.userTaskLedger;
-      if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal, this);
+    if (!createdGoal) {
       if (parentId) {
         const parentGoal = this.goals.find((goal) => goal.id === parentId);
-        if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, createdGoal, this.goals, this);
+        if (parentGoal) {
+          parentGoal.subGoals = parentGoal.subGoals.filter((subGoalId) => subGoalId !== id);
+        }
       }
+      return null;
+    }
+
+    // Only a goal that survived duplicate detection and capacity eviction
+    // is novel enough to justify an expensive peer-cortex review.
+    notifyCortexesForStoredGoal(this.agent, createdGoal);
+    const taskLedger = this.agent?.userTaskLedger;
+    if (userTaskTicket) taskLedger?.attachGoal(userTaskTicket, createdGoal, this);
+    if (parentId) {
+      const parentGoal = this.goals.find((goal) => goal.id === parentId);
+      if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, createdGoal, this.goals, this);
     }
 
     this.requestSave();
