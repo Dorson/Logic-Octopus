@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: logic-octopus-pages-validation-${{ github.ref }}
-  cancel-in-progress: false
+  # New main commits supersede stale production audits; Pages deployment is
+  # handled by its separate workflow and is not cancelled by this group.
+  cancel-in-progress: true
 
 jobs:
   production-and-browser:
