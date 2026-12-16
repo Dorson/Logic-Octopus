@@ -1601,18 +1601,22 @@ export class CognitionManager {
       const voidPrefix = candidateGaps[0].isBetti1Void ? "Topological Betti-1 Void Exploration: " : "";
       const goal = `${voidPrefix}Explore logical context for [${topGap.lbl}]`;
       if (a.metaprocess?.goalManager && !a.metaprocess.goalManager.goals.some((g) => g.desc === goal)) {
-        a.metaprocess.goalManager.addGoal(goal, Math.min(1.0, (topGap.act || 0.5) + 0.25));
-        if (a.actionStream) {
-          const grounded = a.actionStream.groundGoalToAction(goal, topGap.sdr);
-          if (grounded && grounded.tool) {
-            a.metaprocess.goalManager.enqueueTask(goal, grounded.tool, grounded.args);
+        Promise.resolve(
+          a.metaprocess.goalManager.addGoal(goal, Math.min(1.0, (topGap.act || 0.5) + 0.25))
+        ).then((admittedGoalId) => {
+          if (!admittedGoalId) return;
+          if (a.actionStream) {
+            const grounded = a.actionStream.groundGoalToAction(goal, topGap.sdr);
+            if (grounded && grounded.tool) {
+              a.metaprocess.goalManager.enqueueTask(goal, grounded.tool, grounded.args);
+            }
           }
-        }
-        UI.log(
-          "ACT",
-          `Curiosity-Driven Goal: ${goal} (Score: ${candidateGaps[0].score.toFixed(2)})`,
-        );
-        a.curiosity = Math.min(1, a.curiosity + 0.1);
+          UI.log(
+            "ACT",
+            `Curiosity-Driven Goal: ${goal} (Score: ${candidateGaps[0].score.toFixed(2)})`,
+          );
+          a.curiosity = Math.min(1, a.curiosity + 0.1);
+        }).catch(() => {});
       }
     }
   }
