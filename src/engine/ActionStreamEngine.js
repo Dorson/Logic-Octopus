@@ -472,9 +472,9 @@ export class ActionStreamEngine {
     // placeholder. If no topic can be extracted, the required-argument guard
     // below withholds the task rather than executing an empty call.
     if (task.tool === "bitwise_mask_hierarchy_apply" && !String(task.args ?? "").trim()) {
-      const argumentContext = [task.desc, currentGoal?.desc]
-        .filter((value) => typeof value === "string" && value.trim())
-        .join(" ");
+      const argumentContext = typeof task.desc === "string" && task.desc.trim()
+        ? task.desc
+        : (typeof currentGoal?.desc === "string" ? currentGoal.desc : "");
       task.args = this._generateDefaultArgsForTool(task.tool, argumentContext.toLowerCase());
     }
 
