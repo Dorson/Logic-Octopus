@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "src/agent/SelfTest.js"
+      - "src/memory/GraphManager.js"
       - "src/intel/CascadingBeliefPropagator.js"
       - "experiments/selftest_cascade_isolation.test.mjs"
       - ".github/workflows/selftest-cascade-isolation.yml"
@@ -31,6 +32,7 @@ jobs:
       - name: Check changed JavaScript syntax
         run: |
           node --check src/agent/SelfTest.js
+          node --check src/memory/GraphManager.js
           node --check src/intel/CascadingBeliefPropagator.js
           node --check experiments/selftest_cascade_isolation.test.mjs
       - name: Run detached cascade and live-publication regressions
