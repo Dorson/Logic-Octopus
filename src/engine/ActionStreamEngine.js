@@ -8,7 +8,7 @@ import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import {
   INGEST_PROVENANCE,
-  TELEMETRY_TOOLS,
+  canIngestWorldFactsFromTool,
   extractWorldFactsFromToolResult,
   extractCanonicalTopic,
 } from "../cognition/ProvenanceGate.js";
@@ -505,16 +505,15 @@ export class ActionStreamEngine {
         msg: `[Action Result ${task.tool}]: ${resStr.slice(0, 160)}${resStr.length > 160 ? "..." : ""}`
       });
 
-      // 1. Provenance-quarantined observation ingestion + empirical world model update
+      // 1. Only external-source tools may contribute semantic world-fact input.
+      // Internal reasoning, generated text, tool errors, UI inspection and local
+      // operational state are action outcomes, not external-world evidence.
+      // They remain available to action history, episodic memory and the forward model.
       if (resStr && resStr.length > 5 && !resStr.startsWith("Fault:")) {
-        if (!task.telemetryOnly && !TELEMETRY_TOOLS.has(task.tool)) {
-          if (task.tool === "web_search" || task.tool === "web_fetch") {
-            const worldFacts = extractWorldFactsFromToolResult(task.tool, resStr);
-            if (worldFacts) {
-              this.agent.ingest(worldFacts, 0.8, 0, { provenance: INGEST_PROVENANCE.WORLD_FACT });
-            }
-          } else {
-            this.agent.ingest(`Observation from ${task.tool}: ${resStr.slice(0, 300)}`, 0.8);
+        if (success && canIngestWorldFactsFromTool(task.tool, task)) {
+          const worldFacts = extractWorldFactsFromToolResult(task.tool, resStr);
+          if (worldFacts) {
+            this.agent.ingest(worldFacts, 0.8, 0, { provenance: INGEST_PROVENANCE.WORLD_FACT });
           }
         }
         this._ingestEmpiricalActionOutcome(task, resStr, success, currentGoal, preStateSDR);
