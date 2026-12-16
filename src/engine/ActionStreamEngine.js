@@ -365,6 +365,11 @@ export class ActionStreamEngine {
    * Generates safe, valid default arguments for a tool to prevent invalid path guessing.
    */
   _generateDefaultArgsForTool(tool, textLower) {
+    if (tool === "bitwise_mask_hierarchy_apply") {
+      // This operation transforms a concept signal; only pass a topic that can
+      // be extracted from the task text using the shared canonicalizer.
+      return extractCanonicalTopic(textLower) || "";
+    }
     if (tool === "fs_list") {
       if (textLower.includes("memory")) return "/memory";
       if (textLower.includes("goal")) return "/goals";
@@ -461,6 +466,17 @@ export class ActionStreamEngine {
       // submitted later clears this flag and allows a newly grounded retry.
       this.agent?.metaprocess?.goalManager?.requestSave?.();
     };
+
+    // Some planners choose this one-argument transform without carrying its
+    // payload. Recover only from the actual task/goal text; never invent a
+    // placeholder. If no topic can be extracted, the required-argument guard
+    // below withholds the task rather than executing an empty call.
+    if (task.tool === "bitwise_mask_hierarchy_apply" && !String(task.args ?? "").trim()) {
+      const argumentContext = [task.desc, currentGoal?.desc]
+        .filter((value) => typeof value === "string" && value.trim())
+        .join(" ");
+      task.args = this._generateDefaultArgsForTool(task.tool, argumentContext.toLowerCase());
+    }
 
     // Last-mile guard also covers HTN/GoalManager queue entries that bypass
     // semantic goal grounding. Withhold invalid tasks before tool dispatch.
