@@ -19,6 +19,48 @@ const failedAppRequests = [];
 const badAppResponses = [];
 const warnings = [];
 
+async function waitForBootedAgent(page, label, timeout = 90000) {
+  try {
+    await page.waitForFunction(
+      () => Boolean(
+        window.Octopus &&
+        window.Octopus._booted === true &&
+        typeof window.Octopus.handleUser === "function"
+      ),
+      null,
+      { timeout }
+    );
+  } catch (error) {
+    let snapshot = {};
+    try {
+      snapshot = await page.evaluate(() => {
+        const agent = window.Octopus;
+        return {
+          readyState: document.readyState,
+          url: location.href,
+          agentAvailable: Boolean(agent),
+          booted: agent?._booted ?? null,
+          generation: agent?.generation ?? null,
+          handleUserAvailable: typeof agent?.handleUser === "function",
+          thoughtChainAvailable: Boolean(agent?.thoughtChain),
+          cognitionAvailable: Boolean(agent?.cognition),
+          terminalTail: Array.from(document.querySelectorAll("#terminal-log .t-msg"))
+            .slice(-8)
+            .map((element) => (element.textContent || "").trim().slice(0, 240)),
+          scriptSources: Array.from(document.scripts)
+            .map((script) => script.src)
+            .filter(Boolean)
+            .slice(-12)
+        };
+      });
+    } catch (snapshotError) {
+      snapshot = { snapshotError: snapshotError.message };
+    }
+    console.error(`[Pages smoke] ${label} readiness snapshot: ${JSON.stringify(snapshot)}`);
+    throw error;
+  }
+}
+
 try {
   const context = await browser.newContext({
     viewport: { width: 1440, height: 1000 },
@@ -61,29 +103,19 @@ try {
     throw new Error(`GitHub Pages returned HTTP ${navigation?.status() ?? "no response"}.`);
   }
 
-  await page.waitForFunction(
-    () => Boolean(
-      window.Octopus &&
-      window.Octopus.thoughtChain &&
-      window.Octopus.cognition &&
-      typeof window.Octopus.handleUser === "function"
-    ),
-    null,
-    { timeout: 90000 }
-  );
+  await waitForBootedAgent(page, "Initial load");
 
-  // Wait for AgentCore's asynchronous boot sequence to settle.
-  await page.evaluate(async () => {
+  // Readiness requires a completed AgentCore boot, not merely a constructed object.
+  const bootPromiseState = await page.evaluate(async () => {
     const agent = window.Octopus;
-    if (agent?.bootPromise) {
-      await Promise.race([
-        agent.bootPromise,
-        new Promise((resolve) => setTimeout(resolve, 30000))
-      ]);
-    }
+    if (!agent?.bootPromise || typeof agent.bootPromise.then !== "function") return "not-exposed";
+    return await Promise.race([
+      agent.bootPromise.then(() => "settled").catch(() => "rejected"),
+      new Promise((resolve) => setTimeout(() => resolve("timed-out"), 30000))
+    ]);
   });
 
-  const diagnostics = await page.evaluate(async () => {
+  const diagnostics = await page.evaluate(async (bootState) => {
     const base = document.baseURI;
     let semanticManifest = null;
     let semanticManifestPath = null;
@@ -110,9 +142,13 @@ try {
     const cachesList = "caches" in window ? await caches.keys() : [];
     return {
       title: document.title,
-      appBooted: Boolean(window.Octopus),
+      agentAvailable: Boolean(window.Octopus),
+      appBooted: Boolean(window.Octopus?._booted),
       generation: window.Octopus?.generation ?? null,
+      bootPromiseState: bootState,
       handleUserAvailable: typeof window.Octopus?.handleUser === "function",
+      thoughtChainAvailable: Boolean(window.Octopus?.thoughtChain),
+      cognitionAvailable: Boolean(window.Octopus?.cognition),
       jsZipAvailable: typeof window.JSZip === "function",
       serviceWorkerControlled: Boolean(navigator.serviceWorker?.controller),
       serviceWorkerScopes: registrations.map((registration) => registration.scope),
@@ -122,11 +158,15 @@ try {
       dialogueInputPresent: Boolean(document.querySelector("#user-input")),
       sendButtonPresent: Boolean(document.querySelector("#btn-send"))
     };
-  });
+  }, bootPromiseState);
 
   const checks = [
-    ["AgentCore booted", diagnostics.appBooted],
+    ["AgentCore instance available", diagnostics.agentAvailable],
+    ["AgentCore boot completed", diagnostics.appBooted],
+    ["AgentCore boot promise settled", diagnostics.bootPromiseState === "settled"],
     ["Dialogue handler available", diagnostics.handleUserAvailable],
+    ["Focused thought chain engine available", diagnostics.thoughtChainAvailable],
+    ["Cognition manager available", diagnostics.cognitionAvailable],
     ["Local JSZip loaded", diagnostics.jsZipAvailable],
     ["Service worker controls the app", diagnostics.serviceWorkerControlled],
     ["Logic Octopus offline cache exists", diagnostics.logicOctopusCaches.length > 0],
@@ -165,19 +205,17 @@ try {
     try {
       await context.setOffline(true);
       await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-      await page.waitForFunction(
-        () => Boolean(
-          window.Octopus &&
-          window.Octopus.thoughtChain &&
-          window.Octopus.cognition &&
-          typeof window.Octopus.handleUser === "function"
-        ),
-        null,
-        { timeout: 90000 }
-      );
-      offlineReloadPassed = await page.evaluate(() =>
-        Boolean(navigator.serviceWorker?.controller && window.Octopus)
-      );
+      await waitForBootedAgent(page, "Offline reload");
+      offlineReloadPassed = await page.evaluate(() => {
+        const agent = window.Octopus;
+        return Boolean(
+          navigator.serviceWorker?.controller &&
+          agent?._booted &&
+          agent?.thoughtChain &&
+          agent?.cognition &&
+          typeof agent?.handleUser === "function"
+        );
+      });
     } catch (error) {
       warnings.push(`Offline reload failed: ${error.message}`);
     } finally {
