@@ -1715,10 +1715,10 @@ export class CognitionManager {
     if (BitIntel.truthValidator) {
       try {
         const report = BitIntel.truthValidator.validateTruthAndContext({ lbl: `${n1.lbl} -> ${n2.lbl}`, sdr: n2.sdr });
-        if (report && report.epistemicStatus === "ILLOGICAL_FALSE_ASSUMPTION") {
+        if (report && report.epistemicStatus === "INTERNAL_CONTEXT_INCONSISTENT") {
           bus.emit("SYS_LOG", {
             type: "THK",
-            msg: `Ponder: Rejected hypothesis between [${n1.lbl}] and [${n2.lbl}] (Failed Contextual Truth Validation).`,
+            msg: `Ponder: Rejected hypothesis between [${n1.lbl}] and [${n2.lbl}] (Failed internal-context consistency check).`,
           });
           return;
         }
@@ -2347,7 +2347,7 @@ export class CognitionManager {
                   if (BitIntel.truthValidator) {
                     try {
                       const report = BitIntel.truthValidator.validateTruthAndContext({ lbl: pickA.lbl, sdr: cand.sdr });
-                      if (report && report.epistemicStatus === "ILLOGICAL_FALSE_ASSUMPTION") continue;
+                      if (report && report.epistemicStatus === "INTERNAL_CONTEXT_INCONSISTENT") continue;
                     } catch (e) {}
                   }
 
