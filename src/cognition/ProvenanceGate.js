@@ -181,3 +181,33 @@ export function extractCanonicalTopic(text) {
   if (words.length === 0) return s.toLowerCase().slice(0, 60).trim();
   return words.slice(0, 3).join(" ");
 }
+
+
+/**
+ * Extracts a mask-hierarchy operand only when the goal explicitly names both
+ * the operation and its target. Generic topic extraction is intentionally not
+ * used here: a plausible-looking noun phrase is not proof of user intent.
+ */
+export function extractMaskHierarchyQuery(text) {
+  if (typeof text !== "string" || !text.trim()) return "";
+  const source = text.trim();
+  const patterns = [
+    /\\b(?:apply|use|run|execute)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\s+to\\s+filter\\s+(.+?)\\s*$/i,
+    /\\b(?:apply|use|run|execute)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\s+(?:to|on|for)\\s+(.+?)\\s*$/i,
+    /\\bfilter\\s+(.+?)\\s+(?:with|using)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\b/i
+  ];
+  let match = null;
+  for (const pattern of patterns) {
+    match = source.match(pattern);
+    if (match?.[1]) break;
+  }
+  if (!match?.[1]) return "";
+  const query = match[1]
+    .replace(/^[\\s"'\x60[\\]()]+/, "")
+    .replace(/[\\s"'\x60[\\]().,!?;:]+$/, "")
+    .replace(/\\s+/g, " ")
+    .trim();
+  if (query.length < 3) return "";
+  if (/^(?:the|a|an|this|that|it|something|anything|everything)$/i.test(query)) return "";
+  return query.slice(0, 200);
+}
