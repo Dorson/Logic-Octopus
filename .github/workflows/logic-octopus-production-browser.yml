@@ -40,6 +40,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:provenance-goal-boundary
 
+      - name: Run closed world-fact ingestion boundary regressions
+        timeout-minutes: 3
+        run: npm run test:action-stream-world-fact-gate
+
       - name: Audit source-branch GitHub Pages contract
         run: npm run audit:pages
 
