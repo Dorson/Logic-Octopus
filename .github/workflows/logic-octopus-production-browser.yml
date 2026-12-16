@@ -48,6 +48,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:production-cognitive-audit
 
+      - name: Guard production browser smoke failure propagation
+        timeout-minutes: 2
+        run: node --test experiments/production_browser_smoke_contract.test.mjs
+
       - name: Run strict global-workspace grounding regressions
         timeout-minutes: 3
         run: npm run test:global-workspace-grounding
@@ -155,6 +159,7 @@ jobs:
 
       - name: Run real Chromium smoke test against GitHub Pages
         timeout-minutes: 6
+        shell: bash
         env:
           PAGES_URL: https://dorson.github.io/Logic-Octopus/
         run: npm run smoke:pages 2>&1 | tee browser-smoke.log
