@@ -23,6 +23,16 @@ export const TELEMETRY_TOOLS = new Set([
   "synthesize_tool",
 ]);
 
+// Only these tools return content with an external-source provenance path.
+// Every other tool result is an operational outcome or internal computation,
+// not an observation of external-world facts.
+const WORLD_FACT_SOURCE_TOOLS = new Set(["web_search", "web_fetch"]);
+
+export function canIngestWorldFactsFromTool(tool, options = {}) {
+  if (!tool || options?.telemetryOnly === true) return false;
+  return WORLD_FACT_SOURCE_TOOLS.has(tool) && !TELEMETRY_TOOLS.has(tool);
+}
+
 const BOILERPLATE_PHRASE_RE =
   "(?:memory consolidation gates|state-space trajectories|causal dependency bindings|epistemic boundary conditions|semantic graph invariants|operational constraints|structural coherence|logical inconsistencies|epistemic variance|hyperdimensional topology|semantic boundaries|causal transition paths|conceptual noise|canonical invariants|entropic variables|stochastic priors|cross-domain mappings|testable hypotheses|cognitive workspace|semantic topology|contextual dynamics|inferential dependencies|structural implications|operational boundaries)";
 
@@ -58,7 +68,9 @@ export function isTelemetryPayload(txt, options = {}) {
   const provenance = options && typeof options === "object" ? options.provenance : null;
   if (
     provenance === INGEST_PROVENANCE.SYSTEM_TELEMETRY ||
-    provenance === "internal_telemetry"
+    provenance === INGEST_PROVENANCE.INTERNAL_SYNTHETIC ||
+    provenance === "internal_telemetry" ||
+    provenance === "internal_synthetic"
   ) {
     return true;
   }
@@ -101,7 +113,7 @@ export function isSyntheticGoalBoilerplate(desc) {
 
 export function extractWorldFactsFromToolResult(tool, resStr) {
   if (!resStr || typeof resStr !== "string") return "";
-  if (tool !== "web_search" && tool !== "web_fetch") return "";
+  if (!WORLD_FACT_SOURCE_TOOLS.has(tool)) return "";
 
   const lines = resStr
     .split(/\r?\n/)
@@ -113,7 +125,7 @@ export function extractWorldFactsFromToolResult(tool, resStr) {
     if (/^\[Search Results for\b/i.test(line)) continue;
     if (/^-?\s*\[(?:Internal Graph Knowledge|VFS Storage Files)\]:/i.test(line)) continue;
     if (/^No direct matches found in knowledge graph/i.test(line)) continue;
-    if (/^(?:Search Error|Error):/i.test(line)) continue;
+    if (/^(?:Search Error|Fetch Error|HTTP Error|Error|Fault):/i.test(line)) continue;
 
     let cleaned = line
       .replace(/^-?\s*\[Wikipedia\]\s*/i, "")
