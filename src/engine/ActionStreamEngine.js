@@ -11,6 +11,7 @@ import {
   canIngestWorldFactsFromTool,
   extractWorldFactsFromToolResult,
   extractCanonicalTopic,
+  extractMaskHierarchyQuery,
 } from "../cognition/ProvenanceGate.js";
 import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
 
@@ -366,9 +367,9 @@ export class ActionStreamEngine {
    */
   _generateDefaultArgsForTool(tool, textLower) {
     if (tool === "bitwise_mask_hierarchy_apply") {
-      // This operation transforms a concept signal; only pass a topic that can
-      // be extracted from the task text using the shared canonicalizer.
-      return extractCanonicalTopic(textLower) || "";
+      // Require explicit mask-operation intent and an explicit target operand.
+      // Never use generic canonical-topic extraction to fabricate a plausible arg.
+      return extractMaskHierarchyQuery(textLower);
     }
     if (tool === "fs_list") {
       if (textLower.includes("memory")) return "/memory";
