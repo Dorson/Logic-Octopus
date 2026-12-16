@@ -49,6 +49,8 @@ jobs:
         run: npm run test:action-stream-world-fact-gate
       - name: Keep global workspace narration grounded and ephemeral
         run: npm run test:global-workspace-grounding
+      - name: Install Playwright declarations for repository TypeScript checks
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Type-check candidate
         run: npm run lint
       - name: Build production bundle
