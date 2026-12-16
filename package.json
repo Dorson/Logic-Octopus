@@ -35,7 +35,8 @@
     "test:contextual-truth-scope": "node --test --test-timeout=20000 --test-force-exit experiments/contextual_truth_scope.test.mjs",
     "test:provenance-goal-boundary": "node --test --test-timeout=20000 --test-force-exit experiments/provenance_goal_boundary.test.mjs",
     "test:action-stream-world-fact-gate": "node --test --test-timeout=20000 --test-force-exit experiments/action_stream_world_fact_gate.test.mjs",
-    "test:global-workspace-grounding": "node --test --test-timeout=20000 --test-force-exit experiments/global_workspace_grounding.test.mjs"
+    "test:global-workspace-grounding": "node --test --test-timeout=20000 --test-force-exit experiments/global_workspace_grounding.test.mjs",
+    "test:goal-priority-admission": "node --test --test-timeout=20000 --test-force-exit experiments/goal_priority_admission.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
