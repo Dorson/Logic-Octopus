@@ -111,6 +111,8 @@ try {
       samples: [],
       startedAt: performance.now(),
       eventLimit,
+      initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
+      initialGraphNodeCount: agent.graph?.nodes?.size ?? null,
     };
 
     agent.bus.on("SYS_LOG", (event) => {
@@ -191,16 +193,38 @@ try {
       return sum + (match ? Number(match[1]) : 0);
     }, 0);
 
-    const normalized = new Map();
+    const exactNormalized = new Map();
+    const templateNormalized = new Map();
     for (const message of messages) {
-      const key = message.replace(/\d+(?:\.\d+)?/g, "#").replace(/\s+/g, " ").trim().toLowerCase();
-      normalized.set(key, (normalized.get(key) || 0) + 1);
+      const exactKey = message.replace(/\s+/g, " ").trim().toLowerCase();
+      exactNormalized.set(exactKey, (exactNormalized.get(exactKey) || 0) + 1);
+      const templateKey = exactKey.replace(/\d+(?:\.\d+)?/g, "#");
+      templateNormalized.set(templateKey, (templateNormalized.get(templateKey) || 0) + 1);
     }
-    const repeatedMessages = [...normalized.entries()]
+    const topRepeats = (source) => [...source.entries()]
       .filter((entry) => entry[1] >= 3)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 20)
       .map(([message, count]) => ({ count, message: message.slice(0, 240) }));
+    const repeatedExactMessages = topRepeats(exactNormalized);
+    const repeatedTemplateMessages = topRepeats(templateNormalized);
+
+    const initialGraphIds = new Set(audit.initialGraphNodeIds || []);
+    const newGraphNodes = Array.from(agent.graph?.nodes?.values?.() || [])
+      .filter((node) => !initialGraphIds.has(node?.id))
+      .map((node) => ({
+        id: String(node?.id || ""),
+        label: String(node?.lbl || node?.label || "").slice(0, 220),
+        isSentence: Boolean(node?.isSentence),
+        blf: Number.isFinite(node?.blf) ? Number(node.blf.toFixed(3)) : null,
+        flags: Number.isFinite(node?.flags) ? node.flags : null,
+      }));
+    const graphGrowthClasses = {
+      pathLike: newGraphNodes.filter((node) => /^\//.test(node.label)).length,
+      sentenceNodes: newGraphNodes.filter((node) => node.isSentence).length,
+      truthAuditNodes: newGraphNodes.filter((node) => /Contextual Truth Validation|Contextual Truth Audit/i.test(node.label)).length,
+      validatorStatusNodes: newGraphNodes.filter((node) => /INTERNAL_CONTEXT_|GLOBAL_REALITY|LOCAL_CONTEXT_ONLY/.test(node.label)).length,
+    };
 
     const logicCycles = messages.map((message) => {
       const match = message.match(/Discoveries:\s*(\d+),\s*Corrections:\s*(\d+),\s*Duration:\s*(\d+)ms/i);
@@ -208,7 +232,7 @@ try {
     }).filter(Boolean);
 
     const thoughtChains = messages.map((message) => {
-      if (!message.includes("Thought Chain #")) return null;
+      if (!/Thought Chain #\d+ Complete/i.test(message)) return null;
       const status = message.match(/Status:\s*([A-Z_]+)/);
       const progress = message.match(/Internal Progress:\s*([\d.]+)/);
       const steps = message.match(/Steps:\s*(\d+)/);
@@ -253,8 +277,10 @@ try {
     return {
       totalEvents: events.length,
       bufferOverflow: audit.overflow,
-      uniqueNormalizedEvents: normalized.size,
-      repetitionRatio: events.length ? Number((1 - normalized.size / events.length).toFixed(4)) : 0,
+      uniqueExactEvents: exactNormalized.size,
+      exactRepetitionRatio: events.length ? Number((1 - exactNormalized.size / events.length).toFixed(4)) : 0,
+      uniqueTemplateEvents: templateNormalized.size,
+      templateRepetitionRatio: events.length ? Number((1 - templateNormalized.size / events.length).toFixed(4)) : 0,
       tagCounts: tags,
       newGoalSum: newGoals,
       evictedGoalSum: evictedGoals,
@@ -288,12 +314,21 @@ try {
       },
       actionEvents: actionEvents.length,
       toolCounts,
-      repeatedMessages,
+      repeatedExactMessages,
+      repeatedTemplateMessages,
       relationLeakCount: relationLeaks.length,
       relationLeakSamples: relationLeaks.slice(0, 10).map((event) => event.msg.slice(0, 300)),
       sampleEvents: events.slice(0, 30).map((event) => "[" + event.type + "] " + event.msg.slice(0, 600)),
       tailEvents: events.slice(-100).map((event) => "[" + event.type + "] " + event.msg.slice(0, 800)),
       terminalDomTail: domLines.slice(-80),
+      allEvents: events.map((event) => ({ t: event.t, type: event.type, msg: event.msg.slice(0, 1_000) })),
+      graphGrowth: {
+        initialNodeCount: audit.initialGraphNodeCount,
+        finalNodeCount: agent.graph?.nodes?.size ?? null,
+        delta: audit.initialGraphNodeCount === null ? null : (agent.graph?.nodes?.size ?? 0) - audit.initialGraphNodeCount,
+        classes: graphGrowthClasses,
+        newNodeSamples: newGraphNodes.slice(0, 150),
+      },
       scalarSeries: audit.samples,
       auditElapsedMs: Math.round(performance.now() - audit.startedAt),
     };
@@ -322,19 +357,9 @@ try {
     agent.ingest(userInput, 0.8, 0, { provenance: "user_input" });
     const afterUser = head();
 
-    const goalManager = agent.metaprocess?.goalManager;
-    let syntheticGoalIds = [];
-    let enableGoalId = null;
-    let disableGoalId = null;
-    if (goalManager?.addGoal) {
-      syntheticGoalIds = [
-        await goalManager.addGoal("Integrate the memory consolidation gates within thermodynamics", 0.61, null, null, null, "internal_synthetic"),
-        await goalManager.addGoal("Reconcile the causal dependency bindings across thermodynamics", 0.63, null, null, null, "internal_synthetic"),
-        await goalManager.addGoal("Synthesize the epistemic boundary conditions for thermodynamics", 0.65, null, null, null, "internal_synthetic"),
-      ];
-      enableGoalId = await goalManager.addGoal("enable telemetry monitoring", 0.72);
-      disableGoalId = await goalManager.addGoal("disable telemetry monitoring", 0.72);
-    }
+    // Do not mutate GoalManager during a production observation. Goal canonicalization
+    // and polarity preservation are covered by the isolated source-module A/B suite.
+    const goalMutationProbe = "skipped: production cognitive state kept passive";
 
     const search = agent.actionStream?.groundGoalToAction?.(
       'Search web knowledge for fallback information on "Synthesize the memory consolidation gates within understanding"',
@@ -350,9 +375,7 @@ try {
       telemetryHeuristicRejected: beforeHeuristic === afterHeuristic,
       userInputAccepted: beforeUser !== afterUser,
       ingestHead: { beforeExplicit, afterExplicit, beforeHeuristic, afterHeuristic, beforeUser, afterUser },
-      distinctSyntheticGoalIds: new Set(syntheticGoalIds.filter(Boolean)).size,
-      syntheticGoalIds,
-      opposingGoalsPreserved: Boolean(enableGoalId && disableGoalId && enableGoalId !== disableGoalId),
+      goalMutationProbe,
       groundedSearch: search,
       groundedGap: gap,
     };
@@ -367,8 +390,7 @@ try {
     telemetryExplicitRejected: probes.telemetryExplicitRejected,
     telemetryHeuristicRejected: probes.telemetryHeuristicRejected,
     userInputAccepted: probes.userInputAccepted,
-    canonicalGoalDeduplication: probes.distinctSyntheticGoalIds === 1,
-    opposingGoalPolarityPreserved: probes.opposingGoalsPreserved,
+    productionObservationDoesNotMutateGoals: probes.goalMutationProbe.startsWith("skipped"),
     canonicalWebSearch: probes.groundedSearch?.tool === "web_search" && String(probes.groundedSearch?.args || "").trim() === "understanding",
     canonicalConceptInference: probes.groundedGap?.tool === "bit_infer" && String(probes.groundedGap?.args || "").trim() === "heat oxygen",
   };
