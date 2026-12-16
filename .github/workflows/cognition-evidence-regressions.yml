@@ -1,0 +1,55 @@
+name: Cognitive evidence boundary regressions
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/intel/ContextualTruthValidator.js"
+      - "src/cognition/ProvenanceGate.js"
+      - "src/cognition/GoalManager.js"
+      - "src/engine/ActionStreamEngine.js"
+      - "src/engine/GlobalWorkspaceOrchestrator.js"
+      - "src/agent/CognitionManager.js"
+      - "src/cognition/NaturalLanguageSynthesizer.js"
+      - "experiments/contextual_truth_scope.test.mjs"
+      - "experiments/provenance_goal_boundary.test.mjs"
+      - "experiments/action_stream_world_fact_gate.test.mjs"
+      - "experiments/global_workspace_grounding.test.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/cognition-evidence-regressions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cognition-evidence-regressions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evidence-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Prevent internal truth from self-verifying graph claims
+        run: npm run test:contextual-truth-scope
+      - name: Reject phantom goals and semantic locator pollution
+        run: npm run test:provenance-goal-boundary
+      - name: Enforce closed-world external fact ingestion
+        run: npm run test:action-stream-world-fact-gate
+      - name: Keep global workspace narration grounded and ephemeral
+        run: npm run test:global-workspace-grounding
+      - name: Type-check candidate
+        run: npm run lint
+      - name: Build production bundle
+        run: npm run build
