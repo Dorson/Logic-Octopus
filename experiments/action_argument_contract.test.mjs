@@ -69,6 +69,7 @@ test("production-observed argument-taking tools declare required argument contra
     pearl_d_separation_query: ["X", "Y"],
     nars_query: ["subject", "predicate"],
     bit_minhash_sim: ["text1", "text2"],
+    bitwise_mask_hierarchy_apply: ["query"],
   };
 
   for (const [toolName, fields] of Object.entries(contracts)) {
@@ -77,6 +78,21 @@ test("production-observed argument-taking tools declare required argument contra
       assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
     }
   }
+});
+
+test("mask hierarchy tasks recover only a topic grounded in the goal before dispatch", async () => {
+  const actionStream = await readFile(
+    new URL("../src/engine/ActionStreamEngine.js", import.meta.url),
+    "utf8",
+  );
+  const provenance = await readFile(
+    new URL("../src/cognition/ProvenanceGate.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(actionStream, /task\.tool === "bitwise_mask_hierarchy_apply"/);
+  assert.match(actionStream, /_generateDefaultArgsForTool\(task\.tool, argumentContext\.toLowerCase\(\)\)/);
+  assert.match(actionStream, /if \(tool === "bitwise_mask_hierarchy_apply"\)[\s\S]*?extractCanonicalTopic\(textLower\)/);
+  assert.match(provenance, /export function extractCanonicalTopic\(text\)/);
 });
 
 test("ToolForge validates arguments before changing active tool or invoking a handler", async () => {
