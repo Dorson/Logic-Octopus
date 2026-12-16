@@ -406,19 +406,23 @@ export class CascadingBeliefPropagator {
 
       cascadeSentence = `Belief propagation cascade: Updating confidence on "${cleanRootLbl}" (delta ${deltaBlf > 0 ? "+" : ""}${deltaBlf.toFixed(2)}) recalibrated ${updatedNodes.size} associated concept beliefs with Bethe Free Energy ${betheFreeEnergy.toFixed(3)}.`;
 
-      bus.emit("SYS_LOG", {
-        type: "LOGIC",
-        msg: `Loopy Belief Propagation: Converged across ${subgraphNodes.size} nodes (Updated: ${updatedNodes.size}, Bethe Free Energy: ${betheFreeEnergy.toFixed(3)}). ${cascadeSentence}`,
-      });
+      // Diagnostic fixtures can run the numerical cascade without publishing
+      // global bus events into the active AgentCore's episodic memory or listeners.
+      if (!options.suppressEventBus) {
+        bus.emit("SYS_LOG", {
+          type: "LOGIC",
+          msg: `Loopy Belief Propagation: Converged across ${subgraphNodes.size} nodes (Updated: ${updatedNodes.size}, Bethe Free Energy: ${betheFreeEnergy.toFixed(3)}). ${cascadeSentence}`,
+        });
 
-      bus.emit("BELIEF_UPDATED", {
-        rootLbl: cleanRootLbl,
-        rootId,
-        deltaBlf,
-        postBlf: subgraphNodes.get(rootId)?.blf ?? 0.5,
-        updatedCount: updatedNodes.size,
-        betheFreeEnergy
-      });
+        bus.emit("BELIEF_UPDATED", {
+          rootLbl: cleanRootLbl,
+          rootId,
+          deltaBlf,
+          postBlf: subgraphNodes.get(rootId)?.blf ?? 0.5,
+          updatedCount: updatedNodes.size,
+          betheFreeEnergy
+        });
+      }
 
       if (
         !options.suppressSentenceCrystallization &&
