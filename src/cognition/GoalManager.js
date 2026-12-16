@@ -176,7 +176,7 @@ export class GoalManager {
         created: g.created,
         desc: g.desc,
         drive: g.drive || null,
-        userTaskTicket: g.userTaskTicket || null,
+        isExplicitUserTask: Boolean(g.isExplicitUserTask || g.userTaskTicket),
         isSyntheticGoal: Boolean(g.isSyntheticGoal),
         actionHistory: g.actionHistory,
         subGoals: g.subGoals,
@@ -242,7 +242,7 @@ export class GoalManager {
     if (
       !goal ||
       !this._isCooldownManagedProactiveDrive(goal.drive) ||
-      goal.userTaskTicket
+      (goal.userTaskTicket || goal.isExplicitUserTask)
     ) {
       return false;
     }
@@ -500,7 +500,7 @@ export class GoalManager {
       delegatorId,
       reqId,
       drive, // Track which drive generated this goal
-      userTaskTicket: userTaskTicket || null,
+      isExplicitUserTask: Boolean(userTaskTicket),
       commitment: commitment || "OPEN_MINDED",
       commitmentCycles: 0,
       dependsOn: dependsOn || null,
