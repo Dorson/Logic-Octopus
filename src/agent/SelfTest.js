@@ -189,7 +189,8 @@ export class SelfTest {
           true,
           {
             suppressWorkspace: true,
-            suppressSentenceCrystallization: true
+            suppressSentenceCrystallization: true,
+            suppressEventBus: true
           }
         );
 
@@ -200,7 +201,7 @@ export class SelfTest {
           throw new Error(`Diagnostic cascade leaked ${workspaceSubmissions} candidate(s) into the live Global Workspace.`);
         }
 
-        return `Detached GraphManager cascade propagated from [${root.lbl}] to [${consequence.lbl}] (belief shifted from ${initialBlf.toFixed(2)} to ${consequence.blf.toFixed(2)}); live workspace submissions: 0.`;
+        return `Detached GraphManager cascade propagated from [${root.lbl}] to [${consequence.lbl}] (belief shifted from ${initialBlf.toFixed(2)} to ${consequence.blf.toFixed(2)}); live workspace submissions: 0; global bus events suppressed.`;
       } finally {
         fixtureGraph.removeNode(root.id);
         fixtureGraph.removeNode(consequence.id);
