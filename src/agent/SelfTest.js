@@ -161,7 +161,7 @@ export class SelfTest {
       return `Compute baseline OK (${time.toFixed(2)}ms)`;
     });
 
-    this.registerTest("500-Year Cascading Belief Propagation Test", async (agent) => {
+    this.registerTest("500-Year Cascading Belief Propagation Test", async () => {
       // Use a detached two-node graph fixture. The real graph is long-lived and
       // automatically links new nodes to semantic neighbors; using it here would
       // let a diagnostic premise alter production beliefs and trigger real GWT
