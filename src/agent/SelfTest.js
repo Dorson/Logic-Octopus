@@ -168,8 +168,8 @@ export class SelfTest {
       const { GraphManager } = await import("../memory/GraphManager.js");
       const fixtureGraph = new GraphManager(null);
       const uid = Date.now();
-      const root = fixtureGraph.add(`diagnostic_cascade_root_${uid}`, 0.5);
-      const consequence = fixtureGraph.add(`diagnostic_cascade_consequence_${uid}`, 0.5);
+      const root = fixtureGraph.add(`!diagnostic-root-${uid}`, 0.5);
+      const consequence = fixtureGraph.add(`!diagnostic-consequence-${uid}`, 0.5);
       fixtureGraph.addNeighbor(root, consequence.id, consequence.lbl, "causes");
 
       let workspaceSubmissions = 0;
