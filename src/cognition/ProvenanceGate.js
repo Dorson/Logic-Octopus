@@ -14,6 +14,8 @@ export const TELEMETRY_TOOLS = new Set([
   "self_test_run",
   "UI_inspect",
   "browser_audit",
+  "bit_sensory_sweep",
+  "bit_browser_audit",
   "bit_cluster",
   "bit_infer",
   "bit_inner_monologue",
