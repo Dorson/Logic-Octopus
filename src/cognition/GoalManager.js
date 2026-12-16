@@ -2227,7 +2227,12 @@ export class GoalManager {
             dynamicPriority = Math.max(0.4, Math.min(0.98, voiReport.priority / 3.5));
           }
         }
-        await this.addGoal(goalDesc, dynamicPriority);
+        const admittedGoalId = await this.addGoal(goalDesc, dynamicPriority);
+        if (!admittedGoalId) {
+          // A capacity-rejected candidate is not an intention and must not
+          // produce tool tasks or a BDI commitment.
+          return false;
+        }
 
         // Ground into actionable causal tool sequence immediately
         if (!this.hasTasks()) {
