@@ -305,9 +305,9 @@ try {
     const head = () => Number(knowledge._recentIngestHead ?? 0);
 
     const explicitPayload =
-      "UserAgent: ProbeAgent/1.0 HeadlessChrome\\nMemory Limit: 2048 MB\\nVFS Files: 987";
+      "UserAgent: ProbeAgent/1.0 HeadlessChrome\nMemory Limit: 2048 MB\nVFS Files: 987";
     const heuristicPayload =
-      "Time: 2026-12-16T00:00:00Z\\nUserAgent: ProbeAgent/2.0 HeadlessChrome\\nMemory Limit: 4096 MB\\nVFS Files: 988";
+      "Time: 2026-12-16T00:00:00Z\nUserAgent: ProbeAgent/2.0 HeadlessChrome\nMemory Limit: 4096 MB\nVFS Files: 988";
 
     const beforeExplicit = head();
     agent.ingest(explicitPayload, 0.8, 0, { provenance: "system_telemetry" });
