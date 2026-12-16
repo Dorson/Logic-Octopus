@@ -585,16 +585,45 @@ export function registerLogicTools(forge) {
   forge._nat(
     "bit_network_quantize",
     (args) => {
-      let cSDR = SDR.acquire();
-      cSDR.b.fill(0);
-      for (let n of forge.agent?.graph?.nodes?.values() || []) {
-        if (n.act > 0.5) cSDR.bindMut(n.sdr);
+      const cSDR = SDR.acquire();
+      let skippedInvalidNodes = 0;
+      try {
+        cSDR.b.fill(0);
+        cSDR.i.fill(0);
+
+        for (const node of forge.agent?.graph?.nodes?.values() || []) {
+          if (!node || !(node.act > 0.5)) continue;
+          const source = node.sdr;
+          if (
+            !source ||
+            !source.b ||
+            !source.i ||
+            source.b.length !== cSDR.b.length ||
+            source.i.length !== cSDR.i.length
+          ) {
+            skippedInvalidNodes++;
+            continue;
+          }
+
+          try {
+            cSDR.bindMut(source);
+          } catch {
+            // A malformed node must not abort quantization of the valid graph.
+            skippedInvalidNodes++;
+          }
+        }
+
+        let hex = "";
+        for (let i = 0; i < 8; i++) {
+          hex += cSDR.b[i].toString(16).padStart(8, "0");
+        }
+        const skippedNote = skippedInvalidNodes > 0
+          ? ` (skipped ${skippedInvalidNodes} active node(s) with invalid SDR)`
+          : "";
+        return `Global Network Compressed Vector State: 0x${hex}${skippedNote}`;
+      } finally {
+        SDR.release(cSDR);
       }
-      let hex = "";
-      for (let i = 0; i < 8; i++)
-        hex += cSDR.b[i].toString(16).padStart(8, "0");
-      SDR.release(cSDR);
-      return `Global Network Compressed Vector State: 0x${hex}`;
     },
     "Highly optimized graph quantization mapping total active graph state into a 256-bit hash utilizing pure XOR superpositions.",
     [],

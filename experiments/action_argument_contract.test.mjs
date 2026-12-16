@@ -150,7 +150,12 @@ test("ActionStream withholds ungroundable tasks without creating a retry loop", 
   const dispatchIndex = source.indexOf("ToolForge.use(task.tool", cycleStart);
   assert.ok(cycleStart >= 0 && preflightIndex > cycleStart && dispatchIndex > preflightIndex);
   assert.match(source, /const isUsageError =/);
-  assert.match(source, /isUsageError \? null : this\._formulatePrerequisiteTask/);
+  assert.match(source, /const MAX_ACTION_TASK_RETRIES = 1/);
+  assert.match(source, /retryCount < MAX_ACTION_TASK_RETRIES/);
+  assert.match(source, /const structuralFault =/);
+  assert.match(source, /const retryDescription = normalizeTaskDescription\(task\.desc\)/);
+  assert.match(source, /retryCount \+ 1/);
+  assert.doesNotMatch(source, /\x60Retry: \$\{task\.desc\}\x60/);
   assert.match(source, /suspensionReason = reason/);
   assert.match(source, /suspendGoalForArgumentBlock\("missing_required_tool_arguments", argumentValidation\.missing\)/);
   assert.match(source, /suspendGoalForArgumentBlock\("tool_handler_rejected_arguments"/);
