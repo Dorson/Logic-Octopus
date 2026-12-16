@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { GraphManager } from "../src/memory/GraphManager.js";
 import { bus } from "../src/bus.js";
+import { semanticSpace } from "../src/core/SemanticSpace.js";
+import { vocabularyManager } from "../src/cognition/VocabularyManager.js";
 
 function watchCascadeEvents() {
   let sysLogEvents = 0;
@@ -21,8 +23,8 @@ function watchCascadeEvents() {
 
 function makeFixtureGraph() {
   const graph = new GraphManager(null);
-  const root = graph.add("fixture cascade root", 0.5);
-  const consequence = graph.add("fixture cascade consequence", 0.5);
+  const root = graph.add("!fixture-cascade-root", 0.5);
+  const consequence = graph.add("!fixture-cascade-consequence", 0.5);
   graph.addNeighbor(root, consequence.id, consequence.lbl, "causes");
 
   let submissions = 0;
@@ -44,6 +46,20 @@ function makeFixtureGraph() {
     },
   };
 }
+
+test("detached diagnostic nodes do not mutate the shared vocabulary or placeholder store", () => {
+  const wordCountBefore = semanticSpace.wordCount;
+  const placeholderCountBefore = vocabularyManager.placeholderStore.size;
+  const fixture = makeFixtureGraph();
+  try {
+    assert.equal(semanticSpace.wordCount, wordCountBefore);
+    assert.equal(vocabularyManager.placeholderStore.size, placeholderCountBefore);
+  } finally {
+    fixture.dispose();
+  }
+  assert.equal(semanticSpace.wordCount, wordCountBefore);
+  assert.equal(vocabularyManager.placeholderStore.size, placeholderCountBefore);
+});
 
 test("diagnostic GraphManager cascade updates beliefs without live workspace or bus publication", () => {
   const fixture = makeFixtureGraph();
@@ -92,7 +108,7 @@ test("normal GraphManager cascades still publish workspace and bus events", () =
   }
 });
 
-test("500-year self-diagnostic uses a detached GraphManager and cleans up fixture nodes", async () => {
+test("500-year self-diagnostic uses a detached GraphManager with non-lexical fixture labels and cleans up nodes", async () => {
   const source = await readFile(new URL("../src/agent/SelfTest.js", import.meta.url), "utf8");
   const start = source.indexOf('this.registerTest("500-Year Cascading Belief Propagation Test"');
   const end = source.indexOf('this.registerTest("Epistemic Context Isolation', start);
@@ -100,6 +116,8 @@ test("500-year self-diagnostic uses a detached GraphManager and cleans up fixtur
   const testBody = source.slice(start, end);
 
   assert.match(testBody, /new GraphManager\(null\)/);
+  assert.match(testBody, /!diagnostic-root-\$\{uid\}/);
+  assert.match(testBody, /!diagnostic-consequence-\$\{uid\}/);
   assert.doesNotMatch(testBody, /agent\.graph\.(?:add|addNeighbor|updateNodeBelief)/);
   assert.match(testBody, /fixtureGraph\.updateNodeBelief\([\s\S]*?suppressWorkspace:\s*true/);
   assert.match(testBody, /suppressSentenceCrystallization:\s*true/);
