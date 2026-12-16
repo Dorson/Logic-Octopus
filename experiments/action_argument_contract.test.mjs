@@ -5,6 +5,7 @@ import {
   validateToolArguments,
   formatMissingToolArguments,
 } from "../src/cognition/ToolArgumentContract.js";
+import { extractCanonicalTopic } from "../src/cognition/ProvenanceGate.js";
 
 test("zero-argument tools remain invocable without a schema", () => {
   assert.equal(validateToolArguments({}, "").valid, true);
@@ -78,6 +79,13 @@ test("production-observed argument-taking tools declare required argument contra
       assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
     }
   }
+});
+
+test("mask hierarchy topic extraction removes goal boilerplate without inventing a topic", () => {
+  assert.equal(
+    extractCanonicalTopic("Integrate the state-space trajectories within heat"),
+    "heat",
+  );
 });
 
 test("mask hierarchy tasks recover only a topic grounded in the goal before dispatch", async () => {
