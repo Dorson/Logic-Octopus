@@ -5,6 +5,7 @@ import { GraphManager } from "../src/memory/GraphManager.js";
 import { bus } from "../src/bus.js";
 import { semanticSpace } from "../src/core/SemanticSpace.js";
 import { vocabularyManager } from "../src/cognition/VocabularyManager.js";
+import { Profiler } from "../src/core/utils.js";
 
 function watchCascadeEvents() {
   let sysLogEvents = 0;
@@ -41,11 +42,37 @@ function makeFixtureGraph() {
     consequence,
     get submissions() { return submissions; },
     dispose() {
-      graph.removeNode(root.id);
-      graph.removeNode(consequence.id);
+      try {
+        graph.removeNode(root.id);
+        graph.removeNode(consequence.id);
+      } finally {
+        graph.destroy();
+      }
     },
   };
 }
+
+test("GraphManager teardown unregisters its global profiler callback idempotently", () => {
+  const handlers = Profiler.stallEscapeHandlers;
+  const before = handlers.size;
+  const graph = new GraphManager(null);
+  const handler = graph._profilerEscapeHandler;
+  assert.equal(typeof handler, "function");
+  assert.equal(handlers.size, before + 1);
+  assert.equal(handlers.has(handler), true);
+
+  graph.destroy();
+  assert.equal(handlers.size, before);
+  assert.equal(handlers.has(handler), false);
+
+  graph.destroy();
+  assert.equal(handlers.size, before);
+});
+
+test("AgentCore teardown releases its owned GraphManager registration", async () => {
+  const source = await readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8");
+  assert.match(source, /if \(this\.graph && typeof this\.graph\.destroy === "function"\)\s*\{\s*try \{ this\.graph\.destroy\(\); \}/);
+});
 
 test("detached diagnostic nodes do not mutate the shared vocabulary or placeholder store", () => {
   const wordCountBefore = semanticSpace.wordCount;
@@ -108,7 +135,7 @@ test("normal GraphManager cascades still publish workspace and bus events", () =
   }
 });
 
-test("500-year self-diagnostic uses a detached GraphManager with non-lexical fixture labels and cleans up nodes", async () => {
+test("500-year self-diagnostic uses a detached GraphManager with non-lexical fixture labels and destroys it", async () => {
   const source = await readFile(new URL("../src/agent/SelfTest.js", import.meta.url), "utf8");
   const start = source.indexOf('this.registerTest("500-Year Cascading Belief Propagation Test"');
   const end = source.indexOf('this.registerTest("Epistemic Context Isolation', start);
@@ -124,6 +151,7 @@ test("500-year self-diagnostic uses a detached GraphManager with non-lexical fix
   assert.match(testBody, /suppressEventBus:\s*true/);
   assert.match(testBody, /fixtureGraph\.removeNode\(root\.id\)/);
   assert.match(testBody, /fixtureGraph\.removeNode\(consequence\.id\)/);
+  assert.match(testBody, /fixtureGraph\.destroy\(\)/);
 });
 
 test("diagnostic cascade suppresses SYS_LOG and BELIEF_UPDATED at the event source", async () => {
