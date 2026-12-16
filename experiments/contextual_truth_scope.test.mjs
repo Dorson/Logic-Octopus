@@ -133,6 +133,24 @@ test("zero entailment cannot be promoted by low dissonance or Hopfield coherence
   }
 });
 
+test("re-audit clears a legacy GLOBAL_REALITY flag minted by the old internal-only validator", () => {
+  const harness = makeHarness();
+  try {
+    harness.node.flags = EPISTEMIC_FLAGS.GLOBAL_REALITY;
+    const report = withBitwisePatch({
+      ...internallyCompatible,
+      bitwiseAssumptionVerification: () => 0,
+    }, () => harness.validator.validateTruthAndContext(harness.node, "global"));
+
+    assert.equal(report.epistemicStatus, "INTERNAL_CONTEXT_INCONCLUSIVE");
+    assert.equal(report.claimTruthStatus, "UNVERIFIED");
+    assert.equal(Boolean(harness.node.flags & EPISTEMIC_FLAGS.GLOBAL_REALITY), false);
+    assert.equal(harness.graph.addCount, 0);
+  } finally {
+    harness.cleanup();
+  }
+});
+
 test("an empty global context is inconclusive, not a source of global truth", () => {
   const harness = makeHarness();
   harness.validator.agent.ctxSDR.b.fill(0);
