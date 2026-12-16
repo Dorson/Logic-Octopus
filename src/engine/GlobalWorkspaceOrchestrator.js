@@ -364,18 +364,18 @@ export class GlobalWorkspaceOrchestrator {
 
               const seedTopic = groundedConcept || "adaptive cognition";
 
+              // Global workspace narration is an ephemeral conscious trace, not
+              // semantic evidence. Use the synthesizer's strict grounding path:
+              // it may cite verified graph relations or state that evidence is
+              // missing, but it must not fill gaps with generic fallback concepts.
               consciousThoughtSentence = NaturalLanguageSynthesizer.synthesizeFromGrammaticalCloud(
                 seedTopic,
                 this.agent.graph,
-                { domain: "global_workspace", focalContext: seedTopic },
+                { domain: "global_workspace", focalContext: seedTopic, strictGrounding: true },
               );
-              if (consciousThoughtSentence && consciousThoughtSentence.length > 5) {
-                NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-                  consciousThoughtSentence,
-                  this.agent.graph,
-                  { blf: 0.9, module: winningModule },
-                );
-              }
+              // The thought remains visible in SYS_LOG / scratchpad and the
+              // workspace SDR + episodic trace. Do not crystallize generated
+              // narration as a high-belief semantic fact.
             }
 
             bus.emit("SYS_LOG", {
