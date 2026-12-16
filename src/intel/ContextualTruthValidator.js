@@ -6,10 +6,12 @@ import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesi
 
 // Epistemic Context Flags
 export const EPISTEMIC_FLAGS = {
-  GLOBAL_REALITY: 1024,      // Verified global ground truth (universal invariant)
-  LOCAL_CONTEXT: 2048,       // Valid within a restricted local context
-  DREAM_CONTEXT: 4096,       // Synthesized during dream consolidation / REM
-  HYPOTHETICAL_CONTEXT: 8192 // Theoretical / speculative sandbox premise
+  // Reserved for independently verified ground truth. The contextual validator
+  // below performs internal-consistency checks only and must never set this flag.
+  GLOBAL_REALITY: 1024,
+  LOCAL_CONTEXT: 2048,
+  DREAM_CONTEXT: 4096,
+  HYPOTHETICAL_CONTEXT: 8192
 };
 
 /**
@@ -110,16 +112,8 @@ export class ContextualTruthValidator {
     const isNecessary = violatingWorlds.length === 0 && accessible.size > 0;
     const propText = typeof proposition === "string" ? proposition : (proposition?.lbl || "proposition");
     const explanation = isNecessary
-      ? `Proposition "${propText}" is a verified modal necessity holding across all ${accessible.size} accessible possible worlds.`
-      : `Proposition "${propText}" is context-dependent, violating worlds [${violatingWorlds.join(", ")}].`;
-
-    if (isNecessary && this.agent && this.agent.graph) {
-      NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-        explanation,
-        this.agent.graph,
-        { blf: 0.95, modal: "NECESSITY" }
-      );
-    }
+      ? `Proposition "${propText}" is internally consistent across all ${accessible.size} accessible model contexts; this is not external verification.`
+      : `Proposition "${propText}" is not internally consistent across accessible model contexts [${violatingWorlds.join(", ")}].`;
 
     return {
       isNecessary,
@@ -279,87 +273,95 @@ export class ContextualTruthValidator {
     const globalEntailment = Bitwise.bitwiseAssumptionVerification(nodeSDR.b, globalCtxSDR.b);
     const hopfieldEnergy = Bitwise.bitwiseHopfieldEnergy(nodeSDR.b, globalCtxSDR.b);
 
-    // Grounded Epistemic Ground-Truth Validation using Bayesian Log-Odds Fusion:
+    // This is an internal compatibility estimate, not a ground-truth verifier.
+    // In particular, low dissonance and low Hopfield energy cannot substitute
+    // for positive entailment; an empty global context cannot support a claim.
+    const hasGlobalContext = ctxPop > 0;
     let isGlobalValid = false;
-    let globalLogOdds = 0.0; // Prior = 0 (P = 0.5)
+    let globalLogOdds = 0.0; // Internal-model score only; never factual confidence.
 
-    if (ctxPop === 0) {
-      isGlobalValid = nodePop >= 4 && nodePop <= 128;
-    } else {
-      // 1. Entailment Evidence
+    if (hasGlobalContext) {
+      // 1. Internal entailment signal
       const clampedEnt = Math.max(0.05, Math.min(0.95, globalEntailment));
       globalLogOdds += Math.log(clampedEnt / (1.0 - clampedEnt)) * 1.2;
 
-      // 2. Dissonance Evidence (low dissonance = high odds)
+      // 2. Model-context compatibility (low dissonance)
       const nonDiss = Math.max(0.05, Math.min(0.95, 1.0 - globalDissonance));
-      globalLogOdds += Math.log(nonDiss / (globalDissonance + 0.05)) * 1.0;
+      globalLogOdds += Math.log(nonDiss / (globalDissonance + 0.05));
 
-      // 3. Hopfield Energy Coherence
+      // 3. Associative coherence remains supporting context, not truth evidence.
       const lrHopfield = -hopfieldEnergy * 0.06;
       globalLogOdds += Math.max(-2.0, Math.min(2.0, lrHopfield));
 
-      // 4. Overlap Ratio
+      // 4. Overlap ratio is only a weak internal-context signal.
       const overlapRatio = nodePop > 0 ? overlapPop / nodePop : 0;
       if (overlapRatio > 0.1) globalLogOdds += 0.8;
       else if (overlapRatio < 0.02) globalLogOdds -= 0.8;
 
-      const globalConfidence = 1.0 / (1.0 + Math.exp(-globalLogOdds));
-      isGlobalValid = globalConfidence >= 0.45 && globalDissonance < 0.70;
+      const internalConfidence = 1.0 / (1.0 + Math.exp(-globalLogOdds));
+      isGlobalValid =
+        internalConfidence >= 0.45 &&
+        globalDissonance < 0.70 &&
+        globalEntailment >= 0.20;
     }
 
     // 2. Evaluate against Local Context Scope
     let isLocalValid = isGlobalValid;
     let localContextName = activeContextId;
     let localDissonance = 0;
+    let localContextAvailable = false;
 
     if (!isGlobalScope) {
       const localCtx = this.localContextRegistry.get(activeContextId);
       if (localCtx && localCtx.sdr) {
+        localContextAvailable = true;
         localContextName = localCtx.name;
         localDissonance = Bitwise.bitwiseCognitiveDissonance(localCtx.sdr.b, nodeSDR.b);
         const localHopfield = Bitwise.bitwiseHopfieldEnergy(nodeSDR.b, localCtx.sdr.b);
-        // Inside a local dream/sandbox, tolerance for local coherence is higher
+        // A local sandbox can support local coherence, never global ground truth.
         isLocalValid = localDissonance < 0.72 || localHopfield < -10;
       } else {
-        // Default local sandbox validity
-        isLocalValid = true;
+        // An unknown local context is not evidence that a proposition is valid.
+        isLocalValid = false;
       }
     }
 
-    // 3. Synthesize Self-Reasoning Decision
-    let epistemicStatus = "GLOBAL_REALITY";
+    // Internal model outcomes are deliberately distinct from external truth.
+    // No outcome in this method has access to independent source corroboration.
+    let epistemicStatus = "INTERNAL_CONTEXT_INCONCLUSIVE";
     let reasoning = "";
 
-    if (isGlobalValid) {
-      epistemicStatus = "GLOBAL_REALITY";
-      reasoning = `[${conceptLabel}] is logically sound in Global Reality (Dissonance: ${globalDissonance.toFixed(2)}, Entailment: ${globalEntailment.toFixed(2)}).`;
-    } else if (isLocalValid) {
+    if (!hasGlobalContext && isGlobalScope) {
+      reasoning = `[${conceptLabel}] cannot be assessed against Global Reality because the global context is empty. No claim verification was performed.`;
+    } else if (isGlobalValid) {
+      epistemicStatus = "INTERNAL_CONTEXT_SUPPORTED";
+      reasoning = `[${conceptLabel}] is internally compatible with the current global model (Dissonance: ${globalDissonance.toFixed(2)}, Entailment: ${globalEntailment.toFixed(2)}). This is not independent verification of external truth.`;
+    } else if (isLocalValid && !isGlobalScope) {
       epistemicStatus = "LOCAL_CONTEXT_ONLY";
-      reasoning = `[${conceptLabel}] is coherent within local context (${localContextName}) but contradicts Global Reality (Global Dissonance: ${globalDissonance.toFixed(2)}). Scoped to Local Context.`;
+      reasoning = `[${conceptLabel}] is internally coherent within local context (${localContextName}) but is not supported as global knowledge (Global Dissonance: ${globalDissonance.toFixed(2)}). No external claim verification was performed.`;
+    } else if (
+      hasGlobalContext &&
+      (globalDissonance >= 0.70 || (localContextAvailable && localDissonance >= 0.72))
+    ) {
+      epistemicStatus = "INTERNAL_CONTEXT_INCONSISTENT";
+      reasoning = `[${conceptLabel}] conflicts with the current internal context model (Global Dissonance: ${globalDissonance.toFixed(2)}). This does not prove the external claim false.`;
     } else {
-      epistemicStatus = "ILLOGICAL_FALSE_ASSUMPTION";
-      reasoning = `[${conceptLabel}] fails logical consistency in both Local Context (${localContextName}) and Global Reality. Disproven as false assumption.`;
+      reasoning = `[${conceptLabel}] remains inconclusive under the current internal context model. No independent claim verification was performed.`;
     }
 
-    // Apply Epistemic Flags to Node if node object was provided
-    if (node) {
-      if (epistemicStatus === "GLOBAL_REALITY") {
-        node.flags = (node.flags || 0) | EPISTEMIC_FLAGS.GLOBAL_REALITY;
-        node.flags &= ~EPISTEMIC_FLAGS.LOCAL_CONTEXT;
-      } else if (epistemicStatus === "LOCAL_CONTEXT_ONLY") {
-        node.flags = (node.flags || 0) | EPISTEMIC_FLAGS.LOCAL_CONTEXT;
-        if (activeContextId.includes("dream")) {
-          node.flags |= EPISTEMIC_FLAGS.DREAM_CONTEXT;
-        } else {
-          node.flags |= EPISTEMIC_FLAGS.HYPOTHETICAL_CONTEXT;
-        }
-        node.localConstraintNote = reasoning;
-        // Restrict global belief factor of locally-isolated hallucination
-        node.blf = Math.min(node.blf || 0.5, 0.3);
+    // Never convert internal consistency into a GLOBAL_REALITY flag. Existing
+    // external-evidence flags, if any, are left untouched. Local flags record
+    // scope only; an internal conflict does not establish external falsity.
+    if (node && epistemicStatus === "LOCAL_CONTEXT_ONLY") {
+      node.flags = (node.flags || 0) | EPISTEMIC_FLAGS.LOCAL_CONTEXT;
+      if (activeContextId.toLowerCase().includes("dream")) {
+        node.flags |= EPISTEMIC_FLAGS.DREAM_CONTEXT;
       } else {
-        // Disproven assumption
-        node.blf = Math.max(0, (node.blf || 0.5) - 0.3);
+        node.flags |= EPISTEMIC_FLAGS.HYPOTHETICAL_CONTEXT;
       }
+      node.localConstraintNote = reasoning;
+    } else if (node && epistemicStatus === "INTERNAL_CONTEXT_INCONSISTENT") {
+      node.internalContextNote = reasoning;
     }
 
     bus.emit("SYS_LOG", {
@@ -367,15 +369,8 @@ export class ContextualTruthValidator {
       msg: `Contextual Truth Audit: [${conceptLabel}] -> ${epistemicStatus} (${reasoning})`,
     });
 
-    const validationSentence = `Contextual Truth Validation: Verified "${conceptLabel}" -> Epistemic Status [${epistemicStatus}] (${reasoning}).`;
-
-    if (this.agent?.graph) {
-      NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-        validationSentence,
-        this.agent.graph,
-        { blf: isGlobalValid ? 0.98 : 0.3, truthValidation: true }
-      );
-    }
+    // This diagnostic is intentionally not crystallized into the semantic graph.
+    // Doing so would let the validator ingest its own verdict as fresh evidence.
 
     if (acquiredNodeSDR && nodeSDR) {
       SDR.release(nodeSDR);
@@ -387,12 +382,17 @@ export class ContextualTruthValidator {
     return {
       conceptLabel,
       epistemicStatus,
-      isGlobalValid,
-      isLocalValid,
+      isGlobalValid, // Backward-compatible alias for internal global-context support only.
+      isLocalValid,  // Internal local-context compatibility only.
+      internallySupported: isGlobalValid || (isLocalValid && !isGlobalScope),
+      epistemicLevel: "INTERNAL_CONTEXT_ONLY",
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
       globalDissonance,
       globalEntailment,
+      globalLogOdds,
       reasoning,
-      validationSentence
+      validationSentence: reasoning
     };
   }
 
@@ -405,7 +405,9 @@ export class ContextualTruthValidator {
 
     let audited = 0;
     let isolated = 0;
-    let verified = 0;
+    let internallySupported = 0;
+    let inconclusive = 0;
+    let internallyInconsistent = 0;
     let startTime = performance.now();
 
     let candidateNodes = [];
@@ -431,10 +433,14 @@ export class ContextualTruthValidator {
     for (const node of candidateNodes) {
       audited++;
       const res = this.validateTruthAndContext(node, "global");
-      if (res.epistemicStatus === "GLOBAL_REALITY") {
-        verified++;
+      if (res.epistemicStatus === "INTERNAL_CONTEXT_SUPPORTED") {
+        internallySupported++;
       } else if (res.epistemicStatus === "LOCAL_CONTEXT_ONLY") {
         isolated++;
+      } else if (res.epistemicStatus === "INTERNAL_CONTEXT_INCONSISTENT") {
+        internallyInconsistent++;
+      } else {
+        inconclusive++;
       }
 
       if ((audited & 255) === 0 && performance.now() - startTime > 4.0) {
@@ -443,7 +449,15 @@ export class ContextualTruthValidator {
       }
     }
 
-    return { audited, isolated, verified };
+    return {
+      audited,
+      isolated,
+      internallySupported,
+      inconclusive,
+      internallyInconsistent,
+      // Compatibility field: this internal audit cannot independently verify claims.
+      verified: 0
+    };
   }
 
   /**
