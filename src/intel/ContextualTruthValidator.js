@@ -349,9 +349,15 @@ export class ContextualTruthValidator {
       reasoning = `[${conceptLabel}] remains inconclusive under the current internal context model. No independent claim verification was performed.`;
     }
 
-    // Never convert internal consistency into a GLOBAL_REALITY flag. Existing
-    // external-evidence flags, if any, are left untouched. Local flags record
-    // scope only; an internal conflict does not establish external falsity.
+    // Migrate the legacy flag: this validator was its only writer, and its
+    // score is internal-only. External source observations remain in their
+    // separate evidence ledger; they are not represented by this graph flag.
+    if (node && (node.flags & EPISTEMIC_FLAGS.GLOBAL_REALITY)) {
+      node.flags &= ~EPISTEMIC_FLAGS.GLOBAL_REALITY;
+    }
+
+    // Never convert internal consistency into a GLOBAL_REALITY flag. Local
+    // flags record scope only; an internal conflict does not establish falsity.
     if (node && epistemicStatus === "LOCAL_CONTEXT_ONLY") {
       node.flags = (node.flags || 0) | EPISTEMIC_FLAGS.LOCAL_CONTEXT;
       if (activeContextId.toLowerCase().includes("dream")) {
