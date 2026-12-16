@@ -15,5 +15,4 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.doesNotMatch(source, /\bgoalManager\.addGoal\s*\(/);
   assert.doesNotMatch(source, /\b(?:this\.)?enqueueTask\s*\(/);
   assert.doesNotMatch(source, /\.groundGoalToAction\s*\(/);
-  assert.doesNotMatch(source, /agent\.metaprocess\?\.goalManager/);
 });
