@@ -2701,6 +2701,7 @@ export class GoalManager {
     const cleanRetryCount = Number.isSafeInteger(retryCount) && retryCount > 0
       ? retryCount
       : 0;
+    if (!cleanDesc || !cleanTool) return;
     if (/\b(?:regarding|for)\s+(?:\[\s*)?(?:slight|minor|major|high|low|large|small|strong|weak|fast|slow|broad|narrow|deep|shallow|raw|pure|exact|full|empty|partial|total|equal|unequal)(?:\s*\])?(?:\s|$|[.?!])/i.test(cleanDesc)) {
       return;
     }
