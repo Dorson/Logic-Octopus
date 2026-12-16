@@ -33,7 +33,8 @@
     "test:async-execution:browser": "node experiments/async_execution_lifecycle_browser.mjs",
     "test:feed-dedupe": "node --test experiments/feed_dedupe_tracker.test.mjs",
     "test:contextual-truth-scope": "node --test --test-timeout=20000 --test-force-exit experiments/contextual_truth_scope.test.mjs",
-    "test:provenance-goal-boundary": "node --test --test-timeout=20000 --test-force-exit experiments/provenance_goal_boundary.test.mjs"
+    "test:provenance-goal-boundary": "node --test --test-timeout=20000 --test-force-exit experiments/provenance_goal_boundary.test.mjs",
+    "test:action-stream-world-fact-gate": "node --test --test-timeout=20000 --test-force-exit experiments/action_stream_world_fact_gate.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
