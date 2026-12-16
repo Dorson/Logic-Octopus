@@ -61,7 +61,7 @@ test("filesystem paths and bare web URLs are not semantic graph insertions", asy
     "utf8"
   );
   const start = source.indexOf("  _ingestEmpiricalActionOutcome(task,");
-  const end = source.indexOf("  stepActionStreamCycle()", start);
+  const end = source.indexOf("  async stepActionStreamCycle()", start);
   assert.ok(start >= 0 && end > start);
   const body = source.slice(start, end);
 
