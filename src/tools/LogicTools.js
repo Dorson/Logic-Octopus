@@ -2963,6 +2963,7 @@ Is Resonant: ${report.isResonant}`;
       return `Multi-Layer Mask Hierarchy Applied to "${query}". Signal Pass Through Ratio: ${(passRatio * 100).toFixed(1)}% (${maskedSDR.popcount()} bits active).`;
     },
     "Applies the multi-layer bitwise mask hierarchy (L0 Focus, L1 Context, L2 Compassion, L3 Metacognitive) to filter arbitrary input signals in O(1) time.",
+    [{ name: "query", type: "string", required: true }],
   );
 
   forge._nat(
