@@ -2689,13 +2689,18 @@ export class GoalManager {
 
   // --- Task Queue Methods ---
 
-  enqueueTask(desc, tool, args, priority = 1.0) {
+  enqueueTask(desc, tool, args, priority = 1.0, retryCount = 0) {
     if (!desc || typeof desc !== "string" || !tool || typeof tool !== "string") {
       return;
     }
-    const cleanDesc = desc.trim();
+    // Older runtimes may still hand us nested retry labels. Keep task identity
+    // stable; retry depth belongs in metadata rather than the description.
+    const cleanDesc = desc.trim().replace(/^(?:retry:\s*)+/i, "").trim();
     const cleanTool = tool.trim();
     const cleanArgs = typeof args === "string" ? args.trim() : (args ? String(args) : "");
+    const cleanRetryCount = Number.isSafeInteger(retryCount) && retryCount > 0
+      ? retryCount
+      : 0;
     if (/\b(?:regarding|for)\s+(?:\[\s*)?(?:slight|minor|major|high|low|large|small|strong|weak|fast|slow|broad|narrow|deep|shallow|raw|pure|exact|full|empty|partial|total|equal|unequal)(?:\s*\])?(?:\s|$|[.?!])/i.test(cleanDesc)) {
       return;
     }
@@ -2705,9 +2710,12 @@ export class GoalManager {
       (t) => t && t.tool === cleanTool && t.desc === cleanDesc && (t.args || "") === cleanArgs
     );
     if (existingIdx !== -1) {
-      // Update priority if new priority is higher
-      if (priority > (this.taskQueue[existingIdx].priority || 1.0)) {
-        this.taskQueue[existingIdx].priority = priority;
+      // Preserve the greatest retry depth seen for this canonical task. A
+      // duplicate enqueue must never reset a previously consumed retry budget.
+      const existing = this.taskQueue[existingIdx];
+      existing.retryCount = Math.max(existing.retryCount || 0, cleanRetryCount);
+      if (priority > (existing.priority || 1.0)) {
+        existing.priority = priority;
       }
       return;
     }
@@ -2739,12 +2747,12 @@ export class GoalManager {
       args: cleanArgs,
       priority,
       enqueuedAt: Date.now(),
-      retryCount: 0
+      retryCount: cleanRetryCount
     });
 
     bus.emit("SYS_LOG", {
       type: "GOAL",
-      msg: `Task Enqueued [${cleanTool}] (Priority: ${priority.toFixed(1)}): ${cleanDesc}`,
+      msg: `Task Enqueued [${cleanTool}] (Priority: ${priority.toFixed(1)}${cleanRetryCount > 0 ? `, Retry: ${cleanRetryCount}` : ""}): ${cleanDesc}`,
     });
   }
 
