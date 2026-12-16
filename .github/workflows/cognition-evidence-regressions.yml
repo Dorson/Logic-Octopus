@@ -7,12 +7,14 @@ on:
       - "src/intel/ContextualTruthValidator.js"
       - "src/cognition/ProvenanceGate.js"
       - "src/cognition/GoalManager.js"
+      - "src/cognition/GoalPriorityPolicy.js"
       - "src/engine/ActionStreamEngine.js"
       - "src/engine/GlobalWorkspaceOrchestrator.js"
       - "src/agent/CognitionManager.js"
       - "src/cognition/NaturalLanguageSynthesizer.js"
       - "experiments/contextual_truth_scope.test.mjs"
       - "experiments/provenance_goal_boundary.test.mjs"
+      - "experiments/goal_priority_admission.test.mjs"
       - "experiments/action_stream_world_fact_gate.test.mjs"
       - "experiments/global_workspace_grounding.test.mjs"
       - "package.json"
@@ -45,6 +47,8 @@ jobs:
         run: npm run test:contextual-truth-scope
       - name: Reject phantom goals and semantic locator pollution
         run: npm run test:provenance-goal-boundary
+      - name: Bound hierarchical subgoal priority and task admission
+        run: npm run test:goal-priority-admission
       - name: Enforce closed-world external fact ingestion
         run: npm run test:action-stream-world-fact-gate
       - name: Keep global workspace narration grounded and ephemeral
