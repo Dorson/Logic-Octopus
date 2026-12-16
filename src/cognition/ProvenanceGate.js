@@ -29,7 +29,7 @@ export const TELEMETRY_TOOLS = new Set([
 const WORLD_FACT_SOURCE_TOOLS = new Set(["web_search", "web_fetch"]);
 
 export function canIngestWorldFactsFromTool(tool, options = {}) {
-  if (!tool || options?.telemetryOnly === true) return false;
+  if (!tool || options?.telemetryOnly) return false;
   return WORLD_FACT_SOURCE_TOOLS.has(tool) && !TELEMETRY_TOOLS.has(tool);
 }
 
