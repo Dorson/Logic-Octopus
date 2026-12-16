@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ActionStreamEngine } from "../src/engine/ActionStreamEngine.js";
 import { ToolForge } from "../src/ToolForge.js";
+import { GoalManager } from "../src/cognition/GoalManager.js";
 
 function makeFailingEngine(t, failureResult) {
   const taskQueue = [];
@@ -113,3 +114,31 @@ test("unrelated goals are not suspended when another queued task exhausts retrie
   assert.equal(goalManager.goals.find(g => g.id === "goal-retry-loop").suspended, undefined);
   assert.equal(unrelated.suspended, true);
 });
+
+test("GoalManager stores retry count separately and deduplicates nested retry labels", () => {
+  const manager = new GoalManager(null);
+  try {
+    manager.enqueueTask(
+      "Retry: Retry: Explore logical context for [deficient]",
+      "bit_network_quantize",
+      "",
+      1,
+      1,
+    );
+    manager.enqueueTask(
+      "Retry: Explore logical context for [deficient]",
+      "bit_network_quantize",
+      "",
+      2,
+      0,
+    );
+
+    assert.equal(manager.taskQueue.length, 1);
+    assert.equal(manager.taskQueue[0].desc, "Explore logical context for [deficient]");
+    assert.equal(manager.taskQueue[0].retryCount, 1);
+    assert.equal(manager.taskQueue[0].priority, 2);
+  } finally {
+    manager.destroy();
+  }
+});
+
