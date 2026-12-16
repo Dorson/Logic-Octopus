@@ -11,6 +11,7 @@ import {
   canIngestWorldFactsFromTool,
   extractWorldFactsFromToolResult,
   extractCanonicalTopic,
+  extractMaskHierarchyQuery,
 } from "../cognition/ProvenanceGate.js";
 import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
 
@@ -365,6 +366,11 @@ export class ActionStreamEngine {
    * Generates safe, valid default arguments for a tool to prevent invalid path guessing.
    */
   _generateDefaultArgsForTool(tool, textLower) {
+    if (tool === "bitwise_mask_hierarchy_apply") {
+      // Require explicit mask-operation intent and an explicit target operand.
+      // Never use generic canonical-topic extraction to fabricate a plausible arg.
+      return extractMaskHierarchyQuery(textLower);
+    }
     if (tool === "fs_list") {
       if (textLower.includes("memory")) return "/memory";
       if (textLower.includes("goal")) return "/goals";
@@ -461,6 +467,17 @@ export class ActionStreamEngine {
       // submitted later clears this flag and allows a newly grounded retry.
       this.agent?.metaprocess?.goalManager?.requestSave?.();
     };
+
+    // Some planners choose this one-argument transform without carrying its
+    // payload. Recover only from the actual task/goal text; never invent a
+    // placeholder. If no topic can be extracted, the required-argument guard
+    // below withholds the task rather than executing an empty call.
+    if (task.tool === "bitwise_mask_hierarchy_apply" && !String(task.args ?? "").trim()) {
+      const argumentContext = typeof task.desc === "string" && task.desc.trim()
+        ? task.desc
+        : (typeof currentGoal?.desc === "string" ? currentGoal.desc : "");
+      task.args = this._generateDefaultArgsForTool(task.tool, argumentContext.toLowerCase());
+    }
 
     // Last-mile guard also covers HTN/GoalManager queue entries that bypass
     // semantic goal grounding. Withhold invalid tasks before tool dispatch.

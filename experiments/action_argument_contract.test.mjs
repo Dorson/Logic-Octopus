@@ -5,6 +5,7 @@ import {
   validateToolArguments,
   formatMissingToolArguments,
 } from "../src/cognition/ToolArgumentContract.js";
+import { extractCanonicalTopic, extractMaskHierarchyQuery } from "../src/cognition/ProvenanceGate.js";
 
 test("zero-argument tools remain invocable without a schema", () => {
   assert.equal(validateToolArguments({}, "").valid, true);
@@ -69,6 +70,7 @@ test("production-observed argument-taking tools declare required argument contra
     pearl_d_separation_query: ["X", "Y"],
     nars_query: ["subject", "predicate"],
     bit_minhash_sim: ["text1", "text2"],
+    bitwise_mask_hierarchy_apply: ["query"],
   };
 
   for (const [toolName, fields] of Object.entries(contracts)) {
@@ -77,6 +79,45 @@ test("production-observed argument-taking tools declare required argument contra
       assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
     }
   }
+});
+
+test("mask hierarchy query extraction requires explicit operation intent and target", () => {
+  assert.equal(
+    extractMaskHierarchyQuery("Apply mask hierarchy to heat transfer"),
+    "heat transfer",
+  );
+  assert.equal(
+    extractMaskHierarchyQuery("Advance goal: Use the multi-layer mask hierarchy on supply chain risk."),
+    "supply chain risk",
+  );
+  assert.equal(
+    extractMaskHierarchyQuery("Filter thermal conductivity using mask hierarchy"),
+    "thermal conductivity",
+  );
+  assert.equal(
+    extractMaskHierarchyQuery("Use mask hierarchy to filter thermal conductivity"),
+    "thermal conductivity",
+  );
+
+  assert.equal(extractMaskHierarchyQuery("Explore cognitive stability"), "");
+  assert.equal(extractMaskHierarchyQuery("Analyze the mask hierarchy"), "");
+  assert.equal(extractMaskHierarchyQuery("Apply the mask hierarchy to"), "");
+  assert.equal(extractMaskHierarchyQuery("Apply mask hierarchy to something"), "");
+});
+
+test("mask hierarchy tasks recover only a topic grounded in the goal before dispatch", async () => {
+  const actionStream = await readFile(
+    new URL("../src/engine/ActionStreamEngine.js", import.meta.url),
+    "utf8",
+  );
+  const provenance = await readFile(
+    new URL("../src/cognition/ProvenanceGate.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(actionStream, /task\.tool === "bitwise_mask_hierarchy_apply"/);
+  assert.match(actionStream, /_generateDefaultArgsForTool\(task\.tool, argumentContext\.toLowerCase\(\)\)/);
+  assert.match(actionStream, /if \(tool === "bitwise_mask_hierarchy_apply"\)[\s\S]*?extractMaskHierarchyQuery\(textLower\)/);
+  assert.match(provenance, /export function extractMaskHierarchyQuery\(text\)/);
 });
 
 test("ToolForge validates arguments before changing active tool or invoking a handler", async () => {
