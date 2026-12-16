@@ -882,7 +882,12 @@ export class ActionStreamEngine {
     if (proactiveAction && proactiveAction.tool) {
       const goalDesc = proactiveAction.desc;
       const newGoalId = await gm.addGoal(goalDesc, 0.75, null, null, null, "proactive_operational_action");
-      const newGoal = gm.goals.find(g => g.id === newGoalId) || { desc: goalDesc, id: newGoalId, attempts: 0 };
+      if (!newGoalId) return;
+
+      // Goal admission is the gate for proactive execution. A cooldown, capacity
+      // rejection, or invalid goal must never fall back to an untracked execution.
+      const newGoal = gm.goals.find(g => g.id === newGoalId);
+      if (!newGoal) return;
       await this.executeActionStream(proactiveAction, newGoal);
     }
   }

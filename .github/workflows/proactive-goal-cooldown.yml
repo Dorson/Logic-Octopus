@@ -1,0 +1,46 @@
+name: Proactive operational goal cooldown regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/cognition/GoalManager.js"
+      - "src/engine/ActionStreamEngine.js"
+      - "experiments/proactive_goal_cooldown.test.mjs"
+      - ".github/workflows/proactive-goal-cooldown.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proactive-goal-cooldown-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proactive-goal-cooldown:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check changed JavaScript syntax
+        run: |
+          node --check src/cognition/GoalManager.js
+          node --check src/engine/ActionStreamEngine.js
+          node --check experiments/proactive_goal_cooldown.test.mjs
+      - name: Run proactive-goal reentry and action-admission regressions
+        timeout-minutes: 3
+        run: node --test --test-timeout=20000 --test-force-exit experiments/proactive_goal_cooldown.test.mjs
+      - name: Install Playwright declarations for repository TypeScript checks
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Type-check candidate
+        timeout-minutes: 4
+        run: npm run lint
+      - name: Build production bundle
+        timeout-minutes: 4
+        run: npm run build
