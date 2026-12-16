@@ -45,14 +45,32 @@ export class GraphManager {
     this.totalCompactedNodes = 0;
     this.structuralCompactionRatio = 0;
 
+    this._profilerEscapeHandler = null;
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
-      Profiler.registerEscapeHandler((reason) => {
+      this._profilerEscapeHandler = (reason) => {
         this._isUpdatingIncremental = false;
         this._isRebuildingLSH = false;
         if (this.dirtySet.size > 200) {
           this.dirtySet.clear();
         }
-      });
+      };
+      Profiler.registerEscapeHandler(this._profilerEscapeHandler);
+    }
+  }
+
+  /**
+   * Releases global profiler registration owned by this graph instance.
+   * GraphManager data can then be collected when its owning AgentCore or fixture
+   * drops the reference; this method deliberately does not clear a live graph.
+   */
+  destroy() {
+    if (
+      this._profilerEscapeHandler &&
+      typeof Profiler !== "undefined" &&
+      typeof Profiler.unregisterEscapeHandler === "function"
+    ) {
+      Profiler.unregisterEscapeHandler(this._profilerEscapeHandler);
+      this._profilerEscapeHandler = null;
     }
   }
 
