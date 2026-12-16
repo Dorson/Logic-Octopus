@@ -192,9 +192,9 @@ export function extractMaskHierarchyQuery(text) {
   if (typeof text !== "string" || !text.trim()) return "";
   const source = text.trim();
   const patterns = [
-    /\\b(?:apply|use|run|execute)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\s+to\\s+filter\\s+(.+?)\\s*$/i,
-    /\\b(?:apply|use|run|execute)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\s+(?:to|on|for)\\s+(.+?)\\s*$/i,
-    /\\bfilter\\s+(.+?)\\s+(?:with|using)\\s+(?:the\\s+)?(?:(?:multi[-\\s]?layer)\\s+)?mask(?:\\s+hierarchy)?\\b/i
+    /\b(?:apply|use|run|execute)\s+(?:the\s+)?(?:(?:multi[-\s]?layer)\s+)?mask(?:\s+hierarchy)?\s+to\s+filter\s+(.+?)\s*$/i,
+    /\b(?:apply|use|run|execute)\s+(?:the\s+)?(?:(?:multi[-\s]?layer)\s+)?mask(?:\s+hierarchy)?\s+(?:to|on|for)\s+(.+?)\s*$/i,
+    /\bfilter\s+(.+?)\s+(?:with|using)\s+(?:the\s+)?(?:(?:multi[-\s]?layer)\s+)?mask(?:\s+hierarchy)?\b/i
   ];
   let match = null;
   for (const pattern of patterns) {
@@ -203,9 +203,9 @@ export function extractMaskHierarchyQuery(text) {
   }
   if (!match?.[1]) return "";
   const query = match[1]
-    .replace(/^[\\s"'\x60[\\]()]+/, "")
-    .replace(/[\\s"'\x60[\\]().,!?;:]+$/, "")
-    .replace(/\\s+/g, " ")
+    .replace(/^[\s"'\x60\[\]()]+/, "")
+    .replace(/[\s"'\x60\[\]().,!?;:]+$/, "")
+    .replace(/\s+/g, " ")
     .trim();
   if (query.length < 3) return "";
   if (/^(?:the|a|an|this|that|it|something|anything|everything)$/i.test(query)) return "";
