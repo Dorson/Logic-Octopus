@@ -1262,8 +1262,10 @@ export class MetaprocessController {
                 const proactive = this.agent.actionStream.proposeNextAction(null, currentStateSDR);
                 if (proactive && proactive.tool) {
                   const newGId = await this.goalManager.addGoal(proactive.desc, 0.75, null, null, null, "proactive_action");
-                  this.goalManager.enqueueTask(proactive.desc, proactive.tool, proactive.args);
-                  this.currentState = "EXPLOIT";
+                  if (newGId) {
+                    this.goalManager.enqueueTask(proactive.desc, proactive.tool, proactive.args);
+                    this.currentState = "EXPLOIT";
+                  }
                 }
               }
             }
