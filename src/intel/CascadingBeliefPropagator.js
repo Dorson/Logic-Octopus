@@ -372,8 +372,10 @@ export class CascadingBeliefPropagator {
 
     const betheFreeEnergy = betheInternalEnergy - betheEntropy;
 
-    // Epistemic Global Workspace Ignition: Alert global consciousness on major belief shifts
-    if (updatedNodes.size > 0 && Math.abs(deltaBlf) >= 0.15) {
+    // Epistemic Global Workspace Ignition: Alert global consciousness on major belief shifts.
+    // Diagnostic fixtures can run the numerical cascade without publishing their
+    // synthetic concepts into the live workspace.
+    if (!options.suppressWorkspace && updatedNodes.size > 0 && Math.abs(deltaBlf) >= 0.15) {
       const rootNode = subgraphNodes.get(rootId);
       const targetAgent = options.agent || graphManager?.agent || (typeof window !== "undefined" && window.agent) || null;
       const gw = targetAgent?.globalWorkspace || targetAgent?.workspace;
@@ -418,7 +420,12 @@ export class CascadingBeliefPropagator {
         betheFreeEnergy
       });
 
-      if (!isMetaSentence && Math.abs(deltaBlf) >= 0.15 && graphManager) {
+      if (
+        !options.suppressSentenceCrystallization &&
+        !isMetaSentence &&
+        Math.abs(deltaBlf) >= 0.15 &&
+        graphManager
+      ) {
         NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
           cascadeSentence,
           graphManager,
