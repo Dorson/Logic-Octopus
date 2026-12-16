@@ -34,6 +34,15 @@ jobs:
           node --check src/cognition/AutonomousThoughtSelector.js
           node --check experiments/selector_candidate_provenance_logic_bench.mjs
           node --check experiments/selector_candidate_provenance_browser.mjs
+          node --check src/cognition/ProvenanceGate.js
+          node --check src/engine/ActionStreamEngine.js
+          node --check experiments/action_argument_contract.test.mjs
+          node --check experiments/production_browser_smoke_contract.test.mjs
+      - name: Run action argument and production smoke contract regressions
+        timeout-minutes: 3
+        run: |
+          npm run test:action-argument-contract
+          node --test --test-timeout=20000 --test-force-exit experiments/production_browser_smoke_contract.test.mjs
       - name: Run selector candidate provenance logic benchmark
         timeout-minutes: 2
         run: npm run test:selector-provenance:logic
