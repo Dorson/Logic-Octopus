@@ -220,7 +220,7 @@ export class GoalManager {
       .normalize("NFKC")
       .trim()
       .toLowerCase()
-      .replace(/\\s+/g, " ");
+      .replace(/\s+/g, " ");
   }
 
   _pruneRecentlyCompletedProactiveGoals(now = Date.now()) {
