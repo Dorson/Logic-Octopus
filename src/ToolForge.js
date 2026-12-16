@@ -1,6 +1,7 @@
 import { bus } from "./bus.js";
 import { Sys, RNG } from "./utils.js";
 import { ErrorHandler } from "./utils/ErrorHandler.js";
+import { validateToolArguments, formatMissingToolArguments } from "./cognition/ToolArgumentContract.js";
 import { SDR, LSHIndex } from "./structs.js";
 import { BitIntel } from "./BitIntel.js";
 import { registerFSTools } from "./tools/FSTools.js";
@@ -1051,8 +1052,6 @@ export const ToolForge = {
       return `Fault: Tool [${name}] not found in registry`;
     }
 
-    this.activeTool = name;
-
     // Robust argument formatting: handle objects and arrays safely
     if (typeof args === "object" && args !== null) {
       try {
@@ -1063,6 +1062,18 @@ export const ToolForge = {
     } else if (typeof args !== "string") {
       args = String(args || "");
     }
+
+    // Validate before preconditions, state capture, counters, or handler side effects.
+    const argumentValidation = validateToolArguments(t, args);
+    if (!argumentValidation.valid) {
+      const fault = formatMissingToolArguments(name, argumentValidation);
+      if (options.transactional) {
+        return { result: fault, rollback: null, error: true };
+      }
+      return fault;
+    }
+
+    this.activeTool = name;
 
     // Causal Inference: Capture Pre-State
     let preSDR = null;
@@ -1117,7 +1128,11 @@ export const ToolForge = {
       // Step 113: Check for error strings returned by tools
       if (
         typeof result === "string" &&
-        (result.startsWith("Error:") || result.startsWith("Fault:"))
+        (
+          result.startsWith("Error:") ||
+          result.startsWith("Fault:") ||
+          /^(?:Usage:|Args required:|Syntax error\.\s*Usage:)/i.test(result.trim())
+        )
       ) {
         throw new Error(result);
       }

@@ -3062,6 +3062,10 @@ Conditioning Set Z: [${Z.join(", ")}]
 d-Separated (Conditionally Independent): ${isBlocked ? "TRUE (All active paths blocked)" : "FALSE (Active unblocked causal pathway exists)"}`;
     },
     "Evaluates Pearl's d-separation theorem (X ⊥ Y | Z) across DAG causal paths (chains, forks, and colliders).",
+    [
+      { name: "X", type: "string", desc: "The first causal variable set." },
+      { name: "Y", type: "string", desc: "The second causal variable set." }
+    ],
   );
 
   forge._nat(
@@ -3343,6 +3347,9 @@ Details: ${res.reason}`;
       }
     },
     "Assesses internal representational consistency using graph, context, geometric, and predictive-model signals. It does not independently verify external facts or source claims.",
+    [
+      { name: "hypothesisStatement", type: "string", desc: "A concrete hypothesis statement to assess for internal consistency." }
+    ],
   );
 
   forge._nat(
@@ -3588,6 +3595,9 @@ Bethe Free Energy: ${res.betheFreeEnergy.toFixed(3)}
 Status: Converged to Bethe approximation minimum.`;
     },
     "Executes Damped Loopy Belief Propagation over pairwise factor potentials on the semantic graph to minimize Bethe Free Energy.",
+    [
+      { name: "conceptNameOrId", type: "string", desc: "An existing semantic graph concept name or node ID." }
+    ],
   );
 
   forge._nat(
@@ -3642,6 +3652,10 @@ Emergent Features: [${blend.emergentFeatures.length > 0 ? blend.emergentFeatures
 Hopfield Coherence Score: ${(blend.coherenceScore * 100).toFixed(1)}%`;
     },
     "Executes Fauconnier & Turner 4-space conceptual blending between two concept spaces with Hopfield coherence evaluation.",
+    [
+      { name: "concept1", type: "string", desc: "The first conceptual input space." },
+      { name: "concept2", type: "string", desc: "The second conceptual input space." }
+    ],
   );
 
   forge._nat(
@@ -3887,6 +3901,9 @@ Leaky Integration Rate: ${esn.leakyRate.toFixed(2)}`;
       }
     },
     "Steps the recurrent sparse reservoir computing liquid state machine forward in time with an input SDR to track spatio-temporal dynamics.",
+    [
+      { name: "conceptOrEvent", type: "string", desc: "A concrete concept or event to encode as the reservoir input." }
+    ],
   );
 
   forge._nat(
@@ -4052,6 +4069,10 @@ Interpretation: Policies with lower EFE mathematically balance goal-seeking (pra
       return `NARS Inference Result:\nStatement: [${parts[0]} -> ${parts[1]}]\nTruth Value: <Frequency: ${res.f.toFixed(3)}, Confidence: ${res.c.toFixed(3)}>\n(Computed using Non-Axiomatic Logic Syllogistic rules)`;
     },
     "Queries the Non-Axiomatic Reasoning System (NARS) for the truth value <frequency, confidence> of a relationship between two concepts.",
+    [
+      { name: "subject", type: "string", desc: "The subject term in the NARS query." },
+      { name: "predicate", type: "string", desc: "The predicate term in the NARS query." }
+    ],
   );
 
   forge._nat(

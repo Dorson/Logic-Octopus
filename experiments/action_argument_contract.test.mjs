@@ -1,0 +1,123 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  validateToolArguments,
+  formatMissingToolArguments,
+} from "../src/cognition/ToolArgumentContract.js";
+
+test("zero-argument tools remain invocable without a schema", () => {
+  assert.equal(validateToolArguments({}, "").valid, true);
+  assert.equal(validateToolArguments({ argsDef: [] }, "").valid, true);
+});
+
+test("single required arguments reject blanks and accept grounded text", () => {
+  const tool = { argsDef: [{ name: "conceptOrEvent", type: "string" }] };
+  const missing = validateToolArguments(tool, "  ");
+  assert.equal(missing.valid, false);
+  assert.deepEqual(missing.missing, ["conceptOrEvent"]);
+  assert.equal(validateToolArguments(tool, "heat transfer").valid, true);
+});
+
+test("multi-argument tools require every field and explicit pipe separation", () => {
+  const tool = { argsDef: [{ name: "concept1" }, { name: "concept2" }] };
+  assert.equal(validateToolArguments(tool, "").valid, false);
+  assert.deepEqual(validateToolArguments(tool, "heat").missing, ["concept2"]);
+  assert.deepEqual(validateToolArguments(tool, "heat |").missing, ["concept2"]);
+  assert.equal(validateToolArguments(tool, "heat | oxygen").valid, true);
+});
+
+test("optional and defaulted fields do not become false blockers", () => {
+  const tool = {
+    argsDef: [
+      { name: "subject" },
+      { name: "predicate", required: false },
+      { name: "limit", default: 10 },
+    ],
+  };
+  assert.equal(validateToolArguments(tool, "causal graph").valid, true);
+});
+
+test("missing-argument faults identify the exact unsatisfied fields", () => {
+  const check = validateToolArguments(
+    { argsDef: [{ name: "subject" }, { name: "predicate" }] },
+    "x",
+  );
+  assert.match(formatMissingToolArguments("nars_query", check), /predicate/);
+});
+
+function nativeRegistration(source, toolName) {
+  const marker = `    "${toolName}",`;
+  const nameIndex = source.indexOf(marker);
+  assert.ok(nameIndex >= 0, `missing native tool registration: ${toolName}`);
+  const start = source.lastIndexOf("  forge._nat(", nameIndex);
+  const end = source.indexOf("\n  );", nameIndex);
+  assert.ok(start >= 0 && end > start, `could not isolate registration: ${toolName}`);
+  return source.slice(start, end);
+}
+
+test("production-observed argument-taking tools declare required argument contracts", async () => {
+  const source = await readFile(
+    new URL("../src/tools/LogicTools.js", import.meta.url),
+    "utf8",
+  );
+  const contracts = {
+    assumption_verify_hypothesis: ["hypothesisStatement"],
+    loopy_belief_propagation_cascade: ["conceptNameOrId"],
+    reservoir_echo_state_step: ["conceptOrEvent"],
+    analogy_blend_conceptual_spaces: ["concept1", "concept2"],
+    pearl_d_separation_query: ["X", "Y"],
+    nars_query: ["subject", "predicate"],
+    bit_minhash_sim: ["text1", "text2"],
+  };
+
+  for (const [toolName, fields] of Object.entries(contracts)) {
+    const block = nativeRegistration(source, toolName);
+    for (const field of fields) {
+      assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
+    }
+  }
+});
+
+test("ToolForge validates arguments before changing active tool or invoking a handler", async () => {
+  const source = await readFile(new URL("../src/ToolForge.js", import.meta.url), "utf8");
+  const validationIndex = source.indexOf("validateToolArguments(t, args)");
+  const activeIndex = source.indexOf("this.activeTool = name", validationIndex);
+  const invocationIndex = source.indexOf("await t.fn(args", validationIndex);
+  assert.ok(validationIndex >= 0 && activeIndex > validationIndex);
+  assert.ok(invocationIndex > activeIndex);
+  assert.match(source, /Syntax error/);
+  assert.match(source, /Args required:/);
+});
+
+test("ActionStream filters ungroundable semantic candidates before ranking them", async () => {
+  const source = await readFile(
+    new URL("../src/engine/ActionStreamEngine.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /validateToolArguments\(toolObj, candidateArgs\)/);
+  assert.match(source, /chosenArgs = candidateArgs/);
+});
+
+test("ActionStream withholds ungroundable tasks without creating a retry loop", async () => {
+  const source = await readFile(
+    new URL("../src/engine/ActionStreamEngine.js", import.meta.url),
+    "utf8",
+  );
+  const cycleStart = source.indexOf("async executeActionStream(task");
+  const preflightIndex = source.indexOf("validateToolArguments(toolDefinition, task.args)", cycleStart);
+  const dispatchIndex = source.indexOf("ToolForge.use(task.tool", cycleStart);
+  assert.ok(cycleStart >= 0 && preflightIndex > cycleStart && dispatchIndex > preflightIndex);
+  assert.match(source, /const isUsageError =/);
+  assert.match(source, /isUsageError \? null : this\._formulatePrerequisiteTask/);
+  assert.match(source, /suspensionReason = "missing_required_tool_arguments"/);
+});
+
+test("a later duplicate goal can reactivate an argument-blocked goal", async () => {
+  const source = await readFile(
+    new URL("../src/cognition/GoalManager.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /g\.suspended = false/);
+  assert.match(source, /if \(goal\.suspended\) continue/);
+});

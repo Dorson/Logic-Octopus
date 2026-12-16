@@ -19,6 +19,10 @@ on:
       - "experiments/production_cognitive_feed_audit.test.mjs"
       - "experiments/action_stream_world_fact_gate.test.mjs"
       - "experiments/global_workspace_grounding.test.mjs"
+      - "src/cognition/ToolArgumentContract.js"
+      - "src/ToolForge.js"
+      - "src/tools/LogicTools.js"
+      - "experiments/action_argument_contract.test.mjs"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/cognition-evidence-regressions.yml"
@@ -57,6 +61,8 @@ jobs:
         run: npm run test:action-stream-world-fact-gate
       - name: Keep global workspace narration grounded and ephemeral
         run: npm run test:global-workspace-grounding
+      - name: Withhold tool actions with ungrounded required arguments
+        run: npm run test:action-argument-contract
       - name: Install Playwright declarations for repository TypeScript checks
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Type-check candidate

@@ -12,6 +12,7 @@ import {
   extractWorldFactsFromToolResult,
   extractCanonicalTopic,
 } from "../cognition/ProvenanceGate.js";
+import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
 
 /**
  * ActionStreamEngine
@@ -312,6 +313,11 @@ export class ActionStreamEngine {
           const toolObj = ToolForge.registry.get(tName);
           if (!toolObj) continue;
 
+          // Semantic relevance is insufficient: every required input must be
+          // grounded from this goal before a tool can enter the ranking.
+          const candidateArgs = this._generateDefaultArgsForTool(tName, lower);
+          if (!validateToolArguments(toolObj, candidateArgs).valid) continue;
+
           const toolSDR = SDR.simHash(toolObj.desc || tName);
           let semanticSimilarity = 0;
           try {
@@ -336,6 +342,7 @@ export class ActionStreamEngine {
             bestScore = opScore;
             bestSemanticSimilarity = semanticSimilarity;
             chosenTool = tName;
+            chosenArgs = candidateArgs;
           }
         }
       }
@@ -343,8 +350,8 @@ export class ActionStreamEngine {
       SDR.release(goalSDR);
     }
 
-    // Sanitize parameters for chosen tool
-    chosenArgs = this._generateDefaultArgsForTool(chosenTool, lower);
+    // chosenArgs was validated with the selected tool; env_explore remains a safe
+    // zero-argument fallback when no shortlisted tool is executable.
 
     return {
       tool: chosenTool,
@@ -445,6 +452,35 @@ export class ActionStreamEngine {
       return { success: false, result: "Empty task", progressDelta: 0, nextStep: null };
     }
 
+    // Last-mile guard also covers HTN/GoalManager queue entries that bypass
+    // semantic goal grounding. Withhold invalid tasks before tool dispatch.
+    const toolDefinition = ToolForge.registry.get(task.tool);
+    const argumentValidation = validateToolArguments(toolDefinition, task.args);
+    if (!argumentValidation.valid) {
+      const withheldResult = formatMissingToolArguments(task.tool, argumentValidation);
+      if (currentGoal && task.desc === `Advance goal: ${currentGoal.desc}`) {
+        currentGoal.suspended = true;
+        currentGoal.suspensionReason = "missing_required_tool_arguments";
+        currentGoal.suspensionDetails = argumentValidation.missing;
+        this.agent?.metaprocess?.goalManager?.requestSave?.();
+      }
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `[Action Stream] Withheld ${task.tool}: ${withheldResult.replace(/^Fault:\\s*/, "")}`
+      });
+      this.actionHistory.push({
+        tool: task.tool,
+        args: task.args,
+        desc: task.desc,
+        success: false,
+        withheld: true,
+        durationMs: 0,
+        timestamp: Date.now()
+      });
+      if (this.actionHistory.length > this.maxActionHistory) this.actionHistory.shift();
+      return { success: false, result: withheldResult, progressDelta: 0, nextStep: null, withheld: true };
+    }
+
     this._isExecutingStream = true;
     const startTime = performance.now();
     const preStateSDR = (this.agent.ctxSDR || this.agent.workingMemory?.contextSDR)?.clone();
@@ -479,7 +515,9 @@ export class ActionStreamEngine {
         ? String(res.result)
         : String(res || "");
 
-      const isError = resStr.includes("Error:") ||
+      const isUsageError = /^(?:Fault:\s*)?(?:Usage:|Args required:|Syntax error\.\s*Usage:)/i.test(resStr.trim());
+      const isError = isUsageError ||
+        resStr.includes("Error:") ||
         resStr.includes("Failed to") ||
         resStr.includes("Fault:") ||
         resStr.includes("File not found") ||
@@ -523,10 +561,12 @@ export class ActionStreamEngine {
       if (!success) {
         bus.emit("SYS_LOG", {
           type: "META",
-          msg: `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
+          msg: isUsageError
+            ? `[Action Stream] Action [${task.tool}] rejected its argument shape; no retry will be queued.`
+            : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
         });
 
-        const prerequisite = this._formulatePrerequisiteTask(task, resStr);
+        const prerequisite = isUsageError ? null : this._formulatePrerequisiteTask(task, resStr);
         if (prerequisite) {
           nextStep = prerequisite;
           this.totalPrerequisitesLearned++;
