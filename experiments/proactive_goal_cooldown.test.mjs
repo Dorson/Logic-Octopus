@@ -94,7 +94,7 @@ test("explicit user-task ticket bypasses proactive cooldown for the same descrip
 
     assert.ok(id, "explicit user intent must not be hidden by autonomous cooldown");
     const goal = manager.goals.find((item) => item.id === id);
-    assert.equal(goal.userTaskTicket, "user-task-ticket-1");
+    assert.equal(goal.isExplicitUserTask, true);
   } finally {
     manager.destroy();
   }
