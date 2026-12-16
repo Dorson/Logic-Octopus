@@ -49,13 +49,12 @@ test("network quantizer skips active nodes with null or malformed SDRs", () => {
     assert.match(result, new RegExp("0x" + toHex(expected)));
     assert.match(result, /skipped 3 active node\(s\) with invalid SDR/i);
     assert.doesNotMatch(result, /^(?:Fault:|Error:)/i);
+    assert.deepEqual(Array.from(validSDR.b), beforeB);
+    assert.deepEqual(Array.from(validSDR.i), beforeI);
   } finally {
     SDR.release(expected);
     SDR.release(validSDR);
   }
-
-  assert.deepEqual(Array.from(validSDR.b), beforeB);
-  assert.deepEqual(Array.from(validSDR.i), beforeI);
 });
 
 test("network quantizer returns a valid zero state when no active nodes have usable SDRs", () => {
