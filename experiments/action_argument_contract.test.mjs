@@ -111,6 +111,8 @@ test("ActionStream withholds ungroundable tasks without creating a retry loop", 
   assert.match(source, /const isUsageError =/);
   assert.match(source, /isUsageError \? null : this\._formulatePrerequisiteTask/);
   assert.match(source, /suspensionReason = "missing_required_tool_arguments"/);
+  assert.match(source, /suspendGoalForArgumentBlock\("tool_handler_rejected_arguments"/);
+  assert.ok(source.includes('withheldResult.replace(/^Fault: /, ""));
 });
 
 test("a later duplicate goal can reactivate an argument-blocked goal", async () => {

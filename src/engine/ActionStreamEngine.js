@@ -452,21 +452,26 @@ export class ActionStreamEngine {
       return { success: false, result: "Empty task", progressDelta: 0, nextStep: null };
     }
 
+    const suspendGoalForArgumentBlock = (reason, details = []) => {
+      if (!currentGoal || task.desc !== `Advance goal: ${currentGoal.desc}`) return;
+      currentGoal.suspended = true;
+      currentGoal.suspensionReason = reason;
+      currentGoal.suspensionDetails = details;
+      // GoalManager.getCurrentGoal() skips suspended goals. A duplicate goal
+      // submitted later clears this flag and allows a newly grounded retry.
+      this.agent?.metaprocess?.goalManager?.requestSave?.();
+    };
+
     // Last-mile guard also covers HTN/GoalManager queue entries that bypass
     // semantic goal grounding. Withhold invalid tasks before tool dispatch.
     const toolDefinition = ToolForge.registry.get(task.tool);
     const argumentValidation = validateToolArguments(toolDefinition, task.args);
     if (!argumentValidation.valid) {
       const withheldResult = formatMissingToolArguments(task.tool, argumentValidation);
-      if (currentGoal && task.desc === `Advance goal: ${currentGoal.desc}`) {
-        currentGoal.suspended = true;
-        currentGoal.suspensionReason = "missing_required_tool_arguments";
-        currentGoal.suspensionDetails = argumentValidation.missing;
-        this.agent?.metaprocess?.goalManager?.requestSave?.();
-      }
+      suspendGoalForArgumentBlock("missing_required_tool_arguments", argumentValidation.missing);
       bus.emit("SYS_LOG", {
         type: "WARN",
-        msg: `[Action Stream] Withheld ${task.tool}: ${withheldResult.replace(/^Fault:\\s*/, "")}`
+        msg: `[Action Stream] Withheld ${task.tool}: ${withheldResult.replace(/^Fault: /, "")}`
       });
       this.actionHistory.push({
         tool: task.tool,
@@ -480,7 +485,6 @@ export class ActionStreamEngine {
       if (this.actionHistory.length > this.maxActionHistory) this.actionHistory.shift();
       return { success: false, result: withheldResult, progressDelta: 0, nextStep: null, withheld: true };
     }
-
     this._isExecutingStream = true;
     const startTime = performance.now();
     const preStateSDR = (this.agent.ctxSDR || this.agent.workingMemory?.contextSDR)?.clone();
@@ -559,6 +563,12 @@ export class ActionStreamEngine {
 
       // 2. React to failure by Learning Prerequisites ("Learn what needs to be learned for the action")
       if (!success) {
+        // Legacy handlers without metadata can still return a usage string.
+        // Treat that as a blocked goal too; otherwise it would be selected again
+        // on every scheduler cycle even though no retry task was enqueued.
+        if (isUsageError) {
+          suspendGoalForArgumentBlock("tool_handler_rejected_arguments", [resStr.slice(0, 160)]);
+        }
         bus.emit("SYS_LOG", {
           type: "META",
           msg: isUsageError
