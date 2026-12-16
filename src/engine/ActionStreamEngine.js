@@ -741,36 +741,12 @@ export class ActionStreamEngine {
   _ingestEmpiricalActionOutcome(task, resStr, success, currentGoal, preStateSDR = null) {
     if (!resStr || typeof resStr !== "string") return;
 
-    // 1. Parse concrete filesystem entities from tool outputs
-    if (task.tool === "fs_list" && success) {
-      const lines = resStr.split("\n");
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (trimmed.startsWith("/")) {
-          // Add verified path node to graph
-          if (this.agent?.graph && !this.agent.graph.nodes.has(Sys.hash(trimmed))) {
-            const node = this.agent.graph.add(trimmed, 0.9);
-            if (node) {
-               node.flags |= 32; // FLAG_PROTECTED
-            }
-          }
-        }
-      }
-    }
+    // Filesystem paths and source URLs are locators, not semantic propositions.
+    // VFS owns filesystem inventory; the evidence ledger owns source provenance.
+    // Keep operational/episodic learning below, but do not inflate the semantic
+    // graph with raw paths or bare URLs that carry no claim content.
 
-    // 2. Parse Wikipedia URLs and concepts from web_search
-    if (task.tool === "web_search" && success) {
-      const urlMatches = resStr.match(/https?:\/\/[^\s\)]+/g);
-      if (urlMatches && urlMatches.length > 0) {
-        for (const url of urlMatches) {
-          if (this.agent?.graph && !this.agent.graph.nodes.has(Sys.hash(url))) {
-            this.agent.graph.add(url, 0.75);
-          }
-        }
-      }
-    }
-
-    // 3. Update Episodic Memory and World Forward Model
+    // Update Episodic Memory and World Forward Model
     if (this.agent?.episodicMemory && this.agent?.reasoning?.forwardModel) {
       const fm = this.agent.reasoning.forwardModel;
       const actionStr = `${task.tool} ${task.args || ""}`.trim();
