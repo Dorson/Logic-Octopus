@@ -296,7 +296,10 @@ export class NaturalLanguageSynthesizer {
     "truthfulness", "honesty", "altruism", "solidarity", "rapport", "insight",
     "compliance", "conformance", "obedience", "fulfillment", "fulfilment", "harm",
     "suffering", "epistemology", "agency", "autonomy", "reciprocity",
-    "humanity", "mankind", "humankind"
+    "humanity", "mankind", "humankind",
+    "water", "oxygen", "hydrogen", "nitrogen", "carbon", "helium", "steam",
+    "ice", "air", "smoke", "fire", "light", "electricity", "magnetism",
+    "gravity", "radiation"
   ]);
 
   static _COUNTABLE_ING_NOUNS = new Set([
@@ -908,7 +911,9 @@ export class NaturalLanguageSynthesizer {
     "modest", "immodest", "felicitous", "infelicitous", "benign", "apt", "fit", "keen",
     "lucid", "vivid", "terse", "crisp", "bold", "mild", "harsh", "brisk", "swift",
     "calm", "firm", "flat", "steep", "smooth", "rough", "vague", "bare", "mere",
-    "sheer", "utter", "frank", "plain", "sound", "inert", "adept", "astute", "adroit"
+    "sheer", "utter", "frank", "plain", "sound", "inert", "adept", "astute", "adroit",
+    "pivotal", "crucial", "vital", "marginal", "minimal", "maximal", "optimal",
+    "conceptual", "theoretical", "operational", "computational"
   ]);
 
   static _OPAQUE_ACRONYM_SET = new Set([
@@ -1344,7 +1349,15 @@ export class NaturalLanguageSynthesizer {
   static realizeSemanticFrame(frameStruct) {
     if (!frameStruct || !frameStruct.action) return null;
 
-    const { cleanVerb: rawAction, hasNegPrefix } = this._stripLeadingNegation(frameStruct.action.toLowerCase().trim());
+    const { cleanVerb: rawAction0, hasNegPrefix } = this._stripLeadingNegation(frameStruct.action.toLowerCase().trim());
+    const relationVerbMap = {
+      isomorphic_analogy: "resemble",
+      isomorphic_analogies: "resemble",
+      category_functor: "parallel",
+      structural_analogy: "mirror",
+      corresponds_to: "correspond to",
+    };
+    const rawAction = relationVerbMap[rawAction0] || (rawAction0.includes("_") ? rawAction0.replace(/_/g, " ") : rawAction0);
     const action = rawAction || "act";
     const roles = frameStruct.roles || {
       AGENT: frameStruct.agent || frameStruct.subject,

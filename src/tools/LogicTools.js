@@ -12,6 +12,7 @@ import { BitwiseSemanticSorter } from "../intel/BitwiseSemanticSorter.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
+import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
 
 export function registerLogicTools(forge) {
   forge._nat(
@@ -2052,18 +2053,18 @@ export function registerLogicTools(forge) {
             const msg = `Tool [${name}] successfully synthesized and deployed!\nTest Execution Time: ${execTime}ms\nTest Result: ${result}`;
             bus.emit("SYS_LOG", { type: "SYS", msg });
             if (forge.agent && typeof forge.agent.ingest === "function")
-              forge.agent.ingest(msg, 0.8);
+              forge.agent.ingest(msg, 0.8, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
           } else {
             const msg = `Tool [${name}] test succeeded, but deployment failed (possibly overwriting native tool or restricted pattern).`;
             bus.emit("SYS_LOG", { type: "ERR", msg });
             if (forge.agent && typeof forge.agent.ingest === "function")
-              forge.agent.ingest(msg, 0.8);
+              forge.agent.ingest(msg, 0.8, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
           }
         } else {
           const msg = `Tool [${name}] synthesis failed during testing.\nExecution Time: ${execTime}ms\nError: ${result}\nSelf-Correction needed.`;
           bus.emit("SYS_LOG", { type: "ERR", msg });
           if (forge.agent && typeof forge.agent.ingest === "function")
-            forge.agent.ingest(msg, 0.9);
+            forge.agent.ingest(msg, 0.9, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
 
           // Step 15: Self-Repairing Tool Synthesis
           if (

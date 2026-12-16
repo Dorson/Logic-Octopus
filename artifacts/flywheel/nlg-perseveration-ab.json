@@ -1,6 +1,6 @@
 {
   "mode": "candidate_vs_baseline",
-  "timestamp": "2026-12-15T02:11:12.933Z",
+  "timestamp": "2026-12-16T00:05:53.992Z",
   "baseline": {
     "label": "baseline",
     "timestamp": "2026-12-15T01:33:22.497Z",
@@ -365,16 +365,16 @@
   },
   "candidate": {
     "label": "candidate",
-    "timestamp": "2026-12-15T02:11:12.933Z",
-    "bootTimeMs": 8854.5,
+    "timestamp": "2026-12-16T00:05:53.991Z",
+    "bootTimeMs": 16807.8,
     "pageErrors": [],
     "latenciesMs": {
-      "thoughtChainP50": 46.6,
-      "thoughtChainP95": 135.5,
-      "semanticCloudP50": 3.1,
-      "semanticCloudP95": 6,
-      "workspaceOrchestrateP50": 7.2,
-      "workspaceOrchestrateP95": 8.1
+      "thoughtChainP50": 50,
+      "thoughtChainP95": 111.5,
+      "semanticCloudP50": 4.5,
+      "semanticCloudP95": 7.9,
+      "workspaceOrchestrateP50": 7.3,
+      "workspaceOrchestrateP95": 9.8
     },
     "selfTests": {
       "passed": 9,
@@ -438,8 +438,8 @@
     },
     "liveFeedAudit": {
       "totalFeedLines": 150,
-      "uniqueFeedLinesCount": 120,
-      "repetitionRatio": 0.2,
+      "uniqueFeedLinesCount": 112,
+      "repetitionRatio": 0.2533,
       "perseverationLogCount": 0,
       "governorNoOpCount": 0,
       "gwIgnitionCount": 0,
@@ -452,21 +452,21 @@
       "offDomainFeedHits": 0,
       "offDomainSamples": [],
       "recentLines": [
-        "[THK_CHAIN] [Thought Chain #14 Complete in 23.3ms | Status: INTERNAL_SUPPORT | Internal Progress: 0.86]\n  Tools Selected: [TEMPORAL_LOGIC]\n  Demand-Driven Core Updates: [logicCore]\n  Steps: 1 | Branches Evaluated: 3 | Mind-Changes: 0\n  Conclusion: Internally supported hypothesis: By stabilizing a vital entropy increase, epistemic boundary conditions within govern an oxygen throughout systemic causal models. Decision reached via TEMPORAL_LOGIC: ACCEPTED_BRANCH_ALPHA.\n  Next Seed: \"Explore associative implications of epistemic boundary conditions interconnected with topology\"",
-        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 8.2%, log-odds: -2.42, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
-        "[META] Global Workspace: Ignition in 'GoalManager' (By stabilizing a vital entropy increase, epistemic boundary conditions within govern an oxygen throughout systemic causal models. Consequently, this dynamic reinforces an entropy increase and an oxygen within active inferential reasoning.).",
-        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 73.8%, log-odds: 1.03, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
-        "[META] Global Workspace: Ignition in 'GoalManager' (By connecting with coherent materialism, steam generation governs functionalism across systemic causal models. Consequently, this dynamic interacts with materialism and functionalism within active inferential reasoning.).",
-        "[META] Global Workspace: Ignition in 'GoalManager' (Oxygen functions as an essential engine that modulates a biennium, thereby establishing balanced coherence. Consequently, this dynamic interacts with a biennium and a summer throughout active inferential reasoning.).",
-        "[META] Global Workspace: Ignition in 'GoalManager' (Entropy increase actively influences an emergent energy dissipation via the broader cognitive architecture. Consequently, this dynamic interacts with an energy dissipation and an arithmetic within systemic causal models.).",
-        "[META] Global Workspace: Ignition in 'GoalManager' (Epistemic boundary conditions within systematically reinforce intrinsic working memory via the broader cognitive architecture. Consequently, this dynamic stabilizes working memory and state trajectories within active inferential reasoning.).",
-        "[DRIVE] Drives (PID Allostasis): C:0.49 S:0.30 P:0.17 O:0.44 [Load: 0.07]",
-        "[WORKSPACE] OctetForestMentalSpace broadcasted multi-tier SDR (Density: 22/256, Coherence: 0.72, Entropy: 0.42, Φ_MIP: 0.000).",
-        "[THK] Octet Forest SIMD Option Cloud: [L3:domain sentence opposing -> L2:sentence opposing constraints -> L1:operational -> L0:procedure] (Confidence: 0.64, Plausibility: 45%, Cloud: 32 paths)",
-        "[META] SelfAwareness: Metacognitive resonance is 0.32 (Geodesic divergence: 0.94). Trajectory diverges from active goal context.",
-        "[SYS] Consolidation: Promoted 30 concepts from Working Memory to Semantic Neighbor Network.",
-        "[META] Global Workspace: Ignition in 'GoalManager' (Computation coherently drives an essential energy dissipation through the broader cognitive architecture. Consequently, this dynamic triggers an energy dissipation and a procedure via active inferential reasoning.).",
-        "[OBS] Sensory Sweep (Boredom: 95%): Sensory Sweep:\nTime: 2026-12-15T02:11:12.562Z\nMemory Usage: 289.92 MB\nSwarm Peers: 0\nGraph Nodes: 13170\nCurrent Goal: Harmonize the epistemic boundary conditions within entropy inc..."
+        "[INTERNAL_SUPPORT] Internal Consistency Assessment [GW_LiveAuditModule]: INTERNAL_SUPPORT (internal confidence: 100.0%, log-odds: 7.97, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal model checks support this representation. No independent claim verification was performed.",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Steam generation functions as a causal catalyst that sustains a temperature rise, thereby establishing balanced coherence. Consequently, this dynamic interacts with a temperature rise and an entropy increase within active inferential reasoning.).",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Temperature rise actively influences an underlying entropy increase within the broader cognitive architecture. Consequently, this dynamic interacts with an entropy increase and an energy dissipation across systemic causal models.).",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Cognitive stability systematically interacts with a dynamic ice melt relative to active inferential reasoning. Consequently, this dynamic reinforces an ice melt and a steam generation within the context of epistemic verification networks.).",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Entropy increase actively influences a fundamental temperature rise within the broader cognitive architecture. Consequently, this dynamic interacts with a temperature rise and an energy dissipation within systemic causal models.).",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Energy dissipation functions as an interconnected construct that sustains an entropy increase, thus supporting consistent stability. Consequently, this dynamic interacts with an entropy increase and a temperature rise across active inferential reasoning.).",
+        "[SWM] Feed compaction: suppressed 1 repeated entries (time window elapsed; span 15306ms). Latest sample: PeerJS disconnected from signaling server. Auto-reconnecting...",
+        "[DRIVE] Drives (PID Allostasis): C:0.49 S:0.30 P:0.18 O:0.44 [Load: 0.08]",
+        "[META] Global Workspace: Ignition in 'LiveAuditModule' (Computation coherently drives an adaptive energy dissipation within the broader cognitive architecture. Consequently, this dynamic triggers an energy dissipation and a procedure through active inferential reasoning.).",
+        "[ACT] [Action Stream] Executing: fs_list(/) for goal: \"Verify cognitive stability and system integrity\"",
+        "[OBS] [Action Result fs_list]: Files in VFS (/):\n/artifacts/epistemic_brief_art_1797379544129_20032f78.json\n/artifacts/epistemic_brief_art_1797379544129_20032f78.md\n/artifacts/epistemic_brief...",
+        "[GOAL] [Action Stream] Produced durable outcome artifact for goal \"Verify cognitive stability and system integrity\" -> /memory/artifacts.json & /memory/scratchpad.txt",
+        "[GOAL] Goal Completed: \"Verify cognitive stability and system integrity\"",
+        "[LOGIC] Loopy Belief Propagation: Converged across 673 nodes (Updated: 68, Bethe Free Energy: 1.304). Belief propagation cascade: Updating confidence on \"heat\" (delta +0.08) recalibrated 68 associated concept beliefs with Bethe Free Energy 1.304.",
+        "[MEMOIR_AUDIT] [Living Memoir Self-Audit] Corrected living memoir chapters referencing \"heat\" (Status: BELIEF_UPDATED, Belief: 0.61)."
       ]
     },
     "nlgQualityAudit": {
@@ -482,73 +482,71 @@
       "epizooticBlindGround": "epizootic"
     },
     "controlledSample": {
-      "poolDelta": -14,
+      "poolDelta": 2,
       "workspaceConceptsUsed": [
-        "epistemic boundary conditions within",
-        "epistemic boundary conditions within",
+        "ice melt",
         "steam generation",
-        "oxygen",
-        "entropy increase",
-        "epistemic boundary conditions within"
+        "temperature rise",
+        "cognitive stability",
+        "cognitive stability",
+        "entropy increase"
       ],
       "governorStatus": {
-        "iyr": 0.65625,
+        "iyr": 0.6875,
         "minEfficiencyThreshold": 0.22,
         "criticalThreshold": 0.1,
-        "totalInferences": 23,
-        "totalYields": 44,
+        "totalInferences": 24,
+        "totalYields": 48,
         "totalNoOpsInjected": 0,
         "totalStateResetsInjected": 0,
         "consecutiveLowRatioStreak": 0,
         "recentHistory": []
       },
       "continuousSeeds": [
-        "Explore associative implications of epistemic boundary conditions interconnected with computation",
-        "Explore associative implications of memory consolidation interconnected with allocation",
-        "Explore associative implications of causal invariant discovery interconnected with oxygen",
+        "Explore associative implications of cognitive stability interconnected with stasis",
+        "Explore associative implications of memory consolidation interconnected with style",
+        "Explore associative implications of causal invariant discovery interconnected with evidence",
         "Explore associative implications of opposing constraints interconnected with entropy increase",
-        "Explore associative implications of memory directory interconnected with style",
-        "Explore associative implications of epistemic boundary conditions interconnected with topology"
+        "Explore associative implications of cognitive stability interconnected with consistency",
+        "Explore associative implications of empirical evidence interconnected with notion"
       ],
       "thoughtOutputs": [
         {
           "prompt": "How do boundary conditions shape adaptive system stability",
           "distilled": "boundary conditions",
-          "conclusion": "Frontier exploration generated preliminary semantic constraints for boundary conditions (internal cloud coherence: 64.9%). Decision reached via TOPOLOGICAL_HYPERGRAPH_INFERENCE: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of boundary conditions interconnected with topology",
+          "conclusion": "Frontier exploration generated preliminary semantic constraints for boundary conditions (internal cloud coherence: 48.1%). Decision reached via FUZZY_LOGIC: ACCEPTED_BRANCH_BETA.",
+          "nextSeed": "Learn unknown concept: conditions",
           "cloudSent": "Boundary conditions intrinsically influence causal adaptive system stability via the broader cognitive architecture. Consequently, this dynamic governs working memory and an epistemic state by means of active inferential reasoning.",
           "cloudObjects": [
-            "working memory",
-            "epistemic state"
+            "Virtual",
+            "working memory"
           ],
           "cloudRelated": [
-            "working memory",
-            "epistemic state"
+            "Virtual",
+            "working memory"
           ]
         },
         {
           "prompt": "Compare memory consolidation with semantic graph compression",
           "distilled": "memory consolidation",
-          "conclusion": "Internally supported hypothesis: Memory consolidation intrinsically regulates dynamic architectures relative to active inferential reasoning. Consequently, this dynamic integrates architectures and state trajectories within systemic causal models. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of memory consolidation interconnected with style",
-          "cloudSent": "Memory consolidation systematically stabilizes dynamic semantic graph compression via active inferential reasoning. Consequently, this dynamic interacts with emergence and a steam generation via epistemic verification networks.",
+          "conclusion": "Internally supported hypothesis: By integrating a coherent epistemic state, memory consolidation manifests interconnected principles within active inferential reasoning. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_BETA.",
+          "nextSeed": "Explore associative implications of memory consolidation interconnected with defragmentation",
+          "cloudSent": "Memory consolidation functions as an intrinsic catalyst that interacts with semantic graph compression, thereby establishing balanced coherence. Consequently, this dynamic stabilizes heat and an ice melt via active inferential reasoning.",
           "cloudObjects": [
             "memory consolidation",
-            "semantic graph compression",
-            "architectures"
+            "semantic graph compression"
           ],
           "cloudRelated": [
             "memory consolidation",
-            "semantic graph compression",
-            "architectures"
+            "semantic graph compression"
           ]
         },
         {
           "prompt": "Explain why causal invariant discovery matters for autonomous reasoning",
           "distilled": "causal invariant discovery",
-          "conclusion": "Internally supported hypothesis: Causal invariant discovery functions as a fundamental principle that coordinates working memory, thus supporting consistent stability. Decision reached via CAUSAL_LOGIC: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of causal invariant discovery interconnected with man",
-          "cloudSent": "By transforming underlying autonomous reasoning, causal invariant discovery interacts with a tolerance throughout epistemic verification networks. Consequently, this dynamic regulates working memory and an epistemic state throughout empirical physical reality.",
+          "conclusion": "Internally supported hypothesis: Causal invariant discovery functions as a fundamental principle that coordinates working memory, thus supporting consistent stability. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_ALPHA.",
+          "nextSeed": "Explore associative implications of causal invariant discovery interconnected with evidence",
+          "cloudSent": "Causal invariant discovery functions as a fundamental catalyst that bridges autonomous reasoning, thereby establishing balanced coherence. Consequently, this dynamic generates heat and an ice melt via epistemic verification networks.",
           "cloudObjects": [
             "autonomous reasoning",
             "working memory"
@@ -561,7 +559,7 @@
         {
           "prompt": "What happens when opposing constraints act on a single system",
           "distilled": "opposing constraints",
-          "conclusion": "Frontier exploration generated preliminary semantic constraints for opposing constraints (internal cloud coherence: 47.2%). Decision reached via DIALECTIC_SYNTHESIS: ACCEPTED_BRANCH_ALPHA.",
+          "conclusion": "Frontier exploration generated preliminary semantic constraints for opposing constraints (internal cloud coherence: 47.2%). Decision reached via PROBABILISTIC_CLASSIFIER_LOGIC: ACCEPTED_BRANCH_ALPHA.",
           "nextSeed": "Learn unknown concept: opposing constraints",
           "cloudSent": "By shaping an underlying single system, opposing constraints reinforce working memory across epistemic verification networks.",
           "cloudObjects": [
@@ -576,31 +574,23 @@
         {
           "prompt": "Describe how empirical evidence resolves theoretical ambiguity",
           "distilled": "empirical evidence",
-          "conclusion": "Internally supported hypothesis: Empirical evidence dynamically synthesizes causal working memory by means of the broader cognitive architecture. Decision reached via LANGUAGE_SYNTAX_MODEL: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of empirical evidence interconnected with mind",
-          "cloudSent": "Empirical evidence systematically stabilizes a structural theoretical ambiguity within active inferential reasoning. Consequently, this dynamic transforms an entropy increase and an oxygen within epistemic verification networks.",
+          "conclusion": "Internally supported hypothesis: By interacting with a dynamic peace, empirical evidence stabilizes architectures across systemic causal models. Decision reached via TOPOLOGICAL_HYPERGRAPH_INFERENCE: ACCEPTED_BRANCH_ALPHA.",
+          "nextSeed": "Explore associative implications of empirical evidence interconnected with testimony",
+          "cloudSent": "Empirical evidence reciprocally stabilizes a structural theoretical ambiguity by means of the broader cognitive architecture. Consequently, this dynamic governs an ice melt and a steam generation within active inferential reasoning.",
           "cloudObjects": [
-            "entropy increase",
-            "oxygen",
-            "trees",
-            "steam generation",
-            "computation",
-            "energy dissipation"
+            "working memory",
+            "epistemic state"
           ],
           "cloudRelated": [
-            "entropy increase",
-            "oxygen",
-            "trees",
-            "steam generation",
-            "computation",
-            "energy dissipation"
+            "working memory",
+            "epistemic state"
           ]
         },
         {
           "prompt": "Catalog memory directory for active artifacts",
           "distilled": "memory directory",
-          "conclusion": "Internally supported hypothesis: Memory directory coherently regulates a fundamental epistemic state across the broader cognitive architecture. Decision reached via PROBABILISTIC_CLASSIFIER_LOGIC: ACCEPTED_BRANCH_ALPHA.",
-          "nextSeed": "Explore associative implications of memory directory interconnected with registers",
+          "conclusion": "Internally supported hypothesis: Memory directory coherently regulates a fundamental epistemic state across the broader cognitive architecture. Decision reached via MEMORY_KNOWLEDGE_RETRIEVAL: ACCEPTED_BRANCH_BETA.",
+          "nextSeed": "Explore associative implications of memory directory interconnected with virtualmemory",
           "cloudSent": "Catalog memory directory for active artifacts adaptively generates vital structural mechanisms relative to the broader cognitive architecture. Consequently, this dynamic coordinates state trajectories and structural relations within the context of systemic causal models.",
           "cloudObjects": [
             "memory directory",
@@ -636,9 +626,9 @@
     "gateImprovement": 10,
     "perseverationLogDelta": 0,
     "governorNoOpDelta": -2,
-    "repetitionRatioDelta": -0.0533,
+    "repetitionRatioDelta": 0,
     "truncatedDistillDelta": -1,
-    "thoughtChainP95DeltaMs": -293.8,
-    "semanticCloudP95DeltaMs": 2.8
+    "thoughtChainP95DeltaMs": -317.8,
+    "semanticCloudP95DeltaMs": 4.7
   }
 }

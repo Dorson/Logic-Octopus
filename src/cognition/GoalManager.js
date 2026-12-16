@@ -16,6 +16,11 @@ import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { notifyCortexesForStoredGoal } from "./GoalCortexNotifier.js";
+import {
+  INGEST_PROVENANCE,
+  isSyntheticGoalBoilerplate,
+  extractCanonicalTopic,
+} from "./ProvenanceGate.js";
 
 export class GoalManager {
   constructor(agent) {
@@ -308,14 +313,27 @@ export class GoalManager {
     }
 
     const sdr = SDR.simHash(description);
+    const canonicalTopic = extractCanonicalTopic(description);
+    const isSyntheticGoal = Boolean(
+      !userTaskTicket &&
+      (
+        isSyntheticGoalBoilerplate(description) ||
+        drive === "logic_consistency" ||
+        drive === "synthesis" ||
+        drive === "empirical_hypothesis_testing" ||
+        drive === "proactive_operational_action" ||
+        (typeof drive === "string" && drive.startsWith("internal"))
+      )
+    );
 
-    // Ingest the goal description to allow semantic reflection and comprehension (skip internal metaprocess goals)
-    if (this.agent && this.agent.knowledge && drive !== "logic_consistency" && (!drive || !drive.startsWith("internal"))) {
+    // Ingest only substantive external/user goal descriptions (skip synthetic template & internal self-echo goals)
+    if (this.agent && this.agent.knowledge && !isSyntheticGoal) {
       this.agent.knowledge.ingest(description, priority, 0);
     }
 
     let adjustedPriority = priority;
-    // Check for duplicates using hybrid Cosine & Poincaré Hyperbolic Geodesic Distance
+    // Check for duplicates using hybrid Cosine & Poincaré Hyperbolic Geodesic Distance,
+    // plus canonical-topic deduplication for synthetic/boilerplate goals.
     // Opposing actions (e.g. enable vs disable) are NOT duplicates!
     const descLower = description.toLowerCase();
     const descTokens = Sys.tokenize(descLower);
@@ -335,8 +353,21 @@ export class GoalManager {
         (descLower.startsWith("not ") !== gDescLower.startsWith("not "));
 
       if (!isOppositeAction) {
+        const gCanonical = g.canonicalTopic || extractCanonicalTopic(g.desc || "");
+        const gIsSynthetic = Boolean(
+          g.isSyntheticGoal ||
+          isSyntheticGoalBoilerplate(g.desc || "") ||
+          (typeof g.drive === "string" && (g.drive.startsWith("internal") || g.drive === "synthesis" || g.drive === "logic_consistency"))
+        );
+        const canonicalMatch = Boolean(
+          isSyntheticGoal &&
+          gIsSynthetic &&
+          canonicalTopic &&
+          canonicalTopic.length >= 3 &&
+          gCanonical === canonicalTopic
+        );
         const hybridSim = g.sdr.hybridSimilarity(sdr);
-        if (hybridSim > 0.88) {
+        if (hybridSim > 0.88 || canonicalMatch) {
           g.suspended = false;
           if (commitment) g.commitment = commitment;
           if (priority > g.priority) {
@@ -363,6 +394,8 @@ export class GoalManager {
       priority: typeof adjustedPriority !== "undefined" ? adjustedPriority : priority,
       created: Date.now(),
       desc: description,
+      canonicalTopic,
+      isSyntheticGoal,
       actionHistory: [], // Track actions for Macro-Chunking
       subGoals: [],
       parentId,
@@ -1385,13 +1418,8 @@ export class GoalManager {
           if (!b.oIds || !b.oIds.includes(a.id)) {
              const nonConceptLbl = /^(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|hundred|thousand|\d+(?:\.\d+)?|increase|increases|decrease|decreases|reduce|reduces|gain|gains|cause|causes|create|creates|rise|rises|rising|rose|fall|falls|falling|fell|melt|melts|melting|melted|drop|drops|dropping|dropped|grow|grows|growing|grew|burn|burns|burning|burned|core|inferential|basic|general|various|multiple)$/i;
              if (nonConceptLbl.test(String(a.lbl || "").trim()) || nonConceptLbl.test(String(b.lbl || "").trim())) continue;
-             this._goalCycleIdx = ((this._goalCycleIdx || 0) + 1) | 0;
-             const goalImperative = NaturalLanguageSynthesizer.synthesizeGoalImperative(
-               `reconcile ${a.lbl} and ${b.lbl}`,
-               this.agent,
-               this._goalCycleIdx,
-             );
-             await this.addGoal(goalImperative, 0.3);
+             const goalImperative = `Reconcile semantic relationship between ${a.lbl} and ${b.lbl}`;
+             await this.addGoal(goalImperative, 0.3, null, null, null, "logic_consistency");
              return; // One reflected goal per audit cycle
           }
         }
@@ -1840,7 +1868,7 @@ export class GoalManager {
         const failureMsg = `Failed to achieve goal: "${goal.desc}". The current approach was ineffective after ${goal.attempts} attempts.`;
         bus.emit("SYS_LOG", { type: "OBS", msg: failureMsg });
         if (this.agent && typeof this.agent.ingest === "function") {
-          this.agent.ingest(failureMsg, 0.9);
+          this.agent.ingest(failureMsg, 0.9, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
         }
 
         // Step 44: Autonomous Tool Synthesis for highly stagnant goals
@@ -2172,8 +2200,11 @@ export class GoalManager {
 
         const goalDesc = this._formulateGoal(best.node.lbl, agent);
         let dynamicPriority = Math.max(0.45, Math.min(0.95, 0.5 + best.utility * 0.45));
-        if (agent.voi && typeof agent.voi.computeTaskVoI === "function") {
-          const voiReport = agent.voi.computeTaskVoI(goalDesc, "goal_evaluation", best.node.sdr);
+        const voiEngine = (agent.voi && typeof agent.voi.computeTaskVoI === "function")
+          ? agent.voi
+          : ((agent.voiCalculator && typeof agent.voiCalculator.computeTaskVoI === "function") ? agent.voiCalculator : null);
+        if (voiEngine) {
+          const voiReport = voiEngine.computeTaskVoI(goalDesc, "goal_evaluation", best.node.sdr);
           if (voiReport && typeof voiReport.priority === "number") {
             dynamicPriority = Math.max(0.4, Math.min(0.98, voiReport.priority / 3.5));
           }
@@ -2188,8 +2219,8 @@ export class GoalManager {
             if (sequence && sequence.length > 0) {
               for (const step of sequence) {
                 let stepPriority = step.priority || 1.5;
-                if (agent.voi) {
-                  const stepVoI = agent.voi.computeTaskVoI(step.desc, step.tool, best.node.sdr);
+                if (voiEngine) {
+                  const stepVoI = voiEngine.computeTaskVoI(step.desc, step.tool, best.node.sdr);
                   if (stepVoI && typeof stepVoI.priority === "number") {
                     stepPriority = stepVoI.priority;
                   }
@@ -2203,8 +2234,8 @@ export class GoalManager {
             const actionProposal = agent.actionStream.groundGoalToAction(goalDesc, best.node.sdr);
             if (actionProposal && actionProposal.tool) {
               let actionPriority = 1.5;
-              if (agent.voi) {
-                const actionVoI = agent.voi.computeTaskVoI(goalDesc, actionProposal.tool, best.node.sdr);
+              if (voiEngine) {
+                const actionVoI = voiEngine.computeTaskVoI(goalDesc, actionProposal.tool, best.node.sdr);
                 if (actionVoI && typeof actionVoI.priority === "number") {
                   actionPriority = actionVoI.priority;
                 }

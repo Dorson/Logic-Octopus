@@ -1,0 +1,230 @@
+{
+  "generatedAt": "2026-12-15T23:51:22.914Z",
+  "baseline": {
+    "label": "baseline",
+    "bootTimeMs": 7750.5,
+    "liveAuditMs": 30000,
+    "pageErrors": [],
+    "liveFeedAudit": {
+      "totalEvents": 980,
+      "uniqueNormEvents": 409,
+      "domLineCount": 150,
+      "tagCounts": {
+        "DRIVE": 84,
+        "INTERNAL_REFUTATION": 6,
+        "EPISTEMIC": 6,
+        "INTERPLAY": 167,
+        "GOAL": 93,
+        "ACT": 26,
+        "OBS": 19,
+        "LOGIC": 11,
+        "META": 236,
+        "WARN": 4,
+        "MEM": 20,
+        "SWM": 1,
+        "HTN": 14,
+        "WORKSPACE": 1,
+        "THK": 91,
+        "VERIFY_PENDING": 78,
+        "SYS": 27,
+        "CURRICULUM_PROBE": 6,
+        "THK_SELECT": 6,
+        "THK_CHAIN": 12,
+        "COMPOSITION_QA": 6,
+        "EXPERIENCE": 6,
+        "VFS": 18,
+        "ARTIFACT": 6,
+        "BIT": 4,
+        "OPT": 3,
+        "GRAPH": 5,
+        "TDA": 5,
+        "DEBATE": 18,
+        "FLYWHEEL": 1
+      },
+      "memChunkTelemetryLeaks": [],
+      "newGoalSum": 86,
+      "evictedGoalSum": 50,
+      "activeGoalCount": 32,
+      "badDelegatorCuriosityGoalsCount": 0,
+      "telemetryActiveGoals": [],
+      "malformedWebSearchCount": 1,
+      "malformedWebSearchSamples": [
+        "[Action Stream] Executing: web_search(Synthesize the memory consolidation gates within pivotal) for goal: \"Search web knowledge for fallback information on \"Synthesize the memory consolidation gates within pivotal\"\""
+      ],
+      "malformedBitInferCount": 0,
+      "malformedBitInferSamples": [],
+      "reflectionRawRelLeakCount": 4,
+      "reflectionLeakSamples": [
+        "Linguistic Flywheel Reflection: Heat isomorphic_analogies a boiling water.",
+        "Linguistic Flywheel Reflection: Heat isomorphic_analogies a boiling water.",
+        "Linguistic Flywheel Reflection: Heat isomorphic_analogies a boiling water.",
+        "Linguistic Flywheel Reflection: Heat isomorphic_analogies an oxygen."
+      ],
+      "wmTelemetryHits": [
+        "Mozilla",
+        "Gecko"
+      ],
+      "graphTelemetryHits": [
+        "mozilla",
+        "gecko"
+      ],
+      "hierTelemetryHits": [
+        "Linux x86 AppleWebKit.",
+        "KHTML like Gecko HeadlessChrome.",
+        "VFS Files Reconcile the memory consolidation gates for space Harmonize the epistemic boundary conditions for Memory Observation explore Time Mozilla Linux",
+        "like Gecko Safari Memory Limit Swarm Reconcile consolidation gates space Harmonize epistemic boundary conditions Observation from env explore Time 15T23."
+      ],
+      "scalarSeries": [
+        {
+          "t": 0,
+          "entropy": 0.2209,
+          "coherence": 0.63,
+          "wisdom": 0,
+          "goals": 0,
+          "graphNodes": 13005,
+          "wmNodes": 0,
+          "hierNodes": 1
+        },
+        {
+          "t": 5,
+          "entropy": 0.2171,
+          "coherence": 0.88,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13067,
+          "wmNodes": 6,
+          "hierNodes": 32
+        },
+        {
+          "t": 10,
+          "entropy": 0.2148,
+          "coherence": 0.98,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13120,
+          "wmNodes": 0,
+          "hierNodes": 54
+        },
+        {
+          "t": 15,
+          "entropy": 0.2148,
+          "coherence": 0.98,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13136,
+          "wmNodes": 8,
+          "hierNodes": 57
+        },
+        {
+          "t": 20,
+          "entropy": 0.2148,
+          "coherence": 0.98,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13159,
+          "wmNodes": 0,
+          "hierNodes": 79
+        },
+        {
+          "t": 25,
+          "entropy": 0.2135,
+          "coherence": 0.98,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13192,
+          "wmNodes": 0,
+          "hierNodes": 83
+        },
+        {
+          "t": 30,
+          "entropy": 0.2113,
+          "coherence": 0.98,
+          "wisdom": 0,
+          "goals": 32,
+          "graphNodes": 13216,
+          "wmNodes": 30,
+          "hierNodes": 105
+        }
+      ],
+      "sampleEvents": [
+        "[DRIVE] Drives (PID Allostasis): C:0.50 S:0.30 P:0.19 O:0.40 [Load: 0.00]",
+        "[INTERNAL_REFUTATION] Internal Consistency Assessment [GW_DriveEngine]: INTERNAL_REFUTATION (internal confidence: 3.9%, log-odds: -3.21, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal model checks found inconsistency (Weak bitwise entailment (0.00); High Hopfield energy dissonance (0.0); Outside active geometric convex hull boundary (OOD distance)); this does not independently disprove the external claim.",
+        "[EPISTEMIC] Internal representation update: applied Bitwise Method of Difference using a candidate counterexample. This is not independent proof that the external claim is false.",
+        "[INTERPLAY] [Logic] cortex responded with confidence 0.40: \"Logical coherence score: 0.40\"",
+        "[INTERPLAY] [Memory] cortex responded with confidence 0.65: \"Novel experiential concept.\"",
+        "[INTERPLAY] [Compassion] cortex responded with confidence 0.92: \"Compassionate core alignment affirmed.\"",
+        "[INTERPLAY] [Decision] cortex responded with confidence 0.50: \"Decision utility alignment: 0.50\"",
+        "[INTERPLAY] [Discovery] cortex responded with confidence 0.95: \"Discovery exploration value: 0.98\"",
+        "[INTERPLAY] [WorldModel] cortex responded with confidence 0.85: \"Forward model transition confidence: 0.85\"",
+        "[INTERPLAY] [Language] cortex responded with confidence 0.88: \"Linguistic clarity and construction frame aligned.\"",
+        "[INTERPLAY] Consensus MAP synthesis complete for [GoalManager]. Peers: 7. Avg Confidence: 0.74. Epistemic Entropy: 0.618. Realized: \"Memory, Compassion, Discovery, WorldModel, Language evaluate coherent alignment while Logic (0.40), Decision (0.50) flagged caution.\"",
+        "[INTERPLAY] ❓ [Memory] cortex asked [Logic]: \"Episodic memory is faint. Logic cortex, can you verify if this is logically entailed?\"",
+        "[INTERPLAY] 💡 [Logic] cortex answered [Memory]: \"Weakly entailed; lacks contextual support.\" (score: 0.00)",
+        "[INTERPLAY] [GoalManager] cortex proposed thought: \"Catalog memory directory for active artifacts\".",
+        "[GOAL] GoalManager: 1 new goals set in last cycle. (Latest: \"Catalog memory directory for active a...\")"
+      ],
+      "tailEvents": [
+        "[DRIVE] Drives (PID Allostasis): C:0.50 S:0.30 P:0.25 O:0.43 [Load: 0.21]",
+        "[THK] Octet Forest SIMD Option Cloud: [L3:domain sentence synthesized -> L2:sentence synthesized invariant -> L1:testing -> L0:antiserum] (Confidence: 0.60, Plausibility: 41%, Cloud: 32 paths)",
+        "[VERIFY_PENDING] Internal Consistency Assessment [GW_GoalManager]: INCONCLUSIVE (internal confidence: 28.8%, log-odds: -0.91, spuriousness: 0.0%). Claim truth remains UNVERIFIED. Internal checks are inconclusive; this claim remains unverified.",
+        "[META] Global Workspace: Ignition in 'GoalManager' (Causal dependency bindings function as a fundamental catalyst that synthesizes working memory, thereby establishing balanced coherence. Consequently, this dynamic stabilizes working memory and an epistemic state across active inferential reasoning.).",
+        "[SYS] Consolidation: Promoted 21 concepts from Working Memory to Semantic Neighbor Network.",
+        "[ACT] [Action Stream] Executing: env_explore() for goal: \"Integrate the epistemic boundary conditions within artifacts\"",
+        "[OBS] [Action Result env_explore]: Time: 2026-12-15T23:51:22.524Z\nUserAgent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36\nMemo...",
+        "[META] Contextual Novelty Cloud: [Memory] (Peak Novelty: 1.00, Info Gain: 1.00, Cloud: 4 terms) -> Sparked Epistemic Exploration.",
+        "[MEM] Chunked paragraph: Synthesize epistemic boundary conditions across graph Consolidate state space trajectories Observati...",
+        "[META] Contextual Novelty Cloud: [Memory] (Peak Novelty: 0.95, Info Gain: 0.97, Cloud: 3 terms) -> Sparked Epistemic Exploration.",
+        "[META] Contextual Novelty Cloud: [Peers] (Peak Novelty: 0.95, Info Gain: 0.96, Cloud: 3 terms) -> Sparked Epistemic Exploration.",
+        "[META] Contextual Novelty Cloud: [Memory] (Peak Novelty: 1.00, Info Gain: 1.00, Cloud: 4 terms) -> Sparked Epistemic Exploration.",
+        "[META] Contextual Novelty Cloud: [graph] (Peak Novelty: 0.95, Info Gain: 0.96, Cloud: 1 terms) -> Sparked Epistemic Exploration.",
+        "[GOAL] Task Enqueued [env_explore] (Priority: 1.0): Integrate the epistemic boundary conditions for graph",
+        "[META] Contextual Novelty Cloud: [Memory] (Peak Novelty: 1.00, Info Gain: 1.00, Cloud: 3 terms) -> Sparked Epistemic Exploration."
+      ]
+    },
+    "controlledScenarios": {
+      "scenarioA": {
+        "telemetryPayloadLen": 141,
+        "telemetryLeakedIntoGraph": true,
+        "telemetryLeakedIntoWM": true,
+        "telemetryLeakedIntoHier": true,
+        "actionStatsIncremented": true
+      },
+      "scenarioB": {
+        "userLatencyMs": 84.8,
+        "userReplyLen": 79,
+        "userConceptPreserved": true
+      },
+      "scenarioC": {
+        "baseGoalsBefore": 32,
+        "distinctThermoGoals": 3,
+        "opposingPreserved": true
+      },
+      "scenarioD": {
+        "groundedSearch": {
+          "tool": "bit_recall_memory",
+          "args": "",
+          "confidence": 0.2218874929350166,
+          "rationale": "Grounded via semantic reranking to [bit_recall_memory] (match 0.20)"
+        },
+        "searchQueryClean": false,
+        "groundedGap": {
+          "tool": "bit_infer",
+          "args": "ual analogy: heat isomorphic_analogies an oxygen",
+          "confidence": 0.85,
+          "rationale": "Grounded conceptual gap exploration for ual analogy: heat isomorphic_analogies an oxygen"
+        },
+        "gapClean": false,
+        "analogySurface": "Heat isomorphic_analogies a boiling water.",
+        "analogySurfaceClean": false
+      },
+      "scenarioE": {
+        "entBefore": 0.2113,
+        "entAfter": 0.2113,
+        "wisBefore": 0,
+        "wisAfter": 0,
+        "wisdomNonDegrading": true
+      },
+      "poolDelta": 0
+    }
+  }
+}

@@ -17,6 +17,10 @@ import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesi
 import { BitwiseFuzzyLogicGate, BelnapState } from "../intel/BitwiseFuzzyLogicGate.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
+import {
+  INGEST_PROVENANCE,
+  extractWorldFactsFromToolResult,
+} from "../cognition/ProvenanceGate.js";
 
 const UI = {
   memoryLimit: 25000,
@@ -1111,7 +1115,10 @@ export class CognitionManager {
       try {
         const res = await ToolForge.use("web_search", topic);
         if (res && typeof res === "string") {
-          a.ingest(res, 0.6);
+          const worldFacts = extractWorldFactsFromToolResult("web_search", res);
+          if (worldFacts) {
+            a.ingest(worldFacts, 0.6, 0, { provenance: INGEST_PROVENANCE.WORLD_FACT });
+          }
         }
       } catch (err) {
         console.warn("AutonomousStudyCycle error:", err);

@@ -6,6 +6,12 @@ import { bus } from "../bus.js";
 import { VFS } from "../vfs.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import {
+  INGEST_PROVENANCE,
+  TELEMETRY_TOOLS,
+  extractWorldFactsFromToolResult,
+  extractCanonicalTopic,
+} from "../cognition/ProvenanceGate.js";
 
 /**
  * ActionStreamEngine
@@ -231,11 +237,12 @@ export class ActionStreamEngine {
 
     const searchMatch = lower.match(/(?:search|find out about|research|look up|inquire on)\s+(.+)/);
     if (searchMatch && ToolForge.registry.has("web_search")) {
+      const cleanedQuery = extractCanonicalTopic(searchMatch[1]) || searchMatch[1].trim();
       return {
         tool: "web_search",
-        args: searchMatch[1].trim(),
+        args: cleanedQuery,
         confidence: 0.88,
-        rationale: `Grounded web search inquiry for ${searchMatch[1]}`
+        rationale: `Grounded web search inquiry for ${cleanedQuery}`
       };
     }
 
@@ -273,14 +280,15 @@ export class ActionStreamEngine {
       };
     }
 
-    // Conceptual gap exploration
-    const gapMatch = lower.match(/(?:explore conceptual gap|analyze concept)\s*:?\s*(.+)/);
+    // Conceptual gap exploration (word boundary prevents matching 'conceptual' as 'concept' + 'ual ...')
+    const gapMatch = lower.match(/(?:explore conceptual gap|analyze conceptual analogy|analyze concept)\b\s*:?\s*(.+)/);
     if (gapMatch && ToolForge.registry.has("bit_infer")) {
+      const cleanConcept = extractCanonicalTopic(gapMatch[1]) || gapMatch[1].trim();
       return {
         tool: "bit_infer",
-        args: gapMatch[1].trim(),
+        args: cleanConcept,
         confidence: 0.85,
-        rationale: `Grounded conceptual gap exploration for ${gapMatch[1]}`
+        rationale: `Grounded conceptual gap exploration for ${cleanConcept}`
       };
     }
 
@@ -377,6 +385,8 @@ export class ActionStreamEngine {
       return "fast";
     }
     if (tool === "web_search") {
+      const canonical = extractCanonicalTopic(textLower);
+      if (canonical) return canonical;
       const tokens = Sys.tokenize(textLower).filter(t => !Sys.stopWords?.has(t) && t.length > 2);
       return tokens.slice(0, 3).join(" ") || "hyperdimensional computing";
     }
@@ -495,9 +505,18 @@ export class ActionStreamEngine {
         msg: `[Action Result ${task.tool}]: ${resStr.slice(0, 160)}${resStr.length > 160 ? "..." : ""}`
       });
 
-      // 1. Ingest observation into working memory and update empirical world models
+      // 1. Provenance-quarantined observation ingestion + empirical world model update
       if (resStr && resStr.length > 5 && !resStr.startsWith("Fault:")) {
-        this.agent.ingest(`Observation from ${task.tool}: ${resStr.slice(0, 300)}`, 0.8);
+        if (!task.telemetryOnly && !TELEMETRY_TOOLS.has(task.tool)) {
+          if (task.tool === "web_search" || task.tool === "web_fetch") {
+            const worldFacts = extractWorldFactsFromToolResult(task.tool, resStr);
+            if (worldFacts) {
+              this.agent.ingest(worldFacts, 0.8, 0, { provenance: INGEST_PROVENANCE.WORLD_FACT });
+            }
+          } else {
+            this.agent.ingest(`Observation from ${task.tool}: ${resStr.slice(0, 300)}`, 0.8);
+          }
+        }
         this._ingestEmpiricalActionOutcome(task, resStr, success, currentGoal, preStateSDR);
       }
 
@@ -633,10 +652,11 @@ export class ActionStreamEngine {
 
     // Prerequisite: Web fetch / network failure -> search knowledge or review scratchpad
     if (tool === "web_fetch" && (err.includes("failed") || err.includes("error") || err.includes("network"))) {
+      const searchTopic = extractCanonicalTopic(failedTask.desc) || "cognitive architecture";
       return {
         tool: "web_search",
-        args: failedTask.desc || "cognitive architecture",
-        desc: `Search web knowledge for fallback information on "${failedTask.desc || "topic"}"`
+        args: searchTopic,
+        desc: `Search web knowledge for fallback information on "${searchTopic}"`
       };
     }
 

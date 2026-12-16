@@ -15,6 +15,7 @@ import { ThoughtLogger } from "./ThoughtLogger.js";
 import { VM } from "../VM.js";
 import { SDR } from "../core/structs.js";
 import { processManager } from "../core/ProcessManager.js";
+import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
 
 export class MetaprocessController {
   constructor(agent) {
@@ -1551,14 +1552,14 @@ export class MetaprocessController {
                   `Executed [${task.tool}] with args [${task.args || ""}]. Result: ${res}`,
                 );
                 if (res && typeof res === "string" && res.length > 0 && !res.startsWith("Fault:")) {
-                  this.agent.ingest(res, 0.6);
+                  this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
                   if (typeof this.agent.executeActions === "function") {
                     try {
                       let actionResults = await this.agent.executeActions(res);
                       if (actionResults && actionResults.length > 0) {
                         let observation = `Observation from ${task.tool}: ${actionResults.join("; ")}`;
                         bus.emit("SYS_LOG", { type: "OBS", msg: observation });
-                        this.agent.ingest(observation, 0.8);
+                        this.agent.ingest(observation, 0.8, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
                       }
                     } catch (e) {}
                   }
@@ -1597,7 +1598,7 @@ export class MetaprocessController {
               let res = await ToolForge.use(selectedTool, args);
               bus.emit("SYS_LOG", { type: "THK", msg: String(res || "") });
               if (res && typeof res === "string") {
-                this.agent.ingest(res, 0.6);
+                this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
               }
             }
           }
@@ -1688,13 +1689,13 @@ export class MetaprocessController {
           let res = await ToolForge.use("bit_autonomous_goal_generation", "");
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           await Sys.yield();
-          if (res && typeof res === "string") this.agent.ingest(res, 0.6);
+          if (res && typeof res === "string") this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
         } else if (r < 0.5) {
           // Step 192: Autonomous Environment Discovery
           let res = await ToolForge.use("bit_browser_audit", "navigator");
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           await Sys.yield();
-          if (res && typeof res === "string") this.agent.ingest(res, 0.5);
+          if (res && typeof res === "string") this.agent.ingest(res, 0.5, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
         } else if (r < 0.8) {
           // CS Upgrade: Semantic Frontier Exploration (replacing naive uniform random walk)
           // Anchors pathfinding from an active focus node and locates a candidate on the semantic frontier (geodesic distance & contrast).
@@ -1752,7 +1753,7 @@ export class MetaprocessController {
               bus.emit("SYS_LOG", { type: "THK", msg: `[Semantic Frontier Exploration] Bridging: ${startNode.lbl} <-> ${frontierNode.lbl} | Result: ${res}` });
               await Sys.yield();
               if (res && typeof res === "string" && !res.includes("No path found")) {
-                this.agent.ingest(res, 0.65);
+                this.agent.ingest(res, 0.65, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
               }
             }
           }
@@ -1903,7 +1904,7 @@ export class MetaprocessController {
             let res = await ToolForge.use("bit_cluster", targetConcept);
             bus.emit("SYS_LOG", { type: "THK", msg: res });
             if (res && typeof res === "string" && !res.includes("unknown") && !res.includes("failed")) {
-              this.agent.ingest(res, 0.6);
+              this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
             }
           }
         } else if (selectedIdx === 1) {
@@ -1919,18 +1920,18 @@ export class MetaprocessController {
           );
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           if (res && typeof res === "string" && !res.includes("Error") && !res.includes("failed")) {
-            this.agent.ingest(res, 0.6);
+            this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
           }
         } else if (selectedIdx === 3) {
           let res = await ToolForge.use("bit_inner_monologue", "");
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           if (res && typeof res === "string" && !res.includes("Error") && !res.includes("failed")) {
-            this.agent.ingest(res, 0.6);
+            this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
             let actionResults = await this.agent.executeActions(res);
             if (actionResults && actionResults.length > 0) {
               let observation = `Observation from spontaneous action: ${actionResults.join("; ")}`;
               bus.emit("SYS_LOG", { type: "OBS", msg: observation });
-              this.agent.ingest(observation, 0.8);
+              this.agent.ingest(observation, 0.8, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
             }
           }
         } else if (selectedIdx === 4) {
@@ -1957,7 +1958,7 @@ export class MetaprocessController {
             let res = await ToolForge.reflectAndSynthesize();
             bus.emit("SYS_LOG", { type: "THK", msg: res });
             if (res && typeof res === "string" && (res.includes("Synthesized") || res.includes("Created")) && !res.includes("Insufficient") && !res.includes("Error") && !res.includes("failed")) {
-              this.agent.ingest(res, 0.6);
+              this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
             }
           }, "Tool Discovery");
         } else if (selectedIdx === 9) {
@@ -1965,14 +1966,14 @@ export class MetaprocessController {
           let res = await ToolForge.use("bit_generate_hypothesis", "");
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           if (res && typeof res === "string" && !res.includes("Error") && !res.includes("failed")) {
-            this.agent.ingest(res, 0.7);
+            this.agent.ingest(res, 0.7, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
           }
         } else {
           // Fallback
           let res = await ToolForge.use("bit_infer", "");
           bus.emit("SYS_LOG", { type: "THK", msg: res });
           if (res && typeof res === "string" && !res.includes("Error") && !res.includes("failed")) {
-            this.agent.ingest(res, 0.6);
+            this.agent.ingest(res, 0.6, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
           }
         }
 
@@ -2180,11 +2181,11 @@ export class MetaprocessController {
       if (topHole && topHole.persistence > 20 && this.goalManager && typeof this.goalManager.addGoal === "function") {
         this._curiosityGoalCycle = ((this._curiosityGoalCycle || 0) + 1) | 0;
         const goalDesc = NaturalLanguageSynthesizer.synthesizeGoalImperative(
-          "topological semantic cavity around memory voids",
+          "topological cavity",
           this.agent,
           this._curiosityGoalCycle,
         );
-        this.goalManager.addGoal(goalDesc, 0.75, null, "CURIOSITY_TDA");
+        this.goalManager.addGoal(goalDesc, 0.75, null, null, null, "internal_curiosity_tda");
         bus.emit("SYS_LOG", {
           type: "META",
           msg: `Metaprocess TDA Curiosity: Spawning goal for persistent H1 topological cavity (Persistence: ${topHole.persistence}).`

@@ -1,5 +1,6 @@
 import { VFS } from "../vfs.js";
 import { UI } from "../UI.js";
+import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
 export function registerWebTools(forge) {
   forge._nat(
     "env_explore",
@@ -339,7 +340,7 @@ export function registerWebTools(forge) {
 
         if (forge.agent && path !== "window") {
           const summary = `Property ${path} in browser context has children: ${funcs.concat(props).join(", ")}`;
-          forge.agent.ingest(summary, 0.4);
+          forge.agent.ingest(summary, 0.4, 0, { provenance: INGEST_PROVENANCE.SYSTEM_TELEMETRY });
         }
 
         return res.join("\n");

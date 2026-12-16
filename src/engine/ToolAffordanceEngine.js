@@ -2,6 +2,7 @@ import { bus } from "../bus.js";
 import { SDR } from "../core/structs.js";
 import { Sys } from "../utils.js";
 import { ToolForge } from "../ToolForge.js";
+import { extractCanonicalTopic } from "../cognition/ProvenanceGate.js";
 
 /**
  * ToolAffordanceEngine
@@ -211,7 +212,7 @@ export class ToolAffordanceEngine {
     // 2. Plan: Knowledge exploration and web search
     if (lower.includes("search") || lower.includes("research") || lower.includes("investigate topic")) {
       const queryMatch = text.replace(/^(?:search|research|investigate|explore)\s+(?:for|about|on)?\s*/i, "").trim();
-      const cleanQuery = queryMatch || "hyperdimensional computing";
+      const cleanQuery = extractCanonicalTopic(queryMatch) || queryMatch || "hyperdimensional computing";
 
       sequence.push({
         tool: "web_search",

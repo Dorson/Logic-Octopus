@@ -1303,37 +1303,53 @@ export class MemoryOrchestrator {
 
              if (!truthReport || truthReport.epistemicStatus !== "ILLOGICAL_FALSE_ASSUMPTION") {
                 if (this.grammar) {
-                   const relAction = mappingRel || "corresponds to";
-                   const semanticFrame = {
-                      action: relAction,
-                      roles: {
-                         AGENT: node.lbl,
-                         THEME: distantNode.lbl,
-                         CONTEXT: "epistemic reflection analogy"
+                   if (!this._recentAnalogyPairs) this._recentAnalogyPairs = new Set();
+                   const pairKey = `${String(node.lbl).toLowerCase()}::${String(distantNode.lbl).toLowerCase()}`;
+                   if (!this._recentAnalogyPairs.has(pairKey)) {
+                      this._recentAnalogyPairs.add(pairKey);
+                      if (this._recentAnalogyPairs.size > 64) {
+                        const oldest = this._recentAnalogyPairs.values().next().value;
+                        this._recentAnalogyPairs.delete(oldest);
                       }
-                   };
-                   const insight = NaturalLanguageSynthesizer.realizeSemanticFrame(semanticFrame);
-                   
-                   if (insight) {
-                       bus.emit("SYS_LOG", {
-                           type: "BIT",
-                           msg: `Linguistic Flywheel Reflection: ${insight}`
-                       });
-                       
-                       const insightSDR = SDR.simHash(insight);
-                       if (agent.workingMemory && agent.workingMemory.contextSDR) {
-                           const shiftBuf = this._scratch1;
-                           Bitwise.bitwiseContextShift(agent.workingMemory.contextSDR.b, insightSDR.b, shiftBuf);
-                           agent.workingMemory.contextSDR.b.set(shiftBuf);
-                       }
-                       SDR.release(insightSDR);
-                       
-                       if (agent.metaprocess && agent.metaprocess.goalManager) {
-                           const goalDesc = `Analyze conceptual analogy: ${insight}`;
-                           if (!agent.metaprocess.goalManager.goals.some(g => g.desc === goalDesc)) {
-                               agent.metaprocess.goalManager.addGoal(goalDesc, 0.6);
-                           }
-                       }
+                      const relMap = {
+                        isomorphic_analogy: "resemble",
+                        isomorphic_analogies: "resemble",
+                        category_functor: "parallel",
+                        structural_analogy: "mirror",
+                      };
+                      const rawRel = String(mappingRel || "correspond to").toLowerCase().trim();
+                      const relAction = relMap[rawRel] || rawRel.replace(/_/g, " ");
+                      const semanticFrame = {
+                         action: relAction,
+                         roles: {
+                            AGENT: node.lbl,
+                            THEME: distantNode.lbl,
+                            CONTEXT: "epistemic reflection analogy"
+                         }
+                      };
+                      const insight = NaturalLanguageSynthesizer.realizeSemanticFrame(semanticFrame);
+
+                      if (insight) {
+                          bus.emit("SYS_LOG", {
+                              type: "BIT",
+                              msg: `Linguistic Flywheel Reflection: ${insight}`
+                          });
+
+                          const insightSDR = SDR.simHash(insight);
+                          if (agent.workingMemory && agent.workingMemory.contextSDR) {
+                              const shiftBuf = this._scratch1;
+                              Bitwise.bitwiseContextShift(agent.workingMemory.contextSDR.b, insightSDR.b, shiftBuf);
+                              agent.workingMemory.contextSDR.b.set(shiftBuf);
+                          }
+                          SDR.release(insightSDR);
+
+                          if (agent.metaprocess && agent.metaprocess.goalManager) {
+                              const goalDesc = `Analyze conceptual analogy: ${insight}`;
+                              if (!agent.metaprocess.goalManager.goals.some(g => g.desc === goalDesc)) {
+                                  agent.metaprocess.goalManager.addGoal(goalDesc, 0.55, null, null, null, "internal_reflection");
+                              }
+                          }
+                      }
                    }
                 }
              } else {

@@ -448,7 +448,7 @@ export class AgentCore {
     this.pbvi = this.pomdpBeliefPlannerEngine;
     this.influenceDiagramVOIEngine = new InfluenceDiagramVOIEngine(this);
     this.influenceDiagram = this.influenceDiagramVOIEngine;
-    this.voi = this.influenceDiagramVOIEngine;
+    this.influenceDiagramVOI = this.influenceDiagramVOIEngine;
     this.nashRegretEquilibriumEngine = new NashRegretEquilibriumEngine(this);
     this.nash = this.nashRegretEquilibriumEngine;
     this.gameTheory = this.nashRegretEquilibriumEngine;
@@ -1890,8 +1890,8 @@ export class AgentCore {
   trackSequence(node) {
     return this.knowledge.trackSequence(node);
   }
-  ingest(txt, blf = 0.5, flags = 0) {
-    return this.knowledge.ingest(txt, blf, flags);
+  ingest(txt, blf = 0.5, flags = 0, options = {}) {
+    return this.knowledge.ingest(txt, blf, flags, options);
   }
   generateSentence(startNodeId, maxLen = 12) {
     return this.knowledge.generateSentence(startNodeId, maxLen);
@@ -2418,13 +2418,13 @@ export class AgentCore {
           }
           const statement = this.knowledge.formatStructuredFactStatement?.(corrected) ||
             `${corrected.subject} ${corrected.verb} ${corrected.object}${corrected.locator ? ` in ${corrected.locator}` : ""}`;
-          this.ingest(statement, 0.8);
+          this.ingest(statement, 0.8, 0, { provenance: "user_input" });
           const message = `Updated stored assertion: ${statement}.`;
           await this.reply(message);
           return message;
         }
       } else if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
-        this.ingest(resolvedInput, 0.8);
+        this.ingest(resolvedInput, 0.8, 0, { provenance: "user_input" });
         const ingestedFact = this.knowledge?.ingestStructuredAssertion?.(resolvedInput, 0.8);
         if (ingestedFact && ingestedFact.subject) {
           this.dialogue?.setActiveSubject?.(ingestedFact.subject);
@@ -2453,7 +2453,6 @@ export class AgentCore {
         if (actionResults && actionResults.length > 0) {
           const observation = `Observation from user interaction: ${actionResults.join("; ")}`;
           bus.emit("SYS_LOG", { type: "OBS", msg: observation });
-          this.ingest(observation, 0.8);
         }
       }
       return replyText;

@@ -10,6 +10,11 @@ import { bus } from "../bus.js";
 import { BitwiseAttention } from "../memory/BitwiseAttention.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
 import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
+import {
+  INGEST_PROVENANCE,
+  isTelemetryPayload,
+  extractWorldFactsFromToolResult,
+} from "../cognition/ProvenanceGate.js";
 
 const UI = {
   log: (type, msg) => bus.emit("SYS_LOG", { type, msg }),
@@ -1757,8 +1762,9 @@ export class KnowledgeManager {
     };
   }
 
-  ingest(txt, blf = 0.5, flags = 0) {
+  ingest(txt, blf = 0.5, flags = 0, options = {}) {
     if (!txt || typeof txt !== "string") return;
+    if (isTelemetryPayload(txt, options)) return;
 
     const contentHash = Sys.murmur32(txt.slice(0, 128));
     for (let i = 0; i < 64; i++) {
@@ -2113,7 +2119,10 @@ export class KnowledgeManager {
     ToolForge.use("web_search", searchConcept).then((res) => {
       if (res && typeof res === "string" && res.length > 10 && !res.startsWith("Fault:")) {
         UI.log("LRN", `Autonomous Web Discovery on [${searchConcept}]: ${res.slice(0, 100)}...`);
-        a.ingest(`Autonomous Web Knowledge on ${searchConcept}: ${res.slice(0, 300)}`, 0.85);
+        const worldFacts = extractWorldFactsFromToolResult("web_search", res);
+        if (worldFacts) {
+          a.ingest(worldFacts, 0.85, 0, { provenance: INGEST_PROVENANCE.WORLD_FACT });
+        }
         if (a.actionStream && typeof a.actionStream._ingestEmpiricalActionOutcome === "function") {
           a.actionStream._ingestEmpiricalActionOutcome({ tool: "web_search", args: searchConcept, desc: `Web search for ${searchConcept}` }, res, true, null);
         }
