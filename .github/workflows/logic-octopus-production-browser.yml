@@ -40,6 +40,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:provenance-goal-boundary
 
+      - name: Bound hierarchical subgoal priority and task admission
+        timeout-minutes: 3
+        run: npm run test:goal-priority-admission
+
       - name: Run strict global-workspace grounding regressions
         timeout-minutes: 3
         run: npm run test:global-workspace-grounding
