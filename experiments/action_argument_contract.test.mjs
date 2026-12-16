@@ -110,7 +110,8 @@ test("ActionStream withholds ungroundable tasks without creating a retry loop", 
   assert.ok(cycleStart >= 0 && preflightIndex > cycleStart && dispatchIndex > preflightIndex);
   assert.match(source, /const isUsageError =/);
   assert.match(source, /isUsageError \? null : this\._formulatePrerequisiteTask/);
-  assert.match(source, /suspensionReason = "missing_required_tool_arguments"/);
+  assert.match(source, /suspensionReason = reason/);
+  assert.match(source, /suspendGoalForArgumentBlock\("missing_required_tool_arguments", argumentValidation\.missing\)/);
   assert.match(source, /suspendGoalForArgumentBlock\("tool_handler_rejected_arguments"/);
   assert.ok(source.includes('withheldResult.replace(/^Fault: /, ""'));
 });
