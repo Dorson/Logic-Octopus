@@ -36,6 +36,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:contextual-truth-scope
 
+      - name: Run provenance and goal admission regressions
+        timeout-minutes: 3
+        run: npm run test:provenance-goal-boundary
+
       - name: Audit source-branch GitHub Pages contract
         run: npm run audit:pages
 
