@@ -44,6 +44,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:goal-priority-admission
 
+      - name: Ensure live cognitive audit is read-only
+        timeout-minutes: 3
+        run: npm run test:production-cognitive-audit
+
       - name: Run strict global-workspace grounding regressions
         timeout-minutes: 3
         run: npm run test:global-workspace-grounding
