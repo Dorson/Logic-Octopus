@@ -15,6 +15,15 @@ import {
 } from "../cognition/ProvenanceGate.js";
 import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
 
+const MAX_ACTION_TASK_RETRIES = 1;
+
+function normalizeTaskDescription(description) {
+  return String(description || "")
+    .replace(/^(?:retry:\s*)+/i, "")
+    .replace(/^advance goal:\s*/i, "")
+    .trim();
+}
+
 /**
  * ActionStreamEngine
  *
@@ -459,13 +468,29 @@ export class ActionStreamEngine {
     }
 
     const suspendGoalForArgumentBlock = (reason, details = []) => {
-      if (!currentGoal || task.desc !== `Advance goal: ${currentGoal.desc}`) return;
-      currentGoal.suspended = true;
-      currentGoal.suspensionReason = reason;
-      currentGoal.suspensionDetails = details;
-      // GoalManager.getCurrentGoal() skips suspended goals. A duplicate goal
-      // submitted later clears this flag and allows a newly grounded retry.
-      this.agent?.metaprocess?.goalManager?.requestSave?.();
+      const goalManager = this.agent?.metaprocess?.goalManager;
+      const taskDescription = normalizeTaskDescription(task.desc).toLowerCase();
+      if (!taskDescription) return false;
+
+      // Queued tasks commonly carry the bare goal description (or a legacy
+      // Retry:/Advance goal: wrapper), not the synthesized "Advance goal:"
+      // string. Match the underlying stored goal, never suspend an unrelated
+      // current goal merely because another queued task failed.
+      const matchedGoal = goalManager?.goals?.find(
+        (goal) => normalizeTaskDescription(goal?.desc).toLowerCase() === taskDescription
+      ) || (
+        currentGoal &&
+        normalizeTaskDescription(currentGoal.desc).toLowerCase() === taskDescription
+          ? currentGoal
+          : null
+      );
+      if (!matchedGoal) return false;
+
+      matchedGoal.suspended = true;
+      matchedGoal.suspensionReason = reason;
+      matchedGoal.suspensionDetails = details;
+      goalManager?.requestSave?.();
+      return true;
     };
 
     // Some planners choose this one-argument transform without carrying its
@@ -593,23 +618,56 @@ export class ActionStreamEngine {
             : `[Action Stream] Action [${task.tool}] encountered obstacle: ${resStr.slice(0, 100)}. Formulating epistemic prerequisite task.`
         });
 
-        const prerequisite = isUsageError ? null : this._formulatePrerequisiteTask(task, resStr);
-        if (prerequisite) {
-          nextStep = prerequisite;
-          this.totalPrerequisitesLearned++;
-          // Enqueue the learned prerequisite to satisfy before retrying
-          if (this.agent?.metaprocess?.goalManager) {
-            this.agent.metaprocess.goalManager.enqueueTask(
+        const goalManager = this.agent?.metaprocess?.goalManager;
+        const retryCount = Number.isSafeInteger(task.retryCount) && task.retryCount > 0
+          ? task.retryCount
+          : 0;
+        const structuralFault = /cannot read properties of (?:null|undefined)|pre-conditions failed|post-conditions failed/i.test(resStr);
+        const mayRetry = !isUsageError && !structuralFault && retryCount < MAX_ACTION_TASK_RETRIES;
+
+        if (mayRetry && goalManager) {
+          const prerequisite = this._formulatePrerequisiteTask(task, resStr);
+          const retryDescription = normalizeTaskDescription(task.desc);
+
+          // Enqueue only a specific, error-matched prerequisite. Unknown failures
+          // do not justify an unrelated environment scan.
+          if (
+            prerequisite &&
+            !(prerequisite.tool === task.tool &&
+              String(prerequisite.args || "") === String(task.args || ""))
+          ) {
+            nextStep = prerequisite;
+            this.totalPrerequisitesLearned++;
+            goalManager.enqueueTask(
               prerequisite.desc,
               prerequisite.tool,
-              prerequisite.args
+              prerequisite.args,
+              task.priority ?? 1.0,
+              0
             );
-            // Re-enqueue original task after prerequisite
-            this.agent.metaprocess.goalManager.enqueueTask(
-              `Retry: ${task.desc}`,
-              task.tool,
-              task.args
-            );
+          }
+
+          // Retry metadata is numeric and independent of the human-readable goal
+          // description. Never wrap the description in another "Retry:" prefix.
+          goalManager.enqueueTask(
+            retryDescription,
+            task.tool,
+            task.args,
+            task.priority ?? 1.0,
+            retryCount + 1
+          );
+        } else {
+          const reason = isUsageError
+            ? "tool_handler_rejected_arguments"
+            : (structuralFault
+              ? "non_retryable_structural_tool_failure"
+              : "action_retry_limit_exhausted");
+          suspendGoalForArgumentBlock(reason, [resStr.slice(0, 240)]);
+          if (!isUsageError) {
+            bus.emit("SYS_LOG", {
+              type: "WARN",
+              msg: `[Action Stream] Stopped retrying ${task.tool} after ${retryCount} retry attempt(s): ${resStr.slice(0, 180)}`,
+            });
           }
         }
       } else {
@@ -736,12 +794,9 @@ export class ActionStreamEngine {
       };
     }
 
-    // Prerequisite: General failure -> check system environment metrics
-    return {
-      tool: "env_explore",
-      args: "",
-      desc: "Audit environment state and system availability metrics"
-    };
+    // Unknown failures have no justified prerequisite. The caller may perform
+    // one bounded retry, but must not launch an unrelated environment scan.
+    return null;
   }
 
   /**
