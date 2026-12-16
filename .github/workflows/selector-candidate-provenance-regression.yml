@@ -29,6 +29,11 @@ jobs:
       - name: Install Chromium
         timeout-minutes: 5
         run: npx playwright install --with-deps chromium
+      - name: Run updated Chromium smoke against deployed GitHub Pages
+        timeout-minutes: 7
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+        run: npm run smoke:pages
       - name: Check JavaScript syntax
         run: |
           node --check src/cognition/AutonomousThoughtSelector.js
