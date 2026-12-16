@@ -16,6 +16,7 @@ import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { notifyCortexesForStoredGoal } from "./GoalCortexNotifier.js";
+import { deriveSubgoalPriority } from "./GoalPriorityPolicy.js";
 import {
   INGEST_PROVENANCE,
   isSyntheticGoalBoilerplate,
@@ -1710,13 +1711,15 @@ export class GoalManager {
           if (this.agent.swarm && this.agent.compassion) {
             const expertPeerId = this._findExpertPeer(subTaskDesc);
             if (expertPeerId) {
-              const task = { desc: subTaskDesc, priority: goal.priority + 1 };
+              const subgoalPriority = deriveSubgoalPriority(goal.priority);
+              const task = { desc: subTaskDesc, priority: subgoalPriority };
               const reqId = this.agent.swarm.delegateTask(task, expertPeerId);
               if (reqId) {
-                // Add as a placeholder goal that waits for the response
+                // Add as a placeholder goal that waits for the response.
+                // Its priority is only slightly above the parent, never +1.
                 const sgId = await this.addGoal(
                   `[DELEGATED to ${expertPeerId.slice(0, 4)}] ${subTaskDesc}`,
-                  goal.priority + 1,
+                  subgoalPriority,
                   goalId,
                   expertPeerId,
                   reqId,
@@ -1735,18 +1738,20 @@ export class GoalManager {
             // Add as a local goal
             const sgId = await this.addGoal(
               subTaskDesc,
-              goal.priority + 1,
+              deriveSubgoalPriority(goal.priority),
               goalId,
             );
             if (sgId) {
               const sg = this.goals.find((g) => g.id === sgId);
               if (sg) sg.dependsOn = prevSubGoalId;
               prevSubGoalId = sgId;
-            }
-            if (this.agent?.actionStream) {
-              const grounded = this.agent.actionStream.groundGoalToAction(subTaskDesc);
-              if (grounded && grounded.tool) {
-                this.enqueueTask(subTaskDesc, grounded.tool, grounded.args);
+
+              // Do not enqueue work for a goal that admission rejected.
+              if (this.agent?.actionStream) {
+                const grounded = this.agent.actionStream.groundGoalToAction(subTaskDesc);
+                if (grounded && grounded.tool) {
+                  this.enqueueTask(subTaskDesc, grounded.tool, grounded.args);
+                }
               }
             }
           }
