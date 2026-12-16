@@ -203,8 +203,12 @@ export class SelfTest {
 
         return `Detached GraphManager cascade propagated from [${root.lbl}] to [${consequence.lbl}] (belief shifted from ${initialBlf.toFixed(2)} to ${consequence.blf.toFixed(2)}); live workspace submissions: 0; global bus events suppressed.`;
       } finally {
-        fixtureGraph.removeNode(root.id);
-        fixtureGraph.removeNode(consequence.id);
+        try {
+          fixtureGraph.removeNode(root.id);
+          fixtureGraph.removeNode(consequence.id);
+        } finally {
+          fixtureGraph.destroy();
+        }
       }
     });
 
