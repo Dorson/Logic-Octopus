@@ -355,7 +355,7 @@ export class GraphManager {
     return false;
   }
 
-  updateNodeBelief(id, newBlf, triggerCascade = true) {
+  updateNodeBelief(id, newBlf, triggerCascade = true, cascadeOptions = {}) {
     const node = this.nodes.get(id);
     if (!node) return false;
     const oldBlf = node.blf || 0.5;
@@ -365,7 +365,7 @@ export class GraphManager {
     this.markDirty(id);
     this.updateMicroFeatures(node);
     if (triggerCascade && Math.abs(delta) > 0.005) {
-      CascadingBeliefPropagator.propagateCascade(this, id, delta);
+      CascadingBeliefPropagator.propagateCascade(this, id, delta, cascadeOptions);
     }
     return true;
   }

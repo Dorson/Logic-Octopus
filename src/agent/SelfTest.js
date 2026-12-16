@@ -161,27 +161,50 @@ export class SelfTest {
       return `Compute baseline OK (${time.toFixed(2)}ms)`;
     });
 
-    this.registerTest("500-Year Cascading Belief Propagation Test", async (agent) => {
-      if (!agent.graph) {
-        return "Graph not initialized, test skipped.";
+    this.registerTest("500-Year Cascading Belief Propagation Test", async () => {
+      // Use a detached GraphManager with its own local LSH index. The production
+      // graph auto-links new concepts to semantic neighbors; using it here would
+      // let a diagnostic premise alter real beliefs and trigger real GWT cycles.
+      const { GraphManager } = await import("../memory/GraphManager.js");
+      const fixtureGraph = new GraphManager(null);
+      const uid = Date.now();
+      const root = fixtureGraph.add(`diagnostic_cascade_root_${uid}`, 0.5);
+      const consequence = fixtureGraph.add(`diagnostic_cascade_consequence_${uid}`, 0.5);
+      fixtureGraph.addNeighbor(root, consequence.id, consequence.lbl, "causes");
+
+      let workspaceSubmissions = 0;
+      fixtureGraph.agent = {
+        globalWorkspace: {
+          submitCandidate() {
+            workspaceSubmissions++;
+          }
+        }
+      };
+
+      try {
+        const initialBlf = consequence.blf;
+        const updated = fixtureGraph.updateNodeBelief(
+          root.id,
+          0.95,
+          true,
+          {
+            suppressWorkspace: true,
+            suppressSentenceCrystallization: true
+          }
+        );
+
+        if (!updated || consequence.blf === initialBlf) {
+          throw new Error("Cascading belief propagation failed to update the dependent fixture node.");
+        }
+        if (workspaceSubmissions !== 0) {
+          throw new Error(`Diagnostic cascade leaked ${workspaceSubmissions} candidate(s) into the live Global Workspace.`);
+        }
+
+        return `Detached GraphManager cascade propagated from [${root.lbl}] to [${consequence.lbl}] (belief shifted from ${initialBlf.toFixed(2)} to ${consequence.blf.toFixed(2)}); live workspace submissions: 0.`;
+      } finally {
+        fixtureGraph.removeNode(root.id);
+        fixtureGraph.removeNode(consequence.id);
       }
-
-      // Create test nodes
-      const uid = Date.now(); const n1 = agent.graph.add("test_premise_a_" + uid, 0.5);
-      const n2 = agent.graph.add("test_consequence_b_" + uid, 0.5);
-      agent.graph.addNeighbor(n1, n2.id, n2.lbl, "causes");
-
-      const initialBlf2 = n2.blf;
-
-      // Update node 1's belief with cascading propagation enabled
-      agent.graph.updateNodeBelief(n1.id, 0.95, true);
-
-      // Verify node 2 received cascaded belief update
-      if (n2.blf === initialBlf2) {
-        throw new Error("Cascading belief propagation failed: Dependent node belief did not update.");
-      }
-
-      return `Cascading belief update successfully propagated from [${n1.lbl}] to [${n2.lbl}] (Belief shifted from ${initialBlf2.toFixed(2)} to ${n2.blf.toFixed(2)}).`;
     });
 
     this.registerTest("Epistemic Context Isolation (Dream vs Reality) Test", async (agent) => {

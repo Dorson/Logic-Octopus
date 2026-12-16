@@ -1,0 +1,48 @@
+name: Self-test cascade isolation regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent/SelfTest.js"
+      - "src/memory/GraphManager.js"
+      - "src/intel/CascadingBeliefPropagator.js"
+      - "experiments/selftest_cascade_isolation.test.mjs"
+      - ".github/workflows/selftest-cascade-isolation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-cascade-isolation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cascade-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Check changed JavaScript syntax
+        run: |
+          node --check src/agent/SelfTest.js
+          node --check src/memory/GraphManager.js
+          node --check src/intel/CascadingBeliefPropagator.js
+          node --check experiments/selftest_cascade_isolation.test.mjs
+      - name: Run detached cascade and live-publication regressions
+        timeout-minutes: 2
+        run: node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs
+      - name: Install Playwright declarations for repository TypeScript checks
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Type-check candidate
+        timeout-minutes: 4
+        run: npm run lint
+      - name: Build production bundle
+        timeout-minutes: 4
+        run: npm run build
