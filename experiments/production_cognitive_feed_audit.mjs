@@ -2,10 +2,11 @@
 /**
  * Live production cognitive-feed audit.
  *
- * Observes the deployed app in a fresh Chromium context, records real SYS_LOG
- * events and state trajectories, then runs isolated provenance/goal/tool probes.
- * No application source is imported from /src, so this works against Vite output
- * on GitHub Pages rather than only against the development server.
+ * Observes the deployed app in a fresh Chromium context and records real SYS_LOG
+ * events, graph growth and state trajectories. This audit is strictly read-only:
+ * it never ingests probe text, adds goals, enqueues tools, or grounds synthetic
+ * actions. Those behaviors are covered by isolated deterministic regressions.
+ * No application source is imported from /src, so this tests the deployed bundle.
  *
  * Environment:
  *   PAGES_URL=https://dorson.github.io/Logic-Octopus/
@@ -334,52 +335,9 @@ try {
     };
   });
 
-  const probes = await page.evaluate(async () => {
-    const agent = window.Octopus;
-    const knowledge = agent.knowledge;
-    const head = () => Number(knowledge._recentIngestHead ?? 0);
-
-    const explicitPayload =
-      "UserAgent: ProbeAgent/1.0 HeadlessChrome\nMemory Limit: 2048 MB\nVFS Files: 987";
-    const heuristicPayload =
-      "Time: 2026-12-16T00:00:00Z\nUserAgent: ProbeAgent/2.0 HeadlessChrome\nMemory Limit: 4096 MB\nVFS Files: 988";
-
-    const beforeExplicit = head();
-    agent.ingest(explicitPayload, 0.8, 0, { provenance: "system_telemetry" });
-    const afterExplicit = head();
-
-    const beforeHeuristic = head();
-    agent.ingest(heuristicPayload, 0.8, 0);
-    const afterHeuristic = head();
-
-    const userInput = "Mozilla HeadlessChrome renders WebRTC connections cleanly on Linux.";
-    const beforeUser = head();
-    agent.ingest(userInput, 0.8, 0, { provenance: "user_input" });
-    const afterUser = head();
-
-    // Do not mutate GoalManager during a production observation. Goal canonicalization
-    // and polarity preservation are covered by the isolated source-module A/B suite.
-    const goalMutationProbe = "skipped: production cognitive state kept passive";
-
-    const search = agent.actionStream?.groundGoalToAction?.(
-      'Search web knowledge for fallback information on "Synthesize the memory consolidation gates within understanding"',
-      agent.ctxSDR
-    ) || null;
-    const gap = agent.actionStream?.groundGoalToAction?.(
-      "Analyze conceptual analogy: Heat isomorphic_analogies an oxygen",
-      agent.ctxSDR
-    ) || null;
-
-    return {
-      telemetryExplicitRejected: beforeExplicit === afterExplicit,
-      telemetryHeuristicRejected: beforeHeuristic === afterHeuristic,
-      userInputAccepted: beforeUser !== afterUser,
-      ingestHead: { beforeExplicit, afterExplicit, beforeHeuristic, afterHeuristic, beforeUser, afterUser },
-      goalMutationProbe,
-      groundedSearch: search,
-      groundedGap: gap,
-    };
-  });
+  // No production-side probes are executed here. The live observation must
+  // not perturb the entity whose cognitive cycles are being measured.
+  const observationReadOnly = true;
 
   const lastSample = liveFeed.scalarSeries.at(-1) || {};
   const firstSample = liveFeed.scalarSeries[0] || {};
@@ -387,12 +345,7 @@ try {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
     zeroPageErrors: pageErrors.length === 0,
-    telemetryExplicitRejected: probes.telemetryExplicitRejected,
-    telemetryHeuristicRejected: probes.telemetryHeuristicRejected,
-    userInputAccepted: probes.userInputAccepted,
-    productionObservationDoesNotMutateGoals: probes.goalMutationProbe.startsWith("skipped"),
-    canonicalWebSearch: probes.groundedSearch?.tool === "web_search" && String(probes.groundedSearch?.args || "").trim() === "understanding",
-    canonicalConceptInference: probes.groundedGap?.tool === "bit_infer" && String(probes.groundedGap?.args || "").trim() === "heat oxygen",
+    observationReadOnly,
   };
 
   report = {
@@ -406,7 +359,7 @@ try {
     requestFailures,
     badResponses,
     gates,
-    probes,
+    observationMode: "read-only-live-feed",
     liveFeed,
     deltas: {
       entropy: lastSample.entropy === undefined || firstSample.entropy === undefined ? null : Number((lastSample.entropy - firstSample.entropy).toFixed(4)),
