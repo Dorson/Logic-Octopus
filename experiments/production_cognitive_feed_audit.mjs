@@ -290,6 +290,12 @@ try {
               Number.isFinite(value) ? Number(value.toFixed(4)) : null,
             ]))
           : null,
+        actionCounterDiagnostics: {
+          agentAutoActCount: Number.isSafeInteger(current.autoActCount) ? current.autoActCount : null,
+          actionStreamTotalActionsExecuted: Number.isSafeInteger(current.actionStream?.totalActionsExecuted)
+            ? current.actionStream.totalActionsExecuted
+            : null,
+        },
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
           stress: document.getElementById("ui-stress")?.textContent?.trim() ?? null,
@@ -526,6 +532,17 @@ try {
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
     ),
+    automatedActionCounterConsistent: liveFeed.scalarSeries.length > 0 &&
+      liveFeed.scalarSeries.every((sample) => {
+        const agentCount = sample.actionCounterDiagnostics?.agentAutoActCount;
+        const streamCount = sample.actionCounterDiagnostics?.actionStreamTotalActionsExecuted;
+        const uiCount = Number(sample.uiParameters?.automatedActions);
+        return Number.isSafeInteger(agentCount) &&
+          Number.isSafeInteger(streamCount) &&
+          agentCount >= streamCount &&
+          Number.isSafeInteger(uiCount) &&
+          uiCount === agentCount;
+      }),
     observationReadOnly,
   };
 
