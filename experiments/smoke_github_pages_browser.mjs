@@ -141,10 +141,24 @@ try {
       : [];
     const cachesList = "caches" in window ? await caches.keys() : [];
     const logicOctopusCacheEntries = {};
+    const logicOctopusAppShellCacheChecks = {};
     for (const cacheName of cachesList.filter((key) => key.startsWith("logic-octopus-"))) {
       try {
         const cache = await caches.open(cacheName);
-        logicOctopusCacheEntries[cacheName] = (await cache.keys()).map((request) => request.url);
+        const keys = await cache.keys();
+        logicOctopusCacheEntries[cacheName] = keys.map((request) => request.url);
+        for (const key of keys.filter((request) => /\/assets\/(?:index|main)-[^/]+\.(?:js|css)$/.test(new URL(request.url).pathname))) {
+          const response = await cache.match(key);
+          logicOctopusAppShellCacheChecks[key.url] = response ? {
+            matched: true,
+            status: response.status,
+            type: response.type,
+            contentType: response.headers.get("content-type"),
+            vary: response.headers.get("vary"),
+            cacheControl: response.headers.get("cache-control"),
+            contentLength: response.headers.get("content-length"),
+          } : { matched: false };
+        }
       } catch (error) {
         logicOctopusCacheEntries[cacheName] = { error: error.message };
       }
@@ -163,6 +177,7 @@ try {
       serviceWorkerScopes: registrations.map((registration) => registration.scope),
       logicOctopusCaches: cachesList.filter((key) => key.startsWith("logic-octopus-")),
       logicOctopusCacheEntries,
+      logicOctopusAppShellCacheChecks,
       semanticManifestPath,
       semanticDictionaryCount: semanticManifest?.files?.length ?? 0,
       dialogueInputPresent: Boolean(document.querySelector("#user-input")),
@@ -191,21 +206,68 @@ try {
     console.log(`${passed ? "PASS" : "FAIL"}  ${label}`);
   }
 
-  // Exercise the real UI path with one harmless greeting.
+  // Exercise the real UI path and require an AGENT-authored reply.
+  let dialogueProbe = {
+    prompt: "Hello. Please reply with a short operational status.",
+    userMessageObserved: false,
+    assistantReplyObserved: false,
+    assistantReply: null,
+    uiParametersAfterReply: null,
+  };
   if (diagnostics.appBooted && diagnostics.dialogueInputPresent && diagnostics.sendButtonPresent) {
     const before = await page.locator("#dialogue-log .msg").count();
-    await page.locator("#user-input").fill("Hello. Please reply with a short operational status.");
+    await page.locator("#user-input").fill(dialogueProbe.prompt);
     await page.locator("#btn-send").click();
     try {
       await page.waitForFunction(
-        (initialCount) => document.querySelectorAll("#dialogue-log .msg").length > initialCount,
-        before,
-        { timeout: 20000 }
+        ({ initialCount }) => {
+          const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+          const newMessages = messages.slice(initialCount);
+          const sender = (message) => message.querySelector(".msg-sender")?.textContent?.trim().toUpperCase();
+          return newMessages.some((message) => sender(message) === "USER") &&
+            newMessages.some((message) => sender(message) === "AGENT");
+        },
+        { initialCount: before },
+        { timeout: 60000 }
       );
-      console.log("PASS  Dialogue submission produced a visible message");
-    } catch (_) {
-      checks.push(["Dialogue submission produced a visible message", false]);
-      console.log("FAIL  Dialogue submission produced a visible message");
+      dialogueProbe = await page.evaluate((prompt) => {
+        const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+        const lastAgent = messages.filter((message) =>
+          message.querySelector(".msg-sender")?.textContent?.trim().toUpperCase() === "AGENT"
+        ).at(-1);
+        return {
+          prompt,
+          userMessageObserved: messages.some((message) =>
+            message.querySelector(".msg-sender")?.textContent?.trim().toUpperCase() === "USER" &&
+            message.querySelector(".msg-body")?.textContent?.includes(prompt)
+          ),
+          assistantReplyObserved: Boolean(lastAgent),
+          assistantReply: lastAgent?.querySelector(".msg-body")?.textContent?.trim().slice(0, 4000) || null,
+          uiParametersAfterReply: {
+            state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
+            stress: document.getElementById("ui-stress")?.textContent?.trim() ?? null,
+            curiosity: document.getElementById("ui-cur")?.textContent?.trim() ?? null,
+            coherence: document.getElementById("ui-coh")?.textContent?.trim() ?? null,
+            presence: document.getElementById("ui-pres")?.textContent?.trim() ?? null,
+            boredom: document.getElementById("ui-bor")?.textContent?.trim() ?? null,
+            entropy: document.getElementById("ui-ent")?.textContent?.trim() ?? null,
+            nodes: document.getElementById("ui-nodes-mind")?.textContent?.trim() ?? null,
+            fitness: document.getElementById("ui-fitness-mind")?.textContent?.trim() ?? null,
+            automatedActions: document.getElementById("ui-auto-acts-mind")?.textContent?.trim() ?? null,
+          },
+        };
+      }, dialogueProbe.prompt);
+      if (dialogueProbe.assistantReplyObserved) {
+        console.log("PASS  Dialogue submission produced an AGENT-authored response");
+        console.log("[Pages smoke] Dialogue response and cognitive parameters:");
+        console.log(JSON.stringify(dialogueProbe, null, 2));
+      } else {
+        checks.push(["Dialogue submission produced an AGENT-authored response", false]);
+        console.log("FAIL  Dialogue submission produced an AGENT-authored response");
+      }
+    } catch (error) {
+      checks.push(["Dialogue submission produced an AGENT-authored response", false]);
+      console.log("FAIL  Dialogue submission produced an AGENT-authored response: " + error.message);
     }
   }
 
