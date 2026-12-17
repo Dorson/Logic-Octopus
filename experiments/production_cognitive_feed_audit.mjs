@@ -202,6 +202,10 @@ try {
       const contextSDR = current.ctxSDR || null;
       const previousContextSDR = metaprocess?._prevCtxSDR || null;
       const workingContextSDR = current.workingMemory?.contextSDR || null;
+      const adjacencyMatrix =
+        current.bitIntel?.adjMatrix ||
+        current.memoryOrchestrator?.adjMatrix ||
+        null;
       const schedulerTasks = Array.isArray(current.scheduler?.tasks)
         ? current.scheduler.tasks
         : [];
@@ -247,6 +251,22 @@ try {
         schedulerTaskStats,
         processCount: current.processManager?.activeProcesses?.size ?? null,
         metaprocessState: String(current.metaprocess?.currentState || "unknown"),
+        adjacencyDiagnostics: {
+          hasMatrix: Boolean(adjacencyMatrix),
+          logicalUndirectedEdges: Number.isFinite(adjacencyMatrix?.edgeCount)
+            ? Number(adjacencyMatrix.edgeCount)
+            : null,
+          storedUndirectedArcs: Number.isFinite(adjacencyMatrix?.matrix?.edgeCount)
+            ? Number(adjacencyMatrix.matrix.edgeCount)
+            : null,
+          directedEdges: Number.isFinite(adjacencyMatrix?.dirEdgeCount)
+            ? Number(adjacencyMatrix.dirEdgeCount)
+            : null,
+          edgeCountInvariant: Number.isFinite(adjacencyMatrix?.edgeCount) &&
+            Number.isFinite(adjacencyMatrix?.matrix?.edgeCount)
+            ? adjacencyMatrix.matrix.edgeCount === adjacencyMatrix.edgeCount * 2
+            : false,
+        },
         contextDiagnostics: {
           contextPopcount: countBits(contextSDR),
           contextEntropy: calculateBitEntropy(contextSDR),
@@ -526,6 +546,15 @@ try {
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
     ),
+    adjacencyAccessorsAvailable: liveFeed.scalarSeries.length > 0 &&
+      liveFeed.scalarSeries.every((sample) =>
+        sample.adjacencyDiagnostics?.hasMatrix === true &&
+        Number.isFinite(sample.adjacencyDiagnostics?.logicalUndirectedEdges) &&
+        Number.isFinite(sample.adjacencyDiagnostics?.storedUndirectedArcs) &&
+        Number.isFinite(sample.adjacencyDiagnostics?.directedEdges) &&
+        sample.adjacencyDiagnostics?.edgeCountInvariant === true &&
+        Number.isFinite(sample.metaprocessMetrics?.density)
+      ),
     observationReadOnly,
   };
 
