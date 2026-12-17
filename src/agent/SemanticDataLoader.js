@@ -10,6 +10,10 @@ export class SemanticDataLoader {
     this.progress = 0;
     this.chunkSize = 15; // Process 15 synonym clusters per micro-batch
     this.resolvedBaseUrl = null;
+    this.resolvedManifestUrl = null;
+    this.manifestFileCount = 0;
+    this.manifestFallbackUsed = false;
+    this.manifestFetchAttempts = [];
   }
 
   resetState() {
@@ -23,6 +27,11 @@ export class SemanticDataLoader {
       this.agent.memory.loadedSemanticFilesState = {};
       this.agent.memory.loadedSemanticData = false;
     }
+    this.resolvedBaseUrl = null;
+    this.resolvedManifestUrl = null;
+    this.manifestFileCount = 0;
+    this.manifestFallbackUsed = false;
+    this.manifestFetchAttempts = [];
   }
 
   async forceReload(onProgress = null) {
@@ -59,6 +68,11 @@ export class SemanticDataLoader {
 
   async fetchManifest() {
     const isNode = typeof process !== 'undefined' && process.release && process.release.name === 'node';
+    this.resolvedBaseUrl = null;
+    this.resolvedManifestUrl = null;
+    this.manifestFileCount = 0;
+    this.manifestFallbackUsed = false;
+    this.manifestFetchAttempts = [];
     let fallbackList = [
       "dictionary_actions.txt",
       "dictionary_additive_manufacturing_3d_printing.txt",
@@ -175,27 +189,82 @@ export class SemanticDataLoader {
           } catch (e) {}
         }
 
-        candidateUrls.push("semantic_data/manifest.json");
+        // Avoid retrying the same relative path after it was already resolved
+        // against document.baseURI above.
+        if (candidateUrls.length === 0) {
+          candidateUrls.push("semantic_data/manifest.json");
+        }
 
-        for (const url of candidateUrls) {
-          try {
-            const res = await fetch(url);
-            if (res.ok) {
-              const contentType = res.headers.get("content-type") || "";
-              if (contentType.includes("html")) continue;
-              const text = await res.text();
-              if (text && !text.trim().startsWith("<") && !text.trim().toLowerCase().startsWith("<!doctype")) {
-                const data = JSON.parse(text);
-                if (data && Array.isArray(data.files)) {
-                  const lastSlash = url.lastIndexOf("/");
-                  if (lastSlash !== -1) {
-                    this.resolvedBaseUrl = url.substring(0, lastSlash + 1);
-                  }
-                  return data.files;
-                }
+        const uniqueCandidates = [...new Set(candidateUrls)];
+        for (const url of uniqueCandidates) {
+          let loaded = false;
+          for (let attempt = 1; attempt <= 2 && !loaded; attempt += 1) {
+            let response = null;
+            try {
+              response = await fetch(url, attempt === 1 ? {} : { cache: "no-store" });
+              this.manifestFetchAttempts.push({
+                url,
+                attempt,
+                status: response.status,
+              });
+            } catch (error) {
+              this.manifestFetchAttempts.push({
+                url,
+                attempt,
+                error: String(error?.message || error).slice(0, 240),
+              });
+              if (attempt < 2) {
+                await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
               }
+              continue;
             }
-          } catch (e) {}
+
+            if (!response.ok) {
+              const transient = [408, 425, 429, 500, 502, 503, 504].includes(response.status);
+              if (transient && attempt < 2) {
+                await new Promise((resolve) => setTimeout(resolve, 150 * attempt));
+                continue;
+              }
+              break;
+            }
+
+            const contentType = response.headers.get("content-type") || "";
+            if (contentType.includes("html")) {
+              this.manifestFetchAttempts.push({ url, attempt, error: "html-response" });
+              break;
+            }
+
+            let data = null;
+            try {
+              const text = await response.text();
+              if (!text || text.trim().startsWith("<") || text.trim().toLowerCase().startsWith("<!doctype")) {
+                this.manifestFetchAttempts.push({ url, attempt, error: "non-json-response" });
+                break;
+              }
+              data = JSON.parse(text);
+            } catch (error) {
+              this.manifestFetchAttempts.push({
+                url,
+                attempt,
+                error: "invalid-json: " + String(error?.message || error).slice(0, 180),
+              });
+              break;
+            }
+
+            if (data && Array.isArray(data.files) && data.files.length > 0) {
+              const lastSlash = url.lastIndexOf("/");
+              if (lastSlash !== -1) {
+                this.resolvedBaseUrl = url.substring(0, lastSlash + 1);
+              }
+              this.resolvedManifestUrl = url;
+              this.manifestFileCount = data.files.length;
+              this.manifestFallbackUsed = false;
+              loaded = true;
+              return data.files;
+            }
+            this.manifestFetchAttempts.push({ url, attempt, error: "manifest-files-missing" });
+            break;
+          }
         }
       } else {
         const fs = await import("fs");
@@ -212,6 +281,7 @@ export class SemanticDataLoader {
     } catch (e) {
       console.warn("SemanticDataLoader: Could not read manifest.json, using fallback dictionary file list.", e);
     }
+    this.manifestFallbackUsed = true;
     return fallbackList.map(name => ({ name }));
   }
 
@@ -247,7 +317,10 @@ export class SemanticDataLoader {
           } catch (e) {}
         }
 
-        candidateUrls.push(`semantic_data/${fileName}`);
+        // Avoid repeating the baseURI-resolved root path.
+        if (candidateUrls.length === 0) {
+          candidateUrls.push(`semantic_data/${fileName}`);
+        }
 
         // Direct fetch with HTML detection
         for (const url of candidateUrls) {
