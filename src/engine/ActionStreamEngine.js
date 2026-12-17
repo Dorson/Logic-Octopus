@@ -14,6 +14,7 @@ import {
   extractMaskHierarchyQuery,
 } from "../cognition/ProvenanceGate.js";
 import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
+import { recordAutomatedAction } from "../agent/AutomatedActionCounter.js";
 
 const MAX_ACTION_TASK_RETRIES = 1;
 
@@ -582,6 +583,7 @@ export class ActionStreamEngine {
       stat.lastResult = resStr.slice(0, 100);
       this.actionStats.set(task.tool, stat);
       this.totalActionsExecuted++;
+      recordAutomatedAction(this.agent, "action_stream");
 
       if (this.agent?.toolAffordances && typeof this.agent.toolAffordances.recordExecution === "function") {
         this.agent.toolAffordances.recordExecution(task.tool, success, performance.now() - startTime);
