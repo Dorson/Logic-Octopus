@@ -74,7 +74,13 @@ self.addEventListener('fetch', (e) => {
 
   e.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
-    const cached = await cache.match(request, { ignoreSearch: true });
+    // Static app-shell assets are cacheable across equivalent same-origin
+    // requests even when the preview/CDN adds Vary: Origin to the response.
+    // The app cache contains only this app's public shell and static data.
+    const cached = await cache.match(request, {
+      ignoreSearch: true,
+      ignoreVary: true,
+    });
     const networkFirst = [
       "document",
       "script",
