@@ -91,7 +91,10 @@ check(
 );
 check("Service worker only intercepts its own scope", sw.includes("requestUrl.href.startsWith(scopeUrl.href)"));
 check("Service worker only falls back for navigations", sw.includes("request.mode === 'navigate'"));
-check("Service worker matches cache-busted asset URLs offline", sw.includes("cache.match(request, { ignoreSearch: true })"));
+check(
+  "Service worker matches cache-busted and Vary-marked app assets offline",
+  /cache\.match\(request,\s*\{\s*ignoreSearch:\s*true,\s*ignoreVary:\s*true,\s*\}\)/.test(sw),
+);
 check("Service worker revalidates executable assets online", sw.includes("const networkFirst") && sw.includes('"script"') && sw.includes("if (cached && !networkFirst) return cached") && sw.includes('fetch(request, networkFirst ? { cache: "no-cache" } : {})'));
 check("Service worker returns cached executable assets offline", sw.includes("if (cached) return cached;"));
 check("Service worker removes old cache-busted query variants", sw.includes("cache.delete(request, { ignoreSearch: true })"));
