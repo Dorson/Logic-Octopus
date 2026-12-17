@@ -39,7 +39,8 @@
     "test:goal-priority-admission": "node --test --test-timeout=20000 --test-force-exit experiments/goal_priority_admission.test.mjs",
     "test:production-cognitive-audit": "node --test --test-timeout=20000 --test-force-exit experiments/production_cognitive_feed_audit.test.mjs",
     "test:action-argument-contract": "node --test --test-timeout=20000 --test-force-exit experiments/action_argument_contract.test.mjs",
-    "test:compositional-qa": "node --test --test-timeout=20000 --test-force-exit experiments/compositional_qa_verification.test.mjs"
+    "test:compositional-qa": "node --test --test-timeout=20000 --test-force-exit experiments/compositional_qa_verification.test.mjs",
+    "test:semantic-tensor-inverses": "node --test --test-timeout=20000 --test-force-exit experiments/semantic_tensor_optional_roles.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
