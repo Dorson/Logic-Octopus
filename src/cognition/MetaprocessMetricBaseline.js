@@ -21,8 +21,6 @@ export function primeGraphMetricBaseline(metricsOwner, graph) {
   }
 
   metricsOwner.lastNodeCount = nodeCount;
-  metricsOwner._lastGraphVersion = graphVersion;
-  metricsOwner._lastEntropyVersion = graphVersion;
   metricsOwner._metricBaselineInitialized = true;
   return true;
 }
