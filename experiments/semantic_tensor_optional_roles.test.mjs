@@ -4,7 +4,6 @@ import { SDR } from "../src/core/structs.js";
 import { SemanticTensorPathEngine as Tensor } from "../src/cognition/SemanticTensorPathEngine.js";
 
 const WORDS = 8;
-const MASK32 = 0xffffffff;
 
 function makeSeededSdr(seed, roleIndex) {
   const sdr = SDR.acquire();
@@ -241,4 +240,3 @@ test("inverse rotations are exact for negative and multi-turn shifts", () => {
   }
 });
 
-const MASK32 = 0xffffffff;
