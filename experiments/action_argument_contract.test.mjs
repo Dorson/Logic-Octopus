@@ -99,7 +99,7 @@ test("live-feed tools declare all required inputs and reject their observed malf
     }
   }
   const abductive = nativeRegistration(source, "abductive_disentangle");
-  assert.match(abductive, /name:\\s*["']premise["'][^}]*required:\\s*false/);
+  assert.match(abductive, /name:\s*["']premise["'][^}]*required:\s*false/);
 
   const cases = [
     { fields: [{ name: "baseConcepts" }, { name: "targetConcepts" }], bad: ["", "base"], good: "base | target" },
