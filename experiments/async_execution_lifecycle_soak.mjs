@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { summarizeCpuProfile } from "./async_soak_cpu_profile.mjs";
+import { createSchedulerBeaconCollector } from "./async_soak_scheduler_beacons.mjs";
 
 const ROOT = process.cwd();
 const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
@@ -20,6 +21,8 @@ let page = null;
 let cdpSession = null;
 let cpuProfilerStarted = false;
 let cpuProfilerStopped = false;
+let taskBeaconCollector = null;
+let taskBeaconInstrumentation = null;
 
 async function stopCpuProfiler(reason) {
   if (!cdpSession || !cpuProfilerStarted || cpuProfilerStopped) return;
@@ -304,6 +307,77 @@ try {
     { timeout: READY_TIMEOUT_MS }
   );
 
+  // Receive scheduler start/end events outside the renderer. The HTTP listener
+  // remains live even when a synchronous task blocks Chromium's main thread.
+  taskBeaconCollector = await createSchedulerBeaconCollector();
+  taskBeaconInstrumentation = await withTimeout(
+    () => page.evaluate((beaconUrl) => {
+      const tasks = Array.isArray(window.Octopus?.scheduler?.tasks)
+        ? window.Octopus.scheduler.tasks
+        : [];
+      let sequence = 0;
+      let wrapped = 0;
+      const send = (phase, taskName, executionId, detail = null) => {
+        try {
+          const payload = JSON.stringify({
+            phase,
+            task: String(taskName || "unknown"),
+            executionId,
+            pageTimestamp: Date.now(),
+            detail: detail ? String(detail).slice(0, 300) : null,
+          });
+          // sendBeacon queues the request before the task body runs. It is not
+          // awaited, so it cannot change task scheduling or execution order.
+          navigator.sendBeacon(beaconUrl, payload);
+        } catch {}
+      };
+
+      for (const task of tasks) {
+        if (!task || typeof task.executeFn !== "function" || task.__soakTaskBeaconWrapped) continue;
+        const original = task.executeFn;
+        const taskName = String(task.name || "unnamed");
+        task.executeFn = function(...args) {
+          const executionId = ++sequence;
+          send("start", taskName, executionId);
+          let result;
+          try {
+            result = original.apply(this, args);
+          } catch (error) {
+            send("throw", taskName, executionId, error?.message || error);
+            throw error;
+          }
+
+          if (result && typeof result.then === "function") {
+            return result.then(
+              value => {
+                send("end", taskName, executionId);
+                return value;
+              },
+              error => {
+                send("reject", taskName, executionId, error?.message || error);
+                throw error;
+              },
+            );
+          }
+
+          send("end", taskName, executionId);
+          return result;
+        };
+        task.__soakTaskBeaconWrapped = true;
+        wrapped++;
+      }
+
+      return {
+        taskCount: tasks.length,
+        wrappedTaskCount: wrapped,
+        taskNames: tasks.map(task => String(task?.name || "unnamed")),
+        beaconUrl: beaconUrl.replace(/:\d+\//, "/[port]/"),
+      };
+    }, taskBeaconCollector.url),
+    PAGE_EVALUATE_TIMEOUT_MS,
+    "install scheduler task beacons"
+  );
+
   await withTimeout(
     () => page.evaluate(async () => {
     const [processModule, vmModule, busModule, uiModule] = await Promise.all([
@@ -490,6 +564,8 @@ try {
   };
 
   report.bootTimeMs = bootTimeMs;
+  report.schedulerTaskInstrumentation = taskBeaconInstrumentation;
+  report.schedulerTaskBeaconDiagnostics = taskBeaconCollector?.snapshot?.() || null;
   report.durationActualMs = endAt - startAt;
   report.sampleCount = samples.length;
   report.feed = feed;
@@ -668,6 +744,8 @@ try {
   report.diagnostics = {
     lastSuccessfulSample: samples.length ? samples[samples.length - 1] : null,
     failure: error?.stack || error?.message || String(error),
+    schedulerTaskInstrumentation: taskBeaconInstrumentation,
+    schedulerTaskBeaconDiagnostics: taskBeaconCollector?.snapshot?.() || null,
     screenshotCaptured: false,
     screenshotPath: null,
   };
@@ -710,6 +788,11 @@ try {
   }
   if (browser) {
     await closeWithin("Chromium browser close", () => browser.close(), 5_000);
+  }
+  if (taskBeaconCollector) {
+    report.schedulerTaskInstrumentation = taskBeaconInstrumentation;
+    report.schedulerTaskBeaconDiagnostics = taskBeaconCollector.snapshot();
+    try { await closeWithin("scheduler task beacon server close", () => taskBeaconCollector.close(), 3_000); } catch {}
   }
   await stopApplicationServer();
   // Cleanup failures invalidate an otherwise passing run; never emit a green
