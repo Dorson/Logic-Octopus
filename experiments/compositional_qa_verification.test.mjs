@@ -285,3 +285,24 @@ test("repeated generated presentation labels are stripped before role parsing", 
   assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
 });
+
+
+test("all four answer roles unbind exactly from a source tensor containing modifier and locator", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const tensorEngine = new SemanticTensorPathEngine(classifier);
+  const engine = new CompositionalQAEngine(null, tensorEngine, classifier);
+  const source = "The engine quickly reduces entropy in the laboratory.";
+  const cases = [
+    { question: "What does engine reduce?", candidate: "entropy" },
+    { question: "Who reduces entropy?", candidate: "engine" },
+    { question: "How does engine reduce entropy?", candidate: "quickly" },
+    { question: "Where does engine reduce entropy?", candidate: "laboratory" },
+  ];
+
+  for (const { question, candidate } of cases) {
+    const result = engine.answerQuestion(question, source, [candidate]);
+    assert.equal(result.bestMatchConcept.toLowerCase(), candidate, question);
+    assert.ok(result.similarity > 0.99, question);
+    assert.equal(result.verified, false);
+  }
+});
