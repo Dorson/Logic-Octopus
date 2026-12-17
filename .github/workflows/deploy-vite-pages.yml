@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -48,9 +49,13 @@ jobs:
             "manifest.json",
             "semantic_data/manifest.json",
           ];
-          const entrypoint = /<script\\b(?=[^>]*\\btype=["']module["'])(?=[^>]*\\bsrc=["'][^"']*assets\\/index-[^"']+\\.js["'])[^>]*>/i;
+          const entrypoint = html.match(/<script[^>]+src=["']([^"']+)["'][^>]*>/i)?.[1] ?? "";
+          const isHashedViteBundle =
+            entrypoint.startsWith("./assets/") &&
+            entrypoint.includes("index-") &&
+            entrypoint.endsWith(".js");
 
-          if (!entrypoint.test(html) || html.includes('src="./src/bootstrap.js"')) {
+          if (!isHashedViteBundle || html.includes('src="./src/bootstrap.js"')) {
             throw new Error("dist/index.html does not reference the hashed Vite module entry.");
           }
           for (const file of requiredFiles) {
@@ -74,6 +79,7 @@ jobs:
           path: ./dist
 
   deploy:
+    if: github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
