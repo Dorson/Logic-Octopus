@@ -78,9 +78,21 @@ test("a high similarity score cannot verify a different retrieved answer", () =>
   assert.equal(result.internallyConsistent, false);
 });
 
-test("exact internal retrieval remains internal-only without independent evidence", () => {
+test("exact retrieval with weak tensor similarity is not internally consistent", () => {
   const { engine } = makeEngine({
     answer: { bestMatchConcept: "entropy", similarity: 0.31 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.retrievalMatchesExpected, true);
+  assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+test("strong exact internal reconstruction remains unverified without independent evidence", () => {
+  const { engine } = makeEngine({
+    answer: { bestMatchConcept: "entropy", similarity: 0.91 },
   });
   const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
 
