@@ -26,6 +26,9 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /metricsEvents/);
   assert.match(source, /qaAssessments/);
   assert.match(source, /verificationStatus/);
+  assert.match(source, /roleReconstructionSimilarity/);
+  assert.match(source, /meanRoleReconstructionSimilarity/);
+  assert.match(source, /roleReconstructionAtLeast099Count/);
   assert.match(source, /noUnfoundedVerificationClaims/);
   assert.match(source, /liveFeed\.qaAssessments\.every/);
   assert.match(source, /uiParameters/);
