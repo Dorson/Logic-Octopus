@@ -196,6 +196,42 @@ try {
     const sample = (t) => {
       const current = window.Octopus;
       const goals = current.metaprocess?.goalManager?.goals || [];
+      const metaprocess = current.metaprocess || null;
+      const metaprocessMetrics = metaprocess?.metrics || null;
+      const emotions = current.emotions || null;
+      const contextSDR = current.ctxSDR || null;
+      const previousContextSDR = metaprocess?._prevCtxSDR || null;
+      const workingContextSDR = current.workingMemory?.contextSDR || null;
+      const schedulerTasks = Array.isArray(current.scheduler?.tasks)
+        ? current.scheduler.tasks
+        : [];
+      const countBits = (sdr) =>
+        sdr && typeof sdr.popcount === "function" ? sdr.popcount() : null;
+      const calculateBitEntropy = (sdr) =>
+        sdr && typeof sdr.entropy === "function" ? Number(sdr.entropy().toFixed(4)) : null;
+      const trackedTaskNames = [
+        "autonomic",
+        "metaReasoning",
+        "thoughtChainCycle",
+        "actionStreamCycle",
+        "ponder",
+      ];
+      const schedulerTaskStats = schedulerTasks
+        .filter((task) => trackedTaskNames.includes(task.name))
+        .map((task) => ({
+          name: task.name,
+          runCount: Number(task.runCount || 0),
+          errorCount: Number(task.errorCount || 0),
+          activeExecution: Boolean(task.activeExecution),
+          avgDurationMs: Number.isFinite(task.avgDurationMs)
+            ? Number(task.avgDurationMs.toFixed(3))
+            : null,
+          lastRunAgeMs: Number.isFinite(task.lastRun)
+            ? Number(Math.max(0, performance.now() - task.lastRun).toFixed(1))
+            : null,
+          mlfqLevel: Number.isFinite(task.mlfqLevel) ? task.mlfqLevel : null,
+          backoff: Number.isFinite(task.backoff) ? Number(task.backoff.toFixed(3)) : null,
+        }));
       window.__productionCognitiveAudit.samples.push({
         t,
         entropy: Number((current.entropy ?? 0).toFixed(4)),
@@ -206,9 +242,53 @@ try {
         workingMemoryNodes: current.workingMemory?.nodes?.size ?? null,
         hierarchicalNodes: current.hierarchical?.nodes?.size ?? null,
         taskQueue: current.metaprocess?.goalManager?.taskQueue?.length ?? null,
-        schedulerTasks: current.scheduler?.tasks?.size ?? null,
+        schedulerTaskCount: schedulerTasks.length,
+        schedulerTaskStats,
         processCount: current.processManager?.activeProcesses?.size ?? null,
         metaprocessState: String(current.metaprocess?.currentState || "unknown"),
+        contextDiagnostics: {
+          contextPopcount: countBits(contextSDR),
+          contextEntropy: calculateBitEntropy(contextSDR),
+          previousContextPopcount: countBits(previousContextSDR),
+          previousContextEntropy: calculateBitEntropy(previousContextSDR),
+          workingContextPopcount: countBits(workingContextSDR),
+          workingContextEntropy: calculateBitEntropy(workingContextSDR),
+          contextWindowLength: Array.isArray(current.ctxWindow) ? current.ctxWindow.length : null,
+          hasContext: Boolean(contextSDR && countBits(contextSDR) > 0),
+          hasPreviousContext: Boolean(previousContextSDR && countBits(previousContextSDR) > 0),
+          hasWorkingContext: Boolean(workingContextSDR && countBits(workingContextSDR) > 0),
+        },
+        metaprocessMetrics: {
+          metricTick: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick : null,
+          lastNodeCount: Number.isFinite(metaprocess?.lastNodeCount) ? metaprocess.lastNodeCount : null,
+          graphVersion: Number.isFinite(current.graph?.version) ? current.graph.version : null,
+          novelty: Number.isFinite(metaprocessMetrics?.novelty) ? Number(metaprocessMetrics.novelty.toFixed(4)) : null,
+          entropy: Number.isFinite(metaprocessMetrics?.entropy) ? Number(metaprocessMetrics.entropy.toFixed(4)) : null,
+          density: Number.isFinite(metaprocessMetrics?.density) ? Number(metaprocessMetrics.density.toFixed(4)) : null,
+          coherence: Number.isFinite(metaprocessMetrics?.coherence) ? Number(metaprocessMetrics.coherence.toFixed(4)) : null,
+          load: Number.isFinite(metaprocessMetrics?.load) ? Number(metaprocessMetrics.load.toFixed(4)) : null,
+          resonance: Number.isFinite(metaprocessMetrics?.resonance) ? Number(metaprocessMetrics.resonance.toFixed(4)) : null,
+          efficiency: Number.isFinite(metaprocessMetrics?.efficiency) ? Number(metaprocessMetrics.efficiency.toFixed(4)) : null,
+          surprise: Number.isFinite(metaprocessMetrics?.surprise) ? Number(metaprocessMetrics.surprise.toFixed(4)) : null,
+        },
+        emotionalState: {
+          agentCuriosity: Number.isFinite(current.curiosity) ? Number(current.curiosity.toFixed(4)) : null,
+          agentBoredom: Number.isFinite(current.boredom) ? Number(current.boredom.toFixed(4)) : null,
+          modelCuriosity: Number.isFinite(emotions?.curiosity) ? Number(emotions.curiosity.toFixed(4)) : null,
+          modelBoredom: Number.isFinite(emotions?.boredom) ? Number(emotions.boredom.toFixed(4)) : null,
+          modelStress: Number.isFinite(emotions?.stress) ? Number(emotions.stress.toFixed(4)) : null,
+          modelLastUpdateAgeMs: Number.isFinite(emotions?.lastTime)
+            ? Math.max(0, Date.now() - emotions.lastTime)
+            : null,
+          modelArousal: Number.isFinite(emotions?.arousal) ? Number(emotions.arousal.toFixed(4)) : null,
+          modelValence: Number.isFinite(emotions?.valence) ? Number(emotions.valence.toFixed(4)) : null,
+        },
+        driveState: current.drives?.drives
+          ? Object.fromEntries(Object.entries(current.drives.drives).map(([key, value]) => [
+              key,
+              Number.isFinite(value) ? Number(value.toFixed(4)) : null,
+            ]))
+          : null,
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
           stress: document.getElementById("ui-stress")?.textContent?.trim() ?? null,
