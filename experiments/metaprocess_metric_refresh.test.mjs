@@ -26,8 +26,8 @@ test("the first non-empty graph establishes a baseline instead of being counted 
 
   assert.equal(primeGraphMetricBaseline(metrics, graph), true);
   assert.equal(metrics.lastNodeCount, 13_007);
-  assert.equal(metrics._lastGraphVersion, 51_191);
-  assert.equal(metrics._lastEntropyVersion, 51_191);
+  assert.equal(metrics._lastGraphVersion, undefined, "first phase-2 pass must still initialize density");
+  assert.equal(metrics._lastEntropyVersion, undefined, "first phase-1 pass must still initialize entropy");
   assert.equal(metrics._metricBaselineInitialized, true);
 
   graph.nodes.size = 13_020;
