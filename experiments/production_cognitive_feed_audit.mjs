@@ -579,9 +579,9 @@ try {
           sample.actionCounterDiagnostics?.latestActionCounterEventCount === agentCount;
       }) &&
       liveFeed.actionCounterEventCount ===
-        (Number.isSafeInteger(liveFeed.scalarSeries.at(-1)?.actionCounterDiagnostics?.actionStreamTotalActionsExecuted)
-          ? liveFeed.scalarSeries.at(-1).actionCounterDiagnostics.actionStreamTotalActionsExecuted -
-            liveFeed.initialActionCounters.actionStreamTotalActionsExecuted
+        (Number.isSafeInteger(liveFeed.scalarSeries.at(-1)?.actionCounterDiagnostics?.agentAutoActCount)
+          ? liveFeed.scalarSeries.at(-1).actionCounterDiagnostics.agentAutoActCount -
+            liveFeed.initialActionCounters.agentAutoActCount
           : -1),
     observationReadOnly,
   };
