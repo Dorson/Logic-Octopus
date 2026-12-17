@@ -1,6 +1,11 @@
 import { SDR } from "../core/structs.js";
 import { bus } from "../bus.js";
 import { BitwiseGrammarClassifier, bitwiseGrammarClassifier } from "./BitwiseGrammarClassifier.js";
+import {
+  rotateSemanticSDR,
+  unrotateSemanticSDR,
+  bindSemanticTriple,
+} from "./SemanticTensorPrimitives.js";
 
 /**
  * SemanticTensorPathEngine
@@ -32,13 +37,7 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Newly acquired shifted SDR (caller must release)
    */
   static rotateSDR(sdr, shift) {
-    const out = SDR.acquire();
-    const len = 8;
-    const s = ((shift % len) + len) % len;
-    for (let i = 0; i < len; i++) {
-      out.b[(i + s) % len] = sdr.b[i];
-    }
-    return out;
+    return rotateSemanticSDR(sdr, shift);
   }
 
   /**
@@ -48,7 +47,7 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Newly acquired unshifted SDR (caller must release)
    */
   static unrotateSDR(sdr, shift) {
-    return this.rotateSDR(sdr, -shift);
+    return unrotateSemanticSDR(sdr, shift);
   }
 
   /**
@@ -76,26 +75,7 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Bound tensor SDR (caller must release)
    */
   static bindTriple(sSDR, vSDR, oSDR, mSDR = null, lSDR = null) {
-    const rotS = this.rotateSDR(sSDR, 1);
-    const rotV = this.rotateSDR(vSDR, 2);
-    const rotO = this.rotateSDR(oSDR, 3);
-    const rotM = mSDR ? this.rotateSDR(mSDR, 4) : null;
-    const rotL = lSDR ? this.rotateSDR(lSDR, 5) : null;
-
-    const tensor = SDR.acquire();
-    for (let i = 0; i < 8; i++) {
-      let val = rotS.b[i] ^ rotV.b[i] ^ rotO.b[i];
-      if (rotM) val ^= rotM.b[i];
-      if (rotL) val ^= rotL.b[i];
-      tensor.b[i] = val;
-    }
-
-    SDR.release(rotS);
-    SDR.release(rotV);
-    SDR.release(rotO);
-    if (rotM) SDR.release(rotM);
-    if (rotL) SDR.release(rotL);
-    return tensor;
+    return bindSemanticTriple(sSDR, vSDR, oSDR, mSDR, lSDR);
   }
 
   /**
