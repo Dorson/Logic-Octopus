@@ -46,6 +46,8 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /ui-auto-acts-mind/);
   assert.match(source, /actionCounterDiagnostics/);
   assert.match(source, /actionStreamTotalActionsExecuted/);
+  assert.match(source, /requestAnimationFrame\(\(\) => requestAnimationFrame/);
+  assert.match(source, /await window\.__productionCognitiveAudit\.takeSample\(0\)/);
   assert.match(source, /automatedActionCounterConsistent/);
   assert.match(source, /agentCount >= streamCount/);
   assert.match(source, /uiCount === agentCount/);
