@@ -104,7 +104,7 @@ try {
   });
   const bootTimeMs = Number((performance.now() - navigationStarted).toFixed(1));
 
-  await page.evaluate((eventLimit) => {
+  await page.evaluate(async (eventLimit) => {
     const agent = window.Octopus;
     window.__productionCognitiveAudit = {
       events: [],
@@ -314,9 +314,16 @@ try {
         terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
       });
     };
-    // Expose only this local read-only sampler for the scheduled samples below.
-    window.__productionCognitiveAudit.takeSample = sample;
-    sample(0);
+    // The UI's decoupled metrics queue and _updMetrics both settle through
+    // requestAnimationFrame. Wait two frames before reading the displayed
+    // counter so the audit observes the rendered value, not a pending paint.
+    window.__productionCognitiveAudit.takeSample = (t) => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        sample(t);
+        resolve();
+      }));
+    });
+    await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
 
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
