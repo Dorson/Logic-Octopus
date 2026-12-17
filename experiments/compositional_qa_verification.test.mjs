@@ -1,0 +1,150 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { CompositionalQAEngine } from "../src/cognition/CompositionalQAEngine.js";
+import { bus } from "../src/core/bus.js";
+
+function parsedSvo(overrides = {}) {
+  return {
+    subject: "engine",
+    verb: "reduces",
+    object: "entropy",
+    modifier: "",
+    locator: "",
+    tokens: [
+      { word: "engine", role: "SUBJECT" },
+      { word: "reduces", role: "VERB" },
+      { word: "entropy", role: "OBJECT" },
+    ],
+    ...overrides,
+  };
+}
+
+function makeEngine({ parsed = parsedSvo(), answer = {} } = {}) {
+  const calls = [];
+  const engine = new CompositionalQAEngine(
+    null,
+    {},
+    { classifySentence: () => parsed },
+  );
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return {
+      bestMatchConcept: answer.bestMatchConcept ?? "entropy",
+      similarity: answer.similarity ?? 0.93,
+      latencyMs: answer.latencyMs ?? 0.2,
+    };
+  };
+  return { engine, calls };
+}
+
+test("internal tensor reconstruction is never promoted to external verification", () => {
+  const { engine, calls } = makeEngine({
+    answer: { bestMatchConcept: "entropy", similarity: 0.99 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(engine.successfulInternalConsistencyChecks, 1);
+  assert.equal(calls.length, 1);
+});
+
+test("expected answer is not injected into the retrieval candidate pool", () => {
+  const { engine, calls } = makeEngine({
+    answer: { bestMatchConcept: "gravity", similarity: 0.99 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(calls[0].length, 2);
+  assert.equal(calls[0][0], "What does engine reduce?");
+  assert.equal(calls[0][1], "The engine reduces entropy");
+  assert.equal(result.retrievedAnswer, "gravity");
+  assert.equal(result.retrievalMatchesExpected, false);
+  assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verified, false);
+});
+
+test("a high similarity score cannot verify a different retrieved answer", () => {
+  const { engine } = makeEngine({
+    answer: { bestMatchConcept: "gravity", similarity: 0.9999 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.similarity, 0.9999);
+  assert.equal(result.verified, false);
+  assert.equal(result.internallyConsistent, false);
+});
+
+test("exact internal retrieval remains internal-only without independent evidence", () => {
+  const { engine } = makeEngine({
+    answer: { bestMatchConcept: "entropy", similarity: 0.31 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.retrievalMatchesExpected, true);
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+test("placeholder subject from an incomplete parse is ineligible", () => {
+  const { engine, calls } = makeEngine({
+    parsed: parsedSvo({
+      subject: "entity",
+      verb: "supported",
+      object: "hypothesis",
+      tokens: [
+        { word: "Internally", role: "MODIFIER" },
+        { word: "supported", role: "VERB" },
+        { word: "hypothesis", role: "OBJECT" },
+      ],
+    }),
+  });
+  const result = engine.autonomousVerifyAssertion("Internally supported hypothesis: ...");
+
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+  assert.equal(result.reason, "NO_EXPLICIT_SVO_TOKEN_ROLES");
+  assert.equal(result.verified, false);
+  assert.equal(calls.length, 0);
+});
+
+test("modifier and locator assertions are withheld until optional-role unbinding is exact", () => {
+  for (const parsed of [
+    parsedSvo({ modifier: "rapidly" }),
+    parsedSvo({ locator: "in the laboratory" }),
+  ]) {
+    const { engine, calls } = makeEngine({ parsed });
+    const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+    assert.equal(result.parseEligible, false);
+    assert.equal(result.reason, "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED");
+    assert.equal(result.verified, false);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("participle and copular parses are withheld rather than generating malformed questions", () => {
+  for (const verb of ["supported", "functioning", "is"]) {
+    const { engine, calls } = makeEngine({ parsed: parsedSvo({ verb }) });
+    const result = engine.autonomousVerifyAssertion("A sentence.");
+    assert.equal(result.parseEligible, false);
+    assert.equal(result.verified, false);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test("assessment event is emitted with an explicit epistemic boundary", () => {
+  const { engine } = makeEngine();
+  let payload = null;
+  const unsubscribe = bus.on("AUTONOMOUS_QA_ASSESSED", (event) => { payload = event; });
+  try {
+    const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+    assert.equal(payload, result);
+    assert.equal(payload.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+    assert.equal(payload.verified, false);
+  } finally {
+    unsubscribe();
+  }
+});
