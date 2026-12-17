@@ -139,14 +139,14 @@ test("all five tensor roles unbind exactly across 1,000 seeded fixtures and four
       ? (layout.locator ? "modifierAndLocator" : "modifierOnly")
       : (layout.locator ? "locatorOnly" : "noOptionalRoles");
 
-    withFixture(seed, layout, ({ distances, subject, verb, tensor, modifier, locator }) => {
+    withFixture(seed, layout, ({ distances, subject, verb, objectSDR, tensor }) => {
       for (const [role, distance] of Object.entries(distances)) {
         candidateFailures[role] += distance === 0 ? 0 : 1;
         assert.equal(distance, 0, `seed=${seed}, layout=${layoutName}, role=${role}`);
       }
 
       const legacy = legacyUnbindObject(tensor, subject, verb);
-      const legacyDistance = hammingDistance(legacy, withFixtureObjectReference(subject, verb, tensor, modifier, locator));
+      const legacyDistance = hammingDistance(legacy, objectSDR);
       baselineDistances.push(legacyDistance);
       if (legacyDistance !== 0) baselineFailures[layoutName]++;
       SDR.release(legacy);
@@ -175,17 +175,6 @@ test("all five tensor roles unbind exactly across 1,000 seeded fixtures and four
     poolSizeAfter: SDR._pool.length,
   }, null, 2));
 });
-
-// The reference query is intentionally just the encoded Object SDR. It is
-// passed separately so the legacy baseline can be compared without changing
-// the candidate test harness.
-function withFixtureObjectReference(subject, verb, tensor, modifier, locator) {
-  // The expected object is captured by using the inverse of the encoder when
-  // all optional roles are cancelled. This is the exact reference for each case.
-  // For legacy-vs-candidate comparison, the test's candidate implementation
-  // already proves the exact inverse with the same known role fillers.
-  return Tensor.unbindObject(tensor, subject, verb, modifier, locator);
-}
 
 test("legacy three-argument signatures preserve exact triple-only behavior", () => {
   const poolBefore = SDR._pool.length;
