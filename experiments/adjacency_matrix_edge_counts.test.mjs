@@ -168,4 +168,7 @@ test("forget preserves undirected symmetry when a skipped edge precedes a remove
   assert.deepEqual(adjacency.getNeighbors("c"), []);
   assert.equal(adjacency.matrix.edgeCount, 2);
   assert.equal(adjacency.edgeCount, 1);
+  assert.equal(adjacency.degrees[adjacency.idMap.get("a")], 1);
+  assert.equal(adjacency.degrees[adjacency.idMap.get("b")], 1);
+  assert.equal(adjacency.degrees[adjacency.idMap.get("c")], 0);
 });
