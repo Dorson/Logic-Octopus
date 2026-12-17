@@ -1520,15 +1520,15 @@ export class FocusedThoughtChainEngine {
       } catch (e) {}
     }
 
-    // 3c. Compositional Question Answering: Autonomous Unbinding Self-Verification
+    // 3c. Compositional QA: internal reconstruction assessment (not truth verification)
     if (this.agent?.qaEngine || compositionalQAEngine) {
       const qaEngine = this.agent?.qaEngine || compositionalQAEngine;
       try {
-        const qaVerification = qaEngine.autonomousVerifyAssertion(conclusionObj.conclusionText);
-        if (qaVerification && qaVerification.question) {
+        const qaAssessment = qaEngine.autonomousVerifyAssertion(conclusionObj.conclusionText);
+        if (qaAssessment && qaAssessment.question) {
           ThoughtLogger.log(
             "COMPOSITION_QA",
-            `[QA Unbind Similarity: ${(qaVerification.similarity * 100).toFixed(1)}%] "${qaVerification.question}" ➔ "${qaVerification.retrievedAnswer}" (Internal consistency check; latency: ${(qaVerification.latencyMs * 1000).toFixed(0)} µs)`,
+            `[Internal QA similarity: ${(qaAssessment.similarity * 100).toFixed(1)}%] "${qaAssessment.question}" ➔ "${qaAssessment.retrievedAnswer}" (Not independent evidence; latency: ${(qaAssessment.latencyMs * 1000).toFixed(0)} µs)`,
             "cognition"
           );
         }
