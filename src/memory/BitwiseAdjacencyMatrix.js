@@ -50,6 +50,35 @@ export class BitwiseAdjacencyMatrix {
     // Phase 430: Bitwise Temporal Firing Causal Lattice
     this.temporalLattice = new BitwiseTemporalCausalLattice(this);
   }
+
+  /**
+   * Number of logical undirected edges. The backing matrix stores each
+   * undirected edge twice (u→v and v→u) to make neighbor scans symmetric.
+   */
+  get edgeCount() {
+    return this.matrix.edgeCount / 2;
+  }
+
+  /** Number of unique forward directed edges. */
+  get dirEdgeCount() {
+    return this.dirMatrix.edgeCount;
+  }
+
+  /**
+   * Remove diagonal bits from legacy undirected snapshots.
+   * Graph density is defined here for a simple graph, so self-links must not
+   * violate the two-stored-arcs-per-logical-edge invariant.
+   */
+  _clearUndirectedSelfLoops() {
+    for (const idx of [...this.matrix.rows.keys()]) {
+      const wordIdx = idx >> 5;
+      const bit = (1 << (idx & 31)) >>> 0;
+      if ((this.matrix.getWord(idx, wordIdx) & bit) !== 0) {
+        this.matrix.clearBit(idx, idx);
+      }
+    }
+  }
+
   clear() {
     this.matrix.clear();
     this.dirMatrix.clear();
@@ -502,6 +531,8 @@ export class BitwiseAdjacencyMatrix {
     let u = this.getIndex(uHash);
     let v = this.getIndex(vHash);
     if (u === -1 || v === -1) return;
+    // The undirected adjacency graph uses simple-graph semantics.
+    if (u === v) return;
     if (this.matrix.setBit(u, v)) {
       this.degrees[u]++;
       this.dirtyNodes.add(u);
@@ -1140,7 +1171,10 @@ export class BitwiseAdjacencyMatrix {
 
               // Rejection sampling
               if (RNG.next() < adjustedRate / maxRate) {
-                newWord = (newWord & (newWord - 1)) >>> 0;
+                // Clear the exact edge currently being sampled. Clearing the
+                // lowest remaining bit is incorrect when earlier edges in this
+                // row were skipped by geometric sampling.
+                newWord = (newWord & ~(1 << bit)) >>> 0;
                 this.matrix.clearBit(vIdx, uIdx);
                 this.degrees[uIdx]--;
                 this.degrees[vIdx]--;
@@ -1913,6 +1947,7 @@ export class BitwiseAdjacencyMatrix {
     for (let i = 0; i < data.reverseMap.length; i++)
       this.reverseMap[i] = data.reverseMap[i];
     this.matrix.import(data.matrix);
+    this._clearUndirectedSelfLoops();
     this.dirMatrix.import(data.dirMatrix);
     this.revDirMatrix.import(data.revDirMatrix);
     this.condMatrix.import(data.condMatrix);
@@ -1951,6 +1986,7 @@ export class BitwiseAdjacencyMatrix {
       this.reverseMap[uId] = hash;
     }
     this.matrix.importBinary(unpacker);
+    this._clearUndirectedSelfLoops();
     this.dirMatrix.importBinary(unpacker);
     this.revDirMatrix.importBinary(unpacker);
     this.condMatrix.importBinary(unpacker);

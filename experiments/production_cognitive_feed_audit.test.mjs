@@ -33,6 +33,17 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /contextPopcount/);
   assert.match(source, /previousContextPopcount/);
   assert.match(source, /workingContextPopcount/);
+  assert.match(source, /adjacencyDiagnostics/);
+  assert.match(source, /adjacencyAccessorsAvailable/);
+  assert.match(source, /adjacencyIntegrity/);
+  assert.match(source, /asymmetricUndirectedArcCount/);
+  assert.match(source, /undirectedSelfLoopCount/);
+  assert.match(source, /adjacencySymmetryAndParity/);
+  assert.match(source, /logicalEdgeCountIsInteger/);
+  assert.match(source, /logicalUndirectedEdges/);
+  assert.match(source, /storedUndirectedArcs/);
+  assert.match(source, /directedEdges/);
+  assert.match(source, /edgeCountInvariant/);
   assert.match(source, /metaprocessMetrics/);
   assert.match(source, /metricTick/);
   assert.match(source, /schedulerTaskStats/);
