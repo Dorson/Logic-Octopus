@@ -72,6 +72,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:adjacency-metrics
 
+      - name: Test bounded Reed-Solomon single-symbol correction
+        timeout-minutes: 3
+        run: npm run test:rs-decode
+
       - name: Guard production browser smoke failure propagation
         timeout-minutes: 2
         run: node --test experiments/production_browser_smoke_contract.test.mjs
