@@ -20,6 +20,10 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /agent\.bus\.on\("SYS_LOG"/);
   assert.match(source, /agent\.bus\.on\("SYS_DLG"/);
   assert.match(source, /agent\.bus\.on\("SYS_METRICS"/);
+  assert.match(source, /agent\.bus\.on\("SYS_ACTION_COUNTER"/);
+  assert.match(source, /actionCounterEvents/);
+  assert.match(source, /initialActionCounters/);
+  assert.match(source, /latestActionCounterEventCount === agentCount/);
   assert.match(source, /bus\.on\("SYS_ACTION_COUNTER"/);
   assert.match(source, /SYS_ACTION_COUNTER/);
   assert.match(source, /agent\.bus\.on\("AUTONOMOUS_QA_ASSESSED"/);
@@ -61,4 +65,15 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.doesNotMatch(source, /\.groundGoalToAction\s*\(/);
   assert.doesNotMatch(source, /\.handleUser\s*\(/);
   assert.doesNotMatch(source, /\.click\s*\(/);
+});
+
+
+test("UI renders immediate ActionStream counter events independently of the periodic metrics tick", async () => {
+  const ui = await readFile(new URL("../src/UI.js", import.meta.url), "utf8");
+  const actionStream = await readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8");
+  assert.match(ui, /bus\.on\("SYS_ACTION_COUNTER", \(\{ count \}\) => this\._updActionCount\(count\)\)/);
+  assert.match(ui, /_updActionCount\(count\)/);
+  assert.match(ui, /ui-auto-acts-mind/);
+  assert.match(ui, /ui-auto-acts/);
+  assert.match(actionStream, /bus\.emit\("SYS_ACTION_COUNTER"/);
 });
