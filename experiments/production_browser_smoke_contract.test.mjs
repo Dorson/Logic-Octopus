@@ -23,8 +23,8 @@ test("Pages smoke verifies the AgentCore semantic loader rather than making diag
     "utf8",
   );
   assert.match(source, /const semanticLoader = agent\?\.semanticDataLoader/);
-  assert.match(source, /semanticLoader\?\.resolvedManifestUrl/);
-  assert.match(source, /semanticLoader\?\.manifestFallbackUsed !== true/);
+  assert.match(source, /semanticLoader\.resolvedManifestUrl/);
+  assert.match(source, /semanticLoader\.manifestFallbackUsed !== true/);
   assert.match(source, /semanticLoadedDictionaryCount/);
   assert.doesNotMatch(source, /for \(const relativePath of \[\s*"public\/semantic_data\/manifest\.json"/);
   assert.match(source, /manifestRecoveredByAgentCore/);
