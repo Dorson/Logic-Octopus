@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { SDR } from "../src/core/structs.js";
-import { SemanticTensorPathEngine as Tensor } from "../src/cognition/SemanticTensorPathEngine.js";
+import {
+  rotateSemanticSDR,
+  unrotateSemanticSDR,
+  bindSemanticTriple,
+  unbindSemanticRole,
+} from "../src/cognition/SemanticTensorPrimitives.js";
 
 const MASK32 = 0xffffffff;
 
@@ -44,14 +50,47 @@ function hammingDistance(left, right) {
   return total;
 }
 
+function recoverSubject(tensor, verb, objectSDR, modifier = null, locator = null) {
+  const roles = [[verb, 2], [objectSDR, 3]];
+  if (modifier) roles.push([modifier, 4]);
+  if (locator) roles.push([locator, 5]);
+  return unbindSemanticRole(tensor, 1, roles);
+}
+
+function recoverVerb(tensor, subject, objectSDR, modifier = null, locator = null) {
+  const roles = [[subject, 1], [objectSDR, 3]];
+  if (modifier) roles.push([modifier, 4]);
+  if (locator) roles.push([locator, 5]);
+  return unbindSemanticRole(tensor, 2, roles);
+}
+
+function recoverObject(tensor, subject, verb, modifier = null, locator = null) {
+  const roles = [[subject, 1], [verb, 2]];
+  if (modifier) roles.push([modifier, 4]);
+  if (locator) roles.push([locator, 5]);
+  return unbindSemanticRole(tensor, 3, roles);
+}
+
+function recoverModifier(tensor, subject, verb, objectSDR, locator = null) {
+  const roles = [[subject, 1], [verb, 2], [objectSDR, 3]];
+  if (locator) roles.push([locator, 5]);
+  return unbindSemanticRole(tensor, 4, roles);
+}
+
+function recoverLocator(tensor, subject, verb, objectSDR, modifier = null) {
+  const roles = [[subject, 1], [verb, 2], [objectSDR, 3]];
+  if (modifier) roles.push([modifier, 4]);
+  return unbindSemanticRole(tensor, 5, roles);
+}
+
 function legacyUnbindObject(tensor, subject, verb) {
-  const rotatedSubject = Tensor.rotateSDR(subject, 1);
-  const rotatedVerb = Tensor.rotateSDR(verb, 2);
+  const rotatedSubject = rotateSemanticSDR(subject, 1);
+  const rotatedVerb = rotateSemanticSDR(verb, 2);
   const unrotated = SDR.acquire();
   for (let word = 0; word < WORDS; word++) {
     unrotated.b[word] = tensor.b[word] ^ rotatedSubject.b[word] ^ rotatedVerb.b[word];
   }
-  const recovered = Tensor.unrotateSDR(unrotated, 3);
+  const recovered = unrotateSemanticSDR(unrotated, 3);
   SDR.release(rotatedSubject);
   SDR.release(rotatedVerb);
   SDR.release(unrotated);
@@ -69,7 +108,7 @@ function withFixture(seed, optionalRoles, callback) {
   let tensor = null;
   let outputs = [];
   try {
-    tensor = Tensor.bindTriple(subject, verb, objectSDR, modifier, locator);
+    tensor = bindSemanticTriple(subject, verb, objectSDR, modifier, locator);
     const before = {
       subject: snapshot(subject),
       verb: snapshot(verb),
@@ -80,21 +119,21 @@ function withFixture(seed, optionalRoles, callback) {
     };
 
     outputs = [
-      { role: "subject", sdr: Tensor.unbindSubject(tensor, verb, objectSDR, modifier, locator), expected: subject },
-      { role: "verb", sdr: Tensor.unbindVerb(tensor, subject, objectSDR, modifier, locator), expected: verb },
-      { role: "object", sdr: Tensor.unbindObject(tensor, subject, verb, modifier, locator), expected: objectSDR },
+      { role: "subject", sdr: recoverSubject(tensor, verb, objectSDR, modifier, locator), expected: subject },
+      { role: "verb", sdr: recoverVerb(tensor, subject, objectSDR, modifier, locator), expected: verb },
+      { role: "object", sdr: recoverObject(tensor, subject, verb, modifier, locator), expected: objectSDR },
     ];
     if (modifier) {
       outputs.push({
         role: "modifier",
-        sdr: Tensor.unbindModifier(tensor, subject, verb, objectSDR, locator),
+        sdr: recoverModifier(tensor, subject, verb, objectSDR, locator),
         expected: modifier,
       });
     }
     if (locator) {
       outputs.push({
         role: "locator",
-        sdr: Tensor.unbindLocator(tensor, subject, verb, objectSDR, modifier),
+        sdr: recoverLocator(tensor, subject, verb, objectSDR, modifier),
         expected: locator,
       });
     }
@@ -202,12 +241,12 @@ test("boundary and aliased role vectors remain exact under XOR cancellation", ()
     let tensor = null;
     const recovered = [];
     try {
-      tensor = Tensor.bindTriple(subject, verb, objectSDR, modifier, locator);
-      recovered.push(Tensor.unbindSubject(tensor, verb, objectSDR, modifier, locator));
-      recovered.push(Tensor.unbindVerb(tensor, subject, objectSDR, modifier, locator));
-      recovered.push(Tensor.unbindObject(tensor, subject, verb, modifier, locator));
-      recovered.push(Tensor.unbindModifier(tensor, subject, verb, objectSDR, locator));
-      recovered.push(Tensor.unbindLocator(tensor, subject, verb, objectSDR, modifier));
+      tensor = bindSemanticTriple(subject, verb, objectSDR, modifier, locator);
+      recovered.push(recoverSubject(tensor, verb, objectSDR, modifier, locator));
+      recovered.push(recoverVerb(tensor, subject, objectSDR, modifier, locator));
+      recovered.push(recoverObject(tensor, subject, verb, modifier, locator));
+      recovered.push(recoverModifier(tensor, subject, verb, objectSDR, locator));
+      recovered.push(recoverLocator(tensor, subject, verb, objectSDR, modifier));
       const expected = [subject, verb, objectSDR, modifier, locator];
       for (let i = 0; i < recovered.length; i++) {
         assert.equal(hammingDistance(expected[i], recovered[i]), 0, `boundary fixture role index=${i}`);
@@ -224,12 +263,32 @@ test("boundary and aliased role vectors remain exact under XOR cancellation", ()
   }
 });
 
+
+test("high-level SemanticTensorPathEngine wrappers delegate to the tested primitive inverses", async () => {
+  const source = await readFile(
+    new URL("../src/cognition/SemanticTensorPathEngine.js", import.meta.url),
+    "utf8",
+  );
+  for (const [method, shift] of [
+    ["unbindSubject", 1],
+    ["unbindVerb", 2],
+    ["unbindObject", 3],
+    ["unbindModifier", 4],
+    ["unbindLocator", 5],
+  ]) {
+    const section = source.slice(source.indexOf(`  static ${method}(`), source.indexOf("\n  /**", source.indexOf(`  static ${method}(`)));
+    assert.match(section, new RegExp(`this\\._unbindRole\\(tensor, ${shift}, roles\\)`), method);
+  }
+  assert.match(source, /return unbindSemanticRole\(tensor, targetShift, boundRoles\)/);
+  assert.match(source, /bindSemanticTriple\(sSDR, vSDR, oSDR, mSDR, lSDR\)/);
+});
+
 test("inverse rotations are exact for negative and multi-turn shifts", () => {
   const sdr = fromWords([0xdeadbeef, 0x01234567, 0x89abcdef, 0xfedcba98, 1, 2, 4, 8]);
   try {
     for (let shift = -17; shift <= 17; shift++) {
-      const rotated = Tensor.rotateSDR(sdr, shift);
-      const restored = Tensor.unrotateSDR(rotated, shift);
+      const rotated = rotateSemanticSDR(sdr, shift);
+      const restored = unrotateSemanticSDR(rotated, shift);
       try {
         assert.equal(hammingDistance(sdr, restored), 0, `rotation shift=${shift}`);
       } finally {
