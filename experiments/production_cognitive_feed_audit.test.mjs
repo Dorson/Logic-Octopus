@@ -20,6 +20,8 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /agent\.bus\.on\("SYS_LOG"/);
   assert.match(source, /agent\.bus\.on\("SYS_DLG"/);
   assert.match(source, /agent\.bus\.on\("SYS_METRICS"/);
+  assert.match(source, /bus\.on\("SYS_ACTION_COUNTER"/);
+  assert.match(source, /SYS_ACTION_COUNTER/);
   assert.match(source, /agent\.bus\.on\("AUTONOMOUS_QA_ASSESSED"/);
   assert.match(source, /scalarSeries/);
   assert.match(source, /dialogueEvents/);
