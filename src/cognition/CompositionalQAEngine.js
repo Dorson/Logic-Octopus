@@ -391,7 +391,10 @@ export class CompositionalQAEngine {
 
     // This subsystem has no external evidence input. Therefore no result from it
     // may set verified=true, regardless of exact retrieval or similarity score.
-    const internallyConsistent = retrievalMatchesExpected;
+    const internallyConsistent =
+      retrievalMatchesExpected &&
+      Number.isFinite(res.similarity) &&
+      res.similarity >= 0.70;
     if (internallyConsistent) {
       this.successfulInternalConsistencyChecks++;
     }
