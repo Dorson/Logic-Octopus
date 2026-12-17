@@ -73,6 +73,9 @@ test("UI renders immediate ActionStream counter events independently of the peri
   const actionStream = await readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8");
   assert.match(ui, /bus\.on\("SYS_ACTION_COUNTER", \(\{ count \}\) => this\._updActionCount\(count\)\)/);
   assert.match(ui, /_updActionCount\(count\)/);
+  assert.match(ui, /_pendingActionCount = count/);
+  assert.match(ui, /if \(this\._actionCountFramePending\) return/);
+  assert.match(ui, /this\._actionCountFramePending = true/);
   assert.match(ui, /ui-auto-acts-mind/);
   assert.match(ui, /ui-auto-acts/);
   assert.match(actionStream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
