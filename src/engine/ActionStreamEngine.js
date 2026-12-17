@@ -48,6 +48,10 @@ export class ActionStreamEngine {
     this.totalPrerequisitesLearned = 0;
     this.actionStats = new Map(); // toolName -> { successes, failures, lastResult }
     this._isExecutingStream = false;
+    this._lastSelfTestAt = -Infinity;
+    this._lastRuminationBreakAt = -Infinity;
+    this.selfTestProactiveCooldownMs = 120_000;
+    this.ruminationBreakCooldownMs = 20_000;
   }
 
   /**
@@ -900,11 +904,11 @@ export class ActionStreamEngine {
    * never stalls in favor of idle ruminations or circular reasoning.
    */
   async stepActionStreamCycle() {
-    if (this._isExecutingStream) return;
-    if (typeof window !== "undefined" && window.isPaused) return;
+    if (this._isExecutingStream) return { executed: false, deferred: true, reason: "already_executing" };
+    if (typeof window !== "undefined" && window.isPaused) return { executed: false, deferred: true, reason: "paused" };
 
     const gm = this.agent?.metaprocess?.goalManager;
-    if (!gm) return;
+    if (!gm) return { executed: false, deferred: true, reason: "no_goal_manager" };
 
     let currentGoal = gm.getCurrentGoal();
 
@@ -913,7 +917,7 @@ export class ActionStreamEngine {
       const task = gm.dequeueTask();
       if (task && task.tool) {
         await this.executeActionStream(task, currentGoal);
-        return;
+        return { executed: true, tool: task.tool };
       }
     }
 
@@ -927,7 +931,7 @@ export class ActionStreamEngine {
           desc: `Advance goal: ${currentGoal.desc}`
         };
         await this.executeActionStream(executableTask, currentGoal);
-        return;
+        return { executed: true, tool: executableTask.tool };
       }
     }
 
@@ -937,14 +941,16 @@ export class ActionStreamEngine {
     if (proactiveAction && proactiveAction.tool) {
       const goalDesc = proactiveAction.desc;
       const newGoalId = await gm.addGoal(goalDesc, 0.75, null, null, null, "proactive_operational_action");
-      if (!newGoalId) return;
+      if (!newGoalId) return { executed: false, deferred: true, reason: "proactive_goal_cooldown" };
 
       // Goal admission is the gate for proactive execution. A cooldown, capacity
       // rejection, or invalid goal must never fall back to an untracked execution.
       const newGoal = gm.goals.find(g => g.id === newGoalId);
-      if (!newGoal) return;
+      if (!newGoal) return { executed: false, deferred: true, reason: "goal_not_stored" };
       await this.executeActionStream(proactiveAction, newGoal);
+      return { executed: true, tool: proactiveAction.tool };
     }
+    return { executed: false, deferred: true, reason: "no_proactive_action" };
   }
 
   /**
@@ -964,6 +970,9 @@ export class ActionStreamEngine {
       };
     }
 
+    const now = Date.now();
+    const selfTestCooling = (now - (this._lastSelfTestAt || -Infinity)) < this.selfTestProactiveCooldownMs;
+
     // Autonomous proactive actions (Exploration & Maintenance)
     const proactivePool = [
       { tool: "fs_list", args: "/memory", desc: "Catalog memory directory for active artifacts" },
@@ -973,8 +982,13 @@ export class ActionStreamEngine {
       { tool: "self_test_run", args: "fast", desc: "Verify cognitive stability and system integrity" }
     ];
 
+    const filteredPool = selfTestCooling
+      ? proactivePool.filter((item) => item.tool !== "self_test_run")
+      : proactivePool;
+    const candidatePool = filteredPool.length > 0 ? filteredPool : proactivePool;
+
     // Pick least recently used proactive action
-    proactivePool.sort((a, b) => {
+    candidatePool.sort((a, b) => {
       const statA = this.actionStats.get(a.tool);
       const statB = this.actionStats.get(b.tool);
       const countA = (statA?.successes || 0) + (statA?.failures || 0);
@@ -982,7 +996,10 @@ export class ActionStreamEngine {
       return countA - countB;
     });
 
-    const chosen = proactivePool[0];
+    const chosen = candidatePool[0];
+    if (chosen.tool === "self_test_run") {
+      this._lastSelfTestAt = now;
+    }
     return {
       tool: chosen.tool,
       args: chosen.args,
@@ -1033,6 +1050,16 @@ export class ActionStreamEngine {
    */
   breakRuminationLoop() {
     this.consecutiveUngroundedDeductions = 0;
+    const gm = this.agent?.metaprocess?.goalManager;
+    const hasPendingTasks = gm && (typeof gm.hasTasks === "function" ? gm.hasTasks() : ((gm.taskQueue?.length || 0) > 0));
+    const now = Date.now();
+    const onCooldown = (now - (this._lastRuminationBreakAt || -Infinity)) < this.ruminationBreakCooldownMs;
+
+    if (hasPendingTasks || onCooldown) {
+      return;
+    }
+
+    this._lastRuminationBreakAt = now;
     bus.emit("SYS_LOG", {
       type: "WARN",
       msg: "[Anti-Rumination Watchdog] Detected consecutive ungrounded reasoning loops without action. Forcing outward operational execution!"
@@ -1040,8 +1067,7 @@ export class ActionStreamEngine {
 
     // Proactively dispatch a concrete environment action
     const nextAction = this.proposeNextAction(null, this.agent?.ctxSDR);
-    if (this.agent?.metaprocess?.goalManager) {
-      const gm = this.agent.metaprocess.goalManager;
+    if (gm) {
       if (typeof gm.enqueueTaskPriority === "function") {
         gm.enqueueTaskPriority(
           `[Anti-Rumination Action] ${nextAction.desc}`,

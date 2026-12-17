@@ -26,6 +26,10 @@ export class GlobalWorkspaceOrchestrator {
     this.maxTraceLength = 8;
     this.continuityIndex = 1.0;
     this._recentAttractorMask = SDR.acquire();
+    this._lastVerifiedByModule = new Map();
+    this._recentIgnitionKeys = new Map();
+    this.verificationLogCooldownMs = 15_000;
+    this.ignitionLogDedupeMs = 25_000;
   }
 
   destroy() {
@@ -47,6 +51,19 @@ export class GlobalWorkspaceOrchestrator {
       if (item && item.sdr) SDR.release(item.sdr);
     }
     this.episodicTrace = [];
+    this._lastVerifiedByModule.clear();
+    this._recentIgnitionKeys.clear();
+    this._recentGroundedConcepts = [];
+  }
+
+  removeCandidate(moduleName) {
+    const existing = this.candidates.get(moduleName);
+    if (!existing) return false;
+    if (existing.sdr) {
+      SDR.release(existing.sdr);
+    }
+    this.candidates.delete(moduleName);
+    return true;
   }
 
   /**
@@ -113,6 +130,11 @@ export class GlobalWorkspaceOrchestrator {
    * Runs the competition to determine which module's thought enters the Global Workspace.
    */
   orchestrate(options = {}) {
+    const gm = this.agent?.metaprocess?.goalManager || this.agent?.goalManager;
+    if (gm && Array.isArray(gm.goals) && gm.goals.length === 0 && this.candidates.has("GoalManager")) {
+      this.removeCandidate("GoalManager");
+    }
+
     if (this.candidates.size === 0) return null;
 
     let bestCandidate = null;
@@ -185,7 +207,44 @@ export class GlobalWorkspaceOrchestrator {
         // Assess internal consistency before workspace entry. This signal is not
         // independent evidence that the underlying external-world claim is false.
         if (this.agent && this.agent.assumptionVerifier && !options.skipVerification) {
-            const assessment = this.agent.assumptionVerifier.verifyWorkspaceCandidate(winningModule, bestCandidate);
+            const nowVerify = Date.now();
+            const canonicalVerifyKey = winningModule && winningModule.includes("+")
+              ? winningModule.split("+").sort().join("+")
+              : String(winningModule || "");
+            let verifyOptions = undefined;
+            if (bestCandidate && bestCandidate.b) {
+              const cached = this._lastVerifiedByModule.get(canonicalVerifyKey);
+              if (
+                cached &&
+                (nowVerify - cached.timestamp) < this.verificationLogCooldownMs &&
+                Bitwise.cosine(bestCandidate.b, cached.words) >= 0.85
+              ) {
+                verifyOptions = { silent: true };
+              } else {
+                const copyWords = cached ? cached.words : new Uint32Array(8);
+                copyWords.set(bestCandidate.b);
+                this._lastVerifiedByModule.set(canonicalVerifyKey, {
+                  words: copyWords,
+                  timestamp: nowVerify,
+                });
+                if (this._lastVerifiedByModule.size > 64) {
+                  for (const [k, v] of this._lastVerifiedByModule.entries()) {
+                    if (nowVerify - v.timestamp >= this.verificationLogCooldownMs) {
+                      this._lastVerifiedByModule.delete(k);
+                    }
+                  }
+                  while (this._lastVerifiedByModule.size > 64) {
+                    const oldestKey = this._lastVerifiedByModule.keys().next().value;
+                    this._lastVerifiedByModule.delete(oldestKey);
+                  }
+                }
+              }
+            }
+            const assessment = this.agent.assumptionVerifier.verifyWorkspaceCandidate(
+              winningModule,
+              bestCandidate,
+              verifyOptions
+            );
             if (
                 assessment.internalStatus === "INTERNAL_REFUTATION" &&
                 !assessment.internallySupported &&
@@ -252,7 +311,7 @@ export class GlobalWorkspaceOrchestrator {
             if (this.agent && this.agent.graph) {
               let groundedConcept = null;
               // 1. Goal-Anchored Conscious Workspace Focus (Prevents dictionary hallucinations)
-              const activeGoal = this.agent.metaprocess?.goalManager?.getCurrentGoal()?.desc;
+              const activeGoal = (this.agent.metaprocess?.goalManager || this.agent.goalManager)?.getCurrentGoal()?.desc;
               if (activeGoal) {
                 groundedConcept = typeof this.agent.thoughtChain?.constructor?.distillCoreConcept === "function"
                   ? this.agent.thoughtChain.constructor.distillCoreConcept(activeGoal)
@@ -378,14 +437,43 @@ export class GlobalWorkspaceOrchestrator {
               // narration as a high-belief semantic fact.
             }
 
-            bus.emit("SYS_LOG", {
+            const nowIgnition = Date.now();
+            const canonicalModuleKey = winningModule && winningModule.includes("+")
+              ? winningModule.split("+").sort().join("+")
+              : String(winningModule || "");
+            const normalizedThought = String(consciousThoughtSentence || "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .toLowerCase();
+            const ignitionKey = `${canonicalModuleKey}::${normalizedThought}`;
+            const lastIgnitionAt = this._recentIgnitionKeys.get(ignitionKey);
+            const isDuplicateIgnition =
+              Number.isFinite(lastIgnitionAt) &&
+              (nowIgnition - lastIgnitionAt) < this.ignitionLogDedupeMs;
+
+            if (!isDuplicateIgnition) {
+              this._recentIgnitionKeys.set(ignitionKey, nowIgnition);
+              if (this._recentIgnitionKeys.size > 64) {
+                for (const [k, ts] of this._recentIgnitionKeys.entries()) {
+                  if (nowIgnition - ts >= this.ignitionLogDedupeMs) {
+                    this._recentIgnitionKeys.delete(k);
+                  }
+                }
+                while (this._recentIgnitionKeys.size > 64) {
+                  const oldestKey = this._recentIgnitionKeys.keys().next().value;
+                  this._recentIgnitionKeys.delete(oldestKey);
+                }
+              }
+
+              bus.emit("SYS_LOG", {
                 type: "META",
                 msg: `Global Workspace: Ignition in '${winningModule}' (${consciousThoughtSentence || "Conscious ignition active"}).`
-            });
+              });
 
-            const ignitionSentence = `Global Workspace Ignition: Ignited conscious state in module '${winningModule}' (Ignition Score: ${bestScore.toFixed(3)}, Continuity Index: ${this.continuityIndex.toFixed(3)}). ${consciousThoughtSentence ? `Content: "${consciousThoughtSentence}"` : ""}`.trim();
-            ThoughtLogger.appendScratchpad(ignitionSentence).catch(() => {});
-            
+              const ignitionSentence = `Global Workspace Ignition: Ignited conscious state in module '${winningModule}' (Ignition Score: ${bestScore.toFixed(3)}, Continuity Index: ${this.continuityIndex.toFixed(3)}). ${consciousThoughtSentence ? `Content: "${consciousThoughtSentence}"` : ""}`.trim();
+              ThoughtLogger.appendScratchpad(ignitionSentence).catch(() => {});
+            }
+
             this.broadcast();
         }
     }

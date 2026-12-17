@@ -21,6 +21,7 @@ import {
   INGEST_PROVENANCE,
   extractWorldFactsFromToolResult,
 } from "../cognition/ProvenanceGate.js";
+import { shouldRetryPathSphere } from "../cognition/PathSphereRetryPolicy.js";
 
 const UI = {
   memoryLimit: 25000,
@@ -85,6 +86,8 @@ export class CognitionManager {
     this._preConflictEntropy = null;
     this._lastUnresolvedConflicts = 0;
     this._appliedValidationRecords = new WeakSet();
+    this._lastPathSphereAbstainAt = -Infinity;
+    this._lastPathSphereCtxWords = null;
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
       Profiler.registerEscapeHandler((reason) => this.escapeStall(reason));
     }
@@ -484,10 +487,16 @@ export class CognitionManager {
           a.state = "ACTION";
           try {
             if (a.actionStream && typeof a.actionStream.stepActionStreamCycle === "function") {
-              await a.actionStream.stepActionStreamCycle();
+              const streamRes = await a.actionStream.stepActionStreamCycle();
+              if (streamRes && streamRes.deferred) {
+                return { deferred: true };
+              }
+              return { hasProducedOutput: Boolean(streamRes && streamRes.executed) };
             } else if (a.metaprocess) {
               await a.metaprocess.decideNextAction();
+              return { deferred: true };
             }
+            return { deferred: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -502,6 +511,7 @@ export class CognitionManager {
           a.state = "SLEEPING";
           try {
             await a.sleep();
+            return { homeostatic: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -519,6 +529,7 @@ export class CognitionManager {
             } else {
               a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
             }
+            return { homeostatic: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -551,8 +562,10 @@ export class CognitionManager {
               ) {
                 a.boredom = Math.max(0, a.boredom - 0.4);
                 a.curiosity = Math.max(0, a.curiosity - 0.15);
+                return { hasProducedOutput: true };
               }
             }
+            return { homeostatic: true, deferred: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -567,6 +580,7 @@ export class CognitionManager {
           a.state = "EXPLORING";
           try {
             await a._autonomic();
+            return { homeostatic: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -579,6 +593,7 @@ export class CognitionManager {
           a.state = "WEAVING";
           try {
             await a._weaveOctets();
+            return { deferred: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -591,6 +606,7 @@ export class CognitionManager {
           a.state = "REASONING";
           try {
             await a.ponder();
+            return { deferred: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -654,12 +670,20 @@ export class CognitionManager {
                       SDR.release(traj.finalStateSDR);
                     }
                   }
+                } else {
+                  for (const sdr of allocatedActionSDRs) SDR.release(sdr);
+                  return { deferred: true };
                 }
+              } else {
+                for (const sdr of allocatedActionSDRs) SDR.release(sdr);
+                return { deferred: true };
               }
               // Release all allocated candidate SDRs
               for (const sdr of allocatedActionSDRs) {
                 SDR.release(sdr);
               }
+            } else {
+              return { deferred: true };
             }
           } finally {
             a.state = "ONLINE";
@@ -674,9 +698,19 @@ export class CognitionManager {
           try {
             const seedSDR = a.ctxSDR;
             const contextSDR = (a.workingMemory && a.workingMemory.contextSDR) || a.ctxSDR;
+            const nowMs = Date.now();
+            if (!shouldRetryPathSphere({
+              lastAbstainAt: this._lastPathSphereAbstainAt,
+              lastContextWords: this._lastPathSphereCtxWords,
+              currentContextWords: seedSDR?.b || null,
+              now: nowMs,
+            })) {
+              return { abstained: true, deferred: true };
+            }
             const res = BitIntel.condenseOctetPathSphere(seedSDR, contextSDR, { targetPaths: 1024, alphaCut: 0.55 });
             if (res && res.condensedSDR) {
               if (res.survivingPaths > 0) {
+                this._lastPathSphereAbstainAt = -Infinity;
                 // Blend holographic thought into active context and working memory
                 a.ctxSDR.blendMut(res.condensedSDR, 0.2);
                 if (a.workingMemory && a.workingMemory.contextSDR) {
@@ -689,9 +723,17 @@ export class CognitionManager {
                   a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.02);
                 }
                 UI.log("THK", res.summary);
+                SDR.release(res.condensedSDR);
+                return { hasProducedOutput: true };
+              }
+              this._lastPathSphereAbstainAt = nowMs;
+              if (seedSDR?.b) {
+                this._lastPathSphereCtxWords = new Uint32Array(seedSDR.b);
               }
               SDR.release(res.condensedSDR);
+              return { abstained: true };
             }
+            return { abstained: true };
           } finally {
             a.state = "ONLINE";
           }
@@ -753,16 +795,16 @@ export class CognitionManager {
     // Schedule wrapped task on the VM
     VM.schedule(async () => {
       const snapshotBefore = a.stateVerifier ? a.stateVerifier.captureSnapshot(a) : null;
+      let taskOutcome = null;
       try {
         const result = task.action();
-        if (result instanceof Promise) {
-          await result;
-        }
+        taskOutcome = result instanceof Promise ? await result : result;
       } catch (err) {
         console.warn(`[Cognitive Task ${task.type} Error]`, err);
       } finally {
         if (a.stateVerifier && snapshotBefore) {
-          a.stateVerifier.verifyInferenceStep(snapshotBefore, `CognitionTask:${task.type}`);
+          const outcomeDetails = taskOutcome && typeof taskOutcome === "object" ? taskOutcome : {};
+          a.stateVerifier.verifyInferenceStep(snapshotBefore, `CognitionTask:${task.type}`, outcomeDetails);
         }
         onComplete();
       }

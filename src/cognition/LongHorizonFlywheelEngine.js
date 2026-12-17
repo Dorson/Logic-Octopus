@@ -29,6 +29,7 @@ export class LongHorizonFlywheelEngine {
     this.totalCompactedAxioms = 0;
     this.history = [];
     this.maxHistory = 100;
+    this._cyclesSinceCompaction = 0;
   }
 
   /**
@@ -149,10 +150,12 @@ export class LongHorizonFlywheelEngine {
       unresolvedCount = sCount + jCount;
     }
 
-    // 2. Bounded Two-Part MDL structural compaction (only when consistent; never deletes conflicts)
+    // 2. Bounded Two-Part MDL structural compaction (only when consistent and non-provisional; never deletes conflicts)
+    this._cyclesSinceCompaction = (this._cyclesSinceCompaction || 0) + 1;
     if (
+      !metrics.provisionalContextPartition &&
       unresolvedCount === 0 &&
-      (this.cycleCount % 4 === 0 || metrics.runMdlCompaction) &&
+      (this._cyclesSinceCompaction >= 3 || metrics.runMdlCompaction) &&
       graph &&
       typeof graph.compactGraphMDL === "function"
     ) {
@@ -160,6 +163,7 @@ export class LongHorizonFlywheelEngine {
         ? { budgetMs: 2.2, sampleSize: 48, maxMerges: 16 }
         : { budgetMs: 0.9, sampleSize: 28, maxMerges: 8 };
       graph.compactGraphMDL(compactOpts);
+      this._cyclesSinceCompaction = 0;
     }
 
     const currentTotalMdlBits = Math.max(0, Number(graph?.totalMdlBitsSaved) || 0);

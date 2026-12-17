@@ -926,11 +926,13 @@ export class MetaprocessController {
         `Metaprocess:${bestState}`,
         async (pcb, yieldCheck) => {
           const snapshotBefore = this.agent?.stateVerifier ? this.agent.stateVerifier.captureSnapshot(this.agent) : null;
+          let stateOutcome = null;
           try {
-            await this._executeState(bestState, availableToolKeys, yieldCheck);
+            stateOutcome = await this._executeState(bestState, availableToolKeys, yieldCheck);
           } finally {
             if (this.agent?.stateVerifier && snapshotBefore) {
-              this.agent.stateVerifier.verifyInferenceStep(snapshotBefore, `Metaprocess:${bestState}`);
+              const outcomeDetails = stateOutcome && typeof stateOutcome === "object" ? stateOutcome : {};
+              this.agent.stateVerifier.verifyInferenceStep(snapshotBefore, `Metaprocess:${bestState}`, outcomeDetails);
             }
             this._isExecuting = false;
           }
@@ -1271,7 +1273,7 @@ export class MetaprocessController {
             }
           }, "Proactive Goal Grounding");
         }
-        break;
+        return { deferred: true };
 
       case "EXPLOIT":
         if (currentGoal) {
@@ -1653,7 +1655,7 @@ export class MetaprocessController {
             msg: "SLEEP cycle complete. Energy restored.",
           });
         }, "Sleep Cycle");
-        break;
+        return { homeostatic: true, deferred: true };
 
       case "EXPLORE":
         this.cognitiveMomentum = Math.min(1.0, this.cognitiveMomentum + 0.05); // Exploring builds momentum
@@ -1762,6 +1764,7 @@ export class MetaprocessController {
         } else {
           this.agent.optimizer.optimize();
           await Sys.yield();
+          return { homeostatic: true };
         }
         break;
 

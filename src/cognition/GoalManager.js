@@ -736,6 +736,12 @@ export class GoalManager {
       this._rememberCompletedProactiveGoal(g);
       this.goals.splice(bestIdx, 1);
       if (g.sdr) SDR.release(g.sdr);
+      if (this.goals.length === 0) {
+        this._lastGWSyncGoalId = null;
+        if (this.agent?.globalWorkspace && typeof this.agent.globalWorkspace.removeCandidate === "function") {
+          this.agent.globalWorkspace.removeCandidate("GoalManager");
+        }
+      }
       this.requestSave();
 
       this.agent.coherence = Math.min(1, this.agent.coherence + 0.1);
@@ -1538,7 +1544,13 @@ export class GoalManager {
   }
 
   getCurrentGoal() {
-    if (this.goals.length === 0) return null;
+    if (this.goals.length === 0) {
+      this._lastGWSyncGoalId = null;
+      if (this.agent?.globalWorkspace && typeof this.agent.globalWorkspace.removeCandidate === "function") {
+        this.agent.globalWorkspace.removeCandidate("GoalManager");
+      }
+      return null;
+    }
 
     // Autonomy Directive: Reclaim any delegated subgoals that timed out (>25s)
     this.reclaimDelegatedGoals(25000);

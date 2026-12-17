@@ -1,0 +1,743 @@
+{
+  "baselineTimestamp": "2026-12-17T03:20:55.864Z",
+  "candidateTimestamp": "2026-12-17T03:25:25.283Z",
+  "ab": {
+    "passed": true,
+    "failedGates": [],
+    "gates": {
+      "zeroPageErrors": true,
+      "verifyPendingReduced": true,
+      "gwRapidDuplicatesSilenced": true,
+      "staleGoalEchoEliminated": true,
+      "falseStuckWarningsEliminated": true,
+      "selfTestRunStormEliminated": true,
+      "pathSphereAbstentionThrottled": true,
+      "graphAndEntropyStable": true
+    },
+    "deltas": {
+      "verifyPendingDelta": -56,
+      "gwTotalIgnitionsDelta": -55,
+      "gwDuplicateIgnitionsDelta": -54,
+      "gwRapidDuplicateIgnitionsDelta": -55,
+      "staleGoalEchoDelta": -4,
+      "stuckWarningsDelta": -8,
+      "stuckInterventionsDelta": -3,
+      "selfTestRunDelta": -1,
+      "abstainedPathSphereDelta": -1,
+      "exactRepetitionDelta": -0.0789
+    }
+  },
+  "baseline": {
+    "label": "baseline",
+    "timestamp": "2026-12-17T03:20:55.864Z",
+    "appUrl": "http://127.0.0.1:3000/",
+    "observationMode": "read-only-live-feed",
+    "requestedDurationMs": 30000,
+    "bootTimeMs": 7312.3,
+    "pageErrors": [],
+    "requestFailures": [],
+    "badResponses": [],
+    "auditElapsedMs": 30030,
+    "totalEvents": 527,
+    "bufferOverflow": 0,
+    "tagCounts": {
+      "DRIVE": 76,
+      "INTERNAL_REFUTATION": 1,
+      "EPISTEMIC": 1,
+      "INTERPLAY": 65,
+      "GOAL": 30,
+      "ACT": 18,
+      "OBS": 15,
+      "LOGIC": 13,
+      "META": 106,
+      "VERIFY_PENDING": 69,
+      "CURRICULUM_PROBE": 6,
+      "THK_SELECT": 6,
+      "THK_CHAIN": 12,
+      "COMPOSITION_QA": 6,
+      "EXPERIENCE": 6,
+      "VFS": 18,
+      "ARTIFACT": 6,
+      "WARN": 19,
+      "SWM": 2,
+      "REFLECTION": 1,
+      "COG": 2,
+      "OPT": 3,
+      "TDA": 2,
+      "THK": 8,
+      "MEMOIR_AUDIT": 5,
+      "GRAPH": 3,
+      "MEM": 2,
+      "SYS": 12,
+      "THEORY_REVISED": 3,
+      "ABDUCTION": 3,
+      "FLYWHEEL": 1,
+      "INTERNAL_SUPPORT": 6,
+      "BIT": 1
+    },
+    "verifyPendingCount": 69,
+    "internalSupportCount": 6,
+    "internalRefutationCount": 1,
+    "warnCount": 19,
+    "gwTotalIgnitions": 75,
+    "gwUniqueIgnitions": 20,
+    "gwDuplicateIgnitions": 55,
+    "gwRapidDuplicateIgnitions": 55,
+    "staleGoalEchoCount": 4,
+    "stuckWarningsCount": 8,
+    "stuckInterventionsCount": 3,
+    "antiRuminationCount": 3,
+    "breakthroughEnqueueCount": 10,
+    "abstainedPathSphereCount": 2,
+    "toolCounts": {
+      "fs_list": 3,
+      "fs_read": 2,
+      "bit_implicit_links": 2,
+      "web_search": 1,
+      "env_explore": 2,
+      "self_test_run": 1,
+      "bit_autonomous_tool_synthesis": 1,
+      "bit_network_quantize": 1,
+      "bit_infer": 1
+    },
+    "selfTestRunCount": 1,
+    "exactRepetitionRatio": 0.2638,
+    "templateRepetitionRatio": 0.5332,
+    "topRepeatedExact": [
+      {
+        "count": 16,
+        "message": "[META] global workspace: ignition in 'goalmanager+driveengine' (i do not yet have enough grounded evidence regarding verify cognitive stability and system integrity to characterize it further.)."
+      },
+      {
+        "count": 8,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding curiosity to characterize it further.)."
+      },
+      {
+        "count": 7,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding inquiry to characterize it further.)."
+      },
+      {
+        "count": 7,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_driveengine+goalmanager]: inconclusive (internal confidence: 98.4%, log-odds: 4.09, spuriousness: 0.0%). claim truth remains unverified. internal checks are inconclusive; this claim remai"
+      },
+      {
+        "count": 7,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding methanogen to characterize it further.)."
+      },
+      {
+        "count": 6,
+        "message": "[VFS] file saved to vfs: [/artifacts/index.json]. available for on-demand chunk scanning and search."
+      },
+      {
+        "count": 6,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.16 o:0.43 [load: 0.06]"
+      },
+      {
+        "count": 6,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding deinococcus to characterize it further.)."
+      },
+      {
+        "count": 6,
+        "message": "[INTERNAL_SUPPORT] internal consistency assessment [gw_goalmanager+driveengine]: internal_support (internal confidence: 99.0%, log-odds: 4.56, spuriousness: 0.0%). claim truth remains unverified. internal model checks support this represent"
+      },
+      {
+        "count": 5,
+        "message": "[EXPERIENCE] [inquiry recorded] internal outcome internal_support is unverified; experience +1, wisdom unchanged (0)."
+      },
+      {
+        "count": 5,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.16 o:0.44 [load: 0.06]"
+      },
+      {
+        "count": 5,
+        "message": "[META] global workspace: ignition in 'goalmanager+driveengine' (i do not yet have enough grounded evidence regarding conceptual analogy: heat resembles to characterize it further.)."
+      },
+      {
+        "count": 4,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_driveengine+goalmanager]: inconclusive (internal confidence: 78.4%, log-odds: 1.29, spuriousness: 0.0%). claim truth remains unverified. internal checks are inconclusive; this claim remai"
+      },
+      {
+        "count": 4,
+        "message": "[META] global workspace: ignition in 'goalmanager' (i do not yet have enough grounded evidence regarding environmental metrics to characterize it further.)."
+      },
+      {
+        "count": 4,
+        "message": "[META] global workspace: ignition in 'goalmanager' (i do not yet have enough grounded evidence regarding survey environmental metrics and host parameters to characterize it further.)."
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.23 o:0.42 [load: 0.13]"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.18 o:0.41 [load: 0.01]"
+      },
+      {
+        "count": 3,
+        "message": "[WARN] [anti-rumination watchdog] detected consecutive ungrounded reasoning loops without action. forcing outward operational execution!"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.17 o:0.44 [load: 0.06]"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.18 o:0.43 [load: 0.07]"
+      }
+    ],
+    "topRepeatedTemplates": [
+      {
+        "count": 76,
+        "message": "[DRIVE] drives (pid allostasis): c:# s:# p:# o:# [load: #]"
+      },
+      {
+        "count": 25,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_driveengine+goalmanager]: inconclusive (internal confidence: #%, log-odds: #, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unver"
+      },
+      {
+        "count": 24,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_goalmanager+driveengine]: inconclusive (internal confidence: #%, log-odds: #, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unver"
+      },
+      {
+        "count": 16,
+        "message": "[META] global workspace: ignition in 'goalmanager+driveengine' (i do not yet have enough grounded evidence regarding verify cognitive stability and system integrity to characterize it further.)."
+      },
+      {
+        "count": 10,
+        "message": "[INTERPLAY] [decision] cortex responded with confidence #: \"decision utility alignment: #\""
+      },
+      {
+        "count": 8,
+        "message": "[INTERPLAY] [worldmodel] cortex responded with confidence #: \"forward model transition confidence: #\""
+      },
+      {
+        "count": 8,
+        "message": "[INTERPLAY] 💡 [logic] cortex answered [memory]: \"weakly entailed; lacks contextual support.\" (score: #)"
+      },
+      {
+        "count": 8,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding curiosity to characterize it further.)."
+      },
+      {
+        "count": 7,
+        "message": "[INTERPLAY] 💡 [logic] cortex answered [decision]: \"weakly entailed; lacks contextual support.\" (score: #)"
+      },
+      {
+        "count": 7,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding inquiry to characterize it further.)."
+      },
+      {
+        "count": 7,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding methanogen to characterize it further.)."
+      },
+      {
+        "count": 7,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_goalmanager]: inconclusive (internal confidence: #%, log-odds: -#, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unverified."
+      },
+      {
+        "count": 6,
+        "message": "[LOGIC] loopy belief propagation: converged across # nodes (updated: #, bethe free energy: #). belief propagation cascade: updating confidence on \"heat\" (delta +#) recalibrated # associated concept beliefs with bethe free energy #."
+      },
+      {
+        "count": 6,
+        "message": "[INTERPLAY] consensus map synthesis complete for [focusedthoughtchainengine]. peers: #. avg confidence: #. epistemic entropy: #. realized: \"memory, compassion, decision, discovery, worldmodel, language evaluate coherent alignment while logi"
+      },
+      {
+        "count": 6,
+        "message": "[VFS] file saved to vfs: [/artifacts/index.json]. available for on-demand chunk scanning and search."
+      },
+      {
+        "count": 6,
+        "message": "[META] global workspace: ignition in 'driveengine+goalmanager' (i do not yet have enough grounded evidence regarding deinococcus to characterize it further.)."
+      },
+      {
+        "count": 6,
+        "message": "[INTERNAL_SUPPORT] internal consistency assessment [gw_goalmanager+driveengine]: internal_support (internal confidence: #%, log-odds: #, spuriousness: #%). claim truth remains unverified. internal model checks support this representation. n"
+      },
+      {
+        "count": 5,
+        "message": "[EXPERIENCE] [inquiry recorded] internal outcome internal_support is unverified; experience +#, wisdom unchanged (#)."
+      },
+      {
+        "count": 5,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_driveengine+goalmanager]: inconclusive (internal confidence: #%, log-odds: -#, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unve"
+      },
+      {
+        "count": 5,
+        "message": "[INTERPLAY] consensus map synthesis complete for [goalmanager]. peers: #. avg confidence: #. epistemic entropy: #. realized: \"memory, compassion, decision, discovery, worldmodel, language evaluate coherent alignment while logic (#) flagged "
+      }
+    ],
+    "entropyInitial": 0.2199,
+    "entropyFinal": 0.2186,
+    "entropyDelta": -0.0013,
+    "coherenceFinal": 0.98,
+    "wisdomInitial": 0,
+    "wisdomFinal": 0,
+    "graphNodesInitial": 13005,
+    "graphNodesFinal": 13370,
+    "graphNodeDelta": 365,
+    "mdlBitsSavedFinal": 2468,
+    "verifierStepsDelta": 12,
+    "verifierStuckDelta": 8,
+    "verifierInterventionsDelta": 3,
+    "finalWorkspaceCandidates": [
+      "GoalManager",
+      "DriveEngine"
+    ],
+    "scalarSeries": [
+      {
+        "t": 0,
+        "entropy": 0.2199,
+        "coherence": 0.63,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13005,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 0,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 5000,
+        "entropy": 0.2199,
+        "coherence": 0.89,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13013,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 2,
+        "verifierStuck": 1,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 10000,
+        "entropy": 0.2199,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 1,
+        "graphNodes": 13017,
+        "workingMemoryNodes": 0,
+        "taskQueue": 2,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 4,
+        "verifierStuck": 3,
+        "verifierInterventions": 1
+      },
+      {
+        "t": 15000,
+        "entropy": 0.2199,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13334,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 284,
+        "verifierSteps": 6,
+        "verifierStuck": 4,
+        "verifierInterventions": 1
+      },
+      {
+        "t": 20000,
+        "entropy": 0.2186,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13339,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 284,
+        "verifierSteps": 8,
+        "verifierStuck": 5,
+        "verifierInterventions": 1
+      },
+      {
+        "t": 25000,
+        "entropy": 0.2186,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 1,
+        "graphNodes": 13347,
+        "workingMemoryNodes": 0,
+        "taskQueue": 2,
+        "mdlBitsSaved": 284,
+        "verifierSteps": 10,
+        "verifierStuck": 6,
+        "verifierInterventions": 2
+      },
+      {
+        "t": 30000,
+        "entropy": 0.2186,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13370,
+        "workingMemoryNodes": 0,
+        "taskQueue": 2,
+        "mdlBitsSaved": 2468,
+        "verifierSteps": 12,
+        "verifierStuck": 8,
+        "verifierInterventions": 3
+      }
+    ]
+  },
+  "candidate": {
+    "label": "candidate",
+    "timestamp": "2026-12-17T03:25:25.283Z",
+    "appUrl": "http://127.0.0.1:3000/",
+    "observationMode": "read-only-live-feed",
+    "requestedDurationMs": 30000,
+    "bootTimeMs": 7721.2,
+    "pageErrors": [],
+    "requestFailures": [],
+    "badResponses": [],
+    "auditElapsedMs": 30034,
+    "totalEvents": 384,
+    "bufferOverflow": 0,
+    "tagCounts": {
+      "DRIVE": 78,
+      "INTERNAL_REFUTATION": 1,
+      "EPISTEMIC": 1,
+      "INTERPLAY": 65,
+      "GOAL": 24,
+      "ACT": 20,
+      "OBS": 13,
+      "LOGIC": 16,
+      "META": 42,
+      "CURRICULUM_PROBE": 6,
+      "THK_SELECT": 6,
+      "THK_CHAIN": 12,
+      "COMPOSITION_QA": 6,
+      "EXPERIENCE": 6,
+      "VFS": 18,
+      "ARTIFACT": 6,
+      "TDA": 4,
+      "VERIFY_PENDING": 13,
+      "BIT": 2,
+      "SYS": 11,
+      "OPT": 4,
+      "INTERNAL_SUPPORT": 1,
+      "GRAPH": 4,
+      "MEM": 4,
+      "FLYWHEEL": 1,
+      "WARN": 5,
+      "COG": 3,
+      "THEORY_REVISED": 4,
+      "ABDUCTION": 4,
+      "THK": 4
+    },
+    "verifyPendingCount": 13,
+    "internalSupportCount": 1,
+    "internalRefutationCount": 1,
+    "warnCount": 5,
+    "gwTotalIgnitions": 20,
+    "gwUniqueIgnitions": 19,
+    "gwDuplicateIgnitions": 1,
+    "gwRapidDuplicateIgnitions": 0,
+    "staleGoalEchoCount": 0,
+    "stuckWarningsCount": 0,
+    "stuckInterventionsCount": 0,
+    "antiRuminationCount": 0,
+    "breakthroughEnqueueCount": 0,
+    "abstainedPathSphereCount": 1,
+    "toolCounts": {
+      "fs_list": 1,
+      "fuzzy_analysis": 1,
+      "bit_sensory_sweep": 1,
+      "bit_infer": 2,
+      "web_search": 1,
+      "topological_data_analysis_betti": 1,
+      "bit_or": 2,
+      "epistemic_dialectic_debate": 2,
+      "env_explore": 1,
+      "UI_inspect": 2
+    },
+    "selfTestRunCount": 0,
+    "exactRepetitionRatio": 0.1849,
+    "templateRepetitionRatio": 0.4245,
+    "topRepeatedExact": [
+      {
+        "count": 6,
+        "message": "[VFS] file saved to vfs: [/artifacts/index.json]. available for on-demand chunk scanning and search."
+      },
+      {
+        "count": 6,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.23 o:0.42 [load: 0.13]"
+      },
+      {
+        "count": 5,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.24 o:0.43 [load: 0.18]"
+      },
+      {
+        "count": 4,
+        "message": "[EXPERIENCE] [inquiry recorded] internal outcome internal_support is unverified; experience +1, wisdom unchanged (0)."
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.15 o:0.43 [load: 0.04]"
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.15 o:0.44 [load: 0.05]"
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.24 o:0.43 [load: 0.17]"
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.24 o:0.43 [load: 0.17]"
+      },
+      {
+        "count": 4,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.24 o:0.43 [load: 0.19]"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.18 o:0.41 [load: 0.01]"
+      },
+      {
+        "count": 3,
+        "message": "[TDA] [dynamic manifold scan] β₁ topological void detected across [arithmetic] (persistence: 105.0 bits). bridging conceptual void."
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.15 o:0.43 [load: 0.03]"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.50 s:0.30 p:0.17 o:0.43 [load: 0.07]"
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.23 o:0.42 [load: 0.12]"
+      },
+      {
+        "count": 3,
+        "message": "[WARN] [interrupt controller] vector 3 triggered: output starvation: no cognitive output emitted in 6 consecutive cycles (budget: 6). forcing yield and state intervention!"
+      },
+      {
+        "count": 3,
+        "message": "[COG] [cog escape] reset ponder iterator and cognitive bounds (interrupt controller watchdog: output starvation: no cognitive output emitted in 6 consecutive cycles (budget: 6))."
+      },
+      {
+        "count": 3,
+        "message": "[DRIVE] drives (pid allostasis): c:0.49 s:0.30 p:0.23 o:0.42 [load: 0.17]"
+      },
+      {
+        "count": 3,
+        "message": "[LOGIC] contextual truth audit: [boiling water] -> internal_context_inconclusive ([boiling water] cannot be assessed against global reality because the global context is empty. no claim verification was performed.)"
+      },
+      {
+        "count": 2,
+        "message": "[META] global workspace: ignition in 'driveengine' (i do not yet have enough grounded evidence regarding curiosity to characterize it further.)."
+      },
+      {
+        "count": 2,
+        "message": "[LOGIC] contextual truth audit: [0] -> internal_context_inconclusive ([0] cannot be assessed against global reality because the global context is empty. no claim verification was performed.)"
+      }
+    ],
+    "topRepeatedTemplates": [
+      {
+        "count": 78,
+        "message": "[DRIVE] drives (pid allostasis): c:# s:# p:# o:# [load: #]"
+      },
+      {
+        "count": 8,
+        "message": "[INTERPLAY] [decision] cortex responded with confidence #: \"decision utility alignment: #\""
+      },
+      {
+        "count": 8,
+        "message": "[INTERPLAY] [worldmodel] cortex responded with confidence #: \"forward model transition confidence: #\""
+      },
+      {
+        "count": 8,
+        "message": "[INTERPLAY] 💡 [logic] cortex answered [memory]: \"weakly entailed; lacks contextual support.\" (score: #)"
+      },
+      {
+        "count": 8,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_driveengine+goalmanager]: inconclusive (internal confidence: #%, log-odds: #, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unver"
+      },
+      {
+        "count": 7,
+        "message": "[INTERPLAY] 💡 [logic] cortex answered [decision]: \"weakly entailed; lacks contextual support.\" (score: #)"
+      },
+      {
+        "count": 6,
+        "message": "[LOGIC] loopy belief propagation: converged across # nodes (updated: #, bethe free energy: #). belief propagation cascade: updating confidence on \"heat\" (delta +#) recalibrated # associated concept beliefs with bethe free energy #."
+      },
+      {
+        "count": 6,
+        "message": "[INTERPLAY] consensus map synthesis complete for [focusedthoughtchainengine]. peers: #. avg confidence: #. epistemic entropy: #. realized: \"memory, compassion, decision, discovery, worldmodel, language evaluate coherent alignment while logi"
+      },
+      {
+        "count": 6,
+        "message": "[VFS] file saved to vfs: [/artifacts/index.json]. available for on-demand chunk scanning and search."
+      },
+      {
+        "count": 5,
+        "message": "[INTERPLAY] consensus map synthesis complete for [goalmanager]. peers: #. avg confidence: #. epistemic entropy: #. realized: \"memory, compassion, decision, discovery, worldmodel, language evaluate coherent alignment while logic (#) flagged "
+      },
+      {
+        "count": 4,
+        "message": "[CURRICULUM_PROBE] [curiosity probe generated] \"does reciprocal feedback govern the coupling between thermal dissipation boundary and system equilibrium?\" (target: \"thermal dissipation boundary\" | info gain: # bits | gap reduction: #% | # µ"
+      },
+      {
+        "count": 4,
+        "message": "[EXPERIENCE] [inquiry recorded] internal outcome internal_support is unverified; experience +#, wisdom unchanged (#)."
+      },
+      {
+        "count": 4,
+        "message": "[OPT] formal pid homeostasis [u=#, e=#]: increase_batch_budget. stress: #, nodes: #"
+      },
+      {
+        "count": 4,
+        "message": "[GRAPH] mdl graph compaction: merged # redundant nodes (saved # mdl bits)."
+      },
+      {
+        "count": 3,
+        "message": "[TDA] [dynamic manifold scan] β₁ topological void detected across [arithmetic] (persistence: # bits). bridging conceptual void."
+      },
+      {
+        "count": 3,
+        "message": "[VERIFY_PENDING] internal consistency assessment [gw_goalmanager]: inconclusive (internal confidence: #%, log-odds: -#, spuriousness: #%). claim truth remains unverified. internal checks are inconclusive; this claim remains unverified."
+      },
+      {
+        "count": 3,
+        "message": "[WARN] [interrupt controller] vector # triggered: output starvation: no cognitive output emitted in # consecutive cycles (budget: #). forcing yield and state intervention!"
+      },
+      {
+        "count": 3,
+        "message": "[COG] [cog escape] reset ponder iterator and cognitive bounds (interrupt controller watchdog: output starvation: no cognitive output emitted in # consecutive cycles (budget: #))."
+      },
+      {
+        "count": 3,
+        "message": "[LOGIC] contextual truth audit: [boiling water] -> internal_context_inconclusive ([boiling water] cannot be assessed against global reality because the global context is empty. no claim verification was performed.)"
+      },
+      {
+        "count": 2,
+        "message": "[INTERPLAY] [discovery] cortex responded with confidence #: \"discovery exploration value: #\""
+      }
+    ],
+    "entropyInitial": 0.2219,
+    "entropyFinal": 0.2165,
+    "entropyDelta": -0.0054,
+    "coherenceFinal": 0.98,
+    "wisdomInitial": 0,
+    "wisdomFinal": 0,
+    "graphNodesInitial": 13007,
+    "graphNodesFinal": 13368,
+    "graphNodeDelta": 361,
+    "mdlBitsSavedFinal": 1392,
+    "verifierStepsDelta": 11,
+    "verifierStuckDelta": 0,
+    "verifierInterventionsDelta": 0,
+    "finalWorkspaceCandidates": [
+      "DriveEngine"
+    ],
+    "scalarSeries": [
+      {
+        "t": 0,
+        "entropy": 0.2219,
+        "coherence": 0.63,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13007,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 0,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 5000,
+        "entropy": 0.2219,
+        "coherence": 0.85,
+        "wisdom": 0,
+        "activeGoals": 2,
+        "graphNodes": 13031,
+        "workingMemoryNodes": 0,
+        "taskQueue": 2,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 2,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 10000,
+        "entropy": 0.2219,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 3,
+        "graphNodes": 13038,
+        "workingMemoryNodes": 0,
+        "taskQueue": 3,
+        "mdlBitsSaved": 0,
+        "verifierSteps": 4,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 15000,
+        "entropy": 0.2205,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 2,
+        "graphNodes": 13042,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 288,
+        "verifierSteps": 6,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 20000,
+        "entropy": 0.2205,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13044,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 288,
+        "verifierSteps": 8,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 25000,
+        "entropy": 0.2205,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13054,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 576,
+        "verifierSteps": 10,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      },
+      {
+        "t": 30000,
+        "entropy": 0.2165,
+        "coherence": 0.98,
+        "wisdom": 0,
+        "activeGoals": 0,
+        "graphNodes": 13368,
+        "workingMemoryNodes": 0,
+        "taskQueue": 0,
+        "mdlBitsSaved": 1392,
+        "verifierSteps": 11,
+        "verifierStuck": 0,
+        "verifierInterventions": 0
+      }
+    ]
+  }
+}

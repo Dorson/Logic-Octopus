@@ -324,9 +324,10 @@ export class AssumptionVerificationEngine {
   /**
    * Scores a candidate thought's internal consistency before workspace attention broadcast.
    */
-  verifyWorkspaceCandidate(moduleName, candidateSDR) {
+  verifyWorkspaceCandidate(moduleName, candidateSDR, options = {}) {
     return this.verifyAssumption(`GW_${moduleName}`, candidateSDR, {
-      contextSDR: this.agent ? this.agent.ctxSDR : null
+      ...options,
+      contextSDR: "contextSDR" in options ? options.contextSDR : (this.agent ? this.agent.ctxSDR : null)
     });
   }
 

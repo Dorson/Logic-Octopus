@@ -23,6 +23,7 @@ export class BitwiseForestReasoner {
     this._cachedL0Nodes = [];
     this.sphereCondenser = new OctetPathSphereCondenser(1024);
     this.batchTraverser = new BitwiseSIMDOctetBatchTraverser(8);
+    this._lastAbstentionLog = null;
   }
 
   /**
@@ -376,10 +377,34 @@ export class BitwiseForestReasoner {
       // 3. Holographic SWAR Majority Superposition Condensation
       const result = this.sphereCondenser.condenseHolographicThought(alphaCut);
 
-      bus.emit("SYS_LOG", {
-        type: "THK",
-        msg: result.summary
-      });
+      if (result) {
+        let shouldEmitLog = true;
+        if (result.abstained && querySDR?.b) {
+          const nowLog = Date.now();
+          const prev = this._lastAbstentionLog;
+          const sameContextCluster =
+            prev &&
+            prev.reason === result.abstentionReason &&
+            prev.alphaCut === alphaCut &&
+            Bitwise.cosine(querySDR.b, prev.words) >= 0.75;
+          if (sameContextCluster && (nowLog - prev.timestamp) < 20_000) {
+            shouldEmitLog = false;
+          } else {
+            this._lastAbstentionLog = {
+              reason: result.abstentionReason,
+              alphaCut,
+              words: new Uint32Array(querySDR.b),
+              timestamp: nowLog,
+            };
+          }
+        }
+        if (shouldEmitLog && result.summary) {
+          bus.emit("SYS_LOG", {
+            type: "THK",
+            msg: result.summary
+          });
+        }
+      }
 
       return result;
     } finally {
@@ -398,6 +423,7 @@ export class BitwiseForestReasoner {
       SDR.release(s);
     }
     this.contextStack = [];
+    this._lastAbstentionLog = null;
   }
 
   /**

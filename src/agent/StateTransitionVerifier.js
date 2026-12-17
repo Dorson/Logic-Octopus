@@ -29,6 +29,8 @@ export class StateTransitionVerifier {
     
     this.verificationHistory = []; // Ring buffer of last 32 verification events
     this.maxHistory = 32;
+    this._lastBreakthroughEnqueueAt = -Infinity;
+    this.breakthroughCooldownMs = options.breakthroughCooldownMs || 30_000;
 
     this._bindOutputTracking();
   }
@@ -140,6 +142,13 @@ export class StateTransitionVerifier {
     const hasStateChange = hasContextShift || hasGraphChange || hasGoalProgress || hasVFSChange;
     const hasOutput = outputDelta > 0 || details.hasProducedOutput === true;
 
+    const intentionalRestraint = Boolean(
+      details &&
+      (details.abstained === true ||
+       details.deferred === true ||
+       details.homeostatic === true ||
+       details.intentionalNoOp === true)
+    );
     const isProductive = hasStateChange || hasOutput;
     let interventionTriggered = false;
 
@@ -155,9 +164,14 @@ export class StateTransitionVerifier {
       outputDelta,
       vfsDelta,
       isProductive,
+      intentionalRestraint,
     };
 
-    if (!isProductive) {
+    if (!isProductive && intentionalRestraint) {
+      // Honest epistemic abstention, async deferral, or cooldown-bounded homeostasis
+      // is expected behavior and must never be penalized as a stuck inference loop.
+      this.consecutiveStuckSteps = 0;
+    } else if (!isProductive) {
       this.consecutiveStuckSteps++;
       this.totalStuckStepsFlagged++;
 
@@ -183,10 +197,14 @@ export class StateTransitionVerifier {
       this.consecutiveStuckSteps = 0;
     }
 
+    const effectiveVerified = isProductive || intentionalRestraint;
     const verificationRecord = {
       stepType,
-      verified: isProductive,
-      stuck: !isProductive,
+      verified: effectiveVerified,
+      stuck: !effectiveVerified,
+      abstained: Boolean(details?.abstained),
+      deferred: Boolean(details?.deferred),
+      homeostatic: Boolean(details?.homeostatic),
       metrics,
       timestamp: Date.now(),
     };
@@ -197,8 +215,11 @@ export class StateTransitionVerifier {
     }
 
     return {
-      verified: isProductive,
-      stuck: !isProductive,
+      verified: effectiveVerified,
+      stuck: !effectiveVerified,
+      abstained: Boolean(details?.abstained),
+      deferred: Boolean(details?.deferred),
+      homeostatic: Boolean(details?.homeostatic),
       consecutiveStuckSteps: this.consecutiveStuckSteps,
       metrics,
       interventionTriggered,
@@ -240,23 +261,29 @@ export class StateTransitionVerifier {
       }).catch(() => {});
     }
 
-    // 3. Proactive Operational Task Injection
+    // 3. Proactive Operational Task Injection (throttled & non-stacking when queue already has work)
     if (agent.metaprocess?.goalManager && agent.actionStream) {
       const gm = agent.metaprocess.goalManager;
-      const proactiveAction = agent.actionStream.proposeNextAction(null, agent.ctxSDR);
-      if (proactiveAction && proactiveAction.tool) {
-        if (typeof gm.enqueueTaskPriority === "function") {
-          gm.enqueueTaskPriority(
-            `[Verification Breakthrough] ${proactiveAction.desc}`,
-            proactiveAction.tool,
-            proactiveAction.args
-          );
-        } else {
-          gm.enqueueTask(
-            `[Verification Breakthrough] ${proactiveAction.desc}`,
-            proactiveAction.tool,
-            proactiveAction.args
-          );
+      const now = Date.now();
+      const hasPendingWork = typeof gm.hasTasks === "function" ? gm.hasTasks() : ((gm.taskQueue?.length || 0) > 0);
+      const cooldownElapsed = (now - (this._lastBreakthroughEnqueueAt || -Infinity)) >= this.breakthroughCooldownMs;
+      if (!hasPendingWork && cooldownElapsed) {
+        const proactiveAction = agent.actionStream.proposeNextAction(null, agent.ctxSDR);
+        if (proactiveAction && proactiveAction.tool) {
+          this._lastBreakthroughEnqueueAt = now;
+          if (typeof gm.enqueueTaskPriority === "function") {
+            gm.enqueueTaskPriority(
+              `[Verification Breakthrough] ${proactiveAction.desc}`,
+              proactiveAction.tool,
+              proactiveAction.args
+            );
+          } else {
+            gm.enqueueTask(
+              `[Verification Breakthrough] ${proactiveAction.desc}`,
+              proactiveAction.tool,
+              proactiveAction.args
+            );
+          }
         }
       }
     }
