@@ -298,3 +298,43 @@ test("WorkingMemory skips stale legacy parity, applies decay, then stores versio
     RNG.next = originalRandom;
   }
 });
+
+
+test("GraphManager refreshes version-two parity after an intentional semantic SDR replacement", () => {
+  const parity = new Uint8Array(16).fill(0x5a);
+  let generated = 0;
+  const graph = Object.create(GraphManager.prototype);
+  graph.nodes = new Map();
+  const node = {
+    sdr: {
+      getECCParity() {
+        generated++;
+        return parity;
+      },
+    },
+  };
+
+  assert.equal(graph.refreshNodeECC(node), true);
+  assert.equal(node.ecc, parity);
+  assert.equal(node.eccVersion, 2);
+  assert.equal(generated, 1);
+  assert.equal(graph.refreshNodeECC("absent"), false);
+});
+
+test("graph SDR mutation call sites refresh parity instead of leaving stale ECC", async () => {
+  const [graph, fuzzy, gnn, dreaming, sleep, abstraction] = await Promise.all([
+    readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/intel/BitwiseFuzzyLogicGate.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/memory/BitwiseGNN.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/DreamingEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/cognition/SleepManager.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/agent/KnowledgeAbstraction.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(graph, /this\.refreshNodeECC\(node\)/);
+  assert.match(graph, /this\.refreshNodeECC\(node\);\s*$/m);
+  assert.match(fuzzy, /graphManager\.refreshNodeECC\(node\)/);
+  assert.match(gnn, /graphManager\.refreshNodeECC\?\.\(startNode\)/);
+  assert.match(dreaming, /this\.agent\.graph\.refreshNodeECC\?\.\(nexusNode\)/);
+  assert.match(sleep, /this\.agent\.graph\.refreshNodeECC\?\.\(node\)/);
+  assert.equal((abstraction.match(/this\.agent\.graph\.refreshNodeECC\?\.\(superNode\)/g) || []).length, 3);
+});
