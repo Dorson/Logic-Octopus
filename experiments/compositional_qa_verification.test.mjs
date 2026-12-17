@@ -311,7 +311,6 @@ test("all four answer roles unbind exactly from a source tensor containing modif
     const result = engine.answerQuestion(question, source, [candidate]);
     assert.equal(result.bestMatchConcept.toLowerCase(), candidate, question);
     assert.ok(result.similarity > 0.99, question);
-    assert.equal(result.bestMatchConcept.toLowerCase(), candidate, question);
     assert.equal(Number.isFinite(result.entropy), true, question);
   }
 });
