@@ -1,0 +1,85 @@
+name: Deploy Vite app to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Audit source and Vite Pages contracts
+        run: npm run audit:pages
+
+      - name: Build and audit the Vite production bundle
+        run: npm run build
+
+      - name: Verify the deployable artifact is the Vite dist output
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+
+          const root = "dist";
+          const html = fs.readFileSync(`${root}/index.html`, "utf8");
+          const requiredFiles = [
+            "sw.js",
+            "manifest.json",
+            "semantic_data/manifest.json",
+          ];
+          const entrypoint = /<script\\b(?=[^>]*\\btype=["']module["'])(?=[^>]*\\bsrc=["'][^"']*assets\\/index-[^"']+\\.js["'])[^>]*>/i;
+
+          if (!entrypoint.test(html) || html.includes('src="./src/bootstrap.js"')) {
+            throw new Error("dist/index.html does not reference the hashed Vite module entry.");
+          }
+          for (const file of requiredFiles) {
+            if (!fs.existsSync(`${root}/${file}`)) {
+              throw new Error(`Missing Vite public asset: dist/${file}`);
+            }
+          }
+          const manifest = JSON.parse(fs.readFileSync(`${root}/semantic_data/manifest.json`, "utf8"));
+          if (!Array.isArray(manifest.files) || manifest.files.length !== 100) {
+            throw new Error(`Expected 100 semantic dictionaries in dist, found ${manifest.files?.length ?? "invalid"}.`);
+          }
+          console.log("Validated Vite entrypoint, service worker, PWA manifest and 100 semantic dictionaries.");
+          NODE
+
+      - name: Configure GitHub Pages metadata
+        uses: actions/configure-pages@v6
+
+      - name: Upload compiled Vite dist as the Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ./dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy Vite artifact to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
