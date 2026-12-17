@@ -29,6 +29,18 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /noUnfoundedVerificationClaims/);
   assert.match(source, /liveFeed\.qaAssessments\.every/);
   assert.match(source, /uiParameters/);
+  assert.match(source, /contextDiagnostics/);
+  assert.match(source, /contextPopcount/);
+  assert.match(source, /previousContextPopcount/);
+  assert.match(source, /workingContextPopcount/);
+  assert.match(source, /metaprocessMetrics/);
+  assert.match(source, /metricTick/);
+  assert.match(source, /schedulerTaskStats/);
+  assert.match(source, /runCount: Number\(task\.runCount/);
+  assert.match(source, /emotionalState/);
+  assert.match(source, /modelLastUpdateAgeMs/);
+  assert.match(source, /driveState/);
+  assert.match(source, /schedulerTaskCount: schedulerTasks\.length/);
   assert.match(source, /ui-nodes-mind/);
   assert.match(source, /ui-auto-acts-mind/);
   assert.match(source, /allEvents/);
