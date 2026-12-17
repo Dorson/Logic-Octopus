@@ -18,8 +18,9 @@ import { SemanticTensorPathEngine, semanticTensorPathEngine } from "./SemanticTe
  *    - Target = LOCATOR: L = ror(Tensor ⊕ rol(S, 1) ⊕ rol(V, 2) ⊕ rol(O, 3), 5)
  * 3. Associative Clean-Up Memory:
  *    Performs maximum-overlap bitwise retrieval against semantic graph nodes and vocabulary.
- * 4. Autonomous Thought Verification:
- *    Self-queries synthesized propositions during focused thought loops to verify epistemic integrity.
+ * 4. Autonomous Thought Assessment:
+ *    Performs internal tensor-reconstruction checks only. It never establishes external truth
+ *    without independent evidence from a separate source.
  */
 export class CompositionalQAEngine {
   constructor(agent = null, tensorEngine = null, classifier = null) {
