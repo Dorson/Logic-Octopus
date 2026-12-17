@@ -87,6 +87,13 @@ jobs:
             ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
           done
 
+      - name: Prepare compile-compatible fact-memory baseline
+        working-directory: candidate
+        timeout-minutes: 2
+        run: |
+          npm run test:fact-memory-baseline-prepare
+          node experiments/prepare_fact_memory_baseline.mjs ../fact-baseline
+
       - name: Install Chromium
         working-directory: candidate
         run: npx playwright install --with-deps chromium
