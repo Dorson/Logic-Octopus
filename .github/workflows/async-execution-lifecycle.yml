@@ -61,6 +61,8 @@ jobs:
           node --check experiments/async_execution_lifecycle_soak.mjs
           node --check experiments/async_soak_cpu_profile.mjs
           node --check experiments/async_soak_cpu_profile.test.mjs
+          node --check experiments/async_soak_scheduler_beacons.mjs
+          node --check experiments/async_soak_scheduler_beacons.test.mjs
           node --check src/cognition/CortexQuestionGate.js
           node --check experiments/cortex_question_gate.test.mjs
           node --check src/agent/EpisodicMemory.js
@@ -76,6 +78,10 @@ jobs:
       - name: Test renderer CPU profile summary diagnostics
         timeout-minutes: 3
         run: npm run test:async-soak-profiler
+
+      - name: Test out-of-renderer scheduler task beacons
+        timeout-minutes: 3
+        run: npm run test:async-soak-scheduler-beacons
       - name: Run real Chromium async lifecycle integration
         run: npm run test:async-execution:browser
       - name: Run five-minute full-app cognitive feed soak
