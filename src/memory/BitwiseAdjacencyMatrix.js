@@ -1171,7 +1171,10 @@ export class BitwiseAdjacencyMatrix {
 
               // Rejection sampling
               if (RNG.next() < adjustedRate / maxRate) {
-                newWord = (newWord & (newWord - 1)) >>> 0;
+                // Clear the exact edge currently being sampled. Clearing the
+                // lowest remaining bit is incorrect when earlier edges in this
+                // row were skipped by geometric sampling.
+                newWord = (newWord & ~(1 << bit)) >>> 0;
                 this.matrix.clearBit(vIdx, uIdx);
                 this.degrees[uIdx]--;
                 this.degrees[vIdx]--;
