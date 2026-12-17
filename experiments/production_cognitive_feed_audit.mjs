@@ -111,6 +111,7 @@ try {
       dialogues: [],
       metricsEvents: [],
       actionCounterEvents: [],
+      lastActionCounterSettleFrames: 0,
       qaAssessments: [],
       overflow: 0,
       channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, SYS_ACTION_COUNTER: 0, AUTONOMOUS_QA_ASSESSED: 0 },
@@ -339,6 +340,7 @@ try {
           actionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.length,
           latestActionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.at(-1)?.count ??
             window.__productionCognitiveAudit.initialActionCounters.agentAutoActCount,
+          uiCounterSettleFrames: window.__productionCognitiveAudit.lastActionCounterSettleFrames,
         },
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
@@ -358,12 +360,31 @@ try {
         terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
       });
     };
-    // Wait for the decoupled UI render and metric update before reading the DOM.
+    // Wait for the coalesced counter render to catch up with the current model
+    // value before observing the DOM. A fixed number of frames is insufficient:
+    // an action event can be queued later in the same frame as the audit callback.
+    // Equality remains strict; after the bounded settle window, any mismatch is
+    // still sampled and fails the production consistency gate.
     window.__productionCognitiveAudit.takeSample = (t) => new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        sample(t);
-        resolve();
-      }));
+      let frames = 0;
+      const maxSettleFrames = 8;
+      const settleAndSample = () => {
+        frames++;
+        const expected = Number.isSafeInteger(window.Octopus?.autoActCount)
+          ? String(window.Octopus.autoActCount)
+          : null;
+        const compact = document.getElementById("ui-auto-acts")?.textContent?.trim() ?? null;
+        const detailed = document.getElementById("ui-auto-acts-mind")?.textContent?.trim() ?? null;
+        const settled = expected !== null && compact === expected && detailed === expected;
+        window.__productionCognitiveAudit.lastActionCounterSettleFrames = frames;
+        if (settled || frames >= maxSettleFrames) {
+          sample(t);
+          resolve({ settled, frames });
+          return;
+        }
+        requestAnimationFrame(settleAndSample);
+      };
+      requestAnimationFrame(() => requestAnimationFrame(settleAndSample));
     });
     await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
