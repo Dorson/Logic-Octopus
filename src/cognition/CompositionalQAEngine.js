@@ -207,6 +207,23 @@ export class CompositionalQAEngine {
       candidates.add(b);
     }
 
+    // Independently measure tensor role round-trip fidelity before associative
+    // candidate search. This only tests whether the encoder and inverse rotations
+    // agree on the same input role; it is not evidence that the role is true.
+    const targetRoleKey = String(query.targetRole || "OBJECT").toLowerCase();
+    const targetRoleText = String(sourceRoles[targetRoleKey] || "").trim();
+    let roleReconstructionSimilarity = null;
+    if (targetRoleText) {
+      const targetRoleSDR = SDR.simHash(targetRoleText);
+      try {
+        roleReconstructionSimilarity = Number(
+          targetRoleSDR.hybridSimilarity(rawUnbound).toFixed(4),
+        );
+      } finally {
+        SDR.release(targetRoleSDR);
+      }
+    }
+
     // 4. Associative Clean-Up Memory Matching (Maximum Overlap Search)
     let bestConcept = "unknown";
     let bestSim = -1.0;
@@ -245,6 +262,7 @@ export class CompositionalQAEngine {
       answerSentence,
       latencyMs: Number(latencyMs.toFixed(3)),
       entropy: Number(entropy.toFixed(4)),
+      roleReconstructionSimilarity,
       timestamp: Date.now()
     };
 
@@ -415,6 +433,7 @@ export class CompositionalQAEngine {
       verified: false,
       reason: "Internal tensor reconstruction is not independent evidence of external truth.",
       similarity: res.similarity,
+      roleReconstructionSimilarity: res.roleReconstructionSimilarity,
       latencyMs: res.latencyMs,
     });
   }
