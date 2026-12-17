@@ -2,17 +2,38 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+test("service-worker app-shell cache lookup tolerates Vary metadata on static assets", async () => {
+  const source = await readFile(
+    new URL("../public/sw.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /cache\.match\(request,\s*\{[\s\S]*ignoreSearch:\s*true,[\s\S]*ignoreVary:\s*true/);
+  assert.match(source, /const networkFirst = \[/);
+  assert.match(source, /if \(cached\) return cached/);
+});
+
 test("production cognitive feed audit is observational and cannot mutate live cognition", async () => {
   const source = await readFile(
     new URL("./production_cognitive_feed_audit.mjs", import.meta.url),
     "utf8"
   );
   assert.match(source, /agent\.bus\.on\("SYS_LOG"/);
+  assert.match(source, /agent\.bus\.on\("SYS_DLG"/);
+  assert.match(source, /agent\.bus\.on\("SYS_METRICS"/);
+  assert.match(source, /agent\.bus\.on\("AUTONOMOUS_QA_VERIFIED"/);
   assert.match(source, /scalarSeries/);
+  assert.match(source, /dialogueEvents/);
+  assert.match(source, /metricsEvents/);
+  assert.match(source, /qaVerifications/);
+  assert.match(source, /uiParameters/);
+  assert.match(source, /ui-nodes-mind/);
+  assert.match(source, /ui-auto-acts-mind/);
   assert.match(source, /allEvents/);
-  assert.match(source, /observationMode:\s*"read-only-live-feed"/);
+  assert.match(source, /observationMode:\s*"read-only-multichannel"/);
   assert.doesNotMatch(source, /\bagent\.ingest\s*\(/);
   assert.doesNotMatch(source, /\bgoalManager\.addGoal\s*\(/);
   assert.doesNotMatch(source, /\b(?:this\.)?enqueueTask\s*\(/);
   assert.doesNotMatch(source, /\.groundGoalToAction\s*\(/);
+  assert.doesNotMatch(source, /\.handleUser\s*\(/);
+  assert.doesNotMatch(source, /\.click\s*\(/);
 });

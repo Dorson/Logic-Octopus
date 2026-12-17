@@ -108,7 +108,11 @@ try {
     const agent = window.Octopus;
     window.__productionCognitiveAudit = {
       events: [],
+      dialogues: [],
+      metricsEvents: [],
+      qaVerifications: [],
       overflow: 0,
+      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, AUTONOMOUS_QA_VERIFIED: 0 },
       samples: [],
       startedAt: performance.now(),
       eventLimit,
@@ -130,6 +134,60 @@ try {
       });
     });
 
+    // Read-only observation of the three user-visible channels plus the
+    // structured result of the autonomous compositional-QA verifier.
+    agent.bus.on("SYS_DLG", (event) => {
+      if (!event) return;
+      const buffer = window.__productionCognitiveAudit.dialogues;
+      if (buffer.length >= window.__productionCognitiveAudit.eventLimit) {
+        window.__productionCognitiveAudit.channelOverflow.SYS_DLG++;
+        return;
+      }
+      buffer.push({
+        t: Math.round(performance.now() - window.__productionCognitiveAudit.startedAt),
+        src: String(event.src || "unknown"),
+        tag: String(event.tag || ""),
+        msg: String(event.msg || "").slice(0, 2_000),
+      });
+    });
+
+    agent.bus.on("SYS_METRICS", (event) => {
+      if (!event) return;
+      const audit = window.__productionCognitiveAudit;
+      if (audit.metricsEvents.length >= audit.eventLimit) {
+        audit.channelOverflow.SYS_METRICS++;
+        return;
+      }
+      audit.metricsEvents.push({
+        t: Math.round(performance.now() - audit.startedAt),
+        values: {
+          st: event.st ?? null, cu: event.cu ?? null, co: event.co ?? null,
+          pr: event.pr ?? null, bor: event.bor ?? null, ent: event.ent ?? null,
+          nd: event.nd ?? null, shf: event.shf ?? null, bdg: event.bdg ?? null,
+          state: event.state ?? null, fit: event.fit ?? null, aa: event.aa ?? null,
+        },
+      });
+    });
+
+    agent.bus.on("AUTONOMOUS_QA_VERIFIED", (event) => {
+      if (!event) return;
+      const audit = window.__productionCognitiveAudit;
+      if (audit.qaVerifications.length >= audit.eventLimit) {
+        audit.channelOverflow.AUTONOMOUS_QA_VERIFIED++;
+        return;
+      }
+      audit.qaVerifications.push({
+        t: Math.round(performance.now() - audit.startedAt),
+        assertion: String(event.assertion || "").slice(0, 1_000),
+        question: String(event.question || "").slice(0, 500),
+        expectedAnswer: String(event.expectedAnswer || "").slice(0, 500),
+        retrievedAnswer: String(event.retrievedAnswer || "").slice(0, 500),
+        verified: event.verified === true,
+        similarity: Number.isFinite(event.similarity) ? event.similarity : null,
+        latencyMs: Number.isFinite(event.latencyMs) ? event.latencyMs : null,
+      });
+    });
+
     const sample = (t) => {
       const current = window.Octopus;
       const goals = current.metaprocess?.goalManager?.goals || [];
@@ -146,8 +204,26 @@ try {
         schedulerTasks: current.scheduler?.tasks?.size ?? null,
         processCount: current.processManager?.activeProcesses?.size ?? null,
         metaprocessState: String(current.metaprocess?.currentState || "unknown"),
+        uiParameters: {
+          state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
+          stress: document.getElementById("ui-stress")?.textContent?.trim() ?? null,
+          curiosity: document.getElementById("ui-cur")?.textContent?.trim() ?? null,
+          coherence: document.getElementById("ui-coh")?.textContent?.trim() ?? null,
+          presence: document.getElementById("ui-pres")?.textContent?.trim() ?? null,
+          boredom: document.getElementById("ui-bor")?.textContent?.trim() ?? null,
+          entropy: document.getElementById("ui-ent")?.textContent?.trim() ?? null,
+          budget: document.getElementById("ui-budget")?.textContent?.trim() ?? null,
+          nodes: document.getElementById("ui-nodes-mind")?.textContent?.trim() ?? null,
+          shifts: document.getElementById("ui-shifts")?.textContent?.trim() ?? null,
+          fitness: document.getElementById("ui-fitness-mind")?.textContent?.trim() ?? null,
+          automatedActions: document.getElementById("ui-auto-acts-mind")?.textContent?.trim() ?? null,
+        },
+        dialogueDomCount: document.querySelectorAll("#dialogue-log .msg").length,
+        terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
       });
     };
+    // Expose only this local read-only sampler for the scheduled samples below.
+    window.__productionCognitiveAudit.takeSample = sample;
     sample(0);
   }, EVENT_LIMIT);
 
@@ -155,31 +231,16 @@ try {
   const stepMs = Math.floor(AUDIT_MS / sampleCount);
   for (let index = 1; index <= sampleCount; index++) {
     await page.waitForTimeout(stepMs);
-    await page.evaluate((t) => {
-      const audit = window.__productionCognitiveAudit;
-      const current = window.Octopus;
-      const goals = current.metaprocess?.goalManager?.goals || [];
-      audit.samples.push({
-        t,
-        entropy: Number((current.entropy ?? 0).toFixed(4)),
-        coherence: Number((current.coherence ?? 0).toFixed(4)),
-        wisdom: Number((current.wisdomScore ?? 0).toFixed(4)),
-        activeGoals: goals.length,
-        graphNodes: current.graph?.nodes?.size ?? null,
-        workingMemoryNodes: current.workingMemory?.nodes?.size ?? null,
-        hierarchicalNodes: current.hierarchical?.nodes?.size ?? null,
-        taskQueue: current.metaprocess?.goalManager?.taskQueue?.length ?? null,
-        schedulerTasks: current.scheduler?.tasks?.size ?? null,
-        processCount: current.processManager?.activeProcesses?.size ?? null,
-        metaprocessState: String(current.metaprocess?.currentState || "unknown"),
-      });
-    }, index * stepMs);
+    await page.evaluate((t) => window.__productionCognitiveAudit.takeSample(t), index * stepMs);
   }
 
   const liveFeed = await page.evaluate(() => {
     const agent = window.Octopus;
     const audit = window.__productionCognitiveAudit;
     const events = audit.events || [];
+    const dialogues = audit.dialogues || [];
+    const metricsEvents = audit.metricsEvents || [];
+    const qaVerifications = audit.qaVerifications || [];
     const messages = events.map((event) => event.msg);
     const tags = {};
     for (const event of events) tags[event.type] = (tags[event.type] || 0) + 1;
@@ -278,6 +339,28 @@ try {
     return {
       totalEvents: events.length,
       bufferOverflow: audit.overflow,
+      channelOverflow: audit.channelOverflow,
+      dialogueEventCount: dialogues.length,
+      dialogueSourceCounts: dialogues.reduce((counts, event) => {
+        counts[event.src] = (counts[event.src] || 0) + 1;
+        return counts;
+      }, {}),
+      dialogueEvents: dialogues,
+      metricsEventCount: metricsEvents.length,
+      metricsEvents,
+      qaVerificationCount: qaVerifications.length,
+      qaVerificationStats: {
+        verified: qaVerifications.filter((event) => event.verified).length,
+        rejected: qaVerifications.filter((event) => !event.verified).length,
+        meanSimilarity: qaVerifications.length
+          ? Number((qaVerifications.reduce((sum, event) => sum + (event.similarity ?? 0), 0) / qaVerifications.length).toFixed(4))
+          : null,
+      },
+      qaVerifications,
+      uiParameterSeries: (audit.samples || []).map((sample) => ({
+        t: sample.t,
+        values: sample.uiParameters || {},
+      })),
       uniqueExactEvents: exactNormalized.size,
       exactRepetitionRatio: events.length ? Number((1 - exactNormalized.size / events.length).toFixed(4)) : 0,
       uniqueTemplateEvents: templateNormalized.size,
@@ -359,7 +442,7 @@ try {
     requestFailures,
     badResponses,
     gates,
-    observationMode: "read-only-live-feed",
+    observationMode: "read-only-multichannel",
     liveFeed,
     deltas: {
       entropy: lastSample.entropy === undefined || firstSample.entropy === undefined ? null : Number((lastSample.entropy - firstSample.entropy).toFixed(4)),
