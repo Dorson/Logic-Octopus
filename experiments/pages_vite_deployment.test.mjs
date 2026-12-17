@@ -17,8 +17,9 @@ test("Pages deployment workflow publishes the audited Vite dist artifact", async
   assert.match(workflow, /actions\/deploy-pages@v5/);
   assert.match(workflow, /pages:\s*write/);
   assert.match(workflow, /id-token:\s*write/);
-  assert.match(workflow, /index-\[\^"\]\+\\.js/);
+  assert.match(workflow, /isHashedViteBundle/);
   assert.match(workflow, /semantic_data\/manifest\.json/);
+  assert.match(workflow, /if: github\.ref == 'refs\/heads\/main'/);
   assert.match(workflow, /manifest\.files\.length !== 100/);
 });
 
@@ -29,7 +30,7 @@ test("production browser waits for the Vite deploy workflow and rejects source-o
   );
 
   assert.match(workflow, /run\.name === "Deploy Vite app to GitHub Pages"/);
-  assert.match(workflow, /assets\/index-/);
+  assert.match(workflow, /indexHtml\.includes\("\.\/assets\/index-"/);
   assert.match(workflow, /src="\.\/src\/bootstrap\.js"/);
   assert.match(workflow, /semantic_data\/manifest\.json/);
 });
