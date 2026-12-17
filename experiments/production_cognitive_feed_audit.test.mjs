@@ -55,6 +55,12 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /schedulerTaskCount: schedulerTasks\.length/);
   assert.match(source, /ui-nodes-mind/);
   assert.match(source, /ui-auto-acts-mind/);
+  assert.match(source, /actionCounterDiagnostics/);
+  assert.match(source, /actionCounterEventCount/);
+  assert.match(source, /initialActionCounters/);
+  assert.match(source, /automatedActionCounterConsistent/);
+  assert.match(source, /latestActionCounterEventCount === agentCount/);
+  assert.match(source, /agentCount -\s+liveFeed\.initialActionCounters\.agentAutoActCount/);
   assert.match(source, /allEvents/);
   assert.match(source, /observationMode:\s*"read-only-multichannel"/);
   assert.doesNotMatch(source, /\bagent\.ingest\s*\(/);
@@ -63,4 +69,31 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.doesNotMatch(source, /\.groundGoalToAction\s*\(/);
   assert.doesNotMatch(source, /\.handleUser\s*\(/);
   assert.doesNotMatch(source, /\.click\s*\(/);
+});
+
+
+test("all action-count producers use the canonical event-emitting counter helper", async () => {
+  const [counter, stream, reasoning, commands] = await Promise.all([
+    readFile(new URL("../src/agent/AutomatedActionCounter.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/ReasoningEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/CommandProcessor.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(counter, /agent\.autoActCount = next/);
+  assert.match(counter, /bus\.emit\("SYS_ACTION_COUNTER"/);
+  assert.match(stream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
+  assert.match(reasoning, /recordAutomatedAction\(this\.agent, "reasoning_engine"\)/);
+  assert.match(commands, /recordAutomatedAction\(this\.agent, "command_processor"\)/);
+  assert.doesNotMatch(stream, /this\.agent\.autoActCount\+\+/);
+  assert.doesNotMatch(reasoning, /this\.agent\.autoActCount\+\+/);
+  assert.doesNotMatch(commands, /this\.agent\.autoActCount\+\+/);
+});
+
+test("UI coalesces immediate ActionStream counter events into one animation frame", async () => {
+  const ui = await readFile(new URL("../src/UI.js", import.meta.url), "utf8");
+  const stream = await readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8");
+  assert.match(ui, /SYS_ACTION_COUNTER/);
+  assert.match(ui, /_pendingActionCount = count/);
+  assert.match(ui, /if \(this\._actionCountFramePending\) return/);
+  assert.match(stream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
 });
