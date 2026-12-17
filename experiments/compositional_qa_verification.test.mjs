@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { CompositionalQAEngine } from "../src/cognition/CompositionalQAEngine.js";
+import { BitwiseGrammarClassifier } from "../src/cognition/BitwiseGrammarClassifier.js";
 import { bus } from "../src/core/bus.js";
 
 function parsedSvo(overrides = {}) {
@@ -106,6 +107,22 @@ test("placeholder subject from an incomplete parse is ineligible", () => {
 
   assert.equal(result.parseEligible, false);
   assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+  assert.equal(result.reason, "NO_EXPLICIT_SVO_TOKEN_ROLES");
+  assert.equal(result.verified, false);
+  assert.equal(calls.length, 0);
+});
+
+test("the production grammar parser's placeholder subject is rejected for self-assessment", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const parsed = classifier.classifySentence("Internally supported hypothesis");
+  const roles = new Set(parsed.tokens.map((token) => token.role));
+
+  assert.equal(parsed.subject, "entity");
+  assert.equal(roles.has("SUBJECT"), false);
+
+  const { engine, calls } = makeEngine({ parsed });
+  const result = engine.autonomousVerifyAssertion("Internally supported hypothesis");
+  assert.equal(result.parseEligible, false);
   assert.equal(result.reason, "NO_EXPLICIT_SVO_TOKEN_ROLES");
   assert.equal(result.verified, false);
   assert.equal(calls.length, 0);
