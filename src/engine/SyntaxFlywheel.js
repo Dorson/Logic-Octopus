@@ -124,7 +124,10 @@ export class SyntaxFlywheel {
       if (this.agent.graph.nodes.has(id)) {
         const node = this.agent.graph.nodes.get(id);
         sdr = (node && node.sdr) ? node.sdr : SDR.simHash(w);
-        if (node && !node.sdr) node.sdr = sdr;
+        if (node && !node.sdr) {
+          node.sdr = sdr;
+          this.agent.graph.refreshNodeECC?.(node);
+        }
       } else {
         sdr = SDR.simHash(w);
         this.agent.graph.setNode(id, { id, lbl: w, sdr, act: 0.5, blf: 0.1 });
