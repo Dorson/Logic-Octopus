@@ -42,7 +42,9 @@
     "test:compositional-qa": "node --test --test-timeout=20000 --test-force-exit experiments/compositional_qa_verification.test.mjs",
     "test:semantic-tensor-inverses": "node --test --test-timeout=20000 --test-force-exit experiments/semantic_tensor_optional_roles.test.mjs",
     "test:metaprocess-metrics": "node --test --test-timeout=20000 --test-force-exit experiments/metaprocess_metric_refresh.test.mjs",
-    "test:adjacency-metrics": "node --test --test-timeout=20000 --test-force-exit experiments/adjacency_matrix_edge_counts.test.mjs"
+    "test:adjacency-metrics": "node --test --test-timeout=20000 --test-force-exit experiments/adjacency_matrix_edge_counts.test.mjs",
+    "test:action-retry-budget": "node --test --test-timeout=20000 --test-force-exit experiments/action_retry_budget.test.mjs",
+    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

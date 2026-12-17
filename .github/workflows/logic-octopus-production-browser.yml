@@ -84,6 +84,14 @@ jobs:
         timeout-minutes: 3
         run: npm run test:action-stream-world-fact-gate
 
+      - name: Test ActionStream automated action counter accounting
+        timeout-minutes: 3
+        run: npm run test:action-retry-budget
+
+      - name: Test canonical automated action counter across execution sources
+        timeout-minutes: 3
+        run: npm run test:automated-action-counter
+
       - name: Audit source-branch GitHub Pages contract
         run: npm run audit:pages
 

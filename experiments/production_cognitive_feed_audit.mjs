@@ -104,18 +104,25 @@ try {
   });
   const bootTimeMs = Number((performance.now() - navigationStarted).toFixed(1));
 
-  await page.evaluate((eventLimit) => {
+  await page.evaluate(async (eventLimit) => {
     const agent = window.Octopus;
     window.__productionCognitiveAudit = {
       events: [],
       dialogues: [],
       metricsEvents: [],
+      actionCounterEvents: [],
       qaAssessments: [],
       overflow: 0,
-      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, AUTONOMOUS_QA_ASSESSED: 0 },
+      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, SYS_ACTION_COUNTER: 0, AUTONOMOUS_QA_ASSESSED: 0 },
       samples: [],
       startedAt: performance.now(),
       eventLimit,
+      initialActionCounters: {
+        agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
+        actionStreamTotalActionsExecuted: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+          ? agent.actionStream.totalActionsExecuted
+          : 0,
+      },
       initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
       initialGraphNodeCount: agent.graph?.nodes?.size ?? null,
     };
@@ -166,6 +173,20 @@ try {
           nd: event.nd ?? null, shf: event.shf ?? null, bdg: event.bdg ?? null,
           state: event.state ?? null, fit: event.fit ?? null, aa: event.aa ?? null,
         },
+      });
+    });
+
+    agent.bus.on("SYS_ACTION_COUNTER", (event) => {
+      if (!event) return;
+      const audit = window.__productionCognitiveAudit;
+      if (audit.actionCounterEvents.length >= audit.eventLimit) {
+        audit.channelOverflow.SYS_ACTION_COUNTER++;
+        return;
+      }
+      audit.actionCounterEvents.push({
+        t: Math.round(performance.now() - audit.startedAt),
+        count: Number.isSafeInteger(event.count) ? event.count : null,
+        source: String(event.source || "unknown"),
       });
     });
 
@@ -310,6 +331,15 @@ try {
               Number.isFinite(value) ? Number(value.toFixed(4)) : null,
             ]))
           : null,
+        actionCounterDiagnostics: {
+          agentAutoActCount: Number.isSafeInteger(current.autoActCount) ? current.autoActCount : null,
+          actionStreamTotalActionsExecuted: Number.isSafeInteger(current.actionStream?.totalActionsExecuted)
+            ? current.actionStream.totalActionsExecuted
+            : null,
+          actionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.length,
+          latestActionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.at(-1)?.count ??
+            window.__productionCognitiveAudit.initialActionCounters.agentAutoActCount,
+        },
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
           stress: document.getElementById("ui-stress")?.textContent?.trim() ?? null,
@@ -328,9 +358,14 @@ try {
         terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
       });
     };
-    // Expose only this local read-only sampler for the scheduled samples below.
-    window.__productionCognitiveAudit.takeSample = sample;
-    sample(0);
+    // Wait for the decoupled UI render and metric update before reading the DOM.
+    window.__productionCognitiveAudit.takeSample = (t) => new Promise((resolve) => {
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        sample(t);
+        resolve();
+      }));
+    });
+    await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
 
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
@@ -502,6 +537,9 @@ try {
       dialogueEvents: dialogues,
       metricsEventCount: metricsEvents.length,
       metricsEvents,
+      actionCounterEventCount: audit.actionCounterEvents.length,
+      actionCounterEvents: audit.actionCounterEvents,
+      initialActionCounters: audit.initialActionCounters,
       qaAssessmentCount: qaAssessments.length,
       qaAssessmentStats: {
         eligible: qaAssessments.filter((event) => event.parseEligible).length,
@@ -608,6 +646,23 @@ try {
       liveFeed.adjacencyIntegrity?.asymmetricUndirectedArcCount === 0 &&
       liveFeed.adjacencyIntegrity?.undirectedSelfLoopCount === 0 &&
       Number.isSafeInteger(liveFeed.adjacencyIntegrity?.logicalUndirectedEdges),
+    automatedActionCounterConsistent: liveFeed.scalarSeries.length > 0 &&
+      liveFeed.scalarSeries.every((sample) => {
+        const agentCount = sample.actionCounterDiagnostics?.agentAutoActCount;
+        const streamCount = sample.actionCounterDiagnostics?.actionStreamTotalActionsExecuted;
+        const uiCount = Number(sample.uiParameters?.automatedActions);
+        return Number.isSafeInteger(agentCount) &&
+          Number.isSafeInteger(streamCount) &&
+          agentCount >= streamCount &&
+          Number.isSafeInteger(uiCount) &&
+          uiCount === agentCount &&
+          sample.actionCounterDiagnostics?.latestActionCounterEventCount === agentCount;
+      }) &&
+      liveFeed.actionCounterEventCount ===
+        (Number.isSafeInteger(liveFeed.scalarSeries.at(-1)?.actionCounterDiagnostics?.agentAutoActCount)
+          ? liveFeed.scalarSeries.at(-1).actionCounterDiagnostics.agentAutoActCount -
+            liveFeed.initialActionCounters.agentAutoActCount
+          : -1),
     observationReadOnly,
   };
 
