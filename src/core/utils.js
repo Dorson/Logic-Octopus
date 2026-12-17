@@ -689,7 +689,7 @@ export const Sys = {
     for (let k = 0; k < 4; k++) {
       let s = 0;
       for (let i = 0; i < 12; i++) {
-        const alphaPow = Sys.GF256_ALOG[(i * k) % 255];
+        const alphaPow = Sys.GF256_ALOG[((11 - i) * k) % 255];
         s = Sys.gf256Add(s, Sys.gf256Mul(codeword[i], alphaPow));
       }
       syndromes[k] = s;
@@ -721,7 +721,7 @@ export const Sys = {
 
     let errorPosition = -1;
     for (let i = 0; i < 12; i++) {
-      if (Sys.GF256_ALOG[i] === errorLocationValue) {
+      if (Sys.GF256_ALOG[11 - i] === errorLocationValue) {
         errorPosition = i;
         break;
       }
@@ -736,7 +736,7 @@ export const Sys = {
     for (let k = 2; k < 4; k++) {
       const expectedSyndrome = Sys.gf256Mul(
         errorMagnitude,
-        Sys.GF256_ALOG[(errorPosition * k) % 255],
+        Sys.GF256_ALOG[((11 - errorPosition) * k) % 255],
       );
       if (syndromes[k] !== expectedSyndrome) {
         return codeword.slice(0, 8);
