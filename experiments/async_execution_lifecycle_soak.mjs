@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { summarizeCpuProfile } from "./async_soak_cpu_profile.mjs";
 
 const ROOT = process.cwd();
 const APP_URL = process.env.COGNITIVE_FEED_SOAK_URL || "http://127.0.0.1:3000";
@@ -16,6 +17,32 @@ const FAILURE_SCREENSHOT_PATH = path.join(ROOT, "artifacts/async-execution-lifec
 let server = null;
 let browser = null;
 let page = null;
+let cdpSession = null;
+let cpuProfilerStarted = false;
+let cpuProfilerStopped = false;
+
+async function stopCpuProfiler(reason) {
+  if (!cdpSession || !cpuProfilerStarted || cpuProfilerStopped) return;
+  try {
+    const result = await withTimeout(
+      () => cdpSession.send("Profiler.stop"),
+      10_000,
+      "CDP CPU profile stop"
+    );
+    cpuProfilerStopped = true;
+    report.cpuProfileDiagnostics = {
+      ...(summarizeCpuProfile(result.profile)),
+      captureReason: reason,
+      samplingIntervalUs: 10_000,
+    };
+  } catch (error) {
+    report.cpuProfileDiagnostics = {
+      captureReason: reason,
+      samplingIntervalUs: 10_000,
+      profilerStopError: error?.stack || error?.message || String(error),
+    };
+  }
+}
 const serverOutput = [];
 const pageErrors = [];
 const consoleErrors = [];
@@ -390,6 +417,20 @@ try {
   samples.push({ elapsedMs: 0, ...first });
   const baselineExecuted = first.scheduler.totalExecuted;
   let latestExecuted = baselineExecuted;
+
+  // Start the renderer CPU profiler from Node/CDP. Unlike page.evaluate, CDP's
+  // profiler can continue collecting sampled stacks while the page main thread
+  // is blocked, which makes the next timeout diagnostically useful.
+  try {
+    cdpSession = await page.context().newCDPSession(page);
+    await cdpSession.send("Profiler.enable");
+    await cdpSession.send("Profiler.setSamplingInterval", { interval: 10_000 });
+    await cdpSession.send("Profiler.start");
+    cpuProfilerStarted = true;
+    report.cpuProfiler = { enabled: true, samplingIntervalUs: 10_000, startedAt: new Date().toISOString() };
+  } catch (error) {
+    report.cpuProfiler = { enabled: false, error: error?.stack || error?.message || String(error) };
+  }
   let maxInFlight = first.scheduler.inFlightCount;
   let maxActiveAsync = first.vm.activeAsyncCount;
   let maxQueueLength = first.vm.queueLength;
@@ -428,6 +469,7 @@ try {
     PAGE_EVALUATE_TIMEOUT_MS,
     "final cognitive-feed sample"
   );
+  await stopCpuProfiler("completed");
   if (finalSample.addedLines.length) allLines.push(...finalSample.addedLines);
   if (finalSample.selfAwarenessEvents?.length) allSelfAwarenessEvents.push(...finalSample.selfAwarenessEvents);
   latestExecuted = finalSample.scheduler.totalExecuted;
@@ -611,6 +653,9 @@ try {
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {
+  // Stop the profiler before requesting a screenshot: screenshot and
+  // page.evaluate may time out on the same blocked renderer main thread.
+  await stopCpuProfiler("soak_error");
   report.failures.push({
     stage: "cognitive feed soak",
     message: error?.stack || error?.message || String(error),
@@ -623,6 +668,10 @@ try {
   };
   report.status = "FAIL";
 } finally {
+  await stopCpuProfiler(report.failures.length > 0 ? "teardown_after_failure" : "teardown");
+  if (cdpSession) {
+    try { await closeWithin("CDP profiler session detach", () => cdpSession.detach(), 2_000); } catch {}
+  }
   if (page && report.failures.length > 0) {
     try {
       await mkdir(path.dirname(FAILURE_SCREENSHOT_PATH), { recursive: true });
