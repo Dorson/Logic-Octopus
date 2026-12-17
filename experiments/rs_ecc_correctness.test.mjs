@@ -170,7 +170,7 @@ test("GraphManager rebuilds unversioned legacy parity once before using the new 
   assert.equal(repairCalls, 1);
 });
 
-test("WorkingMemory regenerates legacy vector parity once before probabilistic correction", () => {
+test("WorkingMemory migrates legacy vector parity, corrects only current parity, and refreshes after each decay", () => {
   const originalTemporal = Bitwise.bitwiseTemporalDiscounting;
   const originalEncode = Bitwise.hdVectorECC_encode;
   const originalDecode = Bitwise.hdVectorECC_decode;
@@ -203,8 +203,8 @@ test("WorkingMemory regenerates legacy vector parity once before probabilistic c
     assert.equal(decodeCalls, 0);
 
     memory.decay();
-    assert.equal(encodeCalls, 1);
-    assert.equal(decodeCalls, 1);
+    assert.equal(encodeCalls, 2, "parity must be refreshed after the intentional SDR decay");
+    assert.equal(decodeCalls, 1, "only version-two parity may be used for correction");
   } finally {
     Bitwise.bitwiseTemporalDiscounting = originalTemporal;
     Bitwise.hdVectorECC_encode = originalEncode;
