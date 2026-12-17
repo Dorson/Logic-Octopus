@@ -3,7 +3,18 @@ name: Logic Octopus production build and live Pages browser test
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      cognitive_audit_duration_ms:
+        description: "Live observation duration (push runs remain at 60 seconds; choose five minutes for a full audit)"
+        required: true
+        type: choice
+        options:
+          - "60000"
+          - "300000"
+        default: "300000"
 
 permissions:
   contents: read
@@ -73,7 +84,28 @@ jobs:
         timeout-minutes: 5
         run: npx playwright install chromium
 
+      - name: Start local preview for pull-request browser validation
+        if: github.event_name == 'pull_request'
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > local-preview.log 2>&1 &
+          echo $! > local-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("PR Vite preview is serving the built dist bundle.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the local Vite preview.");
+          NODE
+
       - name: Wait for GitHub Pages deployment for this commit
+        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -120,6 +152,7 @@ jobs:
           NODE
 
       - name: Wait for the matching GitHub Pages assets
+        if: github.event_name != 'pull_request'
         env:
           PAGES_URL: https://dorson.github.io/Logic-Octopus/
         run: |
@@ -161,14 +194,14 @@ jobs:
         timeout-minutes: 6
         shell: bash
         env:
-          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+          PAGES_URL: ${{ github.event_name == 'pull_request' && 'http://127.0.0.1:4173/' || 'https://dorson.github.io/Logic-Octopus/' }}
         run: npm run smoke:pages 2>&1 | tee browser-smoke.log
 
       - name: Capture live cognitive terminal feed and state trajectories
         timeout-minutes: 7
         env:
-          PAGES_URL: https://dorson.github.io/Logic-Octopus/
-          COGNITIVE_FEED_AUDIT_MS: 60000
+          PAGES_URL: ${{ github.event_name == 'pull_request' && 'http://127.0.0.1:4173/' || 'https://dorson.github.io/Logic-Octopus/' }}
+          COGNITIVE_FEED_AUDIT_MS: ${{ github.event_name == 'pull_request' && '300000' || (github.event.inputs.cognitive_audit_duration_ms || '60000') }}
           COGNITIVE_FEED_AUDIT_OUT: artifacts/flywheel/production-cognitive-feed-audit.json
         run: node experiments/production_cognitive_feed_audit.mjs
 
@@ -181,5 +214,6 @@ jobs:
             browser-smoke.log
             artifacts/flywheel/production-cognitive-feed-audit.json
             dist/
+            local-preview.log
           if-no-files-found: warn
           retention-days: 7
