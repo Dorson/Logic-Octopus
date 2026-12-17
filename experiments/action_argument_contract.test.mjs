@@ -81,6 +81,41 @@ test("production-observed argument-taking tools declare required argument contra
   }
 });
 
+test("live-feed tools declare all required inputs and reject their observed malformed calls", async () => {
+  const source = await readFile(new URL("../src/tools/LogicTools.js", import.meta.url), "utf8");
+  const contracts = {
+    analogy_align_structure_mapping: ["baseConcepts", "targetConcepts"],
+    bit_cluster: ["concept"],
+    hopfield_associative_recall_energy: ["noisyQueryText"],
+    resonator_factorize_scene: ["sceneConcept", "codebookX", "codebookY"],
+    category_left_kan_extension: ["targetDomainObject", "functorFBridge", "functorKBridge"],
+    affective_evaluate_somatic_congruence: ["conceptOrStatement"],
+    abductive_disentangle: ["treatment", "outcome", "premise"],
+  };
+  for (const [toolName, fields] of Object.entries(contracts)) {
+    const block = nativeRegistration(source, toolName);
+    for (const field of fields) {
+      assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
+    }
+  }
+  const abductive = nativeRegistration(source, "abductive_disentangle");
+  assert.match(abductive, /name:\s*["']premise["'][^}]*required:\s*false/);
+
+  const cases = [
+    { fields: [{ name: "baseConcepts" }, { name: "targetConcepts" }], bad: ["", "base"], good: "base | target" },
+    { fields: [{ name: "concept" }], bad: [""], good: "thermal conductivity" },
+    { fields: [{ name: "noisyQueryText" }], bad: [""], good: "noisy memory cue" },
+    { fields: [{ name: "sceneConcept" }, { name: "codebookX" }, { name: "codebookY" }], bad: ["scene", "scene | roles"], good: "scene | roles | fillers" },
+    { fields: [{ name: "targetDomainObject" }, { name: "functorFBridge" }, { name: "functorKBridge" }], bad: ["object", "object | F"], good: "object | F | K" },
+    { fields: [{ name: "conceptOrStatement" }], bad: [""], good: "hypothesis statement" },
+    { fields: [{ name: "treatment" }, { name: "outcome" }, { name: "premise", required: false }], bad: ["", "treatment"], good: "treatment | outcome" },
+  ];
+  for (const fixture of cases) {
+    for (const args of fixture.bad) assert.equal(validateToolArguments({ argsDef: fixture.fields }, args).valid, false);
+    assert.equal(validateToolArguments({ argsDef: fixture.fields }, fixture.good).valid, true);
+  }
+});
+
 test("mask hierarchy query extraction requires explicit operation intent and target", () => {
   assert.equal(
     extractMaskHierarchyQuery("Apply mask hierarchy to heat transfer"),
