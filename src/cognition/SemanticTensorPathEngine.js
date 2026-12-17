@@ -1,6 +1,12 @@
 import { SDR } from "../core/structs.js";
 import { bus } from "../bus.js";
 import { BitwiseGrammarClassifier, bitwiseGrammarClassifier } from "./BitwiseGrammarClassifier.js";
+import {
+  rotateSemanticSDR,
+  unrotateSemanticSDR,
+  bindSemanticTriple,
+  unbindSemanticRole,
+} from "./SemanticTensorPrimitives.js";
 
 /**
  * SemanticTensorPathEngine
@@ -9,7 +15,9 @@ import { BitwiseGrammarClassifier, bitwiseGrammarClassifier } from "./BitwiseGra
  * 1. Role-Shifted XOR Tensor Binding:
  *    Tensor = rol(S, 1) ⊕ rol(V, 2) ⊕ rol(O, 3) ⊕ rol(M, 4) ⊕ rol(L, 5)
  * 2. Exact Bitwise Role Unbinding:
- *    O = ror(Tensor ⊕ rol(S, 1) ⊕ rol(V, 2), 3) -> Exact O(1) query answering!
+ *    Each role is reconstructed by cancelling every other supplied role binding
+ *    before inverse rotation; optional Modifier and Locator terms are never
+ *    silently left in the recovered vector.
  * 3. Multi-Hop Hierarchical Thought Paths:
  *    Chains consecutive thought steps into higher-order epistemic paths:
  *    Path = T_1 ⊕ rol(T_2, 4) ⊕ rol(T_3, 8)
@@ -30,13 +38,7 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Newly acquired shifted SDR (caller must release)
    */
   static rotateSDR(sdr, shift) {
-    const out = SDR.acquire();
-    const len = 8;
-    const s = ((shift % len) + len) % len;
-    for (let i = 0; i < len; i++) {
-      out.b[(i + s) % len] = sdr.b[i];
-    }
-    return out;
+    return rotateSemanticSDR(sdr, shift);
   }
 
   /**
@@ -46,7 +48,7 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Newly acquired unshifted SDR (caller must release)
    */
   static unrotateSDR(sdr, shift) {
-    return this.rotateSDR(sdr, -shift);
+    return unrotateSemanticSDR(sdr, shift);
   }
 
   /**
@@ -74,104 +76,114 @@ export class SemanticTensorPathEngine {
    * @returns {SDR} Bound tensor SDR (caller must release)
    */
   static bindTriple(sSDR, vSDR, oSDR, mSDR = null, lSDR = null) {
-    const rotS = this.rotateSDR(sSDR, 1);
-    const rotV = this.rotateSDR(vSDR, 2);
-    const rotO = this.rotateSDR(oSDR, 3);
-    const rotM = mSDR ? this.rotateSDR(mSDR, 4) : null;
-    const rotL = lSDR ? this.rotateSDR(lSDR, 5) : null;
-
-    const tensor = SDR.acquire();
-    for (let i = 0; i < 8; i++) {
-      let val = rotS.b[i] ^ rotV.b[i] ^ rotO.b[i];
-      if (rotM) val ^= rotM.b[i];
-      if (rotL) val ^= rotL.b[i];
-      tensor.b[i] = val;
-    }
-
-    SDR.release(rotS);
-    SDR.release(rotV);
-    SDR.release(rotO);
-    if (rotM) SDR.release(rotM);
-    if (rotL) SDR.release(rotL);
-    return tensor;
+    return bindSemanticTriple(sSDR, vSDR, oSDR, mSDR, lSDR);
   }
 
   /**
-   * Exact unbinding query for Object:
-   * Given Tensor + Subject + Verb, retrieve Object:
-   * O = ror(Tensor ⊕ rol(S, 1) ⊕ rol(V, 2), 3)
+   * Cancels known role bindings and inversely rotates the requested role.
+   *
+   * For role shift r, ROL(x, r)[i] = x[(i-r) mod 8]. XOR binding is its own
+   * inverse, but every other encoded role must be supplied to cancel its term.
+   *
+   * @param {SDR} tensor
+   * @param {number} targetShift
+   * @param {Array<[SDR, number]>} boundRoles Role SDR and encoder rotation pairs.
+   * @returns {SDR} Reconstructed role SDR (caller must release).
+   */
+  static _unbindRole(tensor, targetShift, boundRoles) {
+    if (!tensor?.b || tensor.b.length !== 8) {
+      throw new TypeError("unbindRole requires a 256-bit tensor SDR.");
+    }
+    for (const [roleSDR] of boundRoles) {
+      if (!roleSDR?.b || roleSDR.b.length !== 8) {
+        throw new TypeError("unbindRole requires every other encoded role SDR.");
+      }
+    }
+
+    return unbindSemanticRole(tensor, targetShift, boundRoles);
+  }
+
+  /**
+   * Reconstructs Object from Tensor + Subject + Verb, optionally cancelling
+   * Modifier and Locator when those roles were included during binding.
+   *
    * @param {SDR} tensor
    * @param {SDR} sSDR
    * @param {SDR} vSDR
-   * @returns {SDR} Reconstructed Object SDR (caller must release)
+   * @param {SDR|null} [mSDR]
+   * @param {SDR|null} [lSDR]
    */
-  static unbindObject(tensor, sSDR, vSDR) {
-    const rotS = this.rotateSDR(sSDR, 1);
-    const rotV = this.rotateSDR(vSDR, 2);
-
-    const unrotated = SDR.acquire();
-    for (let i = 0; i < 8; i++) {
-      unrotated.b[i] = tensor.b[i] ^ rotS.b[i] ^ rotV.b[i];
-    }
-
-    const reconstructedO = this.unrotateSDR(unrotated, 3);
-    SDR.release(rotS);
-    SDR.release(rotV);
-    SDR.release(unrotated);
-    return reconstructedO;
+  static unbindObject(tensor, sSDR, vSDR, mSDR = null, lSDR = null) {
+    const roles = [[sSDR, 1], [vSDR, 2]];
+    if (mSDR) roles.push([mSDR, 4]);
+    if (lSDR) roles.push([lSDR, 5]);
+    return this._unbindRole(tensor, 3, roles);
   }
 
   /**
-   * Exact unbinding query for Subject:
-   * Given Tensor + Verb + Object, retrieve Subject:
-   * S = ror(Tensor ⊕ rol(V, 2) ⊕ rol(O, 3), 1)
+   * Reconstructs Subject from Tensor + Verb + Object, optionally cancelling
+   * Modifier and Locator when those roles were included during binding.
+   *
    * @param {SDR} tensor
    * @param {SDR} vSDR
    * @param {SDR} oSDR
-   * @returns {SDR} Reconstructed Subject SDR (caller must release)
+   * @param {SDR|null} [mSDR]
+   * @param {SDR|null} [lSDR]
    */
-  static unbindSubject(tensor, vSDR, oSDR) {
-    const rotV = this.rotateSDR(vSDR, 2);
-    const rotO = this.rotateSDR(oSDR, 3);
-
-    const unrotated = SDR.acquire();
-    for (let i = 0; i < 8; i++) {
-      unrotated.b[i] = tensor.b[i] ^ rotV.b[i] ^ rotO.b[i];
-    }
-
-    const reconstructedS = this.unrotateSDR(unrotated, 1);
-    SDR.release(rotV);
-    SDR.release(rotO);
-    SDR.release(unrotated);
-    return reconstructedS;
+  static unbindSubject(tensor, vSDR, oSDR, mSDR = null, lSDR = null) {
+    const roles = [[vSDR, 2], [oSDR, 3]];
+    if (mSDR) roles.push([mSDR, 4]);
+    if (lSDR) roles.push([lSDR, 5]);
+    return this._unbindRole(tensor, 1, roles);
   }
 
   /**
-   * Exact unbinding query for Locator:
-   * Given Tensor + Subject + Verb + Object, retrieve Locator:
-   * L = ror(Tensor ⊕ rol(S, 1) ⊕ rol(V, 2) ⊕ rol(O, 3), 5)
+   * Reconstructs Verb from Tensor + Subject + Object, optionally cancelling
+   * Modifier and Locator when those roles were included during binding.
+   *
+   * @param {SDR} tensor
+   * @param {SDR} sSDR
+   * @param {SDR} oSDR
+   * @param {SDR|null} [mSDR]
+   * @param {SDR|null} [lSDR]
+   */
+  static unbindVerb(tensor, sSDR, oSDR, mSDR = null, lSDR = null) {
+    const roles = [[sSDR, 1], [oSDR, 3]];
+    if (mSDR) roles.push([mSDR, 4]);
+    if (lSDR) roles.push([lSDR, 5]);
+    return this._unbindRole(tensor, 2, roles);
+  }
+
+  /**
+   * Reconstructs Modifier from Tensor + Subject + Verb + Object, optionally
+   * cancelling Locator when that role was included during binding.
+   *
    * @param {SDR} tensor
    * @param {SDR} sSDR
    * @param {SDR} vSDR
    * @param {SDR} oSDR
-   * @returns {SDR} Reconstructed Locator SDR (caller must release)
+   * @param {SDR|null} [lSDR]
    */
-  static unbindLocator(tensor, sSDR, vSDR, oSDR) {
-    const rotS = this.rotateSDR(sSDR, 1);
-    const rotV = this.rotateSDR(vSDR, 2);
-    const rotO = this.rotateSDR(oSDR, 3);
+  static unbindModifier(tensor, sSDR, vSDR, oSDR, lSDR = null) {
+    const roles = [[sSDR, 1], [vSDR, 2], [oSDR, 3]];
+    if (lSDR) roles.push([lSDR, 5]);
+    return this._unbindRole(tensor, 4, roles);
+  }
 
-    const unrotated = SDR.acquire();
-    for (let i = 0; i < 8; i++) {
-      unrotated.b[i] = tensor.b[i] ^ rotS.b[i] ^ rotV.b[i] ^ rotO.b[i];
-    }
-
-    const reconstructedL = this.unrotateSDR(unrotated, 5);
-    SDR.release(rotS);
-    SDR.release(rotV);
-    SDR.release(rotO);
-    SDR.release(unrotated);
-    return reconstructedL;
+  /**
+   * Reconstructs Locator from Tensor + Subject + Verb + Object, optionally
+   * cancelling Modifier when that role was included during binding.
+   *
+   * @param {SDR} tensor
+   * @param {SDR} sSDR
+   * @param {SDR} vSDR
+   * @param {SDR} oSDR
+   * @param {SDR|null} [mSDR]
+   */
+  static unbindLocator(tensor, sSDR, vSDR, oSDR, mSDR = null) {
+    const roles = [[sSDR, 1], [vSDR, 2], [oSDR, 3]];
+    if (mSDR) roles.push([mSDR, 4]);
+    return this._unbindRole(tensor, 5, roles);
   }
 
   /**

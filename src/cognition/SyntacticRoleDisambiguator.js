@@ -1,6 +1,6 @@
 import { SDR } from "../core/structs.js";
 import { bus } from "../bus.js";
-import { SemanticTensorPathEngine } from "./SemanticTensorPathEngine.js";
+import { bindSemanticTriple } from "./SemanticTensorPrimitives.js";
 import { ThoughtLogger } from "./ThoughtLogger.js";
 
 /**
@@ -218,7 +218,7 @@ export class SyntacticRoleDisambiguator {
     const sSDR = SDR.simHash(s || "subject");
     const vSDR = SDR.simHash(v || "predicate");
     const oSDR = SDR.simHash(o || "object");
-    const canonicalTensor = SemanticTensorPathEngine.bindTriple(sSDR, vSDR, oSDR);
+    const canonicalTensor = bindSemanticTriple(sSDR, vSDR, oSDR);
 
     SDR.release(sSDR);
     SDR.release(vSDR);

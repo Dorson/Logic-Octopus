@@ -61,6 +61,9 @@ jobs:
       - name: Test compositional QA verification boundaries
         timeout-minutes: 3
         run: npm run test:compositional-qa
+      - name: Test exact semantic tensor inverses with optional roles
+        timeout-minutes: 3
+        run: npm run test:semantic-tensor-inverses
 
       - name: Guard production browser smoke failure propagation
         timeout-minutes: 2
