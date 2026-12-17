@@ -110,12 +110,19 @@ try {
       events: [],
       dialogues: [],
       metricsEvents: [],
+      actionCounterEvents: [],
       qaAssessments: [],
       overflow: 0,
-      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, AUTONOMOUS_QA_ASSESSED: 0 },
+      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, SYS_ACTION_COUNTER: 0, AUTONOMOUS_QA_ASSESSED: 0 },
       samples: [],
       startedAt: performance.now(),
       eventLimit,
+      initialActionCounters: {
+        agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
+        actionStreamTotalActionsExecuted: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+          ? agent.actionStream.totalActionsExecuted
+          : 0,
+      },
       initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
       initialGraphNodeCount: agent.graph?.nodes?.size ?? null,
     };
@@ -166,6 +173,20 @@ try {
           nd: event.nd ?? null, shf: event.shf ?? null, bdg: event.bdg ?? null,
           state: event.state ?? null, fit: event.fit ?? null, aa: event.aa ?? null,
         },
+      });
+    });
+
+    agent.bus.on("SYS_ACTION_COUNTER", (event) => {
+      if (!event) return;
+      const audit = window.__productionCognitiveAudit;
+      if (audit.actionCounterEvents.length >= audit.eventLimit) {
+        audit.channelOverflow.SYS_ACTION_COUNTER++;
+        return;
+      }
+      audit.actionCounterEvents.push({
+        t: Math.round(performance.now() - audit.startedAt),
+        count: Number.isSafeInteger(event.count) ? event.count : null,
+        source: String(event.source || "unknown"),
       });
     });
 
@@ -295,6 +316,9 @@ try {
           actionStreamTotalActionsExecuted: Number.isSafeInteger(current.actionStream?.totalActionsExecuted)
             ? current.actionStream.totalActionsExecuted
             : null,
+          actionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.length,
+          latestActionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.at(-1)?.count ??
+            window.__productionCognitiveAudit.initialActionCounters.agentAutoActCount,
         },
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
@@ -447,6 +471,9 @@ try {
       dialogueEvents: dialogues,
       metricsEventCount: metricsEvents.length,
       metricsEvents,
+      actionCounterEventCount: audit.actionCounterEvents.length,
+      actionCounterEvents: audit.actionCounterEvents,
+      initialActionCounters: audit.initialActionCounters,
       qaAssessmentCount: qaAssessments.length,
       qaAssessmentStats: {
         eligible: qaAssessments.filter((event) => event.parseEligible).length,
@@ -548,8 +575,14 @@ try {
           Number.isSafeInteger(streamCount) &&
           agentCount >= streamCount &&
           Number.isSafeInteger(uiCount) &&
-          uiCount === agentCount;
-      }),
+          uiCount === agentCount &&
+          sample.actionCounterDiagnostics?.latestActionCounterEventCount === agentCount;
+      }) &&
+      liveFeed.actionCounterEventCount ===
+        (Number.isSafeInteger(liveFeed.scalarSeries.at(-1)?.actionCounterDiagnostics?.actionStreamTotalActionsExecuted)
+          ? liveFeed.scalarSeries.at(-1).actionCounterDiagnostics.actionStreamTotalActionsExecuted -
+            liveFeed.initialActionCounters.actionStreamTotalActionsExecuted
+          : -1),
     observationReadOnly,
   };
 
