@@ -125,19 +125,35 @@ try {
     const agent = window.Octopus;
     const semanticLoader = agent?.semanticDataLoader;
     const semanticLoadedState = semanticLoader?.getLoadedState?.() || {};
-    const semanticManifestLoaded = Boolean(
-      semanticLoader?.resolvedManifestUrl &&
-      semanticLoader?.manifestFallbackUsed !== true &&
-      Number(semanticLoader?.manifestFileCount || 0) > 0
+    // The deployed site may lag a PR's new telemetry fields. Keep that legacy
+    // case explicit; PR candidate previews must prove manifest provenance.
+    const semanticManifestProvenanceAvailable = Boolean(
+      semanticLoader &&
+      Object.prototype.hasOwnProperty.call(semanticLoader, "manifestFetchAttempts") &&
+      Object.prototype.hasOwnProperty.call(semanticLoader, "resolvedManifestUrl")
     );
-    const semanticManifestPath = semanticLoader?.resolvedManifestUrl
-      ? new URL(semanticLoader.resolvedManifestUrl, document.baseURI).pathname
+    const semanticManifestLoaded = semanticManifestProvenanceAvailable && Boolean(
+      semanticLoader.resolvedManifestUrl &&
+      semanticLoader.manifestFallbackUsed !== true &&
+      Number(semanticLoader.manifestFileCount || 0) > 0
+    );
+    const semanticManifestPath = semanticManifestProvenanceAvailable
+      ? (semanticLoader.resolvedManifestUrl
+          ? new URL(semanticLoader.resolvedManifestUrl, document.baseURI).pathname
+          : null)
+      : (semanticLoader?.resolvedBaseUrl
+          ? new URL(semanticLoader.resolvedBaseUrl, document.baseURI).pathname
+          : null);
+    const semanticDictionaryCount = semanticManifestProvenanceAvailable
+      ? Number(semanticLoader.manifestFileCount || 0)
       : null;
-    const semanticDictionaryCount = Number(semanticLoader?.manifestFileCount || 0);
     const semanticLoadedDictionaryCount = Object.keys(semanticLoadedState).length;
     const semanticManifestAttempts = Array.isArray(semanticLoader?.manifestFetchAttempts)
       ? semanticLoader.manifestFetchAttempts
       : [];
+    const semanticManifestStatus = semanticManifestProvenanceAvailable
+      ? (semanticManifestLoaded ? "LOADED" : "FALLBACK_OR_UNRESOLVED")
+      : "LEGACY_UNINSTRUMENTED";
 
     const registrations = "serviceWorker" in navigator
       ? await navigator.serviceWorker.getRegistrations()
@@ -181,6 +197,8 @@ try {
       logicOctopusCaches: cachesList.filter((key) => key.startsWith("logic-octopus-")),
       logicOctopusCacheEntries,
       logicOctopusAppShellCacheChecks,
+      semanticManifestProvenanceAvailable,
+      semanticManifestStatus,
       semanticManifestLoaded,
       semanticManifestFallbackUsed: semanticLoader?.manifestFallbackUsed === true,
       semanticManifestPath,
@@ -202,7 +220,14 @@ try {
     ["Local JSZip loaded", diagnostics.jsZipAvailable],
     ["Service worker controls the app", diagnostics.serviceWorkerControlled],
     ["Logic Octopus offline cache exists", diagnostics.logicOctopusCaches.length > 0],
-    ["AgentCore loaded semantic dictionary manifest", diagnostics.semanticManifestLoaded && diagnostics.semanticDictionaryCount > 0],
+    [
+      diagnostics.semanticManifestProvenanceAvailable
+        ? "AgentCore loaded semantic dictionary manifest"
+        : "Legacy AgentCore semantic dictionary state available (manifest provenance unavailable)",
+      diagnostics.semanticManifestProvenanceAvailable
+        ? (diagnostics.semanticManifestLoaded && diagnostics.semanticDictionaryCount > 0)
+        : diagnostics.semanticLoadedDictionaryCount > 0,
+    ],
     ["AgentCore loaded semantic dictionary content", diagnostics.semanticLoadedDictionaryCount > 0],
     ["Dialogue input rendered", diagnostics.dialogueInputPresent],
     ["Send button rendered", diagnostics.sendButtonPresent]
@@ -323,7 +348,9 @@ try {
 
   const isSemanticManifestRequest = (value) =>
     /\/(?:public\/)?semantic_data\/manifest\.json(?:\?|\s|$)/i.test(value);
-  const manifestRecoveredByAgentCore = diagnostics.semanticManifestLoaded === true;
+  const manifestRecoveredByAgentCore =
+    diagnostics.semanticManifestLoaded === true ||
+    (!diagnostics.semanticManifestProvenanceAvailable && diagnostics.semanticLoadedDictionaryCount > 0);
   const toleratedManifestFailures = manifestRecoveredByAgentCore
     ? [
         ...failedAppRequests.filter(isSemanticManifestRequest),
@@ -343,6 +370,9 @@ try {
   for (const error of fatalBadAppResponses) console.log(`- ${error}`);
   for (const warning of toleratedManifestFailures) {
     console.log(`WARN  Recovered semantic-manifest fallback attempt: ${warning}`);
+  }
+  if (!diagnostics.semanticManifestProvenanceAvailable) {
+    console.log("WARN  Deployed AgentCore predates manifest provenance instrumentation; legacy loaded dictionary state was checked instead.");
   }
   for (const warning of warnings) console.log(`WARN  ${warning}`);
 
