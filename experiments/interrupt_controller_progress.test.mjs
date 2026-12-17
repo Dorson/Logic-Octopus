@@ -88,3 +88,21 @@ test("Agent dialogue remains a progress signal while user dialogue does not", (t
   assert.equal(controller.cyclesSinceLastOutput, 0);
   assert.equal(controller.lastOutputType, "DLG");
 });
+
+
+test("watchdog escape logs do not count as new cognitive progress", (t) => {
+  const controller = new InterruptController(makeAgent());
+  t.after(() => controller.destroy());
+
+  controller.cyclesSinceLastOutput = 4;
+  bus.emit("SYS_LOG", {
+    type: "COG",
+    msg: "[COG ESCAPE] Reset ponder iterator and cognitive bounds (watchdog recovery).",
+  });
+
+  assert.equal(controller.cyclesSinceLastOutput, 4);
+  assert.notEqual(controller.lastOutputType, "COG");
+  const check = controller.checkInterrupt("EXPLOIT");
+  assert.equal(check.interruptTriggered, true);
+  assert.equal(check.vector, InterruptVector.IV_WATCHDOG_TRIP);
+});
