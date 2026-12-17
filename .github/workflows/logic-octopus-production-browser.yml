@@ -143,7 +143,7 @@ jobs:
 
             const payload = await response.json();
             const pagesRuns = (payload.workflow_runs || [])
-              .filter((run) => run.head_sha === expectedSha && run.name === "pages build and deployment")
+              .filter((run) => run.head_sha === expectedSha && run.name === "Deploy Vite app to GitHub Pages")
               .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
             const pagesRun = pagesRuns[0];
 
@@ -180,32 +180,34 @@ jobs:
 
           for (let attempt = 1; attempt <= 60; attempt++) {
             try {
-              const [indexResponse, workerResponse, manifestResponse] = await Promise.all([
+              const [indexResponse, workerResponse, manifestResponse, semanticResponse] = await Promise.all([
                 fetch(base, { cache: "no-store" }),
-                fetch(new URL("public/sw.js", base), { cache: "no-store" }),
-                fetch(new URL("public/manifest.json", base), { cache: "no-store" })
+                fetch(new URL("sw.js", base), { cache: "no-store" }),
+                fetch(new URL("manifest.json", base), { cache: "no-store" }),
+                fetch(new URL("semantic_data/manifest.json", base), { cache: "no-store" })
               ]);
 
-              let semanticManifestPath = null;
-              let semanticFileCount = 0;
-              for (const relativePath of ["public/semantic_data/manifest.json", "semantic_data/manifest.json"]) {
-                try {
-                  const semanticResponse = await fetch(new URL(relativePath, base), { cache: "no-store" });
-                  if (!semanticResponse.ok) continue;
-                  const semanticManifest = await semanticResponse.json();
-                  if (Array.isArray(semanticManifest.files) && semanticManifest.files.length > 0) {
-                    semanticManifestPath = relativePath;
-                    semanticFileCount = semanticManifest.files.length;
-                    break;
-                  }
-                } catch {}
-              }
-
-              if (indexResponse.ok && workerResponse.ok && manifestResponse.ok && semanticManifestPath) {
+              if (indexResponse.ok && workerResponse.ok && manifestResponse.ok && semanticResponse.ok) {
+                const indexHtml = await indexResponse.text();
                 const worker = await workerResponse.text();
                 const manifest = await manifestResponse.json();
-                if (worker.includes(expectedCache) && manifest.start_url === "./") {
-                  console.log(`Live Pages assets match ${expectedCache}; semantic manifest ${semanticManifestPath} exposes ${semanticFileCount} dictionaries.`);
+                const semanticManifest = await semanticResponse.json();
+                const hasViteBundle =
+                  indexHtml.includes("./assets/index-") &&
+                  indexHtml.includes(".js") &&
+                  !indexHtml.includes('src="./src/bootstrap.js"');
+                const semanticFileCount = Array.isArray(semanticManifest.files)
+                  ? semanticManifest.files.length
+                  : 0;
+
+                if (
+                  hasViteBundle &&
+                  worker.includes(expectedCache) &&
+                  manifest.start_url === "./" &&
+                  semanticFileCount === 100
+                ) {
+                  console.log(`Live Vite Pages assets match ${expectedCache}; semantic manifest exposes ${semanticFileCount} dictionaries.`);
+                  console.log(`Published entrypoint: ${indexHtml.match(/<script[^>]+src=["']([^"']+)["']/i)?.[1] || "unknown"}`);
                   process.exit(0);
                 }
               }
@@ -214,7 +216,7 @@ jobs:
             }
             await delay(5000);
           }
-          throw new Error("Timed out waiting for the current Pages deployment to publish the matching service worker and PWA manifest.");
+          throw new Error("Timed out waiting for the Vite Pages deployment to publish the hashed app entrypoint, service worker, PWA manifest and 100 semantic dictionaries.");
           NODE
 
       - name: Run real Chromium smoke test against GitHub Pages
