@@ -1147,6 +1147,20 @@ export class AgentCore {
       { category: "cognition", priority: 1.3, maxBudgetMs: 15 }
     );
 
+    // Refresh metaprocess metrics independently of action selection.
+    // The action-stream path does not call decideNextAction(), where the legacy
+    // evaluateMetrics() invocation used to live.
+    this.scheduler.registerTask(
+      "metaprocessMetrics",
+      3500,
+      async () => {
+        if (this.metaprocess && typeof this.metaprocess.evaluateMetrics === "function") {
+          this.metaprocess.evaluateMetrics();
+        }
+      },
+      { category: "cognition", priority: 1.35, maxBudgetMs: 25 }
+    );
+
     this.scheduler.registerTask(
       "ponder",
       3000,
