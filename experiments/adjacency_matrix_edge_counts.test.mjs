@@ -6,6 +6,10 @@ import { computeUndirectedGraphDensity } from "../src/cognition/MetaprocessMetri
 test("logical undirected edgeCount is half the symmetric sparse adjacency bit count", () => {
   const adjacency = new BitwiseAdjacencyMatrix(64);
 
+  adjacency.addEdge("a", "a");
+  assert.equal(adjacency.edgeCount, 0, "self-loops are not logical simple-graph edges");
+  assert.equal(adjacency.matrix.edgeCount, 0, "self-loops must not create diagonal adjacency bits");
+
   assert.equal(adjacency.edgeCount, 0);
   assert.equal(adjacency.matrix.edgeCount, 0);
 
@@ -80,4 +84,54 @@ test("undirected graph density uses the simple-graph maximum edge count", () => 
   assert.equal(computeUndirectedGraphDensity(3, -1), 0);
   assert.equal(computeUndirectedGraphDensity(Number.NaN, 1), 0);
   assert.equal(computeUndirectedGraphDensity(3, Number.NaN), 0);
+});
+
+
+test("legacy self-loops are removed during object and binary snapshot import", () => {
+  const source = new BitwiseAdjacencyMatrix(64);
+  const a = source.getIndex("a");
+  source.getIndex("b");
+  source.addEdge("a", "b");
+
+  // Emulate a snapshot written by an older build that allowed an undirected self-loop.
+  source.matrix.setBit(a, a);
+  assert.equal(source.matrix.edgeCount, 3);
+
+  const restored = new BitwiseAdjacencyMatrix(64);
+  restored.import(source.export());
+  const restoredA = restored.idMap.get("a");
+  assert.equal(restored.edgeCount, 1);
+  assert.equal(restored.matrix.edgeCount, 2);
+  assert.equal(restored.matrix.getWord(restoredA, restoredA >> 5) & (1 << (restoredA & 31)), 0);
+
+  const entries = [];
+  let readIndex = 0;
+  const packer = {
+    writeUint32(value) { entries.push({ type: "uint32", value: Number(value) >>> 0 }); },
+    writeString(value) { entries.push({ type: "string", value: String(value) }); },
+  };
+  const unpacker = {
+    readUint32() {
+      const entry = entries[readIndex++];
+      assert.equal(entry?.type, "uint32");
+      return entry.value;
+    },
+    readString() {
+      const entry = entries[readIndex++];
+      assert.equal(entry?.type, "string");
+      return entry.value;
+    },
+  };
+
+  source.exportBinary(packer);
+  const binaryRestored = new BitwiseAdjacencyMatrix(64);
+  binaryRestored.importBinary(unpacker);
+  const binaryRestoredA = binaryRestored.idMap.get("a");
+  assert.equal(binaryRestored.edgeCount, 1);
+  assert.equal(binaryRestored.matrix.edgeCount, 2);
+  assert.equal(
+    binaryRestored.matrix.getWord(binaryRestoredA, binaryRestoredA >> 5) &
+      (1 << (binaryRestoredA & 31)),
+    0,
+  );
 });
