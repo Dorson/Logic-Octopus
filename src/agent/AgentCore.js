@@ -1152,13 +1152,13 @@ export class AgentCore {
     // evaluateMetrics() invocation used to live.
     this.scheduler.registerTask(
       "metaprocessMetrics",
-      3500,
+      6000,
       async () => {
         if (this.metaprocess && typeof this.metaprocess.evaluateMetrics === "function") {
-          this.metaprocess.evaluateMetrics();
+          this.metaprocess.evaluateMetrics({ refreshOnly: true });
         }
       },
-      { category: "cognition", priority: 1.35, maxBudgetMs: 25 }
+      { category: "general", priority: 1.0, maxBudgetMs: 15 }
     );
 
     this.scheduler.registerTask(
