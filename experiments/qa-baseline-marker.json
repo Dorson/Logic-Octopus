@@ -1,0 +1,18 @@
+{
+  "purpose": "Temporary no-code baseline run for the compositional QA assessment.",
+  "baselineCommit": "bce90ce23e72ac5017088e083aff82ff06b61acc",
+  "requestedAuditDurationMs": 300000,
+  "productionBundleChanged": false,
+  "candidateChange": "None. This marker is under experiments/ and is not imported by the application.",
+  "metrics": [
+    "feedEvents",
+    "qaAssessmentCount",
+    "internallyVerifiedFlagRate",
+    "similarityDistribution",
+    "parseEligibility",
+    "toolFaults",
+    "pageErrors",
+    "graphGrowth",
+    "cognitiveParameterSeries"
+  ]
+}
