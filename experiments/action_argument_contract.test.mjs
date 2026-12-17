@@ -95,7 +95,7 @@ test("live-feed tools declare all required inputs and reject their observed malf
   for (const [toolName, fields] of Object.entries(contracts)) {
     const block = nativeRegistration(source, toolName);
     for (const field of fields) {
-      assert.match(block, new RegExp(`name:\\\\s*["']${field}["']`), `${toolName} must declare ${field}`);
+      assert.match(block, new RegExp(`name:\\s*["']${field}["']`), `${toolName} must declare ${field}`);
     }
   }
   const abductive = nativeRegistration(source, "abductive_disentangle");
