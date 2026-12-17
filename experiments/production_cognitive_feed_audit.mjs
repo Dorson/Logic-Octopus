@@ -192,6 +192,8 @@ try {
         roleReconstructionSimilarity: Number.isFinite(event.roleReconstructionSimilarity)
           ? event.roleReconstructionSimilarity
           : null,
+        graphCandidateCount: Number.isSafeInteger(event.graphCandidateCount) ? event.graphCandidateCount : null,
+        retrievalCandidateCount: Number.isSafeInteger(event.retrievalCandidateCount) ? event.retrievalCandidateCount : null,
         latencyMs: Number.isFinite(event.latencyMs) ? event.latencyMs : null,
       });
     });
@@ -460,6 +462,16 @@ try {
         roleReconstructionAtLeast099Count: qaAssessments.filter((event) =>
           Number.isFinite(event.roleReconstructionSimilarity) && event.roleReconstructionSimilarity >= 0.99
         ).length,
+        meanGraphCandidateCount: qaAssessments.some((event) => Number.isSafeInteger(event.graphCandidateCount))
+          ? Number((qaAssessments.filter((event) => Number.isSafeInteger(event.graphCandidateCount))
+            .reduce((sum, event) => sum + event.graphCandidateCount, 0) /
+            qaAssessments.filter((event) => Number.isSafeInteger(event.graphCandidateCount)).length).toFixed(2))
+          : null,
+        meanRetrievalCandidateCount: qaAssessments.some((event) => Number.isSafeInteger(event.retrievalCandidateCount))
+          ? Number((qaAssessments.filter((event) => Number.isSafeInteger(event.retrievalCandidateCount))
+            .reduce((sum, event) => sum + event.retrievalCandidateCount, 0) /
+            qaAssessments.filter((event) => Number.isSafeInteger(event.retrievalCandidateCount)).length).toFixed(2))
+          : null,
         meanSimilarity: qaAssessments.some((event) => Number.isFinite(event.similarity))
           ? Number((qaAssessments.filter((event) => Number.isFinite(event.similarity)).reduce((sum, event) => sum + event.similarity, 0) /
             qaAssessments.filter((event) => Number.isFinite(event.similarity)).length).toFixed(4))
