@@ -64,6 +64,9 @@ jobs:
       - name: Test exact semantic tensor inverses with optional roles
         timeout-minutes: 3
         run: npm run test:semantic-tensor-inverses
+      - name: Test scheduled metaprocess metric refresh and graph baseline
+        timeout-minutes: 3
+        run: npm run test:metaprocess-metrics
 
       - name: Guard production browser smoke failure propagation
         timeout-minutes: 2
