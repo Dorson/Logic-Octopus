@@ -184,13 +184,17 @@ export class CompositionalQAEngine {
       }
       return true;
     };
-    if (this.agent?.graph?.nodes) {
-      let count = 0;
-      for (const node of this.agent.graph.nodes.values()) {
-        if (node && ((node.flags || 0) & 64) === 0 && isValidQACandidate(node.lbl)) {
+    let graphCandidateCount = 0;
+    if (this.agent?.graph && typeof this.agent.graph.search === "function") {
+      // Query the graph with the reconstructed role vector. The former path
+      // admitted the first 64 nodes by insertion order, which was not a nearest
+      // neighbor search and could starve relevant concepts outside that prefix.
+      const graphMatches = this.agent.graph.search(rawUnbound, 64);
+      if (Array.isArray(graphMatches)) {
+        for (const node of graphMatches) {
+          if (!node || ((node.flags || 0) & 64) !== 0 || !isValidQACandidate(node.lbl)) continue;
           candidates.add(node.lbl.trim());
-          count++;
-          if (count > 64) break;
+          graphCandidateCount++;
         }
       }
     }
@@ -263,6 +267,8 @@ export class CompositionalQAEngine {
       latencyMs: Number(latencyMs.toFixed(3)),
       entropy: Number(entropy.toFixed(4)),
       roleReconstructionSimilarity,
+      graphCandidateCount,
+      retrievalCandidateCount: candidates.size,
       timestamp: Date.now()
     };
 
@@ -434,6 +440,8 @@ export class CompositionalQAEngine {
       reason: "Internal tensor reconstruction is not independent evidence of external truth.",
       similarity: res.similarity,
       roleReconstructionSimilarity: res.roleReconstructionSimilarity,
+      graphCandidateCount: res.graphCandidateCount,
+      retrievalCandidateCount: res.retrievalCandidateCount,
       latencyMs: res.latencyMs,
     });
   }
