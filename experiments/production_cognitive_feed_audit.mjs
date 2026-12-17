@@ -442,7 +442,7 @@ try {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
     zeroPageErrors: pageErrors.length === 0,
-    noUnfoundedVerificationClaims: qaAssessments.every((event) =>
+    noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
     ),
     observationReadOnly,
