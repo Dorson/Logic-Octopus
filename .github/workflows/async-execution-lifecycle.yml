@@ -59,6 +59,8 @@ jobs:
           node --check experiments/async_execution_lifecycle.test.mjs
           node --check experiments/async_execution_lifecycle_browser.mjs
           node --check experiments/async_execution_lifecycle_soak.mjs
+          node --check experiments/async_soak_cpu_profile.mjs
+          node --check experiments/async_soak_cpu_profile.test.mjs
           node --check src/cognition/CortexQuestionGate.js
           node --check experiments/cortex_question_gate.test.mjs
           node --check src/agent/EpisodicMemory.js
@@ -70,6 +72,9 @@ jobs:
         run: npm run test:async-execution
       - name: Run bounded feed deduplication regressions
         run: npm run test:feed-dedupe
+
+      - name: Test renderer CPU profile summary diagnostics
+        run: npm run test:async-soak-profiler
       - name: Run real Chromium async lifecycle integration
         run: npm run test:async-execution:browser
       - name: Run five-minute full-app cognitive feed soak
