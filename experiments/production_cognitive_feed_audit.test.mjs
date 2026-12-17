@@ -8,11 +8,20 @@ test("production cognitive feed audit is observational and cannot mutate live co
     "utf8"
   );
   assert.match(source, /agent\.bus\.on\("SYS_LOG"/);
+  assert.match(source, /agent\.bus\.on\("SYS_DLG"/);
+  assert.match(source, /agent\.bus\.on\("SYS_METRICS"/);
+  assert.match(source, /agent\.bus\.on\("AUTONOMOUS_QA_VERIFIED"/);
   assert.match(source, /scalarSeries/);
+  assert.match(source, /dialogueEvents/);
+  assert.match(source, /metricsEvents/);
+  assert.match(source, /qaVerifications/);
+  assert.match(source, /uiParameters/);
   assert.match(source, /allEvents/);
-  assert.match(source, /observationMode:\s*"read-only-live-feed"/);
+  assert.match(source, /observationMode:\s*"read-only-multichannel"/);
   assert.doesNotMatch(source, /\bagent\.ingest\s*\(/);
   assert.doesNotMatch(source, /\bgoalManager\.addGoal\s*\(/);
   assert.doesNotMatch(source, /\b(?:this\.)?enqueueTask\s*\(/);
   assert.doesNotMatch(source, /\.groundGoalToAction\s*\(/);
+  assert.doesNotMatch(source, /\.handleUser\s*\(/);
+  assert.doesNotMatch(source, /\.click\s*\(/);
 });
