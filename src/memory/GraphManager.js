@@ -247,6 +247,21 @@ export class GraphManager {
     this.conflictDirtyNodeIds.add(id);
   }
 
+  /**
+   * Rebuild parity after an intentional semantic SDR mutation. This is separate
+   * from verifyAndRepairECC(), which may correct an unexpected single-symbol
+   * fault only when the stored parity is known to describe the current SDR.
+   */
+  refreshNodeECC(nodeOrId) {
+    const node = nodeOrId && typeof nodeOrId === "object"
+      ? nodeOrId
+      : this.nodes.get(nodeOrId);
+    if (!node?.sdr || typeof node.sdr.getECCParity !== "function") return false;
+    node.ecc = node.sdr.getECCParity();
+    node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
+    return true;
+  }
+
   setNode(id, node) {
     const isNew = !this.nodes.has(id);
     if (isNew) {
@@ -256,6 +271,7 @@ export class GraphManager {
     }
 
     this.nodes.set(id, node);
+    this.refreshNodeECC(node);
     if (this.chunkManager) {
       this.chunkManager.assignNode(node);
     }
@@ -356,6 +372,7 @@ export class GraphManager {
       }
 
       node.sdr = newSdr;
+      this.refreshNodeECC(node);
       this.markDirty(id);
       this.updateMicroFeatures(node);
       if (this.bitIntel && this.bitIntel.adjMatrix) {
