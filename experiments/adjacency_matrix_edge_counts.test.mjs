@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BitwiseAdjacencyMatrix } from "../src/memory/BitwiseAdjacencyMatrix.js";
+import { RNG } from "../src/core/utils.js";
 import { computeUndirectedGraphDensity } from "../src/cognition/MetaprocessMetricBaseline.js";
 
 test("logical undirected edgeCount is half the symmetric sparse adjacency bit count", () => {
@@ -134,4 +135,37 @@ test("legacy self-loops are removed during object and binary snapshot import", (
       (1 << (binaryRestoredA & 31)),
     0,
   );
+});
+
+
+test("forget preserves undirected symmetry when a skipped edge precedes a removed edge", () => {
+  const adjacency = new BitwiseAdjacencyMatrix(64);
+  adjacency.addEdge("a", "b");
+  adjacency.addEdge("a", "c");
+  assert.equal(adjacency.matrix.edgeCount, 4);
+
+  const originalNext = RNG.next;
+  const values = [0.7, 0.1, 0.7, 0.7];
+  let cursor = 0;
+  RNG.next = () => {
+    const value = values[cursor];
+    cursor++;
+    if (value === undefined) throw new Error("Unexpected RNG draw in deterministic forget fixture");
+    return value;
+  };
+
+  try {
+    // At rate 0.1, initial 0.7 produces a one-edge skip. The next
+    // canonical edge is then accepted for forgetting by the 0.1 draw.
+    adjacency.forget(0.1);
+  } finally {
+    RNG.next = originalNext;
+  }
+
+  assert.equal(cursor, values.length, "the deterministic sampling path must consume the expected draws");
+  assert.deepEqual(adjacency.getNeighbors("a"), ["b"]);
+  assert.deepEqual(adjacency.getNeighbors("b"), ["a"]);
+  assert.deepEqual(adjacency.getNeighbors("c"), []);
+  assert.equal(adjacency.matrix.edgeCount, 2);
+  assert.equal(adjacency.edgeCount, 1);
 });
