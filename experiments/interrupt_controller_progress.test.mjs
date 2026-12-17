@@ -100,7 +100,7 @@ test("watchdog escape logs do not count as new cognitive progress", (t) => {
     msg: "[COG ESCAPE] Reset ponder iterator and cognitive bounds (watchdog recovery).",
   });
 
-  assert.equal(controller.cyclesSinceLastOutput, 4);
+  assert.equal(controller.cyclesSinceLastOutput, controller.outputCycleBudget - 1);
   assert.notEqual(controller.lastOutputType, "COG");
   const check = controller.checkInterrupt("EXPLOIT");
   assert.equal(check.interruptTriggered, true);
