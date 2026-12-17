@@ -53,3 +53,50 @@ export function bindSemanticTriple(sSDR, vSDR, oSDR, mSDR = null, lSDR = null) {
     if (rotL) SDR.release(rotL);
   }
 }
+
+
+/**
+ * Reconstructs one role from an XOR-bound semantic tensor by cancelling all
+ * other known role bindings and selecting the inverse-rotated target word.
+ *
+ * The target role is recoverable only when every other encoded role filler is
+ * supplied. Unknown XOR terms cannot be inferred or safely ignored.
+ *
+ * @param {SDR} tensor
+ * @param {number} targetShift
+ * @param {Array<[SDR, number]>} boundRoles
+ * @returns {SDR} Reconstructed target SDR; caller must release it.
+ */
+export function unbindSemanticRole(tensor, targetShift, boundRoles) {
+  if (!tensor?.b || tensor.b.length !== WORDS) {
+    throw new TypeError("unbindSemanticRole requires a 256-bit tensor SDR.");
+  }
+  if (!Array.isArray(boundRoles)) {
+    throw new TypeError("unbindSemanticRole requires the known bound role list.");
+  }
+  for (const [roleSDR] of boundRoles) {
+    if (!roleSDR?.b || roleSDR.b.length !== WORDS) {
+      throw new TypeError("unbindSemanticRole requires every other encoded role SDR.");
+    }
+  }
+
+  const out = SDR.acquire();
+  try {
+    const targetRotation = ((targetShift % WORDS) + WORDS) % WORDS;
+    for (let outputWord = 0; outputWord < WORDS; outputWord++) {
+      // The target role was rotated left by targetRotation during encoding.
+      const tensorWord = (outputWord + targetRotation) % WORDS;
+      let value = tensor.b[tensorWord] >>> 0;
+      for (const [roleSDR, roleShift] of boundRoles) {
+        const shift = ((roleShift % WORDS) + WORDS) % WORDS;
+        const sourceWord = (tensorWord - shift + WORDS) % WORDS;
+        value ^= roleSDR.b[sourceWord];
+      }
+      out.b[outputWord] = value >>> 0;
+    }
+    return out;
+  } catch (error) {
+    SDR.release(out);
+    throw error;
+  }
+}
