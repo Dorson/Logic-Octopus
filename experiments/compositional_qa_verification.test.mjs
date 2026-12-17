@@ -334,3 +334,35 @@ test("role round-trip fidelity is reported separately from semantic candidate re
     assert.equal(result.independentEvidence, false, assertion);
   }
 });
+
+
+test("autonomous QA uses nearest graph candidates instead of the first insertion-ordered nodes", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const tensorEngine = new SemanticTensorPathEngine(classifier);
+  const observed = { query: null, topK: null };
+  const graph = {
+    nodes: new Map(),
+    search(query, topK) {
+      observed.query = query;
+      observed.topK = topK;
+      return [
+        { lbl: "structural working memory", flags: 0 },
+        { lbl: "unrelated candidate", flags: 0 },
+        { lbl: "file:internal", flags: 0 },
+        { lbl: "quarantined concept", flags: 64 },
+      ];
+    },
+  };
+  const engine = new CompositionalQAEngine({ graph }, tensorEngine, classifier);
+  const result = engine.autonomousVerifyAssertion("The engine reduces structural working memory.");
+
+  assert.ok(observed.query && observed.query.b, "graph search receives the reconstructed role SDR");
+  assert.equal(observed.topK, 64);
+  assert.equal(result.roleReconstructionSimilarity, 1);
+  assert.equal(result.graphCandidateCount, 2);
+  assert.equal(result.retrievalCandidateCount >= 2, true);
+  assert.equal(result.retrievedAnswer, "structural working memory");
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(result.verified, false);
+});
