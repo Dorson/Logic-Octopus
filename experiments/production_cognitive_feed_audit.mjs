@@ -110,9 +110,9 @@ try {
       events: [],
       dialogues: [],
       metricsEvents: [],
-      qaVerifications: [],
+      qaAssessments: [],
       overflow: 0,
-      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, AUTONOMOUS_QA_VERIFIED: 0 },
+      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, AUTONOMOUS_QA_ASSESSED: 0 },
       samples: [],
       startedAt: performance.now(),
       eventLimit,
@@ -169,19 +169,24 @@ try {
       });
     });
 
-    agent.bus.on("AUTONOMOUS_QA_VERIFIED", (event) => {
+    agent.bus.on("AUTONOMOUS_QA_ASSESSED", (event) => {
       if (!event) return;
       const audit = window.__productionCognitiveAudit;
-      if (audit.qaVerifications.length >= audit.eventLimit) {
-        audit.channelOverflow.AUTONOMOUS_QA_VERIFIED++;
+      if (audit.qaAssessments.length >= audit.eventLimit) {
+        audit.channelOverflow.AUTONOMOUS_QA_ASSESSED++;
         return;
       }
-      audit.qaVerifications.push({
+      audit.qaAssessments.push({
         t: Math.round(performance.now() - audit.startedAt),
         assertion: String(event.assertion || "").slice(0, 1_000),
         question: String(event.question || "").slice(0, 500),
         expectedAnswer: String(event.expectedAnswer || "").slice(0, 500),
         retrievedAnswer: String(event.retrievedAnswer || "").slice(0, 500),
+        parseEligible: event.parseEligible === true,
+        internallyConsistent: event.internallyConsistent === true,
+        independentEvidence: event.independentEvidence === true,
+        verificationStatus: String(event.verificationStatus || "UNKNOWN"),
+        reason: String(event.reason || "").slice(0, 500),
         verified: event.verified === true,
         similarity: Number.isFinite(event.similarity) ? event.similarity : null,
         latencyMs: Number.isFinite(event.latencyMs) ? event.latencyMs : null,
@@ -240,7 +245,7 @@ try {
     const events = audit.events || [];
     const dialogues = audit.dialogues || [];
     const metricsEvents = audit.metricsEvents || [];
-    const qaVerifications = audit.qaVerifications || [];
+    const qaAssessments = audit.qaAssessments || [];
     const messages = events.map((event) => event.msg);
     const tags = {};
     for (const event of events) tags[event.type] = (tags[event.type] || 0) + 1;
@@ -348,15 +353,24 @@ try {
       dialogueEvents: dialogues,
       metricsEventCount: metricsEvents.length,
       metricsEvents,
-      qaVerificationCount: qaVerifications.length,
-      qaVerificationStats: {
-        verified: qaVerifications.filter((event) => event.verified).length,
-        rejected: qaVerifications.filter((event) => !event.verified).length,
-        meanSimilarity: qaVerifications.length
-          ? Number((qaVerifications.reduce((sum, event) => sum + (event.similarity ?? 0), 0) / qaVerifications.length).toFixed(4))
+      qaAssessmentCount: qaAssessments.length,
+      qaAssessmentStats: {
+        eligible: qaAssessments.filter((event) => event.parseEligible).length,
+        ineligible: qaAssessments.filter((event) => !event.parseEligible).length,
+        internallyConsistent: qaAssessments.filter((event) => event.internallyConsistent).length,
+        independentEvidence: qaAssessments.filter((event) => event.independentEvidence).length,
+        verified: qaAssessments.filter((event) => event.verified).length,
+        statusCounts: qaAssessments.reduce((counts, event) => {
+          const status = event.verificationStatus || "UNKNOWN";
+          counts[status] = (counts[status] || 0) + 1;
+          return counts;
+        }, {}),
+        meanSimilarity: qaAssessments.some((event) => Number.isFinite(event.similarity))
+          ? Number((qaAssessments.filter((event) => Number.isFinite(event.similarity)).reduce((sum, event) => sum + event.similarity, 0) /
+            qaAssessments.filter((event) => Number.isFinite(event.similarity)).length).toFixed(4))
           : null,
       },
-      qaVerifications,
+      qaAssessments,
       uiParameterSeries: (audit.samples || []).map((sample) => ({
         t: sample.t,
         values: sample.uiParameters || {},
@@ -428,6 +442,9 @@ try {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
     zeroPageErrors: pageErrors.length === 0,
+    noUnfoundedVerificationClaims: qaAssessments.every((event) =>
+      event.verified !== true || event.independentEvidence === true
+    ),
     observationReadOnly,
   };
 
