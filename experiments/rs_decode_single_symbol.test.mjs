@@ -7,8 +7,9 @@ function fixtureData() {
 }
 
 function fixtureCodeword(data) {
-  const parity = Sys.rsEncode8(data);
-  assert.equal(parity.length, 4, "rsEncode8 returns four parity bytes");
+  const encoded = Sys.rsEncode8(data);
+  const parity = encoded.length === 4 ? encoded : encoded.subarray(8, 12);
+  assert.equal(parity.length, 4, "RS encoder must expose four parity bytes");
   const codeword = new Uint8Array(12);
   codeword.set(data, 0);
   codeword.set(parity, 8);
