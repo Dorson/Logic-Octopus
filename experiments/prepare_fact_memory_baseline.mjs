@@ -20,14 +20,16 @@ export function prepareFactMemoryBaselineSource(source) {
   const firstConst = source.indexOf(declaration);
   const firstLet = source.indexOf(mutableDeclaration);
 
-  if (firstConst < 0) {
-    if (firstLet >= 0) {
-      const assignIndex = source.indexOf(reassignment, firstLet + mutableDeclaration.length);
-      const laterConst = source.indexOf(declaration, firstLet + mutableDeclaration.length);
-      if (assignIndex >= 0 && (laterConst < 0 || assignIndex < laterConst)) {
-        return { source, changed: false };
-      }
+  // Idempotent case: the first function already has let, and its reassignment
+  // occurs before the later, independent const declaration.
+  if (firstLet >= 0 && (firstConst < 0 || firstLet < firstConst)) {
+    const assignIndex = source.indexOf(reassignment, firstLet + mutableDeclaration.length);
+    if (assignIndex >= 0 && (firstConst < 0 || assignIndex < firstConst)) {
+      return { source, changed: false };
     }
+  }
+
+  if (firstConst < 0) {
     throw new Error("Pinned fact-memory baseline did not match the known ReasoningEngine compatibility shape");
   }
 
