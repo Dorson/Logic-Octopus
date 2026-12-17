@@ -36,6 +36,7 @@
     "test:provenance-goal-boundary": "node --test --test-timeout=20000 --test-force-exit experiments/provenance_goal_boundary.test.mjs",
     "test:action-stream-world-fact-gate": "node --test --test-timeout=20000 --test-force-exit experiments/action_stream_world_fact_gate.test.mjs",
     "test:action-retry-budget": "node --test --test-timeout=20000 --test-force-exit experiments/action_retry_budget.test.mjs",
+    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs",
     "test:global-workspace-grounding": "node --test --test-timeout=20000 --test-force-exit experiments/global_workspace_grounding.test.mjs",
     "test:goal-priority-admission": "node --test --test-timeout=20000 --test-force-exit experiments/goal_priority_admission.test.mjs",
     "test:production-cognitive-audit": "node --test --test-timeout=20000 --test-force-exit experiments/production_cognitive_feed_audit.test.mjs",
