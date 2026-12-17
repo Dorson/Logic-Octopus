@@ -16,6 +16,7 @@ import { VM } from "../VM.js";
 import { SDR } from "../core/structs.js";
 import { processManager } from "../core/ProcessManager.js";
 import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
+import { primeGraphMetricBaseline } from "./MetaprocessMetricBaseline.js";
 
 export class MetaprocessController {
   constructor(agent) {
@@ -30,6 +31,7 @@ export class MetaprocessController {
       efficiency: 1.0,
     };
     this.lastNodeCount = 0;
+    this._metricBaselineInitialized = false;
     this.goalManager = new GoalManager(agent);
 
     // Step 116: Loop Detection & Inhibition
@@ -163,6 +165,10 @@ export class MetaprocessController {
 
       const currentStateSDR = this.agent.ctxSDR;
       const nodeCount = this.agent.graph.nodes.size;
+
+      // Do not mistake the already-loaded knowledge graph for fresh novelty.
+      // Prime once on the first non-empty graph; subsequent growth is measured.
+      primeGraphMetricBaseline(this, this.agent.graph);
 
       // --- PHASE 0: Essential Metrics (Every cycle) ---
       if (tick === 0) {
