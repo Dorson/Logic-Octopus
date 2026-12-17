@@ -1,0 +1,214 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Sys, Bitwise, RNG } from "../src/core/utils.js";
+import { SDR } from "../src/core/structs.js";
+import { GraphManager } from "../src/memory/GraphManager.js";
+import { WorkingMemory } from "../src/memory/WorkingMemory.js";
+
+Sys.initGF256();
+
+function syndromeVector(codeword) {
+  const values = [];
+  for (let k = 0; k < 4; k++) {
+    let syndrome = 0;
+    for (let i = 0; i < 12; i++) {
+      const alphaPow = Sys.GF256_ALOG[((11 - i) * k) % 255];
+      syndrome = Sys.gf256Add(syndrome, Sys.gf256Mul(codeword[i], alphaPow));
+    }
+    values.push(syndrome);
+  }
+  return values;
+}
+
+function sourceBytes() {
+  return Uint8Array.from([0x10, 0xf5, 0xa3, 0x2c, 0x91, 0x07, 0xce, 0x55]);
+}
+
+test("RS(12,8) encoder preserves all eight data symbols and emits zero-syndrome parity", () => {
+  const data = sourceBytes();
+  const codeword = Sys.rsEncode8(data);
+
+  assert.deepEqual([...codeword.slice(0, 8)], [...data]);
+  assert.deepEqual(syndromeVector(codeword), [0, 0, 0, 0]);
+  assert.deepEqual([...Sys.rsDecode8(codeword)], [...data]);
+});
+
+test("RS(12,8) decoder corrects one symbol at every data and parity position with bounded work", () => {
+  const data = sourceBytes();
+  const codeword = Sys.rsEncode8(data);
+  const originalMultiply = Sys.gf256Mul;
+
+  for (let position = 0; position < 12; position++) {
+    const damaged = new Uint8Array(codeword);
+    damaged[position] ^= 0x5b;
+    let multiplyCalls = 0;
+    Sys.gf256Mul = (a, b) => {
+      multiplyCalls++;
+      return originalMultiply(a, b);
+    };
+
+    let decoded;
+    try {
+      decoded = Sys.rsDecode8(damaged);
+    } finally {
+      Sys.gf256Mul = originalMultiply;
+    }
+
+    assert.deepEqual([...decoded], [...data], `symbol position ${position}`);
+    assert.ok(
+      multiplyCalls <= 96,
+      `symbol position ${position} used ${multiplyCalls} GF multiplications; expected at most 96`,
+    );
+  }
+});
+
+test("RS(12,8) decoder refuses uncorrectable multi-symbol errors without exhaustive search", () => {
+  const codeword = Sys.rsEncode8(sourceBytes());
+  const damaged = new Uint8Array(codeword);
+  damaged[0] ^= 0x5b;
+  damaged[1] ^= 0x32;
+  const originalMultiply = Sys.gf256Mul;
+  let multiplyCalls = 0;
+  Sys.gf256Mul = (a, b) => {
+    multiplyCalls++;
+    return originalMultiply(a, b);
+  };
+
+  let decoded;
+  try {
+    decoded = Sys.rsDecode8(damaged);
+  } finally {
+    Sys.gf256Mul = originalMultiply;
+  }
+
+  assert.deepEqual([...decoded], [...damaged.slice(0, 8)]);
+  assert.ok(multiplyCalls <= 96, `multi-symbol rejection used ${multiplyCalls} GF multiplications`);
+});
+
+test("SDR parity and full-vector ECC share the corrected systematic codec", (t) => {
+  const sdr = SDR.acquire();
+  t.after(() => SDR.release(sdr));
+  sdr.b.set(Uint32Array.from([
+    0x10203040, 0x50607080, 0x91a2b3c4, 0xd5e6f708,
+    0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01,
+  ]));
+  const original = sdr.b.slice();
+  const parity = sdr.getECCParity();
+
+  sdr.b[0] ^= 0x0000005a;
+  sdr.b[2] ^= 0x00005a00;
+  sdr.b[4] ^= 0x005a0000;
+  sdr.b[6] ^= 0x5a000000;
+  sdr.repairWithParity(parity);
+  assert.deepEqual([...sdr.b], [...original]);
+
+  const vector = Uint32Array.from(original);
+  const encoded = new Uint32Array(12);
+  let encodeCalls = 0;
+  const originalEncode = Sys.rsEncode8;
+  Sys.rsEncode8 = (bytes) => {
+    encodeCalls++;
+    return originalEncode(bytes);
+  };
+  try {
+    Bitwise.hdVectorECC_encode(vector, encoded);
+  } finally {
+    Sys.rsEncode8 = originalEncode;
+  }
+  assert.equal(encodeCalls, 4);
+  assert.deepEqual([...encoded.slice(0, 8)], [...vector]);
+
+  // One byte in each independent eight-byte slice is repaired on decode.
+  encoded[0] ^= 0x0000005a;
+  encoded[2] ^= 0x00005a00;
+  encoded[4] ^= 0x005a0000;
+  encoded[6] ^= 0x5a000000;
+  const decodedVector = new Uint32Array(8);
+  let decodeCalls = 0;
+  const originalDecode = Sys.rsDecode8;
+  Sys.rsDecode8 = (bytes) => {
+    decodeCalls++;
+    return originalDecode(bytes);
+  };
+  try {
+    Bitwise.hdVectorECC_decode(encoded, decodedVector);
+  } finally {
+    Sys.rsDecode8 = originalDecode;
+  }
+  assert.equal(decodeCalls, 4);
+  assert.deepEqual([...decodedVector], [...vector]);
+});
+
+test("GraphManager rebuilds unversioned legacy parity once before using the new decoder", () => {
+  let parityGenerations = 0;
+  let repairCalls = 0;
+  const replacementParity = new Uint8Array(16).fill(0x31);
+  const node = {
+    ecc: new Uint8Array(16).fill(0x77),
+    sdr: {
+      getECCParity() {
+        parityGenerations++;
+        return replacementParity;
+      },
+      hash() { return "stable"; },
+      repairWithParity() { repairCalls++; },
+    },
+  };
+  const graph = Object.create(GraphManager.prototype);
+  graph.nodes = new Map([["legacy", node]]);
+
+  const migration = graph.verifyAndRepairECC();
+  assert.deepEqual(migration, { generateCount: 1, repairCount: 0 });
+  assert.equal(node.eccVersion, 2);
+  assert.equal(node.ecc, replacementParity);
+  assert.equal(parityGenerations, 1);
+  assert.equal(repairCalls, 0);
+
+  const currentPass = graph.verifyAndRepairECC();
+  assert.deepEqual(currentPass, { generateCount: 0, repairCount: 0 });
+  assert.equal(parityGenerations, 1);
+  assert.equal(repairCalls, 1);
+});
+
+test("WorkingMemory regenerates legacy vector parity once before probabilistic correction", () => {
+  const originalTemporal = Bitwise.bitwiseTemporalDiscounting;
+  const originalEncode = Bitwise.hdVectorECC_encode;
+  const originalDecode = Bitwise.hdVectorECC_decode;
+  const originalRandom = RNG.next;
+  let encodeCalls = 0;
+  let decodeCalls = 0;
+
+  try {
+    Bitwise.bitwiseTemporalDiscounting = () => {};
+    Bitwise.hdVectorECC_encode = (_sdr, ecc) => {
+      encodeCalls++;
+      ecc.fill(0x2a);
+    };
+    Bitwise.hdVectorECC_decode = () => { decodeCalls++; };
+    RNG.next = () => 0;
+
+    const memory = Object.create(WorkingMemory.prototype);
+    memory.nodes = new Map([["legacy", {
+      sdr: { b: new Uint32Array(8) },
+      ecc: new Uint32Array(12).fill(0x77),
+      timestamp: Date.now(),
+      blf: 0.5,
+    }]]);
+    memory.computeRationalActivation = () => 1;
+
+    memory.decay();
+    const node = memory.nodes.get("legacy");
+    assert.equal(node.eccVersion, 2);
+    assert.equal(encodeCalls, 1);
+    assert.equal(decodeCalls, 0);
+
+    memory.decay();
+    assert.equal(encodeCalls, 1);
+    assert.equal(decodeCalls, 1);
+  } finally {
+    Bitwise.bitwiseTemporalDiscounting = originalTemporal;
+    Bitwise.hdVectorECC_encode = originalEncode;
+    Bitwise.hdVectorECC_decode = originalDecode;
+    RNG.next = originalRandom;
+  }
+});
