@@ -7,10 +7,10 @@ test("CPU profile summary ranks hot self frames and preserves call ancestry", ()
     startTime: 1_000_000,
     endTime: 1_060_000,
     nodes: [
-      { id: 1, callFrame: { functionName: "(root)", url: "", lineNumber: 0 } },
-      { id: 2, parent: 1, callFrame: { functionName: "runTask", url: "/src/agent/AutonomousScheduler.js", lineNumber: 400 } },
-      { id: 3, parent: 2, callFrame: { functionName: "compactScratchpad", url: "/src/cognition/MemoryCondenser.js", lineNumber: 127 } },
-      { id: 4, parent: 3, callFrame: { functionName: "scoreSentence", url: "/src/cognition/MemoryCondenser.js", lineNumber: 225 } },
+      { id: 1, children: [2], callFrame: { functionName: "(root)", url: "", lineNumber: 0 } },
+      { id: 2, children: [3], callFrame: { functionName: "runTask", url: "/src/agent/AutonomousScheduler.js", lineNumber: 400 } },
+      { id: 3, children: [4], callFrame: { functionName: "compactScratchpad", url: "/src/cognition/MemoryCondenser.js", lineNumber: 127 } },
+      { id: 4, callFrame: { functionName: "scoreSentence", url: "/src/cognition/MemoryCondenser.js", lineNumber: 225 } },
     ],
     samples: [4, 4, 3, 2],
     timeDeltas: [10_000, 20_000, 20_000, 10_000],
@@ -22,7 +22,10 @@ test("CPU profile summary ranks hot self frames and preserves call ancestry", ()
   assert.equal(summary.totalSampledTimeMs, 60);
   assert.equal(summary.topSelfFrames[0].functionName, "scoreSentence");
   assert.equal(summary.topSelfFrames[0].selfTimeMs, 30);
-  assert.ok(summary.topStacks[0].stack.some(frame => frame.functionName === "compactScratchpad"));
+  assert.deepEqual(
+    summary.topStacks[0].stack.map(frame => frame.functionName),
+    ["(root)", "runTask", "compactScratchpad", "scoreSentence"],
+  );
 });
 
 test("CPU profile summary tolerates empty or incomplete profile payloads", () => {
