@@ -30,6 +30,18 @@ test("Pages smoke verifies the AgentCore semantic loader rather than making diag
   assert.match(source, /manifestRecoveredByAgentCore/);
 });
 
+test("smoke distinguishes strict candidate manifest provenance from legacy deployed builds", async () => {
+  const source = await readFile(
+    new URL("./smoke_github_pages_browser.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /semanticManifestProvenanceAvailable/);
+  assert.match(source, /LEGACY_UNINSTRUMENTED/);
+  assert.match(source, /Legacy AgentCore semantic dictionary state available/);
+  assert.match(source, /diagnostics\.semanticLoadedDictionaryCount > 0/);
+  assert.match(source, /diagnostics\.semanticManifestLoaded && diagnostics\.semanticDictionaryCount > 0/);
+});
+
 test("SemanticDataLoader deduplicates manifest and dictionary paths and records real manifest provenance", async () => {
   const source = await readFile(
     new URL("../src/agent/SemanticDataLoader.js", import.meta.url),
