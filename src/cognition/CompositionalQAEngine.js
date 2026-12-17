@@ -283,8 +283,7 @@ export class CompositionalQAEngine {
     const primaryClause = sentence
       // Strip only known presentation labels; the hypothesis clause itself is
       // preserved verbatim for parsing and tensor reconstruction.
-      .replace(/^\s*(?:internally supported hypothesis|conceptual analogy)\s*:\s*/i, "")
-      .replace(/^\s*candidate dialectic synthesis\s*\(\s*not factually resolved\s*\)\s*:\s*/i, "")
+      .replace(/^\s*(?:(?:internally supported hypothesis|conceptual analogy)\s*:\s*|candidate dialectic synthesis\s*\(\s*not factually resolved\s*\)\s*:\s*)+/i, "")
       .replace(/\s*\(Cloud Coherence:[^)]*\)/gi, "")
       .replace(/\s*Decision reached via\s+[^.?!]+\.?/gi, "")
       .trim()
