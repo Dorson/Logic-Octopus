@@ -107,6 +107,7 @@ check("Cache write failure does not break online responses", sw.includes("Keep t
 check("Semantic loader supports source-branch Pages", semanticLoader.includes("public/semantic_data/manifest.json"));
 check("Semantic loader supports Vite publicDir output", semanticLoader.includes('new URL("semantic_data/manifest.json", document.baseURI)'));
 check("Semantic loader does not try origin-root dictionary URLs", !semanticLoader.includes('"/semantic_data/'));
+check("Semantic dictionary manifest is valid and non-empty", Array.isArray(semanticManifest?.files) && semanticManifest.files.length > 0);
 for (const item of semanticManifest?.files ?? []) {
   check(
     `Semantic dictionary exists: ${item.name}`,
