@@ -8,10 +8,34 @@ test("AgentCore schedules metaprocess metric refresh without scheduling a second
   const task = source.match(/this\.scheduler\.registerTask\(\s*"metaprocessMetrics",[\s\S]*?\n\s*\);/);
 
   assert.ok(task, "metaprocessMetrics scheduler task is registered");
-  assert.match(task[0], /"metaprocessMetrics",\s*3500/);
-  assert.match(task[0], /this\.metaprocess\.evaluateMetrics\(\)/);
-  assert.match(task[0], /category:\s*"cognition"/);
+  assert.match(task[0], /"metaprocessMetrics",\s*6000/);
+  assert.match(task[0], /this\.metaprocess\.evaluateMetrics\(\{\s*refreshOnly:\s*true\s*\}\)/);
+  assert.match(task[0], /category:\s*"general"/);
+  assert.doesNotMatch(task[0], /priority:\s*1\.35/);
   assert.doesNotMatch(task[0], /decideNextAction/);
+});
+
+test("scheduled metric refresh updates telemetry without triggering the action/control side paths", async () => {
+  const source = await readFile(
+    new URL("../src/cognition/MetaprocessManager.js", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("  evaluateMetrics(options = {}) {");
+  const end = source.indexOf("\n  async decideNextAction", start);
+  const method = source.slice(start, end);
+
+  assert.ok(start >= 0 && end > start);
+  assert.match(method, /const refreshOnly = options\?\.refreshOnly === true/);
+  assert.match(method, /if \(!refreshOnly && this\.metrics\.load > this\.loadThreshold\)/);
+  assert.match(method, /refreshOnly\s*\?\s*\(this\._lastProgress \|\| 0\)/);
+  assert.match(method, /if \(!refreshOnly && this\.metrics\.curiosity > 0\.4\)/);
+  assert.match(method, /if \(!refreshOnly && tick === 3\)/);
+  assert.match(method, /if \(!refreshOnly\)\s*\{[\s\S]*?_analyzeBottlenecks\(\)/);
+  assert.match(method, /if \(!refreshOnly && shannonEntropy > 0\.8\)/);
+  assert.match(method, /if \(!refreshOnly && shannonEntropy < 0\.1/);
+  assert.match(method, /this\.metrics\.novelty =/);
+  assert.match(method, /this\.metrics\.density =/);
+  assert.match(method, /this\.metrics\.coherence =/);
 });
 
 test("the first non-empty graph establishes a baseline instead of being counted as new novelty", () => {
