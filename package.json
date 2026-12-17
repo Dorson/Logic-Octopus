@@ -31,6 +31,7 @@
     "test:agent-task-ingress:e2e": "node experiments/agent_task_ingress_e2e_browser.mjs",
     "test:async-execution": "node --test experiments/async_execution_lifecycle.test.mjs",
     "test:async-soak-profiler": "node --test --test-timeout=20000 --test-force-exit experiments/async_soak_cpu_profile.test.mjs",
+    "test:async-soak-scheduler-beacons": "node --test --test-timeout=20000 --test-force-exit experiments/async_soak_scheduler_beacons.test.mjs",
     "test:async-execution:browser": "node experiments/async_execution_lifecycle_browser.mjs",
     "test:feed-dedupe": "node --test experiments/feed_dedupe_tracker.test.mjs",
     "test:contextual-truth-scope": "node --test --test-timeout=20000 --test-force-exit experiments/contextual_truth_scope.test.mjs",
