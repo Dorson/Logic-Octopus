@@ -439,6 +439,12 @@ export class BitwiseFuzzyLogicGate {
       } else {
         node.sdr = newTruthSDR.clone();
       }
+      if (typeof graphManager?.refreshNodeECC === "function") {
+        graphManager.refreshNodeECC(node);
+      } else if (node.sdr?.getECCParity) {
+        node.ecc = node.sdr.getECCParity();
+        node.eccVersion = 2;
+      }
       SDR.release(newTruthSDR);
     }
 
