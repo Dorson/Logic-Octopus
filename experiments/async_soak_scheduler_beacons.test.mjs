@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   createSchedulerBeaconCollector,
   summarizeSchedulerTaskBeacons,
@@ -49,4 +50,15 @@ test("beacon receiver rejects malformed payloads and unrelated routes", async (t
   const route = await fetch(collector.url.replace("/scheduler-task", "/other"), { method: "POST", body: "{}" });
   assert.equal(route.status, 404);
   assert.equal(collector.events.length, 0);
+});
+
+
+test("full-app soak instruments scheduler, detached tools, and synchronous VFS listing", async () => {
+  const source = await readFile(new URL("./async_execution_lifecycle_soak.mjs", import.meta.url), "utf8");
+  assert.match(source, /task\.executeFn = function\(\.\.\.args\)/);
+  assert.match(source, /taskName = "tool:" \+ String\(name/);
+  assert.match(source, /VFS\.list = function\(prefix = "\/"\)/);
+  assert.match(source, /navigator\.sendBeacon\(beaconUrl, payload\)/);
+  assert.match(source, /keepalive: true/);
+  assert.match(source, /schedulerTaskBeaconDiagnostics/);
 });
