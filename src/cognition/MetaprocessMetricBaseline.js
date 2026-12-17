@@ -24,3 +24,24 @@ export function primeGraphMetricBaseline(metricsOwner, graph) {
   metricsOwner._metricBaselineInitialized = true;
   return true;
 }
+
+/**
+ * Density of a simple undirected graph, normalized to [0, 1].
+ * Self-loops are not included in the maximum-edge denominator.
+ *
+ * @param {number} nodeCount
+ * @param {number} logicalEdgeCount
+ * @returns {number}
+ */
+export function computeUndirectedGraphDensity(nodeCount, logicalEdgeCount) {
+  if (
+    !Number.isSafeInteger(nodeCount) ||
+    nodeCount < 2 ||
+    !Number.isFinite(logicalEdgeCount) ||
+    logicalEdgeCount < 0
+  ) {
+    return 0;
+  }
+  const maximumEdges = (nodeCount * (nodeCount - 1)) / 2;
+  return Math.max(0, Math.min(1, logicalEdgeCount / maximumEdges));
+}
