@@ -314,3 +314,23 @@ test("all four answer roles unbind exactly from a source tensor containing modif
     assert.equal(Number.isFinite(result.entropy), true, question);
   }
 });
+
+
+test("role round-trip fidelity is reported separately from semantic candidate retrieval", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const tensorEngine = new SemanticTensorPathEngine(classifier);
+  const engine = new CompositionalQAEngine(null, tensorEngine, classifier);
+  const assertions = [
+    "The engine reduces entropy.",
+    "The engine quickly reduces entropy.",
+    "The engine reduces entropy in the laboratory.",
+    "The engine quickly reduces entropy in the laboratory.",
+  ];
+
+  for (const assertion of assertions) {
+    const result = engine.autonomousVerifyAssertion(assertion);
+    assert.ok(result.roleReconstructionSimilarity >= 0.99, assertion);
+    assert.equal(result.verified, false, assertion);
+    assert.equal(result.independentEvidence, false, assertion);
+  }
+});
