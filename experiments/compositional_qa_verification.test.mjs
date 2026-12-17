@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { CompositionalQAEngine } from "../src/cognition/CompositionalQAEngine.js";
 import { BitwiseGrammarClassifier } from "../src/cognition/BitwiseGrammarClassifier.js";
+import { SemanticTensorPathEngine } from "../src/cognition/SemanticTensorPathEngine.js";
 import { bus } from "../src/core/bus.js";
 
 function parsedSvo(overrides = {}) {
@@ -140,17 +141,20 @@ test("the production grammar parser's placeholder subject is rejected for self-a
   assert.equal(calls.length, 0);
 });
 
-test("modifier and locator assertions are withheld until optional-role unbinding is exact", () => {
+test("optional modifier and locator roles remain eligible only through an exact internal reconstruction path", () => {
   for (const parsed of [
     parsedSvo({ modifier: "rapidly" }),
     parsedSvo({ locator: "in the laboratory" }),
+    parsedSvo({ modifier: "rapidly", locator: "in the laboratory" }),
   ]) {
     const { engine, calls } = makeEngine({ parsed });
     const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
-    assert.equal(result.parseEligible, false);
-    assert.equal(result.reason, "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED");
+    assert.equal(result.parseEligible, true);
+    assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+    assert.equal(result.internallyConsistent, true);
+    assert.equal(result.independentEvidence, false);
     assert.equal(result.verified, false);
-    assert.equal(calls.length, 0);
+    assert.equal(calls.length, 1);
   }
 });
 
@@ -236,6 +240,48 @@ test("conceptual analogy presentation label is removed without promoting verific
   assert.equal(result.parseEligible, true);
   assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
   assert.equal(result.internallyConsistent, true);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(result.verified, false);
+});
+
+
+test("production tensor unbinding cancels no optional roles, modifier-only, locator-only, and combined roles exactly", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const tensorEngine = new SemanticTensorPathEngine(classifier);
+  const engine = new CompositionalQAEngine(null, tensorEngine, classifier);
+  const assertions = [
+    "The engine reduces entropy.",
+    "The engine quickly reduces entropy.",
+    "The engine reduces entropy in the laboratory.",
+    "The engine quickly reduces entropy in the laboratory.",
+  ];
+
+  for (const assertion of assertions) {
+    const result = engine.autonomousVerifyAssertion(assertion);
+    assert.equal(result.parseEligible, true, assertion);
+    assert.equal(result.question, "What does engine reduce?", assertion);
+    assert.equal(result.expectedAnswer, "entropy", assertion);
+    assert.equal(result.retrievedAnswer.toLowerCase(), "entropy", assertion);
+    assert.equal(result.retrievalMatchesExpected, true, assertion);
+    assert.equal(result.internallyConsistent, true, assertion);
+    assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY", assertion);
+    assert.equal(result.independentEvidence, false, assertion);
+    assert.equal(result.verified, false, assertion);
+  }
+});
+
+test("repeated generated presentation labels are stripped before role parsing", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const tensorEngine = new SemanticTensorPathEngine(classifier);
+  const engine = new CompositionalQAEngine(null, tensorEngine, classifier);
+  const assertion = "Internally supported hypothesis: Conceptual analogy: The engine quickly reduces entropy in the laboratory.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.assertion, assertion);
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.question, "What does engine reduce?");
+  assert.equal(result.expectedAnswer, "entropy");
+  assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
   assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
 });
