@@ -75,7 +75,7 @@ test("UI renders immediate ActionStream counter events independently of the peri
   assert.match(ui, /_updActionCount\(count\)/);
   assert.match(ui, /ui-auto-acts-mind/);
   assert.match(ui, /ui-auto-acts/);
-  assert.match(actionStream, /bus\.emit\("SYS_ACTION_COUNTER"/);
+  assert.match(actionStream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
 });
 
 
