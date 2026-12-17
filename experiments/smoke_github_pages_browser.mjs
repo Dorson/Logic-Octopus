@@ -140,6 +140,15 @@ try {
       ? await navigator.serviceWorker.getRegistrations()
       : [];
     const cachesList = "caches" in window ? await caches.keys() : [];
+    const logicOctopusCacheEntries = {};
+    for (const cacheName of cachesList.filter((key) => key.startsWith("logic-octopus-"))) {
+      try {
+        const cache = await caches.open(cacheName);
+        logicOctopusCacheEntries[cacheName] = (await cache.keys()).map((request) => request.url);
+      } catch (error) {
+        logicOctopusCacheEntries[cacheName] = { error: error.message };
+      }
+    }
     return {
       title: document.title,
       agentAvailable: Boolean(window.Octopus),
@@ -153,6 +162,7 @@ try {
       serviceWorkerControlled: Boolean(navigator.serviceWorker?.controller),
       serviceWorkerScopes: registrations.map((registration) => registration.scope),
       logicOctopusCaches: cachesList.filter((key) => key.startsWith("logic-octopus-")),
+      logicOctopusCacheEntries,
       semanticManifestPath,
       semanticDictionaryCount: semanticManifest?.files?.length ?? 0,
       dialogueInputPresent: Boolean(document.querySelector("#user-input")),
