@@ -328,7 +328,15 @@ try {
           });
           // sendBeacon queues the request before the task body runs. It is not
           // awaited, so it cannot change task scheduling or execution order.
-          navigator.sendBeacon(beaconUrl, payload);
+          const queued = navigator.sendBeacon(beaconUrl, payload);
+          if (!queued) {
+            void fetch(beaconUrl, {
+              method: "POST",
+              mode: "no-cors",
+              keepalive: true,
+              body: payload,
+            }).catch(() => {});
+          }
         } catch {}
       };
 
@@ -367,10 +375,62 @@ try {
         wrapped++;
       }
 
+      // Some autonomic task paths detach tool calls instead of awaiting them.
+      // Instrument the shared tool dispatcher so those executions still appear.
+      const { ToolForge } = await import("/src/ToolForge.js");
+      if (ToolForge && !ToolForge.__soakToolBeaconWrapped) {
+        const originalUse = ToolForge.use;
+        ToolForge.use = function(name, args, options) {
+          const executionId = ++sequence;
+          const taskName = "tool:" + String(name || "unknown");
+          const detail = typeof args === "string" ? args.slice(0, 240) : "";
+          send("start", taskName, executionId, detail);
+          let result;
+          try {
+            result = originalUse.call(this, name, args, options);
+          } catch (error) {
+            send("throw", taskName, executionId, error?.message || error);
+            throw error;
+          }
+          return Promise.resolve(result).then(
+            value => {
+              send("end", taskName, executionId);
+              return value;
+            },
+            error => {
+              send("reject", taskName, executionId, error?.message || error);
+              throw error;
+            },
+          );
+        };
+        ToolForge.__soakToolBeaconWrapped = true;
+      }
+
+      const { VFS } = await import("/src/vfs.js");
+      if (VFS && !VFS.__soakListBeaconWrapped) {
+        const originalList = VFS.list;
+        VFS.list = function(prefix = "/") {
+          const executionId = ++sequence;
+          const taskName = "vfs:list";
+          send("start", taskName, executionId, String(prefix).slice(0, 240));
+          try {
+            const result = originalList.call(this, prefix);
+            send("end", taskName, executionId, "items=" + (Array.isArray(result) ? result.length : "unknown"));
+            return result;
+          } catch (error) {
+            send("throw", taskName, executionId, error?.message || error);
+            throw error;
+          }
+        };
+        VFS.__soakListBeaconWrapped = true;
+      }
+
       return {
         taskCount: tasks.length,
         wrappedTaskCount: wrapped,
         taskNames: tasks.map(task => String(task?.name || "unnamed")),
+        toolDispatcherWrapped: Boolean(ToolForge?.__soakToolBeaconWrapped),
+        vfsListWrapped: Boolean(VFS?.__soakListBeaconWrapped),
         beaconUrl: beaconUrl.replace(/:\d+\//, "/[port]/"),
       };
     }, taskBeaconCollector.url),
