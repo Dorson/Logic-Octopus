@@ -59,6 +59,9 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /actionCounterEventCount/);
   assert.match(source, /initialActionCounters/);
   assert.match(source, /automatedActionCounterConsistent/);
+  assert.match(source, /maxSettleFrames = 8/);
+  assert.match(source, /compact === expected && detailed === expected/);
+  assert.match(source, /lastActionCounterSettleFrames/);
   assert.match(source, /latestActionCounterEventCount === agentCount/);
   assert.match(source, /agentAutoActCount -\s+liveFeed\.initialActionCounters\.agentAutoActCount/);
   assert.match(source, /allEvents/);
