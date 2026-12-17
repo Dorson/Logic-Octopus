@@ -57,7 +57,7 @@ export class NaturalLanguageSynthesizer {
   }
 
   /**
-   * Autonomously formulates a probing question, unbinds from tensor, and verifies epistemic validity.
+   * Assesses internal tensor reconstruction only; it does not independently verify external truth.
    * @param {string} sentence
    */
   static autonomousVerifyAssertion(sentence) {
