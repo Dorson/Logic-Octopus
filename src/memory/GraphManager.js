@@ -20,6 +20,8 @@ const DIRECTIONAL_RELS = new Set([
   "associated_cause",
 ]);
 
+const GRAPH_ECC_FORMAT_VERSION = 2;
+
 export class GraphManager {
   constructor(bitIntel) {
     this.bitIntel = bitIntel;
@@ -2285,17 +2287,23 @@ export class GraphManager {
     let generateCount = 0;
     for (const [id, node] of this.nodes.entries()) {
       if (!node.sdr) continue;
-      if (!node.ecc) {
+
+      // The former encoder/decoder pair did not preserve the eight message
+      // symbols and used the opposite syndrome order. Rebuild unversioned or
+      // legacy parity once; never try to "repair" data against those bytes.
+      const currentEcc = node.eccVersion === GRAPH_ECC_FORMAT_VERSION &&
+        node.ecc instanceof Uint8Array && node.ecc.length === 16;
+      if (!currentEcc) {
         node.ecc = node.sdr.getECCParity();
+        node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
         generateCount++;
-      } else {
-        const beforeHash = node.sdr.hash();
-        node.sdr.repairWithParity(node.ecc);
-        const afterHash = node.sdr.hash();
-        if (beforeHash !== afterHash) {
-          repairCount++;
-        }
+        continue;
       }
+
+      const beforeHash = node.sdr.hash();
+      node.sdr.repairWithParity(node.ecc);
+      const afterHash = node.sdr.hash();
+      if (beforeHash !== afterHash) repairCount++;
     }
     return { generateCount, repairCount };
   }
