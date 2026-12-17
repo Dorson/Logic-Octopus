@@ -72,7 +72,13 @@ try {
   page.on("console", (message) => {
     if (message.type() === "error") {
       const value = message.text();
-      if (!/WebSocket|PeerJS|ERR_CONNECTION_REFUSED/i.test(value)) {
+      // Chromium emits a generic console error for failed resources. The
+      // requestfailed/response handlers below retain the exact URL and HTTP
+      // status, so do not double-count that generic console string as a JS error.
+      if (
+        !/^Failed to load resource:/i.test(value) &&
+        !/WebSocket|PeerJS|ERR_CONNECTION_REFUSED/i.test(value)
+      ) {
         pageErrors.push(value);
       }
     } else if (message.type() === "warning") {
@@ -116,25 +122,38 @@ try {
   });
 
   const diagnostics = await page.evaluate(async (bootState) => {
-    const base = document.baseURI;
-    let semanticManifest = null;
-    let semanticManifestPath = null;
-    for (const relativePath of [
-      "public/semantic_data/manifest.json",
-      "semantic_data/manifest.json"
-    ]) {
-      try {
-        const response = await fetch(new URL(relativePath, base));
-        if (response.ok) {
-          const candidate = await response.json();
-          if (Array.isArray(candidate.files)) {
-            semanticManifest = candidate;
-            semanticManifestPath = relativePath;
-            break;
-          }
-        }
-      } catch (_) {}
-    }
+    const agent = window.Octopus;
+    const semanticLoader = agent?.semanticDataLoader;
+    const semanticLoadedState = semanticLoader?.getLoadedState?.() || {};
+    // The deployed site may lag a PR's new telemetry fields. Keep that legacy
+    // case explicit; PR candidate previews must prove manifest provenance.
+    const semanticManifestProvenanceAvailable = Boolean(
+      semanticLoader &&
+      Object.prototype.hasOwnProperty.call(semanticLoader, "manifestFetchAttempts") &&
+      Object.prototype.hasOwnProperty.call(semanticLoader, "resolvedManifestUrl")
+    );
+    const semanticManifestLoaded = semanticManifestProvenanceAvailable && Boolean(
+      semanticLoader.resolvedManifestUrl &&
+      semanticLoader.manifestFallbackUsed !== true &&
+      Number(semanticLoader.manifestFileCount || 0) > 0
+    );
+    const semanticManifestPath = semanticManifestProvenanceAvailable
+      ? (semanticLoader.resolvedManifestUrl
+          ? new URL(semanticLoader.resolvedManifestUrl, document.baseURI).pathname
+          : null)
+      : (semanticLoader?.resolvedBaseUrl
+          ? new URL(semanticLoader.resolvedBaseUrl, document.baseURI).pathname
+          : null);
+    const semanticDictionaryCount = semanticManifestProvenanceAvailable
+      ? Number(semanticLoader.manifestFileCount || 0)
+      : null;
+    const semanticLoadedDictionaryCount = Object.keys(semanticLoadedState).length;
+    const semanticManifestAttempts = Array.isArray(semanticLoader?.manifestFetchAttempts)
+      ? semanticLoader.manifestFetchAttempts
+      : [];
+    const semanticManifestStatus = semanticManifestProvenanceAvailable
+      ? (semanticManifestLoaded ? "LOADED" : "FALLBACK_OR_UNRESOLVED")
+      : "LEGACY_UNINSTRUMENTED";
 
     const registrations = "serviceWorker" in navigator
       ? await navigator.serviceWorker.getRegistrations()
@@ -178,8 +197,14 @@ try {
       logicOctopusCaches: cachesList.filter((key) => key.startsWith("logic-octopus-")),
       logicOctopusCacheEntries,
       logicOctopusAppShellCacheChecks,
+      semanticManifestProvenanceAvailable,
+      semanticManifestStatus,
+      semanticManifestLoaded,
+      semanticManifestFallbackUsed: semanticLoader?.manifestFallbackUsed === true,
       semanticManifestPath,
-      semanticDictionaryCount: semanticManifest?.files?.length ?? 0,
+      semanticDictionaryCount,
+      semanticLoadedDictionaryCount,
+      semanticManifestAttempts,
       dialogueInputPresent: Boolean(document.querySelector("#user-input")),
       sendButtonPresent: Boolean(document.querySelector("#btn-send"))
     };
@@ -195,7 +220,15 @@ try {
     ["Local JSZip loaded", diagnostics.jsZipAvailable],
     ["Service worker controls the app", diagnostics.serviceWorkerControlled],
     ["Logic Octopus offline cache exists", diagnostics.logicOctopusCaches.length > 0],
-    ["Semantic dictionary manifest loaded", diagnostics.semanticDictionaryCount > 0],
+    [
+      diagnostics.semanticManifestProvenanceAvailable
+        ? "AgentCore loaded semantic dictionary manifest"
+        : "Legacy AgentCore semantic dictionary state available (manifest provenance unavailable)",
+      diagnostics.semanticManifestProvenanceAvailable
+        ? (diagnostics.semanticManifestLoaded && diagnostics.semanticDictionaryCount > 0)
+        : diagnostics.semanticLoadedDictionaryCount > 0,
+    ],
+    ["AgentCore loaded semantic dictionary content", diagnostics.semanticLoadedDictionaryCount > 0],
     ["Dialogue input rendered", diagnostics.dialogueInputPresent],
     ["Send button rendered", diagnostics.sendButtonPresent]
   ];
@@ -313,13 +346,37 @@ try {
   checks.push(["Offline reload restores the cognitive application", offlineReloadPassed]);
   console.log(`${offlineReloadPassed ? "PASS" : "FAIL"}  Offline reload restores the cognitive application`);
 
+  const isSemanticManifestRequest = (value) =>
+    /\/(?:public\/)?semantic_data\/manifest\.json(?:\?|\s|$)/i.test(value);
+  const manifestRecoveredByAgentCore =
+    diagnostics.semanticManifestLoaded === true ||
+    (!diagnostics.semanticManifestProvenanceAvailable && diagnostics.semanticLoadedDictionaryCount > 0);
+  const toleratedManifestFailures = manifestRecoveredByAgentCore
+    ? [
+        ...failedAppRequests.filter(isSemanticManifestRequest),
+        ...badAppResponses.filter(isSemanticManifestRequest),
+      ]
+    : [];
+  const fatalFailedAppRequests = failedAppRequests.filter(
+    (value) => !toleratedManifestFailures.includes(value),
+  );
+  const fatalBadAppResponses = badAppResponses.filter(
+    (value) => !toleratedManifestFailures.includes(value),
+  );
+
   console.log("\n[Pages smoke] Browser errors:");
   for (const error of pageErrors) console.log(`- ${error}`);
-  for (const error of failedAppRequests) console.log(`- ${error}`);
-  for (const error of badAppResponses) console.log(`- ${error}`);
+  for (const error of fatalFailedAppRequests) console.log(`- ${error}`);
+  for (const error of fatalBadAppResponses) console.log(`- ${error}`);
+  for (const warning of toleratedManifestFailures) {
+    console.log(`WARN  Recovered semantic-manifest fallback attempt: ${warning}`);
+  }
+  if (!diagnostics.semanticManifestProvenanceAvailable) {
+    console.log("WARN  Deployed AgentCore predates manifest provenance instrumentation; legacy loaded dictionary state was checked instead.");
+  }
   for (const warning of warnings) console.log(`WARN  ${warning}`);
 
-  if (pageErrors.length || failedAppRequests.length || badAppResponses.length || checks.some(([, passed]) => !passed)) {
+  if (pageErrors.length || fatalFailedAppRequests.length || fatalBadAppResponses.length || checks.some(([, passed]) => !passed)) {
     process.exitCode = 1;
   } else {
     console.log("\nAll GitHub Pages browser smoke checks passed.");

@@ -183,11 +183,26 @@ jobs:
                 fetch(new URL("public/manifest.json", base), { cache: "no-store" })
               ]);
 
-              if (indexResponse.ok && workerResponse.ok && manifestResponse.ok) {
+              let semanticManifestPath = null;
+              let semanticFileCount = 0;
+              for (const relativePath of ["public/semantic_data/manifest.json", "semantic_data/manifest.json"]) {
+                try {
+                  const semanticResponse = await fetch(new URL(relativePath, base), { cache: "no-store" });
+                  if (!semanticResponse.ok) continue;
+                  const semanticManifest = await semanticResponse.json();
+                  if (Array.isArray(semanticManifest.files) && semanticManifest.files.length > 0) {
+                    semanticManifestPath = relativePath;
+                    semanticFileCount = semanticManifest.files.length;
+                    break;
+                  }
+                } catch {}
+              }
+
+              if (indexResponse.ok && workerResponse.ok && manifestResponse.ok && semanticManifestPath) {
                 const worker = await workerResponse.text();
                 const manifest = await manifestResponse.json();
                 if (worker.includes(expectedCache) && manifest.start_url === "./") {
-                  console.log(`Live Pages assets match ${expectedCache}; index, worker and manifest are reachable.`);
+                  console.log(`Live Pages assets match ${expectedCache}; semantic manifest ${semanticManifestPath} exposes ${semanticFileCount} dictionaries.`);
                   process.exit(0);
                 }
               }
