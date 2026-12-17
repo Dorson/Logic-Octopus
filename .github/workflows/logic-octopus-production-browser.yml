@@ -85,6 +85,7 @@ jobs:
         run: npx playwright install chromium
 
       - name: Start local preview for pull-request browser validation
+        id: local_preview
         if: github.event_name == 'pull_request'
         run: |
           npm run preview -- --host 0.0.0.0 --port 4173 --strictPort > local-preview.log 2>&1 &
@@ -105,6 +106,7 @@ jobs:
           NODE
 
       - name: Wait for GitHub Pages deployment for this commit
+        id: pages_deploy
         if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -152,6 +154,7 @@ jobs:
           NODE
 
       - name: Wait for the matching GitHub Pages assets
+        id: pages_assets
         if: github.event_name != 'pull_request'
         env:
           PAGES_URL: https://dorson.github.io/Logic-Octopus/
@@ -191,6 +194,8 @@ jobs:
           NODE
 
       - name: Run real Chromium smoke test against GitHub Pages
+        id: chromium_smoke
+        continue-on-error: true
         timeout-minutes: 6
         shell: bash
         env:
@@ -198,6 +203,8 @@ jobs:
         run: npm run smoke:pages 2>&1 | tee browser-smoke.log
 
       - name: Capture live cognitive terminal feed and state trajectories
+        id: cognitive_audit
+        if: always() && ((github.event_name == 'pull_request' && steps.local_preview.outcome == 'success') || (github.event_name != 'pull_request' && steps.pages_deploy.outcome == 'success' && steps.pages_assets.outcome == 'success'))
         timeout-minutes: 7
         env:
           PAGES_URL: ${{ github.event_name == 'pull_request' && 'http://logic-octopus.localhost:4173/' || 'https://dorson.github.io/Logic-Octopus/' }}
@@ -217,3 +224,21 @@ jobs:
             local-preview.log
           if-no-files-found: warn
           retention-days: 7
+
+      - name: Enforce browser smoke and cognitive audit outcomes
+        if: always()
+        shell: bash
+        env:
+          BROWSER_SMOKE_OUTCOME: ${{ steps.chromium_smoke.outcome }}
+          COGNITIVE_AUDIT_OUTCOME: ${{ steps.cognitive_audit.outcome }}
+        run: |
+          failed=0
+          if [[ "$BROWSER_SMOKE_OUTCOME" != "success" ]]; then
+            echo "Required Chromium smoke test did not pass (outcome: $BROWSER_SMOKE_OUTCOME)."
+            failed=1
+          fi
+          if [[ "$COGNITIVE_AUDIT_OUTCOME" != "success" ]]; then
+            echo "Required multi-channel cognitive audit did not pass (outcome: $COGNITIVE_AUDIT_OUTCOME)."
+            failed=1
+          fi
+          exit "$failed"
