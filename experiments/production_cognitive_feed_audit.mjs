@@ -211,6 +211,7 @@ try {
         sdr && typeof sdr.entropy === "function" ? Number(sdr.entropy().toFixed(4)) : null;
       const trackedTaskNames = [
         "autonomic",
+        "metaprocessMetrics",
         "metaReasoning",
         "thoughtChainCycle",
         "actionStreamCycle",
