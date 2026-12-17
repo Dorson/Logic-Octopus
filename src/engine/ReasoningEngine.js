@@ -1,4 +1,5 @@
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
+import { recordAutomatedAction } from "../agent/AutomatedActionCounter.js";
 import { BitwiseSemanticCloud } from "../intel/BitwiseSemanticCloud.js";
 import { SDR } from "../structs.js";
 import { LSHIndex } from "../core/structs.js";
@@ -564,7 +565,7 @@ export class ReasoningEngine {
         const tokens = Sys.tokenize(t);
         const firstWord = tokens.length > 0 ? tokens[0] : "";
         if (ToolForge.registry.has(firstWord)) {
-          this.agent.autoActCount++;
+          recordAutomatedAction(this.agent, "reasoning_engine");
           const args = ToolForge.extractArgs(txt, firstWord);
           return await this._executeTool(firstWord, args, txt);
         }
@@ -573,7 +574,7 @@ export class ReasoningEngine {
         if (actionMatch) {
           const name = actionMatch[1];
           if (ToolForge.registry.has(name)) {
-            this.agent.autoActCount++;
+            recordAutomatedAction(this.agent, "reasoning_engine");
             const args = ToolForge.extractArgs(txt, name);
             return await this._executeTool(name, args, txt);
           }
