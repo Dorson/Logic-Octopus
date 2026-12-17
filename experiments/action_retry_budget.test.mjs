@@ -32,7 +32,7 @@ function makeFailingEngine(t, failureResult) {
 
   const engine = Object.create(ActionStreamEngine.prototype);
   Object.assign(engine, {
-    agent: { metaprocess: { goalManager } },
+    agent: { autoActCount: 0, metaprocess: { goalManager } },
     actionHistory: [],
     maxActionHistory: 32,
     actionStats: new Map(),
@@ -57,6 +57,8 @@ test("a failed action receives one canonical retry with numeric retry metadata",
   }, goal);
 
   assert.equal(taskQueue.length, 1);
+  assert.equal(engine.totalActionsExecuted, 1);
+  assert.equal(engine.agent.autoActCount, 1, "resolved ActionStream tool attempts must update the global Auto Actions counter");
   assert.equal(taskQueue[0][0], "Explore logical context for [deficient]");
   assert.equal(taskQueue[0][1], "retry_budget_probe");
   assert.equal(taskQueue[0][4], 1);
