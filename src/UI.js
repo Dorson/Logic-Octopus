@@ -56,6 +56,7 @@ export const UI = {
     bus.on("SYS_LOG", ({ type, msg }) => this._log(type, msg));
     bus.on("SYS_DLG", ({ src, msg, tag }) => this._dlg(src, msg, tag));
     bus.on("SYS_METRICS", (metrics) => this._updMetrics(metrics));
+    bus.on("SYS_ACTION_COUNTER", ({ count }) => this._updActionCount(count));
     bus.on("SYS_LATTICE", (nodes) => this.viewManager.update("lattice", nodes));
     bus.on("SYS_TOOLS_UPDATED", () => this.viewManager.update("tools"));
     bus.on("SYS_PEERS", (peers) => this.updPeers(peers));
@@ -252,6 +253,16 @@ export const UI = {
       state,
       fit,
       aa,
+    });
+  },
+  _updActionCount(count) {
+    if (!Number.isSafeInteger(count) || count < 0 || !window.requestAnimationFrame) return;
+    requestAnimationFrame(() => {
+      const value = String(count);
+      const compact = document.getElementById("ui-auto-acts");
+      const detailed = document.getElementById("ui-auto-acts-mind");
+      if (compact) compact.textContent = value;
+      if (detailed) detailed.textContent = value;
     });
   },
   _updMetrics({ st, cu, co, pr, bor, ent, nd, shf, bdg, state, fit, aa }) {
