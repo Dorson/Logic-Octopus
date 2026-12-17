@@ -103,17 +103,19 @@ export class CompositionalQAEngine {
    * @param {string[]} [candidatePool] Optional list of concept candidates for clean-up memory
    * @returns {{ targetRole: string, bestMatchConcept: string, similarity: number, answerSentence: string, latencyMs: number, entropy: number }}
    */
-  answerQuestion(question, tensorOrFact, candidatePool = null) {
+  answerQuestion(question, tensorOrFact, candidatePool = null, roleContext = null) {
     const t0 = performance.now();
     this.totalQueriesExecuted++;
 
     // 1. Resolve knowledge tensor and cleanup candidates
     let factTensor = null;
     let ownTensor = false;
+    let encodedStructure = null;
 
     if (typeof tensorOrFact === "string") {
       const encoded = this.tensorEngine.encodeSentenceToTensor(tensorOrFact);
       factTensor = encoded.tensor;
+      encodedStructure = encoded.structure || null;
       ownTensor = true;
     } else if (tensorOrFact && tensorOrFact instanceof SDR) {
       factTensor = tensorOrFact;
@@ -125,34 +127,39 @@ export class CompositionalQAEngine {
     const query = this.decomposeQuestion(question);
     let rawUnbound = null;
 
-    // 2. Perform exact bitwise unbinding based on target role
-    if (query.targetRole === "OBJECT") {
-      const sSDR = SDR.simHash(query.anchors.subject || "");
-      const vSDR = SDR.simHash(query.anchors.verb || "");
-      rawUnbound = SemanticTensorPathEngine.unbindObject(factTensor, sSDR, vSDR);
+    // A role context is valid only for the exact sentence used to construct the
+    // tensor. Autonomous assertion assessment passes the classifier result that
+    // it has already checked; direct string callers use the tensor encoder's
+    // own structure. SDR-only callers retain triple-only behavior unless they
+    // explicitly provide the matching role context.
+    const sourceRoles = roleContext || encodedStructure || query.anchors || {};
+    const sSDR = SDR.simHash(sourceRoles.subject || query.anchors.subject || "");
+    const vSDR = SDR.simHash(sourceRoles.verb || query.anchors.verb || "");
+    const oSDR = SDR.simHash(sourceRoles.object || query.anchors.object || "");
+    const mSDR = sourceRoles.modifier ? SDR.simHash(sourceRoles.modifier) : null;
+    const lSDR = sourceRoles.locator ? SDR.simHash(sourceRoles.locator) : null;
+
+    // 2. Perform exact bitwise unbinding, cancelling every optional role that
+    // was present when the source tensor was encoded. All allocated role SDRs
+    // are released even if an inverse operation throws.
+    try {
+      if (query.targetRole === "OBJECT") {
+        rawUnbound = SemanticTensorPathEngine.unbindObject(factTensor, sSDR, vSDR, mSDR, lSDR);
+      } else if (query.targetRole === "SUBJECT") {
+        rawUnbound = SemanticTensorPathEngine.unbindSubject(factTensor, vSDR, oSDR, mSDR, lSDR);
+      } else if (query.targetRole === "LOCATOR") {
+        rawUnbound = SemanticTensorPathEngine.unbindLocator(factTensor, sSDR, vSDR, oSDR, mSDR);
+      } else if (query.targetRole === "MODIFIER") {
+        rawUnbound = SemanticTensorPathEngine.unbindModifier(factTensor, sSDR, vSDR, oSDR, lSDR);
+      } else {
+        rawUnbound = SemanticTensorPathEngine.unbindObject(factTensor, sSDR, vSDR, mSDR, lSDR);
+      }
+    } finally {
       SDR.release(sSDR);
-      SDR.release(vSDR);
-    } else if (query.targetRole === "SUBJECT") {
-      const vSDR = SDR.simHash(query.anchors.verb || "");
-      const oSDR = SDR.simHash(query.anchors.object || "");
-      rawUnbound = SemanticTensorPathEngine.unbindSubject(factTensor, vSDR, oSDR);
       SDR.release(vSDR);
       SDR.release(oSDR);
-    } else if (query.targetRole === "LOCATOR") {
-      const sSDR = SDR.simHash(query.anchors.subject || "");
-      const vSDR = SDR.simHash(query.anchors.verb || "");
-      const oSDR = SDR.simHash(query.anchors.object || "");
-      rawUnbound = SemanticTensorPathEngine.unbindLocator(factTensor, sSDR, vSDR, oSDR);
-      SDR.release(sSDR);
-      SDR.release(vSDR);
-      SDR.release(oSDR);
-    } else {
-      // Fallback unbind object
-      const sSDR = SDR.simHash(query.anchors.subject || "");
-      const vSDR = SDR.simHash(query.anchors.verb || "");
-      rawUnbound = SemanticTensorPathEngine.unbindObject(factTensor, sSDR, vSDR);
-      SDR.release(sSDR);
-      SDR.release(vSDR);
+      if (mSDR) SDR.release(mSDR);
+      if (lSDR) SDR.release(lSDR);
     }
 
     // 3. Assemble clean-up memory candidate pool
@@ -262,8 +269,8 @@ export class CompositionalQAEngine {
    *
    * This method deliberately does NOT verify external truth. It only compares a
    * tensor-unbound answer with internally retrieved memory candidates.
-   * It rejects parses without explicit S/V/O token roles or with modifier/locator
-   * roles that the current triple unbinders cannot invert exactly.
+   * It rejects parses without explicit S/V/O token roles or supported finite verbs.
+   * Optional modifier/locator fillers are cancelled by exact role-aware unbinding.
    *
    * @param {string} sentence
    * @returns {object|null}
@@ -300,13 +307,6 @@ export class CompositionalQAEngine {
       ineligibleReason = "MISSING_SVO_SLOT";
     } else if (!roles.has("SUBJECT") || !roles.has("VERB") || !roles.has("OBJECT")) {
       ineligibleReason = "NO_EXPLICIT_SVO_TOKEN_ROLES";
-    } else if (
-      String(parsed.modifier || "").trim() ||
-      String(parsed.locator || "").trim()
-    ) {
-      // The current tensor unbind methods do not cancel optional modifier/locator
-      // components. Do not query a representation known to be contaminated.
-      ineligibleReason = "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED";
     } else if (/(?:ed|ing)$/i.test(String(parsed.verb).trim())) {
       // The heuristic parser may label participles/gerunds as finite verbs.
       ineligibleReason = "AMBIGUOUS_NONFINITE_VERB";
@@ -379,14 +379,14 @@ export class CompositionalQAEngine {
       });
     }
 
-    // Deterministic object-role probing only. Locator probing remains disabled
-    // until the locator unbinder is corrected for optional modifier roles.
+    // Deterministic object-role probing uses exact optional-role cancellation
+    // when the assertion includes a modifier or locator.
     const question = "What does " + parsed.subject + " " + baseVerb + "?";
     const expected = String(parsed.object).trim();
 
     // Do not seed cleanup memory with the answer being tested. The graph and
     // baseline concepts remain internal retrieval sources, not independent evidence.
-    const res = this.answerQuestion(question, primaryClause);
+    const res = this.answerQuestion(question, primaryClause, null, parsed);
     const normalize = (value) => String(value || "")
       .toLowerCase()
       .replace(/\s+/g, " ")
