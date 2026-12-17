@@ -72,7 +72,11 @@ export function registerLogicTools(forge) {
              `- Explanation: ${res.explanation}`;
     },
     "Evaluates deceptive premises and correlations between two variables using Pearl Level-2 virtual intervention and abductive confounder discovery.",
-    [],
+    [
+      { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
+      { name: "outcome", type: "string", desc: "The observed outcome." },
+      { name: "premise", type: "string", required: false, desc: "Optional background premise." },
+    ],
     null,
     null,
     "LOGIC",
@@ -1329,7 +1333,7 @@ export function registerLogicTools(forge) {
       return `Semantic Cluster around [${start}] (size 1): ${start} (Isolated Concept)`;
     },
     "Discover dense semantic clusters around a concept using fast bitwise adjacency traversal or cognitive chunks.",
-    [],
+    [{ name: "concept", type: "string", desc: "The concept whose semantic neighborhood should be explored." }],
     null,
     null,
     "LOGIC",
@@ -3343,6 +3347,7 @@ Converged into Stable Basin: ${res.converged ? "TRUE (Associative Attractor Mini
       }
     },
     "Computes Hopfield Ising/Lyapunov quadratic energy and recalls the nearest stable associative attractor minimum.",
+    [{ name: "noisyQueryText", type: "string", desc: "Text to use as the associative-memory recall cue." }],
   );
 
   forge._nat(
@@ -3718,6 +3723,10 @@ Optimal Bipartite Alignments (Hungarian Algorithm):
 ${alignLines.length > 0 ? alignLines.join("\n") : "  (No valid alignments found)"}`;
     },
     "Calculates structural isomorphisms between base and target conceptual domains using Gentner's SME and Hungarian bipartite matching.",
+    [
+      { name: "baseConcepts", type: "string", desc: "Comma-separated base-domain concepts." },
+      { name: "targetConcepts", type: "string", desc: "Comma-separated target-domain concepts." },
+    ],
   );
 
   forge._nat(
@@ -3743,6 +3752,7 @@ Intuitive Judgment: ${score > 0.3 ? "STRONGLY CONGRUENT (Positive Intuition)" : 
       }
     },
     "Evaluates the Damasio Somatic Marker affective congruency score for an incoming concept or hypothesis against the active emotional state vector.",
+    [{ name: "conceptOrStatement", type: "string", desc: "The concept or statement to evaluate." }],
   );
 
   forge._nat(
@@ -3829,6 +3839,11 @@ Confidence Score: ${(res.confidence * 100).toFixed(1)}%`;
       }
     },
     "Decomposes a composite scene SDR into Role and Filler factors using nonlinear iterative resonator dynamics in O(L*I) time.",
+    [
+      { name: "sceneConcept", type: "string", desc: "The composite scene representation to factorize." },
+      { name: "codebookX", type: "string", desc: "Comma-separated role-codebook concepts." },
+      { name: "codebookY", type: "string", desc: "Comma-separated filler-codebook concepts." },
+    ],
   );
 
   forge._nat(
@@ -3973,6 +3988,11 @@ Category Property: Lan_K F satisfies universal arrow colimit over comma category
       }
     },
     "Approximates functor extension Lan_K F: D -> E along K: C -> D using colimit tensor representations over comma categories.",
+    [
+      { name: "targetDomainObject", type: "string", desc: "The target domain object." },
+      { name: "functorFBridge", type: "string", desc: "Bridge concept for functor F." },
+      { name: "functorKBridge", type: "string", desc: "Bridge concept for functor K." },
+    ],
   );
 
   forge._nat(
