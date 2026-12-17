@@ -177,3 +177,65 @@ test("assessment event is emitted with an explicit epistemic boundary", () => {
     unsubscribe();
   }
 });
+
+
+test("generated hypothesis presentation label is removed before strict SVO parsing", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "entropy", similarity: 0.91, latencyMs: 0.2 };
+  };
+
+  const assertion = "Internally supported hypothesis: The engine reduces entropy.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.assertion, assertion, "retain the original full sentence for auditability");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.question, "What does engine reduce?");
+  assert.equal(result.expectedAnswer, "entropy");
+  assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(result.verified, false);
+  assert.deepEqual(calls, [["What does engine reduce?", "The engine reduces entropy"]]);
+});
+
+test("stripping a dialectic wrapper does not bypass unsupported optional-role rejection", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  let retrievalCalls = 0;
+  engine.answerQuestion = () => {
+    retrievalCalls++;
+    return { bestMatchConcept: "entropy", similarity: 0.99, latencyMs: 0.2 };
+  };
+
+  const assertion = "Candidate dialectic synthesis (not factually resolved): The engine reduces entropy in the laboratory.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.assertion, assertion);
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+  assert.equal(result.reason, "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED");
+  assert.equal(result.verified, false);
+  assert.equal(retrievalCalls, 0, "unsupported locative roles must still be withheld");
+});
+
+test("conceptual analogy presentation label is removed without promoting verification", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  engine.answerQuestion = () => ({
+    bestMatchConcept: "entropy",
+    similarity: 0.91,
+    latencyMs: 0.2,
+  });
+
+  const result = engine.autonomousVerifyAssertion("Conceptual analogy: The engine reduces entropy.");
+
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(result.verified, false);
+});
