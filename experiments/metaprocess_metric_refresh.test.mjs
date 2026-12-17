@@ -82,7 +82,7 @@ test("MetaprocessController calls the baseline helper before calculating phase m
     new URL("../src/cognition/MetaprocessManager.js", import.meta.url),
     "utf8",
   );
-  const evaluate = source.slice(source.indexOf("  evaluateMetrics() {"), source.indexOf("  _getBitwiseState()"));
+  const evaluate = source.slice(source.indexOf("  evaluateMetrics(options = {}) {"), source.indexOf("  _getBitwiseState()"));
   const baselineIndex = evaluate.indexOf("primeGraphMetricBaseline(this, this.agent.graph)");
   const phaseZeroIndex = evaluate.indexOf("// --- PHASE 0");
   const phaseTwoIndex = evaluate.indexOf("// --- PHASE 2");
