@@ -311,7 +311,7 @@ try {
   // remains live even when a synchronous task blocks Chromium's main thread.
   taskBeaconCollector = await createSchedulerBeaconCollector();
   taskBeaconInstrumentation = await withTimeout(
-    () => page.evaluate((beaconUrl) => {
+    () => page.evaluate(async (beaconUrl) => {
       const tasks = Array.isArray(window.Octopus?.scheduler?.tasks)
         ? window.Octopus.scheduler.tasks
         : [];
