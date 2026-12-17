@@ -257,8 +257,15 @@ export const UI = {
   },
   _updActionCount(count) {
     if (!Number.isSafeInteger(count) || count < 0 || !window.requestAnimationFrame) return;
+    // Coalesce bursts from ActionStream, reasoning, and command dispatch into
+    // one pending paint. The latest monotonic count wins; no intermediate count
+    // needs its own animation-frame callback.
+    this._pendingActionCount = count;
+    if (this._actionCountFramePending) return;
+    this._actionCountFramePending = true;
     requestAnimationFrame(() => {
-      const value = String(count);
+      this._actionCountFramePending = false;
+      const value = String(this._pendingActionCount);
       const compact = document.getElementById("ui-auto-acts");
       const detailed = document.getElementById("ui-auto-acts-mind");
       if (compact) compact.textContent = value;
