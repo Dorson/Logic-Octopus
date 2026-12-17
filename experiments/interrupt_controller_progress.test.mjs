@@ -94,7 +94,7 @@ test("watchdog escape logs do not count as new cognitive progress", (t) => {
   const controller = new InterruptController(makeAgent());
   t.after(() => controller.destroy());
 
-  controller.cyclesSinceLastOutput = 4;
+  controller.cyclesSinceLastOutput = controller.outputCycleBudget - 1;
   bus.emit("SYS_LOG", {
     type: "COG",
     msg: "[COG ESCAPE] Reset ponder iterator and cognitive bounds (watchdog recovery).",
