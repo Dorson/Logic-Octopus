@@ -68,6 +68,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:metaprocess-metrics
 
+      - name: Test adjacency edge-count and graph-density metrics
+        timeout-minutes: 3
+        run: npm run test:adjacency-metrics
+
       - name: Guard production browser smoke failure propagation
         timeout-minutes: 2
         run: node --test experiments/production_browser_smoke_contract.test.mjs
