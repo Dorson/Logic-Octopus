@@ -16,6 +16,7 @@ import { VM } from "../VM.js";
 import { SDR } from "../core/structs.js";
 import { processManager } from "../core/ProcessManager.js";
 import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
+import { primeGraphMetricBaseline } from "./MetaprocessMetricBaseline.js";
 
 export class MetaprocessController {
   constructor(agent) {
@@ -30,6 +31,7 @@ export class MetaprocessController {
       efficiency: 1.0,
     };
     this.lastNodeCount = 0;
+    this._metricBaselineInitialized = false;
     this.goalManager = new GoalManager(agent);
 
     // Step 116: Loop Detection & Inhibition
@@ -156,13 +158,18 @@ export class MetaprocessController {
     });
   }
 
-  evaluateMetrics() {
+  evaluateMetrics(options = {}) {
     try {
+      const refreshOnly = options?.refreshOnly === true;
       this._metricTick = (this._metricTick || 0) + 1;
       const tick = this._metricTick % 4;
 
       const currentStateSDR = this.agent.ctxSDR;
       const nodeCount = this.agent.graph.nodes.size;
+
+      // Do not mistake the already-loaded knowledge graph for fresh novelty.
+      // Prime once on the first non-empty graph; subsequent growth is measured.
+      primeGraphMetricBaseline(this, this.agent.graph);
 
       // --- PHASE 0: Essential Metrics (Every cycle) ---
       if (tick === 0) {
@@ -210,14 +217,17 @@ export class MetaprocessController {
           stress * 0.1 +
           cpuPressure * 0.25;
 
-        if (this.metrics.load > this.loadThreshold) {
+        if (!refreshOnly && this.metrics.load > this.loadThreshold) {
           this._balanceLoad();
         }
 
-        // Cognitive Efficiency Tracker
-        const progress = this.goalManager.evaluateProgress(currentStateSDR);
+        // The scheduled background pass refreshes telemetry without running
+        // goal arbitration/progress scans a second time.
+        const progress = refreshOnly
+          ? (this._lastProgress || 0)
+          : this.goalManager.evaluateProgress(currentStateSDR);
         const deltaProgress = progress - (this._lastProgress || 0);
-        this._lastProgress = progress;
+        if (!refreshOnly) this._lastProgress = progress;
 
         // Quality = Progress + (Novelty * 0.1) + (CoherenceDelta * 0.2)
         const coherenceDelta =
@@ -228,45 +238,46 @@ export class MetaprocessController {
           (this.metrics.novelty || 0) * 0.1 +
           Math.max(0, coherenceDelta) * 0.2;
 
-        // Synergistic Intelligence Application: Bitwise Metacognitive Resonance
-        // Calculate abstract cognitive alignment with current goal.
-        let resonance = 0;
         const currentGoal = this.goalManager.getCurrentGoal();
-        if (currentGoal && this.agent.ctxSDR && BitIntel) {
-           let goalSDR = currentGoal.sdr;
-           let dynGoal = false;
-           if (!goalSDR) {
-             const goalText = currentGoal.desc || currentGoal.text || "";
-             if (goalText) {
-               goalSDR = BitIntel.encode(goalText);
-               dynGoal = true;
+        if (!refreshOnly) {
+          // Synergistic Intelligence Application: Bitwise Metacognitive Resonance
+            // Calculate abstract cognitive alignment with current goal.
+            let resonance = 0;
+          if (currentGoal && this.agent.ctxSDR && BitIntel) {
+             let goalSDR = currentGoal.sdr;
+             let dynGoal = false;
+             if (!goalSDR) {
+               const goalText = currentGoal.desc || currentGoal.text || "";
+               if (goalText) {
+                 goalSDR = BitIntel.encode(goalText);
+                 dynGoal = true;
+               }
              }
-           }
-           if (goalSDR) {
-             resonance = Bitwise.bitwiseMetacognitiveResonance(this.agent.ctxSDR.b, goalSDR.b);
-             if (dynGoal) {
-               SDR.release(goalSDR);
+             if (goalSDR) {
+               resonance = Bitwise.bitwiseMetacognitiveResonance(this.agent.ctxSDR.b, goalSDR.b);
+               if (dynGoal) {
+                 SDR.release(goalSDR);
+               }
              }
-           }
-           
-           // Boost quality if highly resonant ("in the zone")
-           if (resonance > 0.8) {
-              quality *= 1.2;
-           } else if (resonance < 0.2) {
-              // High distraction/drift
-              this.metrics.entropy = Math.min(1.0, (this.metrics.entropy || 0) + 0.05);
-           }
+             
+             // Boost quality if highly resonant ("in the zone")
+             if (resonance > 0.8) {
+                quality *= 1.2;
+             } else if (resonance < 0.2) {
+                // High distraction/drift
+                this.metrics.entropy = Math.min(1.0, (this.metrics.entropy || 0) + 0.05);
+             }
+          }
+            this.metrics.resonance = resonance;
         }
-        this.metrics.resonance = resonance;
 
-        
         // Synergistic Intelligence Application: Bitwise Entropy for Meta-Cognitive State
         // Adjusts the entropy tracking natively based on Shannon entropy of the global context.
         if (this.agent.ctxSDR && Bitwise) {
            const shannonEntropy = Bitwise.bitwiseEntropy(this.agent.ctxSDR.b);
            this.metrics.entropy = (this.metrics.entropy * 0.8) + (shannonEntropy * 0.2);
            
-           if (shannonEntropy > 0.8) {
+           if (!refreshOnly && shannonEntropy > 0.8) {
                bus.emit("SYS_LOG", {
                   type: "WARN",
                   msg: `Bitwise Metaprocess: Information Chaos Detected (Shannon Entropy: ${shannonEntropy.toFixed(2)}). Agent is overwhelmed or losing focus.`,
@@ -296,7 +307,7 @@ export class MetaprocessController {
                      }
                   }
                }
-           } else if (shannonEntropy < 0.1 && this.agent.ctxSDR.popcount() > 0) {
+           } else if (!refreshOnly && shannonEntropy < 0.1 && this.agent.ctxSDR.popcount() > 0) {
                bus.emit("SYS_LOG", {
                   type: "WARN",
                   msg: `Bitwise Metaprocess: Information Collapse Detected. Thoughts are excessively rigid or looped.`,
@@ -304,31 +315,33 @@ export class MetaprocessController {
            }
         }
 
-        const now = Date.now();
-        const cycleDuration = now - (this._lastCycleTime || now);
-        this._lastCycleTime = now;
-        const durationSec = Math.max(0.01, cycleDuration / 1000);
-        const qualityEfficiency = quality / durationSec;
+        if (!refreshOnly) {
+          const now = Date.now();
+          const cycleDuration = now - (this._lastCycleTime || now);
+          this._lastCycleTime = now;
+          const durationSec = Math.max(0.01, cycleDuration / 1000);
+          const qualityEfficiency = quality / durationSec;
 
-        this.metrics.efficiency =
-          (this.metrics.efficiency || 1.0) * 0.8 + qualityEfficiency * 0.2;
+          this.metrics.efficiency =
+            (this.metrics.efficiency || 1.0) * 0.8 + qualityEfficiency * 0.2;
 
-        // Dynamically adjust cognitive budget based on efficiency
-        if (this.metrics.efficiency < 0.1 && this.metrics.load > 0.5) {
-          this.cognitiveBudget = Math.max(50, this.cognitiveBudget - 5);
-        } else if (this.metrics.efficiency > 0.5) {
-          this.cognitiveBudget = Math.min(200, this.cognitiveBudget + 2);
-        }
-
-        this._analyzeBottlenecks();
-
-        // Step 148: Dynamic Pruning Feedback
-        if (this.agent.logicEngine) {
-          // Base pruning is 0.1. Under high load (1.0), it goes up to 0.4.
-          const targetPruning = 0.1 + this.metrics.load * 0.3;
-          this.agent.logicEngine.pruningThreshold =
-            (this.agent.logicEngine.pruningThreshold || 0.1) * 0.9 +
-            targetPruning * 0.1;
+          // Dynamically adjust cognitive budget based on efficiency
+          if (this.metrics.efficiency < 0.1 && this.metrics.load > 0.5) {
+            this.cognitiveBudget = Math.max(50, this.cognitiveBudget - 5);
+          } else if (this.metrics.efficiency > 0.5) {
+            this.cognitiveBudget = Math.min(200, this.cognitiveBudget + 2);
+          }
+  
+          this._analyzeBottlenecks();
+  
+          // Step 148: Dynamic Pruning Feedback
+            if (this.agent.logicEngine) {
+            // Base pruning is 0.1. Under high load (1.0), it goes up to 0.4.
+            const targetPruning = 0.1 + this.metrics.load * 0.3;
+            this.agent.logicEngine.pruningThreshold =
+              (this.agent.logicEngine.pruningThreshold || 0.1) * 0.9 +
+              targetPruning * 0.1;
+          }
         }
 
         if (this._lastPredictedSDR) {
@@ -373,7 +386,7 @@ export class MetaprocessController {
         this.metrics.curiosity =
           (this.metrics.entropy || 0) * 0.4 + (this.metrics.novelty || 0) * 0.6;
 
-        if (this.metrics.curiosity > 0.4) {
+        if (!refreshOnly && this.metrics.curiosity > 0.4) {
           this.evaluateTopologicalCuriosity();
         }
       }
@@ -415,7 +428,7 @@ export class MetaprocessController {
       // (Coherence and Curiosity moved to Phase 2)
 
       // --- PHASE 3: Attention ---
-      if (tick === 3) {
+      if (!refreshOnly && tick === 3) {
         // Step 130: Dynamic Attention Windowing
         if (BitIntel.attention) {
           const currentGoal = this.goalManager
@@ -434,13 +447,15 @@ export class MetaprocessController {
       }
 
       // (Quality and Efficiency moved to Phase 0)
-      this._analyzeBottlenecks();
+      if (!refreshOnly) {
+        this._analyzeBottlenecks();
 
-      // Dynamically adjust cognitive budget based on efficiency
-      if (this.metrics.efficiency < 0.05 && this.metrics.load > 0.5) {
-        this.cognitiveBudget = Math.max(30, this.cognitiveBudget - 5);
-      } else if (this.metrics.efficiency > 0.5) {
-        this.cognitiveBudget = Math.min(250, this.cognitiveBudget + 2);
+        // Dynamically adjust cognitive budget based on efficiency
+        if (this.metrics.efficiency < 0.05 && this.metrics.load > 0.5) {
+          this.cognitiveBudget = Math.max(30, this.cognitiveBudget - 5);
+        } else if (this.metrics.efficiency > 0.5) {
+          this.cognitiveBudget = Math.min(250, this.cognitiveBudget + 2);
+        }
       }
     } catch (error) {
       ErrorHandler.handleError("MetaprocessController.evaluateMetrics", error);
