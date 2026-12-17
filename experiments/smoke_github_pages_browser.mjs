@@ -206,8 +206,24 @@ try {
     console.log(`${passed ? "PASS" : "FAIL"}  ${label}`);
   }
 
+  // Wait until the rendered cognitive parameters reflect a completed startup.
+  let uiOnlineBeforeDialogue = false;
+  try {
+    await page.waitForFunction(
+      () => document.getElementById("ui-sys-text")?.textContent?.trim() === "ONLINE",
+      null,
+      { timeout: 60000 }
+    );
+    uiOnlineBeforeDialogue = true;
+    console.log("PASS  Cognitive UI reached ONLINE before dialogue probe");
+  } catch (error) {
+    checks.push(["Cognitive UI reached ONLINE before dialogue probe", false]);
+    console.log("FAIL  Cognitive UI reached ONLINE before dialogue probe: " + error.message);
+  }
+
   // Exercise the real UI path and require an AGENT-authored reply.
   let dialogueProbe = {
+    uiOnlineBeforeDialogue,
     prompt: "Hello. Please reply with a short operational status.",
     userMessageObserved: false,
     assistantReplyObserved: false,
