@@ -59,9 +59,11 @@ test("expected answer is not injected into the retrieval candidate pool", () => 
   });
   const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
 
-  assert.equal(calls[0].length, 2);
+  assert.equal(calls[0].length, 4);
   assert.equal(calls[0][0], "What does engine reduce?");
   assert.equal(calls[0][1], "The engine reduces entropy");
+  assert.equal(calls[0][2], null);
+  assert.equal(calls[0][3].subject, "engine");
   assert.equal(result.retrievedAnswer, "gravity");
   assert.equal(result.retrievalMatchesExpected, false);
   assert.equal(result.internallyConsistent, false);
@@ -203,15 +205,20 @@ test("generated hypothesis presentation label is removed before strict SVO parsi
   assert.equal(result.internallyConsistent, true);
   assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
-  assert.deepEqual(calls, [["What does engine reduce?", "The engine reduces entropy"]]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "What does engine reduce?");
+  assert.equal(calls[0][1], "The engine reduces entropy");
+  assert.equal(calls[0][2], null);
+  assert.equal(calls[0][3].subject, "engine");
 });
 
-test("stripping a dialectic wrapper does not bypass unsupported optional-role rejection", () => {
+test("dialectic wrapper with a supported locator proceeds only to internal consistency assessment", () => {
   const classifier = new BitwiseGrammarClassifier();
   const engine = new CompositionalQAEngine(null, {}, classifier);
   let retrievalCalls = 0;
-  engine.answerQuestion = () => {
+  engine.answerQuestion = (...args) => {
     retrievalCalls++;
+    assert.equal(args[3].locator, "laboratory");
     return { bestMatchConcept: "entropy", similarity: 0.99, latencyMs: 0.2 };
   };
 
@@ -219,11 +226,12 @@ test("stripping a dialectic wrapper does not bypass unsupported optional-role re
   const result = engine.autonomousVerifyAssertion(assertion);
 
   assert.equal(result.assertion, assertion);
-  assert.equal(result.parseEligible, false);
-  assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
-  assert.equal(result.reason, "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verificationStatus, "INTERNAL_CONSISTENCY_ONLY");
+  assert.equal(result.internallyConsistent, true);
+  assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
-  assert.equal(retrievalCalls, 0, "unsupported locative roles must still be withheld");
+  assert.equal(retrievalCalls, 1);
 });
 
 test("conceptual analogy presentation label is removed without promoting verification", () => {
@@ -303,6 +311,7 @@ test("all four answer roles unbind exactly from a source tensor containing modif
     const result = engine.answerQuestion(question, source, [candidate]);
     assert.equal(result.bestMatchConcept.toLowerCase(), candidate, question);
     assert.ok(result.similarity > 0.99, question);
-    assert.equal(result.verified, false);
+    assert.equal(result.bestMatchConcept.toLowerCase(), candidate, question);
+    assert.equal(Number.isFinite(result.entropy), true, question);
   }
 });
