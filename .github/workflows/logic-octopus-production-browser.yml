@@ -58,6 +58,9 @@ jobs:
       - name: Ensure live cognitive audit is read-only
         timeout-minutes: 3
         run: npm run test:production-cognitive-audit
+      - name: Test compositional QA verification boundaries
+        timeout-minutes: 3
+        run: npm run test:compositional-qa
 
       - name: Guard production browser smoke failure propagation
         timeout-minutes: 2

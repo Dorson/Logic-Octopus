@@ -18,8 +18,9 @@ import { SemanticTensorPathEngine, semanticTensorPathEngine } from "./SemanticTe
  *    - Target = LOCATOR: L = ror(Tensor ⊕ rol(S, 1) ⊕ rol(V, 2) ⊕ rol(O, 3), 5)
  * 3. Associative Clean-Up Memory:
  *    Performs maximum-overlap bitwise retrieval against semantic graph nodes and vocabulary.
- * 4. Autonomous Thought Verification:
- *    Self-queries synthesized propositions during focused thought loops to verify epistemic integrity.
+ * 4. Autonomous Thought Assessment:
+ *    Performs internal tensor-reconstruction checks only. It never establishes external truth
+ *    without independent evidence from a separate source.
  */
 export class CompositionalQAEngine {
   constructor(agent = null, tensorEngine = null, classifier = null) {
@@ -29,7 +30,7 @@ export class CompositionalQAEngine {
     this.qaHistory = [];
     this.maxHistory = 64;
     this.totalQueriesExecuted = 0;
-    this.successfulVerifications = 0;
+    this.successfulInternalConsistencyChecks = 0;
   }
 
   /**
@@ -257,11 +258,15 @@ export class CompositionalQAEngine {
   }
 
   /**
-   * Autonomous self-verification:
-   * Generates a probing Wh-question from an asserted sentence, tests exact unbinding against its tensor,
-   * and confirms epistemic validity.
+   * Performs a bounded internal reconstruction assessment of an assertion.
+   *
+   * This method deliberately does NOT verify external truth. It only compares a
+   * tensor-unbound answer with internally retrieved memory candidates.
+   * It rejects parses without explicit S/V/O token roles or with modifier/locator
+   * roles that the current triple unbinders cannot invert exactly.
+   *
    * @param {string} sentence
-   * @returns {{ question: string, expectedAnswer: string, retrievedAnswer: string, verified: boolean, similarity: number, latencyMs: number }}
+   * @returns {object|null}
    */
   autonomousVerifyAssertion(sentence) {
     if (!sentence || typeof sentence !== "string") {
@@ -275,53 +280,142 @@ export class CompositionalQAEngine {
       .replace(/[.!?]+$/, "");
 
     const parsed = this.classifier.classifySentence(primaryClause || sentence);
-    if (!parsed.subject || !parsed.verb || !parsed.object) {
-      return null;
+    const roles = new Set(
+      (Array.isArray(parsed?.tokens) ? parsed.tokens : [])
+        .map((token) => String(token?.role || "").toUpperCase()),
+    );
+
+    let ineligibleReason = "";
+    if (!parsed || typeof parsed !== "object") {
+      ineligibleReason = "NO_PARSE";
+    } else if (
+      !String(parsed.subject || "").trim() ||
+      !String(parsed.verb || "").trim() ||
+      !String(parsed.object || "").trim()
+    ) {
+      ineligibleReason = "MISSING_SVO_SLOT";
+    } else if (!roles.has("SUBJECT") || !roles.has("VERB") || !roles.has("OBJECT")) {
+      ineligibleReason = "NO_EXPLICIT_SVO_TOKEN_ROLES";
+    } else if (
+      String(parsed.modifier || "").trim() ||
+      String(parsed.locator || "").trim()
+    ) {
+      // The current tensor unbind methods do not cancel optional modifier/locator
+      // components. Do not query a representation known to be contaminated.
+      ineligibleReason = "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED";
+    } else if (/(?:ed|ing)$/i.test(String(parsed.verb).trim())) {
+      // The heuristic parser may label participles/gerunds as finite verbs.
+      ineligibleReason = "AMBIGUOUS_NONFINITE_VERB";
+    } else if (/^(?:is|are|was|were|be)$/i.test(String(parsed.verb).trim())) {
+      ineligibleReason = "COPULAR_QUESTION_FORM_NOT_SUPPORTED";
     }
 
-    // Formulate a probing Wh-question for the object or locator using base-lemma verb after "does"
+    const emitAssessment = (assessment) => {
+      bus.emit("AUTONOMOUS_QA_ASSESSED", assessment);
+      return assessment;
+    };
+
+    if (ineligibleReason) {
+      return emitAssessment({
+        assertion: sentence,
+        question: "",
+        expectedAnswer: parsed?.object || "",
+        retrievedAnswer: "",
+        parseEligible: false,
+        internallyConsistent: false,
+        independentEvidence: false,
+        verificationStatus: "INELIGIBLE_PARSE",
+        verified: false,
+        reason: ineligibleReason,
+        similarity: null,
+        latencyMs: 0,
+      });
+    }
+
+    // Convert a third-person finite verb to its base form for "does" questions.
     const lemmatizeVerb = (rawV) => {
       const v = String(rawV || "").trim().toLowerCase();
-      if (!v) return "act";
-      const irr = { is: "be", are: "be", has: "have", does: "do", goes: "go", focuses: "focus", gases: "gas" };
-      if (irr[v]) return irr[v];
+      const irregular = {
+        has: "have",
+        does: "do",
+        goes: "go",
+        focuses: "focus",
+        gases: "gas",
+      };
+      if (irregular[v]) return irregular[v];
       if (v.endsWith("ies") && v.length > 4) return v.slice(0, -3) + "y";
       if (/(?:sses|[sc]hes|xes|zes|oes)$/.test(v)) return v.slice(0, -2);
-      if (v.endsWith("s") && !v.endsWith("ss") && !v.endsWith("us") && !v.endsWith("is") && v.length > 2) return v.slice(0, -1);
+      if (
+        v.endsWith("s") &&
+        !v.endsWith("ss") &&
+        !v.endsWith("us") &&
+        !v.endsWith("is") &&
+        v.length > 2
+      ) {
+        return v.slice(0, -1);
+      }
       return v;
     };
+
     const baseVerb = lemmatizeVerb(parsed.verb);
-    let question = "";
-    let expected = "";
-    if (parsed.locator && Math.random() < 0.35) {
-      question = `Where does ${parsed.subject} ${baseVerb} ${parsed.object}?`;
-      expected = parsed.locator;
-    } else {
-      // Standard object query
-      question = `What does ${parsed.subject} ${baseVerb}?`;
-      expected = parsed.object;
+    if (!baseVerb || /\s/.test(baseVerb)) {
+      return emitAssessment({
+        assertion: sentence,
+        question: "",
+        expectedAnswer: parsed.object,
+        retrievedAnswer: "",
+        parseEligible: false,
+        internallyConsistent: false,
+        independentEvidence: false,
+        verificationStatus: "INELIGIBLE_PARSE",
+        verified: false,
+        reason: "UNSUPPORTED_VERB_FORM",
+        similarity: null,
+        latencyMs: 0,
+      });
     }
 
-    const res = this.answerQuestion(question, sentence, [expected, parsed.subject, parsed.object, parsed.locator].filter(Boolean));
-    const verified = res.bestMatchConcept.toLowerCase() === expected.toLowerCase() || res.similarity >= 0.70;
+    // Deterministic object-role probing only. Locator probing remains disabled
+    // until the locator unbinder is corrected for optional modifier roles.
+    const question = "What does " + parsed.subject + " " + baseVerb + "?";
+    const expected = String(parsed.object).trim();
 
-    if (verified) {
-      this.successfulVerifications++;
+    // Do not seed cleanup memory with the answer being tested. The graph and
+    // baseline concepts remain internal retrieval sources, not independent evidence.
+    const res = this.answerQuestion(question, primaryClause);
+    const normalize = (value) => String(value || "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    const retrievalMatchesExpected = normalize(res.bestMatchConcept) === normalize(expected);
+
+    // This subsystem has no external evidence input. Therefore no result from it
+    // may set verified=true, regardless of exact retrieval or similarity score.
+    const internallyConsistent =
+      retrievalMatchesExpected &&
+      Number.isFinite(res.similarity) &&
+      res.similarity >= 0.70;
+    if (internallyConsistent) {
+      this.successfulInternalConsistencyChecks++;
     }
 
-    const result = {
+    return emitAssessment({
       assertion: sentence,
       question,
       expectedAnswer: expected,
       retrievedAnswer: res.bestMatchConcept,
-      verified,
+      parseEligible: true,
+      retrievalMatchesExpected,
+      internallyConsistent,
+      independentEvidence: false,
+      verificationStatus: "INTERNAL_CONSISTENCY_ONLY",
+      verified: false,
+      reason: "Internal tensor reconstruction is not independent evidence of external truth.",
       similarity: res.similarity,
-      latencyMs: res.latencyMs
-    };
-
-    bus.emit("AUTONOMOUS_QA_VERIFIED", result);
-    return result;
+      latencyMs: res.latencyMs,
+    });
   }
+
 }
 
 export const compositionalQAEngine = new CompositionalQAEngine();
