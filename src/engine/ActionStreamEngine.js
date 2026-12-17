@@ -589,6 +589,10 @@ export class ActionStreamEngine {
           ? this.agent.autoActCount
           : 0;
         this.agent.autoActCount = Math.min(Number.MAX_SAFE_INTEGER, previousCount + 1);
+        bus.emit("SYS_ACTION_COUNTER", {
+          count: this.agent.autoActCount,
+          source: "action_stream",
+        });
       }
 
       if (this.agent?.toolAffordances && typeof this.agent.toolAffordances.recordExecution === "function") {
