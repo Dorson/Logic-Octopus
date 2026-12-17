@@ -5,6 +5,7 @@ import {
   rotateSemanticSDR,
   unrotateSemanticSDR,
   bindSemanticTriple,
+  unbindSemanticRole,
 } from "./SemanticTensorPrimitives.js";
 
 /**
@@ -99,21 +100,7 @@ export class SemanticTensorPathEngine {
       }
     }
 
-    const unrotated = SDR.acquire();
-    try {
-      for (let wordIndex = 0; wordIndex < 8; wordIndex++) {
-        let value = tensor.b[wordIndex] >>> 0;
-        for (const [roleSDR, roleShift] of boundRoles) {
-          const shift = ((roleShift % 8) + 8) % 8;
-          const sourceIndex = (wordIndex - shift + 8) % 8;
-          value ^= roleSDR.b[sourceIndex];
-        }
-        unrotated.b[wordIndex] = value >>> 0;
-      }
-      return this.unrotateSDR(unrotated, targetShift);
-    } finally {
-      SDR.release(unrotated);
-    }
+    return unbindSemanticRole(tensor, targetShift, boundRoles);
   }
 
   /**
