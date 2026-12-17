@@ -212,3 +212,89 @@ test("WorkingMemory regenerates legacy vector parity once before probabilistic c
     RNG.next = originalRandom;
   }
 });
+
+
+test("WorkingMemory corrects against prior parity, applies intentional decay, then refreshes parity", () => {
+  const originalTemporal = Bitwise.bitwiseTemporalDiscounting;
+  const originalEncode = Bitwise.hdVectorECC_encode;
+  const originalDecode = Bitwise.hdVectorECC_decode;
+  const originalRandom = RNG.next;
+  const calls = [];
+
+  try {
+    Bitwise.hdVectorECC_decode = (_ecc, sdr) => {
+      calls.push("decode-before-decay");
+      sdr[0] ^= 0x10;
+    };
+    Bitwise.bitwiseTemporalDiscounting = (input, _elapsed, _strength, output) => {
+      calls.push("temporal-decay");
+      output[0] = (input[0] ^ 0x20) >>> 0;
+    };
+    Bitwise.hdVectorECC_encode = (_sdr, ecc) => {
+      calls.push("encode-after-decay");
+      ecc.fill(0x2a);
+    };
+    RNG.next = () => 0;
+
+    const memory = Object.create(WorkingMemory.prototype);
+    memory.nodes = new Map([["current", {
+      sdr: { b: new Uint32Array(8) },
+      ecc: new Uint32Array(12),
+      eccVersion: 2,
+      timestamp: Date.now(),
+      blf: 0.5,
+    }]]);
+    memory.computeRationalActivation = () => 1;
+
+    memory.decay();
+
+    assert.deepEqual(calls, [
+      "decode-before-decay",
+      "temporal-decay",
+      "encode-after-decay",
+    ]);
+    const node = memory.nodes.get("current");
+    assert.equal(node.eccVersion, 2);
+    assert.deepEqual([...node.ecc], new Array(12).fill(0x2a));
+    assert.equal(node.sdr.b[0], 0x30);
+  } finally {
+    Bitwise.bitwiseTemporalDiscounting = originalTemporal;
+    Bitwise.hdVectorECC_encode = originalEncode;
+    Bitwise.hdVectorECC_decode = originalDecode;
+    RNG.next = originalRandom;
+  }
+});
+
+test("WorkingMemory skips stale legacy parity, applies decay, then stores version-two parity", () => {
+  const originalTemporal = Bitwise.bitwiseTemporalDiscounting;
+  const originalEncode = Bitwise.hdVectorECC_encode;
+  const originalDecode = Bitwise.hdVectorECC_decode;
+  const originalRandom = RNG.next;
+  const calls = [];
+
+  try {
+    Bitwise.hdVectorECC_decode = () => { calls.push("decode"); };
+    Bitwise.bitwiseTemporalDiscounting = () => { calls.push("decay"); };
+    Bitwise.hdVectorECC_encode = (_sdr, ecc) => { calls.push("encode"); ecc.fill(0x11); };
+    RNG.next = () => 0;
+
+    const memory = Object.create(WorkingMemory.prototype);
+    memory.nodes = new Map([["legacy", {
+      sdr: { b: new Uint32Array(8) },
+      ecc: new Uint32Array(12).fill(0x77),
+      eccVersion: 1,
+      timestamp: Date.now(),
+      blf: 0.5,
+    }]]);
+    memory.computeRationalActivation = () => 1;
+
+    memory.decay();
+    assert.deepEqual(calls, ["decay", "encode"]);
+    assert.equal(memory.nodes.get("legacy").eccVersion, 2);
+  } finally {
+    Bitwise.bitwiseTemporalDiscounting = originalTemporal;
+    Bitwise.hdVectorECC_encode = originalEncode;
+    Bitwise.hdVectorECC_decode = originalDecode;
+    RNG.next = originalRandom;
+  }
+});
