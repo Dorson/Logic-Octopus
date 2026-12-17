@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { Sys, Bitwise, RNG } from "../src/core/utils.js";
 import { SDR } from "../src/core/structs.js";
 import { GraphManager } from "../src/memory/GraphManager.js";
