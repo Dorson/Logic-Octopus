@@ -16,6 +16,8 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /metricsEvents/);
   assert.match(source, /qaVerifications/);
   assert.match(source, /uiParameters/);
+  assert.match(source, /ui-nodes-mind/);
+  assert.match(source, /ui-auto-acts-mind/);
   assert.match(source, /allEvents/);
   assert.match(source, /observationMode:\s*"read-only-multichannel"/);
   assert.doesNotMatch(source, /\bagent\.ingest\s*\(/);
