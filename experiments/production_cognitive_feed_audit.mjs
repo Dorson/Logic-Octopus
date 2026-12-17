@@ -442,6 +442,54 @@ try {
       /isomorphic_analog|category_functor|structural_analogy|corresponds?_to/.test(event.msg)
     );
 
+    // Independently verify the simple undirected matrix once after observation.
+    // Per-sample edgeCount*2 checks alone are tautological when edgeCount is
+    // implemented as storedArcs / 2.
+    const adjacencyMatrix = agent.bitIntel?.adjMatrix || agent.memoryOrchestrator?.adjMatrix || null;
+    let asymmetricUndirectedArcCount = 0;
+    let undirectedSelfLoopCount = 0;
+    let inspectedUndirectedArcCount = 0;
+    if (adjacencyMatrix?.matrix?.rows instanceof Map) {
+      const matrix = adjacencyMatrix.matrix;
+      for (const [u, row] of matrix.rows.entries()) {
+        for (let k = 0; k < row.wordIdxs.length; k++) {
+          const baseV = row.wordIdxs[k] << 5;
+          let bits = row.words[k] >>> 0;
+          while (bits !== 0) {
+            const lowestBit = (bits & -bits) >>> 0;
+            const bit = 31 - Math.clz32(lowestBit);
+            const v = baseV + bit;
+            inspectedUndirectedArcCount++;
+            if (u === v) {
+              undirectedSelfLoopCount++;
+            } else if ((matrix.getWord(v, u >> 5) & (1 << (u & 31))) === 0) {
+              asymmetricUndirectedArcCount++;
+            }
+            bits = (bits & (bits - 1)) >>> 0;
+          }
+        }
+      }
+    }
+    const storedUndirectedArcs = Number.isFinite(adjacencyMatrix?.matrix?.edgeCount)
+      ? Number(adjacencyMatrix.matrix.edgeCount)
+      : null;
+    const logicalUndirectedEdges = Number.isFinite(adjacencyMatrix?.edgeCount)
+      ? Number(adjacencyMatrix.edgeCount)
+      : null;
+    const adjacencyIntegrity = {
+      hasMatrix: Boolean(adjacencyMatrix),
+      storedUndirectedArcs,
+      logicalUndirectedEdges,
+      logicalEdgeCountIsInteger: Number.isSafeInteger(logicalUndirectedEdges),
+      inspectedUndirectedArcCount,
+      asymmetricUndirectedArcCount,
+      undirectedSelfLoopCount,
+      symmetricSimpleGraph: Boolean(adjacencyMatrix) &&
+        asymmetricUndirectedArcCount === 0 &&
+        undirectedSelfLoopCount === 0 &&
+        Number.isSafeInteger(logicalUndirectedEdges),
+    };
+
     return {
       totalEvents: events.length,
       bufferOverflow: audit.overflow,
@@ -521,6 +569,7 @@ try {
       tailEvents: events.slice(-100).map((event) => "[" + event.type + "] " + event.msg.slice(0, 800)),
       terminalDomTail: domLines.slice(-80),
       allEvents: events.map((event) => ({ t: event.t, type: event.type, msg: event.msg.slice(0, 1_000) })),
+      adjacencyIntegrity,
       graphGrowth: {
         initialNodeCount: audit.initialGraphNodeCount,
         finalNodeCount: agent.graph?.nodes?.size ?? null,
@@ -555,6 +604,10 @@ try {
         sample.adjacencyDiagnostics?.edgeCountInvariant === true &&
         Number.isFinite(sample.metaprocessMetrics?.density)
       ),
+    adjacencySymmetryAndParity: liveFeed.adjacencyIntegrity?.symmetricSimpleGraph === true &&
+      liveFeed.adjacencyIntegrity?.asymmetricUndirectedArcCount === 0 &&
+      liveFeed.adjacencyIntegrity?.undirectedSelfLoopCount === 0 &&
+      Number.isSafeInteger(liveFeed.adjacencyIntegrity?.logicalUndirectedEdges),
     observationReadOnly,
   };
 
