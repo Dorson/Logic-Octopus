@@ -50,6 +50,20 @@ export class BitwiseAdjacencyMatrix {
     // Phase 430: Bitwise Temporal Firing Causal Lattice
     this.temporalLattice = new BitwiseTemporalCausalLattice(this);
   }
+
+  /**
+   * Number of logical undirected edges. The backing matrix stores each
+   * undirected edge twice (u→v and v→u) to make neighbor scans symmetric.
+   */
+  get edgeCount() {
+    return this.matrix.edgeCount / 2;
+  }
+
+  /** Number of unique forward directed edges. */
+  get dirEdgeCount() {
+    return this.dirMatrix.edgeCount;
+  }
+
   clear() {
     this.matrix.clear();
     this.dirMatrix.clear();
