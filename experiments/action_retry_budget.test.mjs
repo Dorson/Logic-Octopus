@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ActionStreamEngine } from "../src/engine/ActionStreamEngine.js";
 import { ToolForge } from "../src/ToolForge.js";
+import { bus } from "../src/bus.js";
 import { GoalManager } from "../src/cognition/GoalManager.js";
 
 function makeFailingEngine(t, failureResult) {
@@ -32,7 +33,7 @@ function makeFailingEngine(t, failureResult) {
 
   const engine = Object.create(ActionStreamEngine.prototype);
   Object.assign(engine, {
-    agent: { metaprocess: { goalManager } },
+    agent: { autoActCount: 0, metaprocess: { goalManager } },
     actionHistory: [],
     maxActionHistory: 32,
     actionStats: new Map(),
@@ -46,6 +47,9 @@ function makeFailingEngine(t, failureResult) {
 }
 
 test("a failed action receives one canonical retry with numeric retry metadata", async (t) => {
+  const counterEvents = [];
+  const offCounter = bus.on("SYS_ACTION_COUNTER", (event) => counterEvents.push(event));
+  t.after(offCounter);
   const { engine, goal, taskQueue } = makeFailingEngine(t, "Fault: temporary synthetic failure");
 
   await engine.executeActionStream({
@@ -57,6 +61,10 @@ test("a failed action receives one canonical retry with numeric retry metadata",
   }, goal);
 
   assert.equal(taskQueue.length, 1);
+  assert.equal(engine.totalActionsExecuted, 1);
+  assert.equal(engine.agent.autoActCount, 1, "resolved ActionStream tool attempts must update the global Auto Actions counter");
+  assert.equal(counterEvents.at(-1)?.count, 1, "resolved ActionStream tool attempts must emit an immediate UI counter event");
+  assert.equal(counterEvents.at(-1)?.source, "action_stream");
   assert.equal(taskQueue[0][0], "Explore logical context for [deficient]");
   assert.equal(taskQueue[0][1], "retry_budget_probe");
   assert.equal(taskQueue[0][4], 1);
