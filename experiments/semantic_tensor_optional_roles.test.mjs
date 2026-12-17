@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { SDR } from "../src/core/structs.js";
 import { SemanticTensorPathEngine as Tensor } from "../src/cognition/SemanticTensorPathEngine.js";
 
+const MASK32 = 0xffffffff;
+
 const WORDS = 8;
 
 function makeSeededSdr(seed, roleIndex) {
