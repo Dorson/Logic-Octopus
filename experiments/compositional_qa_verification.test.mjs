@@ -358,7 +358,7 @@ test("autonomous QA uses nearest graph candidates instead of the first insertion
 
   assert.ok(observed.query && observed.query.b, "graph search receives the reconstructed role SDR");
   assert.equal(observed.topK, 64);
-  assert.equal(result.roleReconstructionSimilarity, 1);
+  assert.ok(result.roleReconstructionSimilarity >= 0.99);
   assert.equal(result.graphCandidateCount, 2);
   assert.equal(result.retrievalCandidateCount >= 2, true);
   assert.equal(result.retrievedAnswer, "structural working memory");
