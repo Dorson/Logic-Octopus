@@ -16,7 +16,10 @@ import { VM } from "../VM.js";
 import { SDR } from "../core/structs.js";
 import { processManager } from "../core/ProcessManager.js";
 import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
-import { primeGraphMetricBaseline } from "./MetaprocessMetricBaseline.js";
+import {
+  primeGraphMetricBaseline,
+  computeUndirectedGraphDensity,
+} from "./MetaprocessMetricBaseline.js";
 
 export class MetaprocessController {
   constructor(agent) {
@@ -363,10 +366,13 @@ export class MetaprocessController {
           this._lastGraphVersion = this.agent.graph.version;
 
           // Incremental Density
-          this.metrics.density =
-            nodeCount > 0
-              ? BitIntel.adjMatrix.edgeCount / (nodeCount * nodeCount)
-              : 0;
+          const logicalEdgeCount = Number.isFinite(BitIntel?.adjMatrix?.edgeCount)
+            ? BitIntel.adjMatrix.edgeCount
+            : 0;
+          this.metrics.density = computeUndirectedGraphDensity(
+            nodeCount,
+            logicalEdgeCount,
+          );
 
           // Incremental Novelty
           const newNodeCount = nodeCount - this.lastNodeCount;
