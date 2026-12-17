@@ -189,6 +189,9 @@ try {
         reason: String(event.reason || "").slice(0, 500),
         verified: event.verified === true,
         similarity: Number.isFinite(event.similarity) ? event.similarity : null,
+        roleReconstructionSimilarity: Number.isFinite(event.roleReconstructionSimilarity)
+          ? event.roleReconstructionSimilarity
+          : null,
         latencyMs: Number.isFinite(event.latencyMs) ? event.latencyMs : null,
       });
     });
@@ -446,6 +449,17 @@ try {
           counts[status] = (counts[status] || 0) + 1;
           return counts;
         }, {}),
+        roleReconstructionSampleCount: qaAssessments.filter((event) =>
+          Number.isFinite(event.roleReconstructionSimilarity)
+        ).length,
+        meanRoleReconstructionSimilarity: qaAssessments.some((event) =>
+          Number.isFinite(event.roleReconstructionSimilarity)
+        ) ? Number((qaAssessments.filter((event) => Number.isFinite(event.roleReconstructionSimilarity))
+          .reduce((sum, event) => sum + event.roleReconstructionSimilarity, 0) /
+          qaAssessments.filter((event) => Number.isFinite(event.roleReconstructionSimilarity)).length).toFixed(4)) : null,
+        roleReconstructionAtLeast099Count: qaAssessments.filter((event) =>
+          Number.isFinite(event.roleReconstructionSimilarity) && event.roleReconstructionSimilarity >= 0.99
+        ).length,
         meanSimilarity: qaAssessments.some((event) => Number.isFinite(event.similarity))
           ? Number((qaAssessments.filter((event) => Number.isFinite(event.similarity)).reduce((sum, event) => sum + event.similarity, 0) /
             qaAssessments.filter((event) => Number.isFinite(event.similarity)).length).toFixed(4))
