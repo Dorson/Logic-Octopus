@@ -14,6 +14,7 @@ import {
   extractMaskHierarchyQuery,
 } from "../cognition/ProvenanceGate.js";
 import { validateToolArguments, formatMissingToolArguments } from "../cognition/ToolArgumentContract.js";
+import { recordAutomatedAction } from "../agent/AutomatedActionCounter.js";
 
 const MAX_ACTION_TASK_RETRIES = 1;
 
@@ -582,18 +583,7 @@ export class ActionStreamEngine {
       stat.lastResult = resStr.slice(0, 100);
       this.actionStats.set(task.tool, stat);
       this.totalActionsExecuted++;
-      // Keep the global UI counter aligned with ActionStream executions.
-      // Legacy direct-tool paths already update autoActCount independently.
-      if (this.agent) {
-        const previousCount = Number.isSafeInteger(this.agent.autoActCount) && this.agent.autoActCount >= 0
-          ? this.agent.autoActCount
-          : 0;
-        this.agent.autoActCount = Math.min(Number.MAX_SAFE_INTEGER, previousCount + 1);
-        bus.emit("SYS_ACTION_COUNTER", {
-          count: this.agent.autoActCount,
-          source: "action_stream",
-        });
-      }
+      recordAutomatedAction(this.agent, "action_stream");
 
       if (this.agent?.toolAffordances && typeof this.agent.toolAffordances.recordExecution === "function") {
         this.agent.toolAffordances.recordExecution(task.tool, success, performance.now() - startTime);
