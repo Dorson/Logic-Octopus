@@ -302,6 +302,7 @@ export class SleepManager {
           // Abstract into higher-level prototype
           Bitwise.or(node.sdr.b, rawSDR.b, node.sdr.b);
           node.sdr.sparsify(32);
+          this.agent.graph.refreshNodeECC?.(node);
           node.blf = Math.min(0.95, (node.blf || 0.5) + 0.05);
           consolidatedClusters++;
         }
