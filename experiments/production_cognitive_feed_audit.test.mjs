@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
+test("service-worker app-shell cache lookup tolerates Vary metadata on static assets", async () => {
+  const source = await readFile(
+    new URL("../public/sw.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /cache\.match\(request,\s*\{[\s\S]*ignoreSearch:\s*true,[\s\S]*ignoreVary:\s*true/);
+  assert.match(source, /const networkFirst = \[/);
+  assert.match(source, /if \(cached\) return cached/);
+});
+
 test("production cognitive feed audit is observational and cannot mutate live cognition", async () => {
   const source = await readFile(
     new URL("./production_cognitive_feed_audit.mjs", import.meta.url),
