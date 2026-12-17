@@ -323,7 +323,7 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
 });
 
 test("graph SDR mutation call sites refresh parity instead of leaving stale ECC", async () => {
-  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math] = await Promise.all([
+  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax] = await Promise.all([
     readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/BitwiseFuzzyLogicGate.js", import.meta.url), "utf8"),
     readFile(new URL("../src/memory/BitwiseGNN.js", import.meta.url), "utf8"),
@@ -331,6 +331,7 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
     readFile(new URL("../src/cognition/SleepManager.js", import.meta.url), "utf8"),
     readFile(new URL("../src/agent/KnowledgeAbstraction.js", import.meta.url), "utf8"),
     readFile(new URL("../src/engine/MathEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/SyntaxFlywheel.js", import.meta.url), "utf8"),
   ]);
   assert.match(graph, /this\.refreshNodeECC\(node\)/);
   assert.match(graph, /this\.refreshNodeECC\(node\);\s*$/m);
@@ -341,4 +342,5 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.equal((abstraction.match(/this\.agent\.graph\.refreshNodeECC\?\.\(superNode\)/g) || []).length, 3);
   assert.match(graph, /node\.sdr = targetSDR;\s*this\.refreshNodeECC\(node\)/);
   assert.match(math, /numNode\.sdr\.b\.set\(thermoSDR\.b\);\s*agent\.graph\.refreshNodeECC\?\.\(numNode\)/);
+  assert.match(syntax, /node\.sdr = sdr;\s*this\.agent\.graph\.refreshNodeECC\?\.\(node\)/);
 });
