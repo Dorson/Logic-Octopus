@@ -14,6 +14,14 @@ export function summarizeCpuProfile(profile, options = {}) {
   const samples = Array.isArray(profile?.samples) ? profile.samples : [];
   const timeDeltas = Array.isArray(profile?.timeDeltas) ? profile.timeDeltas : [];
   const byId = new Map(nodes.map(node => [node.id, node]));
+  // CDP CPUProfile nodes expose parentage through child-id lists, not a
+  // parent property on each node. Build the reverse map once for sampled stacks.
+  const parentById = new Map();
+  for (const node of nodes) {
+    for (const childId of Array.isArray(node.children) ? node.children : []) {
+      parentById.set(childId, node.id);
+    }
+  }
   const frameStats = new Map();
   const stackStats = new Map();
   let totalSampledTimeUs = 0;
@@ -47,7 +55,8 @@ export function summarizeCpuProfile(profile, options = {}) {
         url: current.url || "(native)",
         lineNumber: Number.isInteger(current.lineNumber) ? current.lineNumber + 1 : null,
       });
-      cursor = cursor.parent ? byId.get(cursor.parent) : null;
+      const parentId = parentById.get(cursor.id);
+      cursor = parentId === undefined ? null : byId.get(parentId);
     }
     chain.reverse();
     const stackKey = chain.map(item =>
