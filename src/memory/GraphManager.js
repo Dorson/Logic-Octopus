@@ -1583,6 +1583,7 @@ export class GraphManager {
         SDR.release(node.sdr);
       }
       node.sdr = targetSDR;
+      this.refreshNodeECC(node);
       this.lshBuckets.insert(node.id, targetSDR);
       this.markDirty(node.id);
     }
