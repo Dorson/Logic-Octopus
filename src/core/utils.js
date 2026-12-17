@@ -694,28 +694,61 @@ export const Sys = {
       }
       syndromes[k] = s;
     }
-    if ((syndromes[0] | syndromes[1] | syndromes[2] | syndromes[3]) === 0)
+
+    if ((syndromes[0] | syndromes[1] | syndromes[2] | syndromes[3]) === 0) {
       return codeword.slice(0, 8);
+    }
+
+    // This decoder only promises single-symbol correction. For one error e
+    // at position i, the syndrome sequence is:
+    // S0=e, S1=e*α^i, S2=e*α^(2i), S3=e*α^(3i).
+    // Therefore α^i = S1/S0 determines the only possible error position.
+    // The previous implementation searched all 12*255 possible (position,
+    // error) pairs and recomputed four syndromes for each candidate. On an
+    // uncorrectable codeword that became a large synchronous CPU spike.
+    const errorMagnitude = syndromes[0];
+    if (errorMagnitude === 0) {
+      return codeword.slice(0, 8);
+    }
+
+    const inverseErrorMagnitude = Sys.GF256_ALOG[
+      (255 - Sys.GF256_LOG[errorMagnitude]) % 255
+    ];
+    const errorLocationValue = Sys.gf256Mul(
+      syndromes[1],
+      inverseErrorMagnitude,
+    );
+
+    let errorPosition = -1;
     for (let i = 0; i < 12; i++) {
-      for (let e = 1; e < 256; e++) {
-        const trial = new Uint8Array(codeword);
-        trial[i] = Sys.gf256Add(trial[i], e);
-        let ok = true;
-        for (let k = 0; k < 4; k++) {
-          let s = 0;
-          for (let j = 0; j < 12; j++) {
-            const alphaPow = Sys.GF256_ALOG[(j * k) % 255];
-            s = Sys.gf256Add(s, Sys.gf256Mul(trial[j], alphaPow));
-          }
-          if (s !== 0) {
-            ok = false;
-            break;
-          }
-        }
-        if (ok) return trial.slice(0, 8);
+      if (Sys.GF256_ALOG[i] === errorLocationValue) {
+        errorPosition = i;
+        break;
       }
     }
-    return codeword.slice(0, 8);
+    if (errorPosition < 0) {
+      return codeword.slice(0, 8);
+    }
+
+    // Reject multi-symbol or otherwise inconsistent syndromes instead of
+    // brute-forcing all possible corrections. This preserves the former
+    // single-symbol correction contract and its abstention behavior.
+    for (let k = 2; k < 4; k++) {
+      const expectedSyndrome = Sys.gf256Mul(
+        errorMagnitude,
+        Sys.GF256_ALOG[(errorPosition * k) % 255],
+      );
+      if (syndromes[k] !== expectedSyndrome) {
+        return codeword.slice(0, 8);
+      }
+    }
+
+    const corrected = new Uint8Array(codeword);
+    corrected[errorPosition] = Sys.gf256Add(
+      corrected[errorPosition],
+      errorMagnitude,
+    );
+    return corrected.slice(0, 8);
   },
   hash: (s) => Sys.wyHash32(s).toString(36),
   murmur3Fmix,
