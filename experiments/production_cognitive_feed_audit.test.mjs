@@ -77,3 +77,21 @@ test("UI renders immediate ActionStream counter events independently of the peri
   assert.match(ui, /ui-auto-acts/);
   assert.match(actionStream, /bus\.emit\("SYS_ACTION_COUNTER"/);
 });
+
+
+test("all action-count producers use the canonical event-emitting counter helper", async () => {
+  const [counter, stream, reasoning, commands] = await Promise.all([
+    readFile(new URL("../src/agent/AutomatedActionCounter.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/ReasoningEngine.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/engine/CommandProcessor.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(counter, /agent\.autoActCount = next/);
+  assert.match(counter, /bus\.emit\("SYS_ACTION_COUNTER"/);
+  assert.match(stream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
+  assert.match(reasoning, /recordAutomatedAction\(this\.agent, "reasoning_engine"\)/);
+  assert.match(commands, /recordAutomatedAction\(this\.agent, "command_processor"\)/);
+  assert.doesNotMatch(stream, /this\.agent\.autoActCount\+\+/);
+  assert.doesNotMatch(reasoning, /this\.agent\.autoActCount\+\+/);
+  assert.doesNotMatch(commands, /this\.agent\.autoActCount\+\+/);
+});
