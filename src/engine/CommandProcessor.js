@@ -1,4 +1,5 @@
 import { ToolForge } from "../ToolForge.js";
+import { recordAutomatedAction } from "../agent/AutomatedActionCounter.js";
 import { SDR } from "../structs.js";
 import { BitIntel } from "../BitIntel.js";
 import { Sys, RNG } from "../utils.js";
@@ -75,7 +76,7 @@ export class CommandProcessor {
     };
     const addToolCmd = (prefixes, toolName, hasArgs = false) => {
       addCmd(prefixes, async (txt, cmd) => {
-        this.agent.autoActCount++;
+        recordAutomatedAction(this.agent, "command_processor");
         const arg = hasArgs ? txt.substring(cmd.length).trim() : "";
         const toolRes = await ToolForge.use(toolName, arg);
         const safeText = (toolRes === null || toolRes === undefined) ? "[No output produced by tool]" : String(toolRes);
@@ -84,7 +85,7 @@ export class CommandProcessor {
     };
     const addSplitToolCmd = (prefixes, toolName, splitRegex) => {
       addCmd(prefixes, async (txt, cmd) => {
-        this.agent.autoActCount++;
+        recordAutomatedAction(this.agent, "command_processor");
         const argStr = txt.substring(cmd.length).trim();
         const parts = argStr.split(splitRegex);
         const arg =
@@ -164,7 +165,7 @@ export class CommandProcessor {
       true,
     );
     addCmd(["repair_tool "], async (txt, cmd) => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       const arg = txt.substring(cmd.length).trim();
       return {
         text: await this.reasoningEngine.toolEvolution.repairTool(arg, []),
@@ -172,7 +173,7 @@ export class CommandProcessor {
       };
     });
     addCmd(["refactor_tool "], async (txt, cmd) => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       const arg = txt.substring(cmd.length).trim();
       return {
         text: await this.reasoningEngine.toolEvolution.refactorTool(arg),
@@ -183,7 +184,7 @@ export class CommandProcessor {
     addCmd(
       ["swarm_resonance ", "hive ", "swarm consensus "],
       async (txt, cmd) => {
-        this.agent.autoActCount++;
+        recordAutomatedAction(this.agent, "command_processor");
         return {
           text: await ToolForge.use(
             "hive_mind_resonance",
@@ -194,7 +195,7 @@ export class CommandProcessor {
       },
     );
     addCmd(["swarm_delta ", "delta "], async (txt, cmd) => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       return {
         text: await ToolForge.use(
           "bit_swarm_delta",
@@ -206,7 +207,7 @@ export class CommandProcessor {
     addCmd(
       ["calculate ", "compute ", "eval ", "math ", "solve "],
       async (txt, cmd) => {
-        if (this.agent) this.agent.autoActCount++;
+        if (this.agent) recordAutomatedAction(this.agent, "command_processor");
         const arg = txt.substring(cmd.length).trim();
         // Route to solveEquation if this is an algebraic equation with an unknown variable
         if (arg.includes("=") && /[a-z]/i.test(arg.replace(/(=|\+|\-|\*|\/|\^|\%)/g, ""))) {
@@ -274,7 +275,7 @@ export class CommandProcessor {
     );
 
     addCmd(["analogy "], async (txt, cmd) => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       const parts = txt.substring(cmd.length).trim().split(/\s+/);
       const arg =
         parts.length >= 3
@@ -284,7 +285,7 @@ export class CommandProcessor {
     });
 
     addCmd(["cluster ", "explore ", "kmeans "], async (txt, cmd) => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       const arg = txt.substring(cmd.length).trim();
       if (/^\d+$/.test(arg) || cmd.trim() === "kmeans") {
         return { text: await ToolForge.use("bit_kmeans", arg), src: "TOOL" };
@@ -340,7 +341,7 @@ export class CommandProcessor {
         "spawn",
       ],
       async (txt, cmd) => {
-        this.agent.autoActCount++;
+        recordAutomatedAction(this.agent, "command_processor");
         const arg = txt.substring(cmd.length).trim();
         QuineEngine.downloadStandaloneApp(this.agent, arg || null);
         return {
@@ -359,19 +360,19 @@ export class CommandProcessor {
     });
 
     addCmd(["benchmark", "bench", "computronium"], async () => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       BitIntel.runBenchmark();
       return { text: "Benchmark initiated. Check system logs.", src: "TOOL" };
     });
 
     addCmd(["export", "export_state", "save_state"], async () => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       (this.agent || (typeof window !== "undefined" ? window.Octopus : null))?.exportState();
       return { text: "Exporting Agent State as binary blob...", src: "TOOL" };
     });
 
     addCmd(["import", "import_state", "load_state"], async () => {
-      this.agent.autoActCount++;
+      recordAutomatedAction(this.agent, "command_processor");
       const targetAgent = this.agent || (typeof window !== "undefined" ? window.Octopus : null);
       const triggerFallback = () => {
         const input = document.createElement("input");
