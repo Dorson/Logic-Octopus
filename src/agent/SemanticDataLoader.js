@@ -479,10 +479,16 @@ export class SemanticDataLoader {
         totalLines > prevState.linesCount &&
         sizeBytes >= prevState.sizeBytes
       );
-      const startLine = isAppendOnlyExpansion ? prevState.linesCount : 0;
-      if (!isAppendOnlyExpansion) this.lexicalIndex.clearSource(fileName);
+      const graphStartLine = isAppendOnlyExpansion ? prevState.linesCount : 0;
+      // A fresh Map has no old postings even when persisted graph state is
+      // already at the previous dictionary version. Rebuild lexical postings
+      // from the file beginning, while graph ingestion can still use the suffix.
+      const lexicalStartLine = isAppendOnlyExpansion && this.lexicalIndex.hasSource(fileName)
+        ? prevState.linesCount
+        : 0;
+      if (lexicalStartLine === 0) this.lexicalIndex.clearSource(fileName);
 
-      const linesToProcess = lines.slice(startLine);
+      const linesToProcess = lines.slice(lexicalStartLine);
       const subTotal = linesToProcess.length;
       let lastYieldTime = performance.now();
 
@@ -529,11 +535,13 @@ export class SemanticDataLoader {
           this.lexicalIndex.addCluster({
             sourceFile: fileName,
             domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
-            lineNumber: startLine + i + 1,
+            lineNumber: lexicalStartLine + i + 1,
             terms: words
           });
           totalLoadedSynonyms += words.length;
-          if (shouldUpdateGraph) this.processCluster(words);
+          if (shouldUpdateGraph && lexicalStartLine + i >= graphStartLine) {
+            this.processCluster(words);
+          }
         }
 
         // Cooperative time slicing: yield every ~10ms to maintain 60fps UI responsiveness without freezing
