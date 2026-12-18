@@ -25,6 +25,7 @@ test("shim repairs only the t binding that is reassigned after the context guard
     "function process(txt) {",
     "  " + BROKEN,
     "  " + GUARD,
+    "    let resolvedIntent = null;",
     "    context = { depth: 0 };",
     "  }",
     "  " + REASSIGN,
@@ -42,7 +43,7 @@ test("shim repairs only the t binding that is reassigned after the context guard
 });
 
 test("shim is idempotent when the targeted binding is already let", async () => {
-  const input = ["function process(txt) {", "  " + FIXED, "  " + GUARD, "  }", "  " + REASSIGN, "}", ""].join("\n");
+  const input = ["function process(txt) {", "  " + FIXED, "  " + GUARD, "    let resolvedIntent = null;", "  }", "  " + REASSIGN, "}", ""].join("\n");
   const fixture = await makeBaseline("state-baseline", input);
   try {
     const result = await normalizeHistoricalBrowserBaseline(fixture.root, "state-baseline");
