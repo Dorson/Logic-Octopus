@@ -2,10 +2,12 @@ import { SDR } from "../core/structs.js";
 import { Sys, Profiler, Bitwise } from "../core/utils.js";
 import { BitIntel } from "../BitIntel.js";
 import { VM } from "../core/VM.js";
+import { SemanticLexicalIndex } from "./SemanticLexicalIndex.js";
 
 export class SemanticDataLoader {
   constructor(agent) {
     this.agent = agent;
+    this.lexicalIndex = new SemanticLexicalIndex();
     this.isLoading = false;
     this.progress = 0;
     this.chunkSize = 15; // Process 15 synonym clusters per micro-batch
@@ -17,6 +19,7 @@ export class SemanticDataLoader {
   }
 
   resetState() {
+    this.lexicalIndex = new SemanticLexicalIndex();
     if (typeof window !== "undefined" && window.localStorage) {
       try {
         window.localStorage.removeItem("semantic_data_files_state");
@@ -38,6 +41,18 @@ export class SemanticDataLoader {
     this.resetState();
     this.isLoading = false;
     return await this.loadAll(onProgress, true);
+  }
+
+  /**
+   * Exact word/sense lookup over the loaded synonym-cluster corpus.
+   * One term may return multiple candidate clusters across domains.
+   */
+  lookupWord(query, options = {}) {
+    return this.lexicalIndex.lookup(query, options);
+  }
+
+  getLexicalIndexStats() {
+    return this.lexicalIndex.getStats();
   }
 
   getLoadedState() {
