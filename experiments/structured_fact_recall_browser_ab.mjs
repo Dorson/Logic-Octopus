@@ -6,6 +6,39 @@ const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
 const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 30000;
 
+async function settleBrowserOperation(operation, label, timeoutMs = 5000) {
+  let timer;
+  const settled = Promise.resolve()
+    .then(operation)
+    .then(
+      () => true,
+      error => {
+        console.error("[fact-memory-ab] " + label + " rejected:", error?.message || error);
+        return true;
+      },
+    );
+  try {
+    return await Promise.race([
+      settled,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function closePageBounded(page, label) {
+  const closed = await settleBrowserOperation(() => page.close(), label);
+  if (!closed) console.warn("[fact-memory-ab] " + label + " exceeded 5000ms; browser-level cleanup will follow.");
+  return closed;
+}
+
+async function closeBrowserBounded(browser) {
+  return settleBrowserOperation(() => browser.close(), "Chromium shutdown");
+}
+
 async function evaluateBounded(page, callback, args, label, timeoutMs) {
   let timer;
   try {
@@ -280,7 +313,7 @@ async function probeBuild(browser, build, url) {
   } catch (error) {
     throw new Error(`${build} build failed during ${phase}: ${error?.message || error}`);
   } finally {
-    await page.close().catch(() => {});
+    await closePageBounded(page, `${build}: page cleanup`);
   }
 }
 
@@ -410,5 +443,9 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  await browser.close();
+  const closed = await closeBrowserBounded(browser);
+  if (!closed) {
+    console.error("[fact-memory-ab] Chromium shutdown exceeded 5000ms after evidence capture; force-exiting with the test result.");
+    process.exit(process.exitCode ?? 0);
+  }
 }
