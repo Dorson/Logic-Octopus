@@ -410,14 +410,6 @@ export class CompositionalQAEngine {
       ineligibleReason = "MISSING_SVO_SLOT";
     } else if (!roles.has("SUBJECT") || !roles.has("VERB") || !roles.has("OBJECT")) {
       ineligibleReason = "NO_EXPLICIT_SVO_TOKEN_ROLES";
-    } else if (
-      HISTORICAL_TEMPORAL_CUE_RE.test(String(sentence)) ||
-      FINITE_PAST_VERBS.has(String(parsed.verb || "").trim().toLowerCase())
-    ) {
-      // The current fact graph and QA unbinders are not time-indexed. A past
-      // claim must not be rewritten into a present-tense query and matched to
-      // a current fact (nor have "formerly" stripped as a harmless adverb).
-      ineligibleReason = "TEMPORAL_SCOPE_UNSUPPORTED";
     } else if (/^(?:i|we|you|they|he|she)\s+(?:must|should|could|may|might|can|will|would|need to|have to)\b/i.test(String(parsed.subject).trim())) {
       // A clause such as "I must explore ..." is not a nominal subject, even
       // when the grammar classifier assigns token roles to a fragment of it.
@@ -445,6 +437,13 @@ export class CompositionalQAEngine {
       // The current tensor unbind methods do not cancel optional modifier/locator
       // components. Do not query a representation known to be contaminated.
       ineligibleReason = "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED";
+    } else if (
+      HISTORICAL_TEMPORAL_CUE_RE.test(String(sentence)) ||
+      FINITE_PAST_VERBS.has(String(parsed.verb || "").trim().toLowerCase())
+    ) {
+      // Current structured facts are not time-indexed. Do not compare a past
+      // claim with a present-tense memory query.
+      ineligibleReason = "TEMPORAL_SCOPE_UNSUPPORTED";
     } else if (
       /ing$/i.test(String(parsed.verb).trim()) ||
       (/ed$/i.test(String(parsed.verb).trim()) &&
