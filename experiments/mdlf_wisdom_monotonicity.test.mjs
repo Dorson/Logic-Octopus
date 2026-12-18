@@ -47,42 +47,66 @@ test("Phase 757 MDLF satisfies all 4 quantitative gates and zero-fill teardown",
   }
 });
 
-test("DialecticSynthesisFlywheel blocks identical paradox spam, re-synthesizes shifted confidences, and syncs wisdom", () => {
-  const mdlfEngine = new MirrorDescentLyapunovFlowEngine();
+test("DialecticSynthesisFlywheel deduplicates context partitions and never awards wisdom for confidence-only changes", () => {
   const mockAgent = {
-    mdlfEngine,
     thoughtSelector: { wisdomScore: 0 },
   };
   const flywheel = new DialecticSynthesisFlywheel(mockAgent);
   mockAgent.dialecticFlywheel = flywheel;
 
-  const t1 = { statement: "wave localization concentrates particle density", context: "coherent regime", confidence: 0.65 };
-  const a1 = { statement: "thermal dispersion spreads particle density", context: "dissipative regime", confidence: 0.62 };
+  const thesis = {
+    statement: "wave localization concentrates particle density",
+    context: "coherent regime",
+    confidence: 0.65,
+  };
+  const antithesis = {
+    statement: "thermal dispersion spreads particle density",
+    context: "dissipative regime",
+    confidence: 0.62,
+  };
 
-  const first = flywheel.synthesizeContradiction(t1, a1, "Physics");
+  const first = flywheel.synthesizeContradiction(thesis, antithesis, "Physics");
   assert.equal(first.duplicateBlocked, false);
-  assert.ok(first.entropyDelta <= 0);
-  assert.ok(first.newWisdom > 0);
-  assert.equal(mockAgent.thoughtSelector.wisdomScore, flywheel.wisdomScore);
+  assert.equal(first.entropyDelta, 0);
+  assert.equal(first.resolutionStatus, "CONTEXT_PARTITIONED");
+  assert.equal(first.epistemicallyResolved, false);
+  assert.equal(first.evidenceGrounded, false);
+  assert.equal(first.newWisdom, 0);
+  assert.equal(mockAgent.thoughtSelector.wisdomScore, 0);
+  assert.equal(flywheel.totalContextPartitions, 1);
 
-  const dup = flywheel.synthesizeContradiction(t1, a1, "Physics");
-  assert.equal(dup.duplicateBlocked, true);
-  assert.equal(dup.entropyDelta, 0);
+  const duplicate = flywheel.synthesizeContradiction(thesis, antithesis, "Physics");
+  assert.equal(duplicate.duplicateBlocked, true);
+  assert.equal(duplicate.entropyDelta, 0);
+  assert.equal(duplicate.newWisdom, 0);
+  assert.equal(flywheel.totalContextPartitions, 1);
 
-  // Materially shifted evidence confidence (>= 0.08 delta) MUST trigger MDLF re-synthesis
-  const shifted = flywheel.synthesizeContradiction(
-    { ...t1, confidence: 0.95 },
-    { ...a1, confidence: 0.35 },
+  // Confidence changes alone are not new evidence and must not reopen a partition.
+  const confidenceOnlyChange = flywheel.synthesizeContradiction(
+    { ...thesis, confidence: 0.95 },
+    { ...antithesis, confidence: 0.35 },
     "Physics"
   );
-  assert.equal(shifted.duplicateBlocked, false);
-  assert.ok(shifted.posteriorEntropy <= first.posteriorEntropy + 1e-6);
-  assert.ok(shifted.newWisdom >= first.newWisdom);
-  assert.equal(mockAgent.thoughtSelector.wisdomScore, flywheel.wisdomScore);
+  assert.equal(confidenceOnlyChange.duplicateBlocked, true);
+  assert.equal(confidenceOnlyChange.entropyDelta, 0);
+  assert.equal(confidenceOnlyChange.newWisdom, 0);
+  assert.equal(flywheel.totalContextPartitions, 1);
 
-  mdlfEngine.destroy();
+  // A genuinely different pair of contexts may create another representational
+  // partition, but context separation still is not factual resolution.
+  const newContextPartition = flywheel.synthesizeContradiction(
+    { ...thesis, context: "high-energy coherent regime" },
+    { ...antithesis, context: "low-energy dissipative regime" },
+    "Physics"
+  );
+  assert.equal(newContextPartition.duplicateBlocked, false);
+  assert.equal(newContextPartition.resolutionStatus, "CONTEXT_PARTITIONED");
+  assert.equal(newContextPartition.epistemicallyResolved, false);
+  assert.equal(newContextPartition.evidenceGrounded, false);
+  assert.equal(newContextPartition.newWisdom, 0);
+  assert.equal(mockAgent.thoughtSelector.wisdomScore, 0);
+  assert.equal(flywheel.totalContextPartitions, 2);
 });
-
 test("DialecticAntiHallucinationEngine honors negation polarity and retrieves late-graph nodes past 32-entry cap", () => {
   const graph = new GraphManager({ grammar: { analyze: () => ({ structure: {} }) } });
   for (let i = 0; i < 80; i++) {
