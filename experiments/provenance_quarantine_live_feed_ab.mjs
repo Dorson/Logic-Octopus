@@ -69,8 +69,7 @@ async function runBrowserProbe(label) {
       window.Octopus.knowledge &&
       window.Octopus.workingMemory &&
       window.Octopus.hierarchical &&
-      window.Octopus.thoughtChain &&
-      window.Octopus.selfTest
+      window.Octopus.thoughtChain
     ),
     null,
     { timeout: 60000 }
