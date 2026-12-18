@@ -107,7 +107,7 @@ jobs:
         run: npm run build
 
       - name: Install Playwright test runner
-        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
 
       - name: Install Chromium
         timeout-minutes: 5
