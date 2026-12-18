@@ -17,6 +17,8 @@ const browser = await chromium.launch({
 const pageErrors = [];
 const failedAppRequests = [];
 const badAppResponses = [];
+const appResourceResponses = [];
+const externalScriptFailures = [];
 const warnings = [];
 
 async function waitForBootedAgent(page, label, timeout = 90000) {
@@ -38,6 +40,8 @@ async function waitForBootedAgent(page, label, timeout = 90000) {
         return {
           readyState: document.readyState,
           url: location.href,
+          title: document.title,
+          uiStatusText: document.getElementById("ui-sys-text")?.textContent?.trim() || null,
           agentAvailable: Boolean(agent),
           booted: agent?._booted ?? null,
           generation: agent?.generation ?? null,
@@ -50,13 +54,31 @@ async function waitForBootedAgent(page, label, timeout = 90000) {
           scriptSources: Array.from(document.scripts)
             .map((script) => script.src)
             .filter(Boolean)
-            .slice(-12)
+            .slice(-12),
+          appResourceTiming: performance.getEntriesByType("resource")
+            .filter((entry) => entry.name.startsWith(location.origin + location.pathname.split("/").slice(0, -1).join("/") + "/"))
+            .slice(-50)
+            .map((entry) => ({
+              url: entry.name,
+              initiatorType: entry.initiatorType,
+              durationMs: Math.round(entry.duration),
+              transferSize: entry.transferSize || 0,
+              decodedBodySize: entry.decodedBodySize || 0,
+            }))
         };
       });
     } catch (snapshotError) {
       snapshot = { snapshotError: snapshotError.message };
     }
     console.error(`[Pages smoke] ${label} readiness snapshot: ${JSON.stringify(snapshot)}`);
+    console.error("[Pages smoke] Boot-time browser signals: " + JSON.stringify({
+      pageErrors: pageErrors.slice(-30),
+      failedAppRequests: failedAppRequests.slice(-30),
+      badAppResponses: badAppResponses.slice(-30),
+      appResourceResponses: appResourceResponses.slice(-50),
+      externalScriptFailures: externalScriptFailures.slice(-20),
+      warnings: warnings.slice(-20),
+    }));
     throw error;
   }
 }
@@ -90,16 +112,24 @@ try {
       failedAppRequests.push(`${request.method()} ${request.url()} :: ${request.failure()?.errorText || "failed"}`);
     } else if (/peerjs/i.test(request.url())) {
       warnings.push(`Optional PeerJS request failed: ${request.url()}`);
+    } else if (["script", "stylesheet", "document"].includes(request.resourceType())) {
+      externalScriptFailures.push(`${request.method()} ${request.url()} :: ${request.failure()?.errorText || "failed"}`);
     }
   });
   page.on("response", (response) => {
     const request = response.request();
     if (
       response.url().startsWith(target) &&
-      ["document", "script", "stylesheet", "manifest", "fetch", "xhr"].includes(request.resourceType()) &&
-      response.status() >= 400
+      ["document", "script", "stylesheet", "manifest", "fetch", "xhr"].includes(request.resourceType())
     ) {
-      badAppResponses.push(`${response.status()} ${response.url()}`);
+      appResourceResponses.push({
+        status: response.status(),
+        type: request.resourceType(),
+        url: response.url(),
+      });
+      if (response.status() >= 400) {
+        badAppResponses.push(`${response.status()} ${response.url()}`);
+      }
     }
   });
 
