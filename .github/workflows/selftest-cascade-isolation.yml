@@ -1,6 +1,16 @@
-name: Self-test cascade isolation regression
+name: Runtime health and diagnostic isolation regression
 
 on:
+  push:
+    branches: [maintenance/runtime-health-isolation-20261218]
+    paths:
+      - "src/agent/RuntimeHealthMonitor.js"
+      - "src/agent/AgentCore.js"
+      - "src/tools/SelfTestTools.js"
+      - "experiments/runtime_health_monitor.test.mjs"
+      - "experiments/selftest_cascade_isolation.test.mjs"
+      - "package.json"
+      - ".github/workflows/selftest-cascade-isolation.yml"
   pull_request:
     branches: [main]
     paths:
@@ -23,7 +33,7 @@ concurrency:
 jobs:
   cascade-isolation:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -42,7 +52,7 @@ jobs:
           node --check experiments/selftest_cascade_isolation.test.mjs
       - name: Run detached cascade and live-publication regressions
         timeout-minutes: 2
-        run: node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs
+        run: npm run test:selftest-cascade-isolation
       - name: Run passive runtime health snapshot regressions
         timeout-minutes: 2
         run: npm run test:runtime-health
