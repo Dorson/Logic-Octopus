@@ -96,6 +96,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:automated-action-counter
 
+      - name: Test KnowledgeManager backpressure against runnable batcher work
+        timeout-minutes: 3
+        run: npm run test:knowledge-ingest-backpressure
+
       - name: Audit source-branch GitHub Pages contract
         run: npm run audit:pages
 
