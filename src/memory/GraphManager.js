@@ -2330,9 +2330,13 @@ export class GraphManager {
       }
 
       const beforeHash = node.sdr.hash();
+      const beforeEcc = node.ecc.slice();
       node.sdr.repairWithParity(node.ecc);
       const afterHash = node.sdr.hash();
-      if (beforeHash !== afterHash) {
+      const parityChanged = node.ecc.some((value, index) => value !== beforeEcc[index]);
+      if (beforeHash !== afterHash || parityChanged) {
+        // A single-symbol error can be confined to a parity byte, leaving the
+        // semantic SDR hash unchanged. Persist repaired parity as well.
         this.markDirty(id);
         repairCount++;
       }
