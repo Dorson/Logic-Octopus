@@ -4,7 +4,9 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - "src/agent/SelfTest.js"
+      - "src/agent/RuntimeHealthMonitor.js"
+      - "src/tools/SelfTestTools.js"
+      - "experiments/runtime_health_monitor.test.mjs"
       - "src/agent/AgentCore.js"
       - "src/memory/GraphManager.js"
       - "src/intel/CascadingBeliefPropagator.js"
@@ -32,7 +34,8 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Check changed JavaScript syntax
         run: |
-          node --check src/agent/SelfTest.js
+          node --check src/agent/RuntimeHealthMonitor.js
+          node --check src/tools/SelfTestTools.js
           node --check src/agent/AgentCore.js
           node --check src/memory/GraphManager.js
           node --check src/intel/CascadingBeliefPropagator.js
@@ -40,6 +43,9 @@ jobs:
       - name: Run detached cascade and live-publication regressions
         timeout-minutes: 2
         run: node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs
+      - name: Run passive runtime health snapshot regressions
+        timeout-minutes: 2
+        run: npm run test:runtime-health
       - name: Install Playwright declarations for repository TypeScript checks
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Type-check candidate
