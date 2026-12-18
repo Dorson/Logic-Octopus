@@ -23,9 +23,22 @@ on:
       - "src/ToolForge.js"
       - "src/tools/LogicTools.js"
       - "experiments/action_argument_contract.test.mjs"
+      - "experiments/structured_memory_self_assessment_integration.test.mjs"
+      - "experiments/compositional_qa_verification.test.mjs"
+      - "src/cognition/CompositionalQAEngine.js"
+      - "src/agent/KnowledgeManager.js"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/cognition-evidence-regressions.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/cognition/CompositionalQAEngine.js"
+      - "src/agent/KnowledgeManager.js"
+      - "experiments/compositional_qa_verification.test.mjs"
+      - "experiments/structured_memory_self_assessment_integration.test.mjs"
+      - ".github/workflows/cognition-evidence-regressions.yml"
+
   workflow_dispatch:
 
 permissions:
@@ -49,6 +62,8 @@ jobs:
           cache: npm
       - name: Install locked repository dependencies
         run: npm ci --no-audit --no-fund
+      - name: Test structured-memory-first internal QA retrieval
+        run: node --test --test-timeout=20000 --test-force-exit experiments/structured_memory_self_assessment_integration.test.mjs
       - name: Prevent internal truth from self-verifying graph claims
         run: npm run test:contextual-truth-scope
       - name: Reject phantom goals and semantic locator pollution
