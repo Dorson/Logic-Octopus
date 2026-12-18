@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
-import { summarizeCpuProfile } from "./async_soak_cpu_profile.mjs";
+import { summarizeCpuProfile, summarizeDebuggerPause } from "./async_soak_cpu_profile.mjs";
 import { createSchedulerBeaconCollector } from "./async_soak_scheduler_beacons.mjs";
 
 const ROOT = process.cwd();
@@ -21,8 +21,66 @@ let page = null;
 let cdpSession = null;
 let cpuProfilerStarted = false;
 let cpuProfilerStopped = false;
+let debuggerEnabled = false;
+let debuggerPauseAttempted = false;
 let taskBeaconCollector = null;
 let taskBeaconInstrumentation = null;
+
+async function captureDebuggerPause(reason) {
+  if (!cdpSession || !debuggerEnabled || debuggerPauseAttempted) return false;
+  debuggerPauseAttempted = true;
+
+  let resolvePaused;
+  let listener;
+  const pausedEvent = new Promise(resolve => { resolvePaused = resolve; });
+  listener = event => resolvePaused(event);
+  cdpSession.on("Debugger.paused", listener);
+
+  try {
+    await withTimeout(
+      () => cdpSession.send("Debugger.pause"),
+      3_000,
+      "CDP debugger pause request"
+    );
+    const paused = await withTimeout(
+      () => pausedEvent,
+      5_000,
+      "CDP debugger paused event"
+    );
+
+    report.debuggerPauseDiagnostics = {
+      ...summarizeDebuggerPause(paused),
+      captureReason: reason,
+      capturedAt: new Date().toISOString(),
+    };
+
+    // Resume immediately after serializing the stack. The profile stop may
+    // still time out if the isolate remains unhealthy, but the diagnostic
+    // capture must not intentionally leave the application paused.
+    await withTimeout(
+      () => cdpSession.send("Debugger.resume"),
+      3_000,
+      "CDP debugger resume"
+    );
+    return true;
+  } catch (error) {
+    report.debuggerPauseDiagnostics = {
+      captureReason: reason,
+      capturedAt: new Date().toISOString(),
+      captureError: error?.stack || error?.message || String(error),
+    };
+    try {
+      await withTimeout(
+        () => cdpSession.send("Debugger.resume"),
+        1_500,
+        "CDP debugger recovery resume"
+      );
+    } catch {}
+    return false;
+  } finally {
+    if (listener) cdpSession.off("Debugger.paused", listener);
+  }
+}
 
 async function stopCpuProfiler(reason) {
   if (!cdpSession || !cpuProfilerStarted || cpuProfilerStopped) return;
@@ -317,6 +375,7 @@ try {
         : [];
       let sequence = 0;
       let wrapped = 0;
+      let heartbeatSequence = 0;
       const send = (phase, taskName, executionId, detail = null) => {
         try {
           const payload = JSON.stringify({
@@ -339,6 +398,14 @@ try {
           }
         } catch {}
       };
+
+      // A low-frequency event-loop heartbeat runs outside the scheduler. If
+      // tasks all report completion but this stops, the renderer is blocked in
+      // an event/timer callback or other work not owned by AutonomousScheduler.
+      const heartbeatTimer = setInterval(() => {
+        send("heartbeat", "eventLoop", "hb-" + (++heartbeatSequence));
+      }, 250);
+      window.__logicOctopusSoakHeartbeatTimer = heartbeatTimer;
 
       for (const task of tasks) {
         if (!task || typeof task.executeFn !== "function" || task.__soakTaskBeaconWrapped) continue;
@@ -428,6 +495,7 @@ try {
       return {
         taskCount: tasks.length,
         wrappedTaskCount: wrapped,
+        eventLoopHeartbeatIntervalMs: 250,
         taskNames: tasks.map(task => String(task?.name || "unnamed")),
         toolDispatcherWrapped: Boolean(ToolForge?.__soakToolBeaconWrapped),
         vfsListWrapped: Boolean(VFS?.__soakListBeaconWrapped),
@@ -535,6 +603,10 @@ try {
       stop() {
         observer.disconnect();
         unsubscribeSelfAwareness();
+        if (window.__logicOctopusSoakHeartbeatTimer) {
+          clearInterval(window.__logicOctopusSoakHeartbeatTimer);
+          window.__logicOctopusSoakHeartbeatTimer = null;
+        }
       },
     };
     }),
@@ -556,6 +628,8 @@ try {
   // is blocked by a synchronous main-thread workload.
   try {
     cdpSession = await page.context().newCDPSession(page);
+    await cdpSession.send("Debugger.enable");
+    debuggerEnabled = true;
     await cdpSession.send("Profiler.enable");
     await cdpSession.send("Profiler.setSamplingInterval", { interval: 10_000 });
     await cdpSession.send("Profiler.start");
@@ -795,7 +869,9 @@ try {
   };
   report.status = Object.values(report.gates).every(Boolean) ? "PASS" : "FAIL";
 } catch (error) {
-  // Stop CDP profiling before attempting a screenshot or other renderer action.
+  // Ask V8 to interrupt the running renderer and publish its current stack.
+  // This is the independent fallback when Profiler.stop cannot respond.
+  await captureDebuggerPause("soak_error");
   await stopCpuProfiler("soak_error");
   report.failures.push({
     stage: "cognitive feed soak",
