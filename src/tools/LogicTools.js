@@ -18,7 +18,7 @@ export function registerLogicTools(forge) {
   forge._nat(
     "fuzzy_logic_verifier",
     (args) => {
-      let concept = String(args ?? "").trim().toLowerCase();
+      let concept = typeof args === "string" ? args.trim().toLowerCase() : "";
       if (!concept) return "Fuzzy Logic Verifier error: Concept name required.";
       const graph = forge.agent?.graph;
       const report = BitwiseFuzzyLogicGate.verifyFuzzyConsistencyAndRecalibrate(concept, graph);
@@ -33,7 +33,7 @@ export function registerLogicTools(forge) {
   forge._nat(
     "fuzzy_evaluate",
     (args) => {
-      let concept = String(args ?? "").trim().toLowerCase();
+      let concept = typeof args === "string" ? args.trim().toLowerCase() : "";
       if (!concept) {
         return "Fault: Missing required argument 'concept' for fuzzy_evaluate.";
       }
