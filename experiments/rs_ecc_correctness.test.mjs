@@ -323,7 +323,7 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
 });
 
 test("graph SDR mutation call sites refresh parity instead of leaving stale ECC", async () => {
-  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax, semanticLoader] = await Promise.all([
+  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax, semanticLoader, agentCore, logicalDeductor, memoryOrchestrator, cascadingBelief] = await Promise.all([
     readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/BitwiseFuzzyLogicGate.js", import.meta.url), "utf8"),
     readFile(new URL("../src/memory/BitwiseGNN.js", import.meta.url), "utf8"),
@@ -333,6 +333,10 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
     readFile(new URL("../src/engine/MathEngine.js", import.meta.url), "utf8"),
     readFile(new URL("../src/engine/SyntaxFlywheel.js", import.meta.url), "utf8"),
     readFile(new URL("../src/agent/SemanticDataLoader.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/intel/LogicalDeductor.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/intel/MemoryOrchestrator.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/intel/CascadingBeliefPropagator.js", import.meta.url), "utf8"),
   ]);
   assert.match(graph, /this\.refreshNodeECC\(node\)/);
   assert.match(graph, /this\.refreshNodeECC\(node\);\s*$/m);
@@ -348,6 +352,12 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.match(graph, /node\.sdr\.moveTowards\(targetNode\.sdr, 0\.1\);\s*this\.refreshNodeECC\(node\)/);
   assert.equal((semanticLoader.match(/\.sdr\.moveTowards\(/g) || []).length, 3);
   assert.equal((semanticLoader.match(/refreshNodeECC\?\.\(/g) || []).length, 3);
+  assert.match(agentCore, /n\.sdr\.moveTowards\(centroidSDR, 0\.05\)[\s\S]{0,100}?this\.graph\.refreshNodeECC\?\.\(n\)/);
+  assert.match(logicalDeductor, /sourceNode\.sdr\.moveTowards\(targetNode\.sdr, 0\.15\);[\s\S]{0,180}?agent\.graph\.refreshNodeECC\?\.\(sourceNode\);[\s\S]{0,80}?agent\.graph\.refreshNodeECC\?\.\(targetNode\)/);
+  assert.match(logicalDeductor, /node\.sdr\.moveTowards\(sourceNode\.sdr, 0\.15\); \/\/ Proven logic upgrades octet weight[\s\S]{0,100}?agent\.graph\.refreshNodeECC\?\.\(node\)/);
+  assert.match(memoryOrchestrator, /node\.sdr\.moveTowards\(targetNode\.sdr, 0\.1\);[\s\S]{0,100}?agent\.graph\.refreshNodeECC\?\.\(node\)/);
+  assert.match(memoryOrchestrator, /sourceNode\.sdr\.moveTowards\(targetNode\.sdr, 0\.2\);[\s\S]{0,180}?agent\.graph\.refreshNodeECC\?\.\(sourceNode\);[\s\S]{0,80}?agent\.graph\.refreshNodeECC\?\.\(targetNode\)/);
+  assert.match(cascadingBelief, /node\.sdr\.setMicroFeature\(1, \(node\.act \|\| 0\) > 0\.8\);[\s\S]{0,180}?graphManager\.refreshNodeECC\?\.\(node\)/);
 });
 
 
