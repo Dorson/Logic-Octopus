@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { collectRuntimeHealthSnapshot } from "../src/agent/RuntimeHealthMonitor.js";
+import { registerSelfTestTools } from "../src/tools/SelfTestTools.js";
 
 test("runtime health snapshot reports production metrics without mutating agent state", () => {
   const nodes = new Map([["a", {}], ["b", {}]]);
@@ -78,4 +79,31 @@ test("runtime health snapshot handles partially initialized and unavailable agen
   const missing = collectRuntimeHealthSnapshot(null);
   assert.equal(missing.status, "unavailable");
   assert.deepEqual(missing.warnings, ["AGENT_UNAVAILABLE"]);
+});
+
+test("legacy diagnostic tool names return passive snapshots rather than running a suite", async () => {
+  const registered = new Map();
+  const forge = {
+    agent: {
+      graph: { nodes: new Map([["fixture", {}]]) },
+      metaprocess: { metrics: { entropy: 0.2, load: 0.1 } },
+    },
+    _nat(name, fn, description, argsDef, preConditions, postConditions, category) {
+      registered.set(name, { fn, description, category });
+    },
+  };
+  registerSelfTestTools(forge);
+
+  for (const name of ["self_test_run", "run_self_diagnostics"]) {
+    const tool = registered.get(name);
+    assert.equal(typeof tool?.fn, "function");
+    assert.equal(tool.category, "TEST");
+    const result = JSON.parse(await tool.fn({ mode: "full" }));
+    assert.equal(result.readOnly, true);
+    assert.equal(result.graphNodeCount, 1);
+    assert.equal(result.status, "healthy");
+    assert.match(tool.description, /read-only/i);
+    assert.doesNotMatch(tool.description, /run full|write to memory/i);
+  }
+  assert.equal(registered.size, 2);
 });
