@@ -252,3 +252,46 @@ test("SemanticDataLoader incrementally indexes appended clusters and rebuilds ed
   assert.equal(loader.lookupWord("radiant").length, 1);
   assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
 });
+
+
+test("fresh loader with persisted graph state indexes the old prefix and appended suffix", async () => {
+  const fileName = "dictionary_core.txt";
+  const previousContents = [
+    "happy,pleased,glad,joyful",
+    "bright,intelligent,clever,smart"
+  ].join("\n");
+  const appendedContents = previousContents + "\ncalm,tranquil,serene,peaceful";
+  const savedState = {
+    [fileName]: {
+      linesCount: 2,
+      sizeBytes: previousContents.length,
+      mtimeMs: 100,
+      lastLoadedAt: 123
+    }
+  };
+  const graphCalls = [];
+  const agent = { graph: { nodes: { size: 500 } } };
+  const loader = new SemanticDataLoader(agent);
+  loader.fetchManifest = async () => [{
+    name: fileName,
+    linesCount: 3,
+    sizeBytes: appendedContents.length,
+    mtimeMs: 200
+  }];
+  loader.fetchFileContent = async () => appendedContents;
+  loader.getLoadedState = () => ({ ...savedState });
+  loader.saveLoadedState = state => {
+    for (const [key, value] of Object.entries(state)) savedState[key] = value;
+  };
+  loader.processCluster = words => graphCalls.push([...words]);
+  loader.yieldControl = async () => {};
+
+  await loader.loadAll();
+
+  assert.equal(loader.lookupWord("happy").length, 1);
+  assert.equal(loader.lookupWord("smart").length, 1);
+  assert.equal(loader.lookupWord("peaceful").length, 1);
+  assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
+  assert.equal(graphCalls.length, 1, "only the newly appended graph cluster should be re-ingested");
+  assert.deepEqual(graphCalls[0], ["calm", "tranquil", "serene", "peaceful"]);
+});
