@@ -543,7 +543,7 @@ export class SemanticDataLoader {
       // Rebuild this source's lexical postings from the complete file version.
       // Graph ingestion can still process only the appended suffix; the Map
       // rebuild is a source-update operation, never part of exact lookup.
-      this.lexicalIndex.clearSource(fileName);
+      if (!lexicalIndexReady) this.lexicalIndex.clearSource(fileName);
       const linesToProcess = lines;
       const subTotal = linesToProcess.length;
       let lastYieldTime = performance.now();
