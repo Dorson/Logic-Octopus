@@ -118,7 +118,11 @@ function runProductionQuery(fixture, { candidatePool = null, useFullGraph = fals
   const wallTimeMs = performance.now() - startedAt;
 
   const graphLabels = new Set(fixture.entries.map(([, node]) => node.lbl));
-  const observedCandidates = [...new Set(observedSimHashInputs.filter(label => graphLabels.has(label)))];
+  // The production path hashes three source-fact roles and two query anchors
+  // before scoring graph candidates. Exclude those five setup calls so the
+  // expected object in the sentence tensor is never mistaken for a candidate.
+  const candidateScoringInputs = observedSimHashInputs.slice(5);
+  const observedCandidates = [...new Set(candidateScoringInputs.filter(label => graphLabels.has(label)))];;
 
   return {
     bestMatchConcept: result.bestMatchConcept,
