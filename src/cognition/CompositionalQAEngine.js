@@ -3,6 +3,121 @@ import { bus } from "../bus.js";
 import { BitwiseGrammarClassifier, bitwiseGrammarClassifier } from "./BitwiseGrammarClassifier.js";
 import { SemanticTensorPathEngine, semanticTensorPathEngine } from "./SemanticTensorPathEngine.js";
 
+const FINITE_PAST_VERBS = new Set([
+  "generated", "constrained", "modulated", "established", "triggered",
+  "produced", "created", "measured", "reduced", "caused", "connected",
+  "preserved", "transformed", "enabled", "influenced", "regulated",
+  "reconciled", "synthesized", "sustained", "determined", "accelerated",
+]);
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^$()|[\]\\]/g, (character) => "\\" + character);
+}
+
+/**
+ * Converts known generated presentation wrappers to a core SVO clause.
+ * The original assertion is retained for audit. Only explicit presentation
+ * labels and recognizable adjuncts unsupported by the triple unbinder are
+ * removed; no semantic roles or answers are inferred.
+ */
+export function normalizeAssertionCoreClause(assertion, classifier) {
+  let clause = String(assertion || "").trim();
+  const removedPresentationLabels = [];
+  const removedLeadingClauses = [];
+  const removedModifiers = [];
+  let removedLocator = "";
+
+  const labels = [
+    { name: "internally_supported_hypothesis", pattern: /^\s*internally supported hypothesis\s*:\s*/i },
+    { name: "conceptual_analogy", pattern: /^\s*conceptual analogy\s*:\s*/i },
+    { name: "candidate_dialectic_synthesis", pattern: /^\s*candidate dialectic synthesis\s*\(\s*not factually resolved\s*\)\s*:\s*/i },
+  ];
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    let matched = false;
+    for (const label of labels) {
+      if (label.pattern.test(clause)) {
+        clause = clause.replace(label.pattern, "").trim();
+        removedPresentationLabels.push(label.name);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) break;
+  }
+
+  const coherenceAnnotation = clause.match(/\s*\((?:cloud coherence|internal cloud coherence):[^)]*\)/i);
+  if (coherenceAnnotation) removedPresentationLabels.push("internal_cloud_coherence");
+  clause = clause.replace(/\s*\((?:cloud coherence|internal cloud coherence):[^)]*\)/gi, "");
+
+  const decisionAnnotation = clause.match(/\s+Decision reached via\s+[^.?!]+\.?\s*$/i);
+  if (decisionAnnotation) removedPresentationLabels.push("decision_reached_via");
+  clause = clause.replace(/\s+Decision reached via\s+[^.?!]+\.?\s*$/i, "").trim();
+
+  const leadingFrame = clause.match(/^\s*(?:by|in relation to|given|through|based on|according to)\b[^,]{1,180},\s*/i);
+  if (leadingFrame && clause.length > leadingFrame[0].length + 8) {
+    removedLeadingClauses.push(leadingFrame[0].trim().replace(/,$/, ""));
+    clause = clause.slice(leadingFrame[0].length).trim();
+  }
+
+  const consequence = clause.search(/\s+(?:consequently|additionally|therefore|moreover),\s+/i);
+  if (consequence > 0) clause = clause.slice(0, consequence).trim();
+  clause = clause.replace(/[.!?]+$/, "").trim();
+
+  let parsed = classifier.classifySentence(clause);
+  const modifierTokens = Array.isArray(parsed?.tokens)
+    ? parsed.tokens.filter((token) => String(token?.role || "").toUpperCase() === "MODIFIER")
+    : [];
+
+  for (const token of modifierTokens) {
+    const word = String(token?.word || "").trim();
+    if (!word || !(word.toLowerCase().endsWith("ly") || word.toLowerCase() === "also")) continue;
+    const pattern = new RegExp("(^|\\s)" + escapeRegExp(word) + "(?=\\s|$)", "gi");
+    if (pattern.test(clause)) {
+      clause = clause.replace(pattern, "$1").replace(/\s+/g, " ").trim();
+      removedModifiers.push(word);
+    }
+  }
+  if (removedModifiers.length > 0) parsed = classifier.classifySentence(clause);
+
+  const locator = String(parsed?.locator || "").trim();
+  if (locator) {
+    const prepositions = "across|in|on|at|through|within|during|between|into|onto|from";
+    const locatorPattern = new RegExp("\\s+(?:" + prepositions + ")\\s+" +
+      escapeRegExp(locator).replace(/\s+/g, "\\s+") + "$", "i");
+    const match = clause.match(locatorPattern);
+    if (match) {
+      removedLocator = match[0].trim();
+      clause = clause.slice(0, match.index).trim();
+      parsed = classifier.classifySentence(clause);
+    }
+  }
+
+  const rhetoricalLocator = clause.match(/\s+(?:relative\s+to|via)\s+[^,.;!?]+$/i);
+  if (rhetoricalLocator) {
+    removedLocator = [removedLocator, rhetoricalLocator[0].trim()].filter(Boolean).join(" | ");
+    clause = clause.slice(0, rhetoricalLocator.index).trim();
+    parsed = classifier.classifySentence(clause);
+  }
+
+  return {
+    originalAssertion: String(assertion || ""),
+    primaryClause: clause,
+    parsed,
+    removedPresentationLabels,
+    removedLeadingClauses,
+    removedModifiers,
+    removedLocator,
+    reconstructionScope: (
+      removedPresentationLabels.length ||
+      removedLeadingClauses.length ||
+      removedModifiers.length ||
+      removedLocator
+    ) ? "CORE_SVO" : "FULL_ASSERTION",
+  };
+}
+
+
 /**
  * CompositionalQAEngine
  * 
@@ -273,13 +388,9 @@ export class CompositionalQAEngine {
       return null;
     }
 
-    const primaryClause = sentence
-      .replace(/\s*\(Cloud Coherence:[^)]*\)/gi, "")
-      .replace(/\s*Decision reached via\s+[^.?!]+\.?/gi, "")
-      .trim()
-      .replace(/[.!?]+$/, "");
-
-    const parsed = this.classifier.classifySentence(primaryClause || sentence);
+    const normalized = normalizeAssertionCoreClause(sentence, this.classifier);
+    const primaryClause = normalized.primaryClause;
+    const parsed = normalized.parsed;
     const roles = new Set(
       (Array.isArray(parsed?.tokens) ? parsed.tokens : [])
         .map((token) => String(token?.role || "").toUpperCase()),
@@ -303,8 +414,13 @@ export class CompositionalQAEngine {
       // The current tensor unbind methods do not cancel optional modifier/locator
       // components. Do not query a representation known to be contaminated.
       ineligibleReason = "OPTIONAL_ROLE_UNBINDING_NOT_SUPPORTED";
-    } else if (/(?:ed|ing)$/i.test(String(parsed.verb).trim())) {
-      // The heuristic parser may label participles/gerunds as finite verbs.
+    } else if (
+      /ing$/i.test(String(parsed.verb).trim()) ||
+      (/ed$/i.test(String(parsed.verb).trim()) &&
+        !FINITE_PAST_VERBS.has(String(parsed.verb).trim().toLowerCase()))
+    ) {
+      // Gerunds/participles remain ineligible. A small explicit set of common
+      // active past-tense verbs is permitted when the parser found full S/V/O.
       ineligibleReason = "AMBIGUOUS_NONFINITE_VERB";
     } else if (/^(?:is|are|was|were|be)$/i.test(String(parsed.verb).trim())) {
       ineligibleReason = "COPULAR_QUESTION_FORM_NOT_SUPPORTED";
@@ -318,6 +434,12 @@ export class CompositionalQAEngine {
     if (ineligibleReason) {
       return emitAssessment({
         assertion: sentence,
+        normalizedAssertion: primaryClause,
+        reconstructionScope: normalized.reconstructionScope,
+        removedPresentationLabels: normalized.removedPresentationLabels,
+        removedLeadingClauses: normalized.removedLeadingClauses,
+        removedModifiers: normalized.removedModifiers,
+        removedLocator: normalized.removedLocator,
         question: "",
         expectedAnswer: parsed?.object || "",
         retrievedAnswer: "",
@@ -341,6 +463,27 @@ export class CompositionalQAEngine {
         goes: "go",
         focuses: "focus",
         gases: "gas",
+        generated: "generate",
+        constrained: "constrain",
+        modulated: "modulate",
+        established: "establish",
+        triggered: "trigger",
+        produced: "produce",
+        created: "create",
+        measured: "measure",
+        reduced: "reduce",
+        caused: "cause",
+        connected: "connect",
+        preserved: "preserve",
+        transformed: "transform",
+        enabled: "enable",
+        influenced: "influence",
+        regulated: "regulate",
+        reconciled: "reconcile",
+        synthesized: "synthesize",
+        sustained: "sustain",
+        determined: "determine",
+        accelerated: "accelerate",
       };
       if (irregular[v]) return irregular[v];
       if (v.endsWith("ies") && v.length > 4) return v.slice(0, -3) + "y";
@@ -361,6 +504,12 @@ export class CompositionalQAEngine {
     if (!baseVerb || /\s/.test(baseVerb)) {
       return emitAssessment({
         assertion: sentence,
+        normalizedAssertion: primaryClause,
+        reconstructionScope: normalized.reconstructionScope,
+        removedPresentationLabels: normalized.removedPresentationLabels,
+        removedLeadingClauses: normalized.removedLeadingClauses,
+        removedModifiers: normalized.removedModifiers,
+        removedLocator: normalized.removedLocator,
         question: "",
         expectedAnswer: parsed.object,
         retrievedAnswer: "",
@@ -401,11 +550,11 @@ export class CompositionalQAEngine {
         return emitAssessment({
           assertion: sentence,
           normalizedAssertion: primaryClause,
-
-
-
-
-
+          reconstructionScope: normalized.reconstructionScope,
+          removedPresentationLabels: normalized.removedPresentationLabels,
+          removedLeadingClauses: normalized.removedLeadingClauses,
+          removedModifiers: normalized.removedModifiers,
+          removedLocator: normalized.removedLocator,
           question,
           expectedAnswer: expected,
           retrievedAnswer: "",
@@ -443,11 +592,11 @@ export class CompositionalQAEngine {
           return emitAssessment({
             assertion: sentence,
             normalizedAssertion: primaryClause,
-  
-  
-  
-  
-  
+            reconstructionScope: normalized.reconstructionScope,
+            removedPresentationLabels: normalized.removedPresentationLabels,
+            removedLeadingClauses: normalized.removedLeadingClauses,
+            removedModifiers: normalized.removedModifiers,
+            removedLocator: normalized.removedLocator,
             question,
             expectedAnswer: expected,
             retrievedAnswer,
@@ -522,14 +671,30 @@ export class CompositionalQAEngine {
       this.successfulInternalConsistencyChecks++;
     }
 
+    const hasRetrievedAnswer = normalize(res.bestMatchConcept).length > 0;
+    const verificationStatus = internallyConsistent
+      ? "INTERNAL_CONSISTENCY_ONLY"
+      : !hasRetrievedAnswer
+        ? "INTERNAL_RETRIEVAL_EMPTY"
+        : !retrievalMatchesExpected
+          ? "INTERNAL_RETRIEVAL_MISMATCH"
+          : "INTERNAL_RETRIEVAL_LOW_CONFIDENCE";
+    const reason = internallyConsistent
+      ? "A strong exact tensor reconstruction supports internal consistency only; it is not independent evidence of external truth."
+      : !hasRetrievedAnswer
+        ? "The tensor retrieval returned no answer for the parsed object role; no internal consistency can be claimed."
+        : !retrievalMatchesExpected
+          ? "The tensor retrieval returned a different concept than the parsed object role; this is an internal retrieval mismatch, not a contradiction in prior structured memory."
+          : "The retrieved concept matches the parsed object role, but the tensor similarity is below the internal-consistency threshold; treat it as low-confidence retrieval.";
+
     return emitAssessment({
       assertion: sentence,
       normalizedAssertion: primaryClause,
-
-
-
-
-
+      reconstructionScope: normalized.reconstructionScope,
+      removedPresentationLabels: normalized.removedPresentationLabels,
+      removedLeadingClauses: normalized.removedLeadingClauses,
+      removedModifiers: normalized.removedModifiers,
+      removedLocator: normalized.removedLocator,
       question,
       expectedAnswer: expected,
       retrievedAnswer: res.bestMatchConcept,
@@ -537,9 +702,9 @@ export class CompositionalQAEngine {
       retrievalMatchesExpected,
       internallyConsistent,
       independentEvidence: false,
-      verificationStatus: "INTERNAL_CONSISTENCY_ONLY",
+      verificationStatus,
       verified: false,
-      reason: "Internal tensor reconstruction is not independent evidence of external truth.",
+      reason,
       similarity: res.similarity,
       latencyMs: res.latencyMs,
       retrievalSource: "tensor",
