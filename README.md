@@ -64,6 +64,10 @@ npm run dev
 
 Navigate to `http://localhost:3000` in your browser.
 
+The development server binds to `127.0.0.1` by default. Its self-editing API is local-only, uses a same-origin HttpOnly session cookie, and only permits JavaScript/TypeScript source files under `src/`. The API is disabled in production. Do not expose a development server to an untrusted network.
+
+An optional `DEV_SECRET` override must be at least 32 characters; otherwise the server generates a fresh random session token for that process.
+
 To verify code quality and build for production:
 ```bash
 # Lint & TypeScript validation
