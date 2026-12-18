@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SemanticLexicalIndex, normalizeLexicalTerm } from "../src/agent/SemanticLexicalIndex.js";
 import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
+import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
 import { VFS } from "../src/vfs.js";
 
 test("normalization is Unicode-aware and unifies punctuation and compound separators", () => {
@@ -294,4 +295,79 @@ test("fresh loader with persisted graph state indexes the old prefix and appende
   assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
   assert.equal(graphCalls.length, 1, "only the newly appended graph cluster should be re-ingested");
   assert.deepEqual(graphCalls[0], ["calm", "tranquil", "serene", "peaceful"]);
+});
+
+
+test("forageUnknowns uses ranked lexical candidates without treating them as definitions", async t => {
+  const originalRead = VFS.read;
+  const originalWrite = VFS.write;
+  let vfsWrites = 0;
+  let broadGraphScans = 0;
+  let graphAdds = 0;
+
+  VFS.read = async () => null;
+  VFS.write = async () => {
+    vfsWrites++;
+    return true;
+  };
+  t.after(() => {
+    VFS.read = originalRead;
+    VFS.write = originalWrite;
+  });
+
+  const candidateIndex = new SemanticLexicalIndex();
+  candidateIndex.addCluster({
+    sourceFile: "dictionary_physics.txt",
+    domain: "physics",
+    lineNumber: 14,
+    terms: ["quasiflux", "electrical flow", "charge transfer"]
+  });
+  candidateIndex.addCluster({
+    sourceFile: "dictionary_finance_fintech.txt",
+    domain: "finance fintech",
+    lineNumber: 22,
+    terms: ["quasiflux", "capital movement", "asset transfer"]
+  });
+
+  const engine = Object.create(FocusedThoughtChainEngine.prototype);
+  engine.learningDesires = [];
+  engine._wikiForageCache = new Map();
+  engine.agent = {
+    _offline: true,
+    graph: {
+      nodes: {
+        get: () => undefined,
+        values: () => {
+          broadGraphScans++;
+          throw new Error("broad graph scan should be bypassed when exact lexical candidates exist");
+        }
+      },
+      add: () => {
+        graphAdds++;
+        return null;
+      }
+    },
+    semanticDataLoader: {
+      lookupWord: (query, options) => candidateIndex.lookup(query, options)
+    }
+  };
+
+  const [result] = await engine.forageUnknowns([
+    { word: "quasiflux" }
+  ], "electrical physics context");
+
+  assert.equal(result.resolved, false, "synonym-cluster membership is not a definition");
+  assert.equal(result.source, "lexical_dictionary_candidates");
+  assert.equal(result.lexicalCandidates.length, 2);
+  assert.equal(result.lexicalCandidates[0].domain, "physics");
+  assert.match(result.definition, /Frontier concept/);
+  assert.equal(broadGraphScans, 0);
+  assert.equal(graphAdds, 0, "lexical candidates must not create protected graph facts");
+  assert.equal(engine.learningDesires.length, 1);
+
+  const [step] = engine.orderStratifiedChain([], [], [result]);
+  assert.match(step.premise, /Lexical candidates \(synonym clusters, not definitions\)/);
+  assert.match(step.premise, /physics/);
+  assert.match(step.premise, /finance fintech/);
+  assert.equal(vfsWrites, 1, "only the existing bounded learning-desire snapshot may be written");
 });
