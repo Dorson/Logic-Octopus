@@ -3,11 +3,16 @@ import { Sys, Profiler, Bitwise } from "../core/utils.js";
 import { BitIntel } from "../BitIntel.js";
 import { VM } from "../core/VM.js";
 import { SemanticLexicalIndex } from "./SemanticLexicalIndex.js";
+import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
+
+const LEXICAL_INDEX_CACHE_PATH = "/memory/semantic_lexical_index.json";
 
 export class SemanticDataLoader {
   constructor(agent) {
     this.agent = agent;
     this.lexicalIndex = new SemanticLexicalIndex();
+    this.lexicalIndexManifestKey = null;
     this.isLoading = false;
     this.progress = 0;
     this.chunkSize = 15; // Process 15 synonym clusters per micro-batch
@@ -20,6 +25,7 @@ export class SemanticDataLoader {
 
   resetState() {
     this.lexicalIndex = new SemanticLexicalIndex();
+    this.lexicalIndexManifestKey = null;
     if (typeof window !== "undefined" && window.localStorage) {
       try {
         window.localStorage.removeItem("semantic_data_files_state");
@@ -54,6 +60,28 @@ export class SemanticDataLoader {
   getLexicalIndexStats() {
     return this.lexicalIndex.getStats();
   }
+
+  _buildLexicalManifestKey(filesToLoad) {
+    if (!Array.isArray(filesToLoad) || filesToLoad.length === 0) return null;
+    const entries = [];
+    for (const item of filesToLoad) {
+      if (!item || typeof item !== "object" || typeof item.name !== "string" ||
+          !Number.isFinite(item.linesCount) ||
+          !Number.isFinite(item.sizeBytes) ||
+          !Number.isFinite(item.mtimeMs)) {
+        return null;
+      }
+      entries.push([
+        item.name,
+        item.linesCount,
+        item.sizeBytes,
+        item.mtimeMs
+      ]);
+    }
+    entries.sort((left, right) => left[0].localeCompare(right[0]));
+    return JSON.stringify(entries);
+  }
+
 
   getLoadedState() {
     let state = {};
