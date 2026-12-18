@@ -226,6 +226,6 @@ test("fuzzy evaluation and verification withhold empty concepts before graph loo
   const graphLookupIndex = evaluation.indexOf("forge.agent?.graph?.nodes?.get(Sys.hash(concept))");
   assert.ok(emptyGuardIndex >= 0 && graphLookupIndex > emptyGuardIndex,
     "blank concepts must be rejected before the graph is queried");
-  assert.match(evaluation, /Concept \\[\$\\{concept\\}\\] is unknown/,
+  assert.match(evaluation, /Concept \[\$\{concept\}\] is unknown/,
     "non-empty concepts absent from the graph should retain the ordinary unknown-concept response");
 });
