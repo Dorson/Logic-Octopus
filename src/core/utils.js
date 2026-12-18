@@ -350,6 +350,19 @@ export const Sys = {
       }
     });
   },
+  // A true task-boundary yield for backpressure loops. scheduler.yield() may
+  // resume at elevated priority; a timer task lets MessageChannel/timer-driven
+  // batcher work run before the producer checks the queue again.
+  yieldToTaskBoundary: (checkpointName = null) => {
+    if (checkpointName) {
+      try {
+        if (typeof freezeDetector !== "undefined" && freezeDetector && typeof freezeDetector.markCheckpoint === "function") {
+          freezeDetector.markCheckpoint(checkpointName);
+        }
+      } catch (e) {}
+    }
+    return new Promise((resolve) => setTimeout(resolve, 10));
+  },
   checkpoint: (checkpointName) => {
     if (checkpointName) {
       try {
