@@ -65,6 +65,9 @@ test("full-app soak instruments scheduler, detached tools, and synchronous VFS l
   assert.match(source, /schedulerTaskBeaconDiagnostics/);
   assert.match(source, /cdpSession\.send\("Debugger\.pause"\)/);
   assert.match(source, /summarizeDebuggerPause\(paused\)/);
+  assert.match(source, /Debugger\.evaluateOnCallFrame/);
+  assert.match(source, /pausedFrameState/);
+  assert.match(source, /runnableQueueDepth/);
 });
 
 
