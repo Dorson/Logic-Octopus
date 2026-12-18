@@ -11,10 +11,10 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * Key Principles:
  * 1. Single Unified Thought Log (/memory/thought_log.txt):
  *    - Replaces wasteful individual thought files in /artifacts/ with a single FIFO rolling log.
- *    - Strictly enforces a maximum of 1,000 thoughts (FIFO pruning) to prevent memory bloat.
+ *    - Strictly enforces a maximum of 1,000 thoughts and 2,048 characters per entry (FIFO pruning) to prevent memory bloat.
  * 2. Self-Reasoning Scratchpad (/memory/scratchpad.txt):
  *    - Maintained as the dedicated, clean file for active trains of thought and chain-of-thought self-reasoning.
- *    - Automatically pruned and compacted via FIFO principles.
+ *    - Automatically pruned and compacted via FIFO principles, with each entry capped at 2,048 characters.
  * 3. Thought Trend Analysis & Self-Aware Conclusions:
  *    - Analyzes the recent rolling window of 1,000 thoughts for topic frequency, cognitive momentum,
  *      and semantic coherence, synthesizing articulate conclusions regarding the agent's mental trajectory.
