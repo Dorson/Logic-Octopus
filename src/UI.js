@@ -256,21 +256,15 @@ export const UI = {
     });
   },
   _updActionCount(count) {
-    if (!Number.isSafeInteger(count) || count < 0 || !window.requestAnimationFrame) return;
-    // Coalesce bursts from ActionStream, reasoning, and command dispatch into
-    // one pending paint. The latest monotonic count wins; no intermediate count
-    // needs its own animation-frame callback.
-    this._pendingActionCount = count;
-    if (this._actionCountFramePending) return;
-    this._actionCountFramePending = true;
-    requestAnimationFrame(() => {
-      this._actionCountFramePending = false;
-      const value = String(this._pendingActionCount);
-      const compact = document.getElementById("ui-auto-acts");
-      const detailed = document.getElementById("ui-auto-acts-mind");
-      if (compact) compact.textContent = value;
-      if (detailed) detailed.textContent = value;
-    });
+    if (!Number.isSafeInteger(count) || count < 0) return;
+    // This is a tiny text-only telemetry update, not a layout-heavy render.
+    // Write synchronously so the visible counter is coherent with the model
+    // before the next browser task or read-only audit sample.
+    const value = String(count);
+    const compact = document.getElementById("ui-auto-acts");
+    const detailed = document.getElementById("ui-auto-acts-mind");
+    if (compact) compact.textContent = value;
+    if (detailed) detailed.textContent = value;
   },
   _updMetrics({ st, cu, co, pr, bor, ent, nd, shf, bdg, state, fit, aa }) {
     if (!window.requestAnimationFrame) return;
