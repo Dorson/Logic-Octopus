@@ -263,7 +263,7 @@ jobs:
         run: npm run build
       - name: Upload locator-pairing evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fact-locator-pairing-browser-ab
           path: |

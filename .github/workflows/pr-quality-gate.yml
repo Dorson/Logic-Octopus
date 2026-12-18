@@ -25,7 +25,7 @@ concurrency:
 jobs:
   sequential-quality-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -44,9 +44,6 @@ jobs:
       - name: Audit the source-branch GitHub Pages contract
         timeout-minutes: 2
         run: npm run audit:pages
-      - name: Install Playwright declarations for the current TypeScript project
-        timeout-minutes: 3
-        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
       - name: Type-check candidate
         timeout-minutes: 5
         run: npm run lint

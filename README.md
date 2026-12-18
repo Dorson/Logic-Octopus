@@ -80,6 +80,21 @@ npm run build
 npm run start
 ```
 
+
+## Developer test and CI workflow
+
+Before proposing a change, run the focused deterministic suite and logic benchmarks:
+
+```bash
+npm run test:unit
+npm run test:logic-benchmarks
+npm run audit:pages
+npm run lint
+npm run build
+```
+
+Pull requests use one sequential quality gate. The production Pages/Chromium/cognitive-feed audit runs on relevant pushes to `main` or by manual dispatch. Expensive pinned-baseline browser A/B experiments are manual-only. See [CI signal efficiency](./docs/CI_SIGNAL_EFFICIENCY.md) and [experiment guidance](./experiments/README.md).
+
 ## GitHub Pages deployment
 
 The source-branch deployment is served below the repository path (for example, `/<repository>/`), not from the domain root. Keep app, service-worker, PWA, and semantic-data URLs relative to the application base.
