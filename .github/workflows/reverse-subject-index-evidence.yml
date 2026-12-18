@@ -7,6 +7,7 @@ on:
     paths:
       - "experiments/reverse_subject_relation_index.mjs"
       - "experiments/reverse_subject_relation_index.test.mjs"
+      - "experiments/reverse_subject_relation_index_benchmark.mjs"
       - ".github/workflows/reverse-subject-index-evidence.yml"
   pull_request:
     branches: [main]
@@ -41,5 +42,19 @@ jobs:
           node --check experiments/reverse_subject_relation_index.test.mjs
       - name: Compare indexed and full-scan answers across semantic edge cases
         run: node --test --test-timeout=20000 --test-force-exit experiments/reverse_subject_relation_index.test.mjs
+      - name: Benchmark indexed queries against the full-scan oracle
+        env:
+          REVERSE_SUBJECT_BENCH_NODES: 12000
+          REVERSE_SUBJECT_BENCH_SAMPLES: 41
+          REVERSE_SUBJECT_BENCH_OUT: artifacts/retrieval/reverse-subject-index-benchmark.json
+        run: node experiments/reverse_subject_relation_index_benchmark.mjs
       - name: Build production bundle as a non-regression check
         run: npm run build
+      - name: Upload parity and benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reverse-subject-index-evidence
+          path: artifacts/retrieval/reverse-subject-index-benchmark.json
+          if-no-files-found: warn
+          retention-days: 7
