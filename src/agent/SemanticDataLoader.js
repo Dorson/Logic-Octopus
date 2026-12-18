@@ -412,8 +412,16 @@ export class SemanticDataLoader {
       if (!forceReload && prevState && typeof fileItem === "object" && fileItem !== null) {
         const metaLines = fileItem.linesCount;
         const metaBytes = fileItem.sizeBytes;
-        if (metaLines !== undefined && metaBytes !== undefined &&
-            prevState.linesCount === metaLines && prevState.sizeBytes === metaBytes) {
+        const metaMtime = fileItem.mtimeMs;
+        const sameContentVersion =
+          metaLines !== undefined &&
+          metaBytes !== undefined &&
+          prevState.linesCount === metaLines &&
+          prevState.sizeBytes === metaBytes &&
+          (metaMtime === undefined || prevState.mtimeMs === undefined || prevState.mtimeMs === metaMtime);
+        // Graph state may already be persisted, but the lexical Map is RAM-only.
+        // Never skip an unchanged source until this loader instance has indexed it.
+        if (sameContentVersion && this.lexicalIndex.hasSource(fileName)) {
           return { fileItem, fileName, content: null, isSkipped: true, fIdx };
         }
       }
