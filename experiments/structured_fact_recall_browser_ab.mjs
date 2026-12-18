@@ -92,7 +92,7 @@ async function waitForAgent(page, build) {
   try {
     await withHostDeadline(
       () => page.waitForFunction(
-        () => Boolean(window.Octopus && window.Octopus._booted),
+        () => Boolean(window.isPaused === true && window.Octopus && window.Octopus._booted),
         null,
         { timeout: 20000 }
       ),
@@ -128,6 +128,18 @@ async function waitForAgent(page, build) {
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(10000);
+  // Hold autonomous cycles before main.js can reset isPaused to false. The
+  // test still invokes real AgentCore.handleUser() explicitly; only background
+  // cognition is suspended so it cannot starve the browser during startup.
+  await page.addInitScript(() => {
+    let paused = true;
+    Object.defineProperty(window, "isPaused", {
+      configurable: false,
+      enumerable: true,
+      get: () => paused,
+      set: value => { if (value === true) paused = true; },
+    });
+  });
   const pageErrors = [];
   let phase = "page.goto";
   activeBuild = build;
@@ -486,7 +498,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. Three declarative assertions are submitted through real AgentCore.handleUser() with only response generation stubbed during ingestion. Required fact nodes are flushed to IndexedDB, the full application reloads, and four questions are submitted through real AgentCore.handleUser(). Exact memory hits must bypass the general reasoner. Unmatched baseline questions route to a deterministic GENERAL_REASONER_SENTINEL stub so this measures dispatch behavior without an unbounded or model-quality confound. Every handleUser call and persistence flush has a deadline; the outer browser-evaluation phase is bounded too. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval and routing benchmark, not a general language-quality or reasoning-quality benchmark.",
+    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. A test-only init script holds autonomous background cycles paused before main.js startup, while every assertion and question is still submitted through real AgentCore.handleUser(). Three declarative assertions are ingested with only response generation stubbed. Required fact nodes are flushed through production IndexedDB persistence, the full application reloads, and four questions are submitted through real AgentCore.handleUser(). Exact memory hits must bypass the general reasoner. Unmatched baseline questions route to a deterministic GENERAL_REASONER_SENTINEL stub so this measures dispatch behavior without an unbounded or model-quality confound. Every handleUser call and persistence flush has a deadline; the outer browser-evaluation phase is bounded too. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval and routing benchmark, not a general language-quality or reasoning-quality benchmark.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
