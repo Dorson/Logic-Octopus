@@ -58,7 +58,7 @@ export function registerSelfModTools(forge) {
         return `Fault: ${e.message}`;
       }
     },
-    "Allows the agent to propose and apply edits to its own source code files through the Node server API. Unavailable on static GitHub Pages deployments. Syntax: path | search | replace",
+    "Allows the agent to propose and apply edits to local JavaScript/TypeScript source files under src/ through the loopback-only Node development API. Unavailable on static GitHub Pages and production deployments. Syntax: path | search | replace",
     [
       {
         name: "filePath",
