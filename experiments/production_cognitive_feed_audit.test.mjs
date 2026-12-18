@@ -92,11 +92,14 @@ test("all action-count producers use the canonical event-emitting counter helper
   assert.doesNotMatch(commands, /this\.agent\.autoActCount\+\+/);
 });
 
-test("UI coalesces immediate ActionStream counter events into one animation frame", async () => {
+test("UI applies ActionStream counter events synchronously to both visible counters", async () => {
   const ui = await readFile(new URL("../src/UI.js", import.meta.url), "utf8");
   const stream = await readFile(new URL("../src/engine/ActionStreamEngine.js", import.meta.url), "utf8");
-  assert.match(ui, /SYS_ACTION_COUNTER/);
-  assert.match(ui, /_pendingActionCount = count/);
-  assert.match(ui, /if \(this\._actionCountFramePending\) return/);
+  const match = ui.match(/_updActionCount\(count\) \{([\s\S]*?)\n  \},\n  _updMetrics/);
+  assert.ok(match, "the dedicated action-counter handler must remain isolated");
+  assert.match(ui, /bus\.on\("SYS_ACTION_COUNTER", \(\{ count \}\) => this\._updActionCount\(count\)\)/);
+  assert.match(match[1], /compact\.textContent = value/);
+  assert.match(match[1], /detailed\.textContent = value/);
+  assert.doesNotMatch(match[1], /requestAnimationFrame|setTimeout/);
   assert.match(stream, /recordAutomatedAction\(this\.agent, "action_stream"\)/);
 });
