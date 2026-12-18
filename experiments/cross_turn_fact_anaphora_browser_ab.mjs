@@ -321,7 +321,6 @@ function summarize(run) {
   };
 }
 
-import fs from "node:fs";
 
 const defaultExec = chromium.executablePath();
 const fallbackExec = "/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell";
