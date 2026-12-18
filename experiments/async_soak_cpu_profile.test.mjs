@@ -40,3 +40,68 @@ test("CPU profile summary tolerates empty or incomplete profile payloads", () =>
   assert.equal(result.sampleCount, 1);
   assert.equal(result.topSelfFrames.length, 0);
 });
+
+
+test("Debugger.paused summary preserves top synchronous frames and bounded async ancestry", () => {
+  const summary = summarizeDebuggerPause({
+    reason: "other",
+    callFrames: [
+      {
+        functionName: "runAutonomicTimer",
+        url: "http://127.0.0.1:3000/src/agent/AgentCore.js",
+        location: { lineNumber: 124, columnNumber: 8 },
+      },
+      {
+        functionName: "rebuildWorkspace",
+        url: "http://127.0.0.1:3000/src/cognition/Workspace.js",
+        location: { lineNumber: 87, columnNumber: 4 },
+      },
+    ],
+    asyncStackTrace: {
+      description: "setTimeout",
+      callFrames: [
+        {
+          functionName: "scheduleAutonomic",
+          url: "http://127.0.0.1:3000/src/agent/AgentCore.js",
+          location: { lineNumber: 220, columnNumber: 2 },
+        },
+      ],
+      parent: {
+        description: "Promise.then",
+        callFrames: [
+          {
+            functionName: "bootAgent",
+            url: "http://127.0.0.1:3000/src/bootstrap.js",
+            location: { lineNumber: 33, columnNumber: 0 },
+          },
+        ],
+      },
+    },
+  });
+
+  assert.equal(summary.reason, "other");
+  assert.equal(summary.callFrames[0].functionName, "runAutonomicTimer");
+  assert.equal(summary.callFrames[0].lineNumber, 125);
+  assert.equal(summary.callFrames[1].functionName, "rebuildWorkspace");
+  assert.equal(summary.asyncStackTrace.description, "setTimeout");
+  assert.equal(summary.asyncStackTrace.parent.description, "Promise.then");
+  assert.equal(summary.asyncStackTrace.parent.callFrames[0].functionName, "bootAgent");
+});
+
+test("Debugger.paused summary tolerates missing or oversized stack payloads", () => {
+  assert.deepEqual(summarizeDebuggerPause(null), {
+    reason: "unknown",
+    data: null,
+    hitBreakpoints: [],
+    callFrames: [],
+    asyncStackTrace: null,
+    asyncStackTraceId: null,
+  });
+  const callFrames = Array.from({ length: 60 }, (_, i) => ({
+    functionName: "frame" + i,
+    location: { lineNumber: i, columnNumber: 0 },
+  }));
+  const summary = summarizeDebuggerPause({ callFrames }, { maxFrames: 5 });
+  assert.equal(summary.callFrames.length, 5);
+  assert.equal(summary.callFrames[4].functionName, "frame4");
+});
