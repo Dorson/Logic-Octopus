@@ -90,6 +90,12 @@ jobs:
       - name: Install Chromium
         working-directory: candidate
         run: npx playwright install --with-deps chromium
+      - name: Syntax-check long-running browser A/B harnesses
+        working-directory: candidate
+        timeout-minutes: 1
+        run: |
+          node --check experiments/structured_fact_recall_browser_ab.mjs
+          node --check experiments/cross_turn_fact_anaphora_browser_ab.mjs
       - name: Start baseline Vite server
         working-directory: baseline
         run: |
