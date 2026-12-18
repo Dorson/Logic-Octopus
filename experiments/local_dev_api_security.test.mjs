@@ -70,6 +70,11 @@ test("server wires the security guards into both source-edit endpoints", async (
   assert.match(server, /HttpOnly; SameSite=Strict; Path=\//);
   assert.match(server, /resolveDevSourcePath\(PROJECT_ROOT, filePath\)/);
   assert.match(server, /await fs\.realpath\(candidatePath\)/);
+  assert.match(server, /isPathInsideRoot\(sourceRootReal, realPath\)/);
+  assert.match(server, /candidateStat\.isSymbolicLink\(\)/);
+  assert.match(server, /server\.requestTimeout = 15_000/);
+  assert.match(server, /req\.setTimeout\(10_000/);
+  assert.match(server, /\^\[A-Za-z0-9_-\]\{32,\}\$/);
   assert.match(server, /stat\.nlink > 1/);
   assert.match(server, /MAX_API_BODY_BYTES = 1 \* 1024 \* 1024/);
   assert.match(server, /process\.env\.NODE_ENV === "production"/);
