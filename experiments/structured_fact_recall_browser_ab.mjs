@@ -38,7 +38,7 @@ const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " "
 
 async function waitForAgent(page) {
   await page.waitForFunction(
-    () => Boolean(window.Octopus && window.Octopus._booted),
+    () => Boolean(window.isPaused === true && window.Octopus && window.Octopus._booted),
     null,
     { timeout: 180000 }
   );
@@ -47,6 +47,17 @@ async function waitForAgent(page) {
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.setDefaultTimeout(30000);
+  // Prevent unbounded background cognition from starving boot in a paired
+  // storage/retrieval experiment. User turns still use the real AgentCore API.
+  await page.addInitScript(() => {
+    let paused = true;
+    Object.defineProperty(window, "isPaused", {
+      configurable: false,
+      enumerable: true,
+      get: () => paused,
+      set: value => { if (value === true) paused = true; },
+    });
+  });
   const pageErrors = [];
   let phase = "page.goto";
   page.on("pageerror", error => pageErrors.push(error.message));
