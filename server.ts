@@ -1,6 +1,7 @@
 import { createServer as createHttpServer } from "node:http";
 import { createServer as createViteServer } from "vite";
 import { randomBytes } from "node:crypto";
+import { constants as fsConstants } from "node:fs";
 import path from "node:path";
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
@@ -134,6 +135,20 @@ async function resolveSafeSourceFile(filePath: string, projectRootReal: string) 
   return { fullPath: realPath, stat };
 }
 
+async function readRegularFileNoFollow(filePath: string) {
+  const noFollow = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NOFOLLOW : 0;
+  const handle = await fs.open(filePath, fsConstants.O_RDONLY | noFollow);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink > 1) {
+      throw httpError("Only ordinary, non-hard-linked files may be read by the self-editing API.", 403);
+    }
+    return { content: await handle.readFile("utf8"), stat };
+  } finally {
+    await handle.close();
+  }
+}
+
 async function atomicWriteFile(filePath: string, content: string, mode = 0o600) {
   const temporaryPath = `${filePath}.tmp-${randomBytes(8).toString("hex")}`;
   try {
@@ -210,7 +225,7 @@ async function readSafeBackup(backupPath: string, projectRootReal: string) {
   if (!isPathInsideRoot(projectRootReal, realBackupPath)) {
     throw httpError("Access denied: rollback backup escapes the project directory.", 403);
   }
-  return fs.readFile(realBackupPath, "utf8");
+  return (await readRegularFileNoFollow(realBackupPath)).content;
 }
 
 async function startServer() {
@@ -231,12 +246,12 @@ async function startServer() {
     if (req.url && req.url.startsWith("/api/")) {
       res.setHeader("Content-Type", "application/json");
 
+      if (!requireDevAuth(req, res)) return;
+
       if (isRateLimited(ip)) {
         res.statusCode = 429;
         return res.end(JSON.stringify({ error: "Too many requests" }));
       }
-
-      if (!requireDevAuth(req, res)) return;
 
       if (req.method !== "POST") {
         res.statusCode = 405;
@@ -260,8 +275,8 @@ async function startServer() {
             return res.end(JSON.stringify({ error: "Required fields: source filePath, non-empty search, and string replace" }));
           }
 
-          const { fullPath, stat } = await resolveSafeSourceFile(filePath, projectRootReal);
-          const content = await fs.readFile(fullPath, "utf8");
+          const { fullPath } = await resolveSafeSourceFile(filePath, projectRootReal);
+          const { content, stat } = await readRegularFileNoFollow(fullPath);
           if (!content.includes(search)) {
             res.statusCode = 404;
             return res.end(JSON.stringify({ error: "Search text not found in source file" }));
