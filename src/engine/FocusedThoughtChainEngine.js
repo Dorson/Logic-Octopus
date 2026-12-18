@@ -1700,7 +1700,9 @@ export class FocusedThoughtChainEngine {
         revisedSteps.map(s => `  ${s.tag} (${s.polarity}) ${s.concept}: ${s.premise}`).join("\n") +
         `\n=> ${conclusionObj.conclusionText}\n=> Next Seed: "${conclusionObj.nextThoughtSeed}"\n`;
 
-      await VFS.append("/memory/thought_chain.txt", logEntry);
+      // Keep detailed traces in the bounded central log instead of a second
+      // append-only VFS file that grows once per thought chain.
+      await ThoughtLogger.appendThought(logEntry, "THOUGHT_CHAIN_DETAIL");
 
       const streamState = {
         lastPremise: premiseText,
