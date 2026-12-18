@@ -83,7 +83,7 @@ test("server wires the security guards into both source-edit endpoints", async (
   assert.doesNotMatch(server, /x-dev-auth/);
   assert.doesNotMatch(server, /path\.join\(__dirname, filePath\)/);
 
-  assert.match(client, /new URL\(\.\/api\/\$\{endpoint\}, document\.baseURI\)/);
+  assert.match(client, /new URL\(\`\.\/api\/\$\{endpoint\}\`, document\.baseURI\)/);
   assert.match(client, /credentials:\s*"same-origin"/);
   assert.doesNotMatch(client, /DEV_SECRET|x-dev-auth/i);
 });
