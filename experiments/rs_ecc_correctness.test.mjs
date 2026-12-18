@@ -329,7 +329,7 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
 });
 
 test("graph SDR mutation call sites refresh parity instead of leaving stale ECC", async () => {
-  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax, semanticLoader, agentCore, logicalDeductor, memoryOrchestrator, cascadingBelief] = await Promise.all([
+  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax, semanticLoader, agentCore, logicalDeductor, memoryOrchestrator, cascadingBelief, persistenceManager] = await Promise.all([
     readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/BitwiseFuzzyLogicGate.js", import.meta.url), "utf8"),
     readFile(new URL("../src/memory/BitwiseGNN.js", import.meta.url), "utf8"),
@@ -343,6 +343,7 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
     readFile(new URL("../src/intel/LogicalDeductor.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/MemoryOrchestrator.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/CascadingBeliefPropagator.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/agent/PersistenceManager.js", import.meta.url), "utf8"),
   ]);
   assert.match(graph, /this\.refreshNodeECC\(node\)/);
   assert.match(graph, /this\.refreshNodeECC\(node\);\s*$/m);
@@ -364,6 +365,14 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.match(memoryOrchestrator, /node\.sdr\.moveTowards\(targetNode\.sdr, 0\.1\);[\s\S]{0,100}?agent\.graph\.refreshNodeECC\?\.\(node\)/);
   assert.match(memoryOrchestrator, /sourceNode\.sdr\.moveTowards\(targetNode\.sdr, 0\.2\);[\s\S]{0,180}?agent\.graph\.refreshNodeECC\?\.\(sourceNode\);[\s\S]{0,80}?agent\.graph\.refreshNodeECC\?\.\(targetNode\)/);
   assert.match(cascadingBelief, /node\.sdr\.setMicroFeature\(1, \(node\.act \|\| 0\) > 0\.8\);[\s\S]{0,180}?graphManager\.refreshNodeECC\?\.\(node\)/);
+  assert.match(agentCore, /subNode\.sdr = SDR\.from\(node\.sdr\);\s*axes\[i\]\.mod\(subNode\.sdr\);\s*this\.graph\.refreshNodeECC\?\.\(subNode\)/);
+  assert.match(agentCore, /sn\.sdr = centroidSDR;\s*this\.graph\.refreshNodeECC\?\.\(sn\)/);
+  // Binary export format 4 intentionally omits redundant ECC bytes; import
+  // routes every reconstructed SDR through GraphManager.setNode(), which
+  // rebuilds current-version parity before the node enters the live graph.
+  assert.match(persistenceManager, /packer\.writeUint32\(4\);/);
+  assert.match(persistenceManager, /unpacker\.readSDR\(sdr\);[\s\S]{0,180}?a\.graph\.setNode\(id,/);
+  assert.match(graph, /setNode\(id, node\)[\s\S]{0,120}?this\.refreshNodeECC\(node\)/);
 });
 
 
