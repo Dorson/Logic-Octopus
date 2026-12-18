@@ -197,6 +197,64 @@ export class SemanticLexicalIndex {
     return candidates;
   }
 
+  serialize(manifestKey) {
+    if (typeof manifestKey !== "string" || !manifestKey) {
+      throw new TypeError("A versioned manifest key is required to serialize the lexical index");
+    }
+    const clusters = Array.from(this.clustersById.values(), cluster => ({
+      sourceFile: cluster.sourceFile,
+      domain: cluster.domain,
+      lineNumber: cluster.lineNumber,
+      terms: [...cluster.terms]
+    }));
+    return JSON.stringify({
+      schemaVersion: 1,
+      manifestKey,
+      clusters
+    });
+  }
+
+  /**
+   * Restore a previously serialized lexical index only when it matches the
+   * current source manifest. Parsing is bounded and performed into a temporary
+   * index so malformed/partial data cannot replace a working in-memory index.
+   */
+  loadSerialized(serialized, expectedManifestKey) {
+    if (typeof serialized !== "string" ||
+        serialized.length === 0 ||
+        serialized.length > 5 * 1024 * 1024 ||
+        typeof expectedManifestKey !== "string" ||
+        !expectedManifestKey) {
+      return false;
+    }
+
+    let payload;
+    try {
+      payload = JSON.parse(serialized);
+    } catch {
+      return false;
+    }
+
+    if (!payload ||
+        payload.schemaVersion !== 1 ||
+        payload.manifestKey !== expectedManifestKey ||
+        !Array.isArray(payload.clusters) ||
+        payload.clusters.length > 10000) {
+      return false;
+    }
+
+    const candidate = new SemanticLexicalIndex();
+    for (const cluster of payload.clusters) {
+      if (!candidate.addCluster(cluster)) return false;
+    }
+    if (candidate.clusterCount !== payload.clusters.length) return false;
+
+    this.termToClusterIds = candidate.termToClusterIds;
+    this.clustersById = candidate.clustersById;
+    this.sourceToClusterIds = candidate.sourceToClusterIds;
+    return true;
+  }
+
   has(query) {
     const normalizedQuery = normalizeLexicalTerm(query);
     return Boolean(normalizedQuery && this.termToClusterIds.has(normalizedQuery));
