@@ -2133,6 +2133,7 @@ export class MemoryOrchestrator {
           const targetNode = nodes.get(bestNb.id);
           if (targetNode && targetNode.sdr) {
              node.sdr.moveTowards(targetNode.sdr, 0.1);
+             agent.graph.refreshNodeECC?.(node);
              node.act = Math.min(1.0, (node.act || 0) + 0.1);
              node.blf = Math.max(0.1, (node.blf || 0.5) * 1.1);
              updatedCount++;
@@ -2255,6 +2256,8 @@ export class MemoryOrchestrator {
           if (sourceNode.sdr && targetNode.sdr) {
             sourceNode.sdr.moveTowards(targetNode.sdr, 0.2);
             targetNode.sdr.moveTowards(sourceNode.sdr, 0.2);
+            agent.graph.refreshNodeECC?.(sourceNode);
+            agent.graph.refreshNodeECC?.(targetNode);
           }
           
           sourceNode.act = Math.min(1.0, (sourceNode.act || 0) + 0.1);
