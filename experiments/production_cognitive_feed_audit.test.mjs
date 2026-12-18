@@ -31,6 +31,14 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /removedPresentationLabels/);
   assert.match(source, /coreSvoScopeCount/);
   assert.match(source, /normalizedWrapperCount/);
+  assert.match(source, /retrievalSource: String\(event\.retrievalSource \|\| "not-attempted"\)/);
+  assert.match(source, /structuredMemorySource: String\(event\.structuredMemorySource \|\| ""\)/);
+  assert.match(source, /retrievalSourceCounts/);
+  assert.match(source, /structuredMemorySourceCounts/);
+  assert.match(source, /structuredMemoryAssessmentCount/);
+  assert.match(source, /tensorFallbackAssessmentCount/);
+  assert.match(source, /retrievalMatchCount/);
+  assert.match(source, /retrievalMismatchCount/);
   assert.match(source, /noUnfoundedVerificationClaims/);
   assert.match(source, /liveFeed\.qaAssessments\.every/);
   assert.match(source, /uiParameters/);
