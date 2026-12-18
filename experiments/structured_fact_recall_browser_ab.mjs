@@ -377,6 +377,34 @@ async function probeBuild(browser, build, url) {
     const qaCallsAfter = agent.qaEngine?.totalQueriesExecuted ?? null;
     const tensorsAfter = agent.tensorPathEngine?.boundTensorHistory?.length ?? null;
 
+    // Exercise the new behavior directly: with an exact prior typed fact already
+    // persisted, self-assessment must consult it before attempting tensor cleanup.
+    // Count calls to answerQuestion() so a structured-memory match cannot be
+    // misreported if the tensor fallback also ran.
+    const qaEngine = agent.qaEngine;
+    if (!qaEngine || typeof qaEngine.autonomousVerifyAssertion !== "function") {
+      throw new Error("AgentCore does not expose autonomousVerifyAssertion().");
+    }
+    let qaTensorFallbackCalls = 0;
+    const originalQaAnswerQuestion = qaEngine.answerQuestion;
+    if (typeof originalQaAnswerQuestion === "function") {
+      qaEngine.answerQuestion = function (...args) {
+        qaTensorFallbackCalls++;
+        return originalQaAnswerQuestion.apply(this, args);
+      };
+    }
+    let selfAssessment = null;
+    try {
+      selfAssessment = await withTimeout(
+        Promise.resolve(qaEngine.autonomousVerifyAssertion("The zephyrite gauge measures pressure.")),
+        "autonomousVerifyAssertion with prior structured fact",
+      );
+    } finally {
+      if (typeof originalQaAnswerQuestion === "function") {
+        qaEngine.answerQuestion = originalQaAnswerQuestion;
+      }
+    }
+
     // Separate positive control: the QA primitive receives the original sentence
     // directly. Its result is not counted as retrieval from persisted graph memory.
     let directQa = null;
@@ -399,6 +427,19 @@ async function probeBuild(browser, build, url) {
         qaCallsBefore === null || qaCallsAfter === null ? null : qaCallsAfter - qaCallsBefore,
       tensorHistoryDeltaDuringNormalChat:
         tensorsBefore === null || tensorsAfter === null ? null : tensorsAfter - tensorsBefore,
+      qaTensorFallbackCalls,
+      selfAssessment: selfAssessment ? {
+        parseEligible: selfAssessment.parseEligible === true,
+        verificationStatus: String(selfAssessment.verificationStatus || ""),
+        retrievalSource: String(selfAssessment.retrievalSource || ""),
+        structuredMemorySource: String(selfAssessment.structuredMemorySource || ""),
+        retrievedAnswer: String(selfAssessment.retrievedAnswer || ""),
+        retrievalMatchesExpected: selfAssessment.retrievalMatchesExpected === true,
+        internallyConsistent: selfAssessment.internallyConsistent === true,
+        verified: selfAssessment.verified === true,
+        independentEvidence: selfAssessment.independentEvidence === true,
+        normalizedAssertion: String(selfAssessment.normalizedAssertion || ""),
+      } : null,
       directQaAnswer: directQa?.bestMatchConcept || null,
       directQaSimilarity: directQa?.similarity ?? null
     };
@@ -452,6 +493,8 @@ function summarize(run) {
     ).length,
     qaCallDeltaDuringNormalChat: run.retrieval.qaCallDeltaDuringNormalChat,
     tensorHistoryDeltaDuringNormalChat: run.retrieval.tensorHistoryDeltaDuringNormalChat,
+    qaTensorFallbackCalls: run.retrieval.qaTensorFallbackCalls,
+    selfAssessment: run.retrieval.selfAssessment,
     directQaAnswer: run.retrieval.directQaAnswer,
     directQaSimilarity: run.retrieval.directQaSimilarity,
     pageErrors: run.pageErrors
@@ -475,25 +518,47 @@ try {
     edges.records === "temperature" &&
     edges["records_in:temperature"] === "fact_locator:temperature|degrees celsius";
 
+  const sameEdges = (left, right) =>
+    JSON.stringify(left || {}) === JSON.stringify(right || {});
   const gates = {
-    baselineDoesNotStoreTypedAssertionEdges:
-      !hasExpectedEdges(baselineSummary.edgesBeforeReload),
-    candidateStoresBothPredicateAndLocatorEdges:
-      hasExpectedEdges(candidateSummary.edgesBeforeReload),
-    candidateAnswersAllFourQuestionsBeforeReload:
-      candidateSummary.answersBeforeReloadCount === questions.length,
-    candidatePersistsTypedEdgesAcrossReload:
+    baselineStoresTypedAssertionEdges:
+      hasExpectedEdges(baselineSummary.edgesBeforeReload),
+    baselinePersistsTypedEdgesAcrossReload:
+      baselineSummary.requiredIdsFlushed && hasExpectedEdges(baselineSummary.edgesAfterReload),
+    baselineAnswersAllFourDialogueQueries:
+      baselineSummary.exactAnswerCount === questions.length &&
+      baselineSummary.answersBeforeReloadCount === questions.length,
+    candidatePreservesExistingDialogueMemoryPath:
+      hasExpectedEdges(candidateSummary.edgesBeforeReload) &&
       candidateSummary.requiredIdsFlushed &&
-      hasExpectedEdges(candidateSummary.edgesAfterReload),
-    candidateAnswersAllFourQueriesWithoutConfusingPredicates:
-      candidateSummary.exactAnswerCount === questions.length,
+      hasExpectedEdges(candidateSummary.edgesAfterReload) &&
+      candidateSummary.exactAnswerCount === questions.length &&
+      candidateSummary.answersBeforeReloadCount === questions.length,
+    dialogueMemoryParityWithPreFeatureMain:
+      sameEdges(baselineSummary.edgesBeforeReload, candidateSummary.edgesBeforeReload) &&
+      sameEdges(baselineSummary.edgesAfterReload, candidateSummary.edgesAfterReload) &&
+      baselineSummary.exactAnswerCount === candidateSummary.exactAnswerCount &&
+      baselineSummary.reasoningCallsForFourQuestions === 0 &&
+      candidateSummary.reasoningCallsForFourQuestions === 0,
+    baselineUsesTensorFallbackForSelfAssessment:
+      baselineSummary.qaTensorFallbackCalls === 1 &&
+      baselineSummary.selfAssessment?.parseEligible === true &&
+      baselineSummary.selfAssessment?.verified === false &&
+      baselineSummary.selfAssessment?.independentEvidence === false,
+    candidateUsesPriorStructuredMemoryForSelfAssessment:
+      candidateSummary.qaTensorFallbackCalls === 0 &&
+      candidateSummary.selfAssessment?.parseEligible === true &&
+      candidateSummary.selfAssessment?.retrievalSource === "structured-memory" &&
+      candidateSummary.selfAssessment?.structuredMemorySource === "structured-memory" &&
+      candidateSummary.selfAssessment?.retrievalMatchesExpected === true &&
+      candidateSummary.selfAssessment?.internallyConsistent === true,
+    candidateDoesNotPromoteInternalMemoryToExternalTruth:
+      candidateSummary.selfAssessment?.verified === false &&
+      candidateSummary.selfAssessment?.independentEvidence === false,
     candidateUsesMemoryInsteadOfGeneralReasoner:
       candidateSummary.reasoningCallsForFourQuestions === 0 &&
       candidateSummary.qaCallDeltaDuringNormalChat === 0 &&
       candidateSummary.tensorHistoryDeltaDuringNormalChat === 0,
-    baselineRoutesAllFourUnmatchedQuestionsToGeneralReasoner:
-      baselineSummary.reasoningCallsForFourQuestions === questions.length &&
-      baselineSummary.generalReasonerSentinelAnswers === questions.length,
     candidateDoesNotInvokeGeneralReasoner:
       candidateSummary.reasoningCallsForFourQuestions === 0 &&
       candidateSummary.generalReasonerSentinelAnswers === 0,
@@ -506,7 +571,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. A test-only init script holds autonomous background cycles paused before main.js startup, while every assertion and question is still submitted through real AgentCore.handleUser(). Three declarative assertions are ingested with only response generation stubbed. Required fact nodes are flushed through production IndexedDB persistence, the full application reloads, and four questions are submitted through real AgentCore.handleUser(). Exact memory hits must bypass the general reasoner. Unmatched baseline questions route to a deterministic GENERAL_REASONER_SENTINEL stub so this measures dispatch behavior without an unbounded or model-quality confound. Every handleUser call and persistence flush has a deadline; the outer browser-evaluation phase is bounded too. A separate direct-source QA positive control does not count as stored-memory retrieval. This is a narrow fact-storage/retrieval and routing benchmark, not a general language-quality or reasoning-quality benchmark.",
+    design: "Paired Chromium A/B of the full app on the exact main commit immediately before this PR and the candidate. The existing dialogue memory route is a parity control: both builds ingest three declarative assertions via real AgentCore.handleUser(), persist typed predicate/locator edges through production IndexedDB, reload, and answer four questions without the general reasoner. The feature-specific probe then calls real AgentCore.qaEngine.autonomousVerifyAssertion() on a claim supported by that persisted fact. The pre-feature baseline is expected to use tensor fallback; the candidate must return a unique positive structured-memory match without calling tensor answerQuestion(). Both paths must remain verified=false and independentEvidence=false. A separate direct-source QA positive control is not counted as stored-memory retrieval. A test-only init script pauses autonomous background cycles before main.js startup; the real AgentCore boot and application ingestion/persistence/retrieval paths remain intact. Calls and browser phases are bounded.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
