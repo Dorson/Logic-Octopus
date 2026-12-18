@@ -100,6 +100,7 @@ export class KnowledgeAbstraction {
 
       const superNode = this.agent.graph.add(superLabel, 0.9, true);
       superNode.sdr = superSdr;
+      this.agent.graph.refreshNodeECC?.(superNode);
       superNode.isAbstract = true;
       superNode.clusterId = chunk.id;
       superNode.constituentCount = nodeIds.length;
@@ -181,6 +182,7 @@ export class KnowledgeAbstraction {
     const superLabel = `[ABSTRACT: ${(seed.lbl || 'CONCEPT').toUpperCase()}]`;
     const superNode = this.agent.graph.add(superLabel, 0.85, true);
     superNode.sdr = superSdr;
+      this.agent.graph.refreshNodeECC?.(superNode);
     superNode.isAbstract = true;
 
     for (const node of cluster) {
@@ -268,6 +270,7 @@ export class KnowledgeAbstraction {
         : `[ABSTRACT: ${rootLbl.toUpperCase()}]`;
       const superNode = this.agent.graph.add(superLabel, 0.9, true);
       superNode.sdr = superSdr;
+      this.agent.graph.refreshNodeECC?.(superNode);
       superNode.isAbstract = true;
       superNode.clusterId = label;
       superNode.constituentCount = nodeIds.length;
