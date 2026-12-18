@@ -107,7 +107,7 @@ jobs:
         run: npm run build
 
       - name: Install Playwright test runner
-        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
 
       - name: Install Chromium
         timeout-minutes: 5
@@ -133,6 +133,14 @@ jobs:
           }
           throw new Error("Timed out waiting for the local Vite preview.");
           NODE
+
+      - name: Exercise structured-memory self-assessment in real Chromium
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://logic-octopus.localhost:4173/
+          STRUCTURED_QA_BROWSER_REPORT: artifacts/qa/structured-memory-self-assessment-browser.json
+        run: node experiments/structured_memory_self_assessment_browser.mjs
 
       - name: Wait for GitHub Pages deployment for this commit
         id: pages_deploy
@@ -264,6 +272,7 @@ jobs:
           path: |
             browser-smoke.log
             artifacts/flywheel/production-cognitive-feed-audit.json
+            artifacts/qa/structured-memory-self-assessment-browser.json
             dist/
             local-preview.log
           if-no-files-found: warn

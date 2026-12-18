@@ -64,6 +64,8 @@ test("expected answer is not injected into the retrieval candidate pool", () => 
   assert.equal(result.retrievedAnswer, "gravity");
   assert.equal(result.retrievalMatchesExpected, false);
   assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_MISMATCH");
+  assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
 });
 
@@ -74,7 +76,9 @@ test("a high similarity score cannot verify a different retrieved answer", () =>
   const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
 
   assert.equal(result.similarity, 0.9999);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_MISMATCH");
   assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
   assert.equal(result.internallyConsistent, false);
 });
 
@@ -86,6 +90,21 @@ test("exact retrieval with weak tensor similarity is not internally consistent",
 
   assert.equal(result.retrievalMatchesExpected, true);
   assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_LOW_CONFIDENCE");
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+
+test("empty tensor retrieval remains unresolved rather than claiming internal consistency", () => {
+  const { engine } = makeEngine({
+    answer: { bestMatchConcept: "", similarity: 0 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.retrievalMatchesExpected, false);
+  assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_EMPTY");
   assert.equal(result.verified, false);
   assert.equal(result.independentEvidence, false);
 });
@@ -175,5 +194,165 @@ test("assessment event is emitted with an explicit epistemic boundary", () => {
     assert.equal(payload.verified, false);
   } finally {
     unsubscribe();
+  }
+});
+
+
+test("generated hypothesis wrappers normalize to an auditable core SVO claim", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "energy dissipation and procedure and trigonometry", similarity: 0.91, latencyMs: 0.4 };
+  };
+
+  const assertion = "Internally supported hypothesis: Computation drives energy dissipation and procedure and trigonometry through verified empirical dynamics. Decision reached via LANGUAGE_SYNTAX_MODEL: ACCEPTED_BRANCH_ALPHA.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.assertion, assertion);
+  assert.equal(result.normalizedAssertion, "Computation drives energy dissipation and procedure and trigonometry");
+  assert.deepEqual(result.removedPresentationLabels, [
+    "internally_supported_hypothesis",
+    "decision_reached_via",
+  ]);
+  assert.equal(result.removedLocator, "through verified empirical dynamics");
+  assert.equal(result.reconstructionScope, "CORE_SVO");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], result.normalizedAssertion);
+});
+
+test("leading subordinate frame, adverbial modifier and trailing rhetorical locator are explicit omissions", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "structural working memory", similarity: 0.92, latencyMs: 0.4 };
+  };
+
+  const assertion = "Internally supported hypothesis: By modulating fundamental working memory, subject peer swarm gossip coherently generates structural working memory relative to active inferential reasoning. Decision reached via TEMPORAL_LOGIC: ACCEPTED_BRANCH_ALPHA.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.normalizedAssertion, "subject peer swarm gossip generates structural working memory");
+  assert.deepEqual(result.removedLeadingClauses, ["By modulating fundamental working memory"]);
+  assert.deepEqual(result.removedModifiers, ["coherently"]);
+  assert.equal(result.removedLocator, "relative to active inferential reasoning");
+  assert.equal(result.reconstructionScope, "CORE_SVO");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(calls.length, 1);
+});
+
+
+test("prepositional predicates are ineligible rather than silently dropping their preposition", () => {
+  const parsed = parsedSvo({
+    subject: "Cryovolcanism",
+    verb: "relates",
+    object: "Europa",
+    tokens: [
+      { word: "Cryovolcanism", role: "SUBJECT" },
+      { word: "relates", role: "VERB" },
+      { word: "Europa", role: "OBJECT" },
+    ],
+  });
+  const { engine, calls } = makeEngine({ parsed });
+  const result = engine.autonomousVerifyAssertion("Cryovolcanism relates to Europa.");
+
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+  assert.equal(result.reason, "UNSUPPORTED_PREPOSITIONAL_PREDICATE");
+  assert.equal(result.question, "");
+  assert.equal(calls.length, 0);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+test("predicative complements and clause-shaped objects are withheld from direct-object unbinding", () => {
+  const cases = [
+    {
+      sentence: "Attest functions as intrinsic catalyst that interacts architectures thereby establishing balanced coherence.",
+      parsed: parsedSvo({
+        subject: "Attest", verb: "functions",
+        object: "as intrinsic catalyst that interacts architectures thereby establishing balanced coherence",
+      }),
+      reason: "UNSUPPORTED_PREDICATIVE_COMPLEMENT",
+    },
+    {
+      sentence: "Frontier exploration generated preliminary semantic constraints for explore.",
+      parsed: parsedSvo({
+        subject: "Frontier exploration", verb: "generated",
+        object: "preliminary semantic constraints for explore",
+      }),
+      reason: "OBJECT_ROLE_CONTAINS_EMBEDDED_CLAUSE",
+    },
+    {
+      sentence: "The mechanism governs principles that shape architectures thereby establishing coherence.",
+      parsed: parsedSvo({
+        subject: "mechanism", verb: "governs",
+        object: "principles that shape architectures thereby establishing coherence",
+      }),
+      reason: "OBJECT_ROLE_CONTAINS_EMBEDDED_CLAUSE",
+    },
+  ];
+
+  for (const item of cases) {
+    const { engine, calls } = makeEngine({ parsed: item.parsed });
+    const result = engine.autonomousVerifyAssertion(item.sentence);
+    assert.equal(result.parseEligible, false, item.sentence);
+    assert.equal(result.reason, item.reason, item.sentence);
+    assert.equal(result.question, "", item.sentence);
+    assert.equal(result.verified, false, item.sentence);
+    assert.equal(result.independentEvidence, false, item.sentence);
+    assert.equal(calls.length, 0, item.sentence);
+  }
+});
+
+test("modal clauses are not accepted as nominal assertion subjects", () => {
+  const parsed = parsedSvo({
+    subject: "I must explore my function",
+    verb: "modulates",
+    object: "working memory",
+  });
+  const { engine, calls } = makeEngine({ parsed });
+  const result = engine.autonomousVerifyAssertion("I must explore my function modulates working memory.");
+
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.reason, "SUBJECT_CONTAINS_MODAL_CLAUSE");
+  assert.equal(calls.length, 0);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+test("past-tense and historical-modifier assertions are withheld without temporal memory", () => {
+  const cases = [
+    {
+      assertion: "Frontier exploration generated preliminary semantic constraints (internal cloud coherence: 62.7%).",
+      parsed: parsedSvo({ verb: "generated" }),
+    },
+    {
+      assertion: "The engine formerly reduces entropy.",
+      parsed: parsedSvo(),
+    },
+    {
+      assertion: "The engine previously reduced entropy.",
+      parsed: parsedSvo({ verb: "reduced" }),
+    },
+  ];
+
+  for (const item of cases) {
+    const { engine, calls } = makeEngine({ parsed: item.parsed });
+    const result = engine.autonomousVerifyAssertion(item.assertion);
+    assert.equal(result.parseEligible, false, item.assertion);
+    assert.equal(result.verificationStatus, "INELIGIBLE_PARSE", item.assertion);
+    assert.equal(result.reason, "TEMPORAL_SCOPE_UNSUPPORTED", item.assertion);
+    assert.equal(result.question, "", item.assertion);
+    assert.equal(result.verified, false, item.assertion);
+    assert.equal(result.independentEvidence, false, item.assertion);
+    assert.equal(calls.length, 0, "temporal claims must not be rewritten into present-tense retrieval");
   }
 });
