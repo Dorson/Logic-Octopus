@@ -3,6 +3,7 @@ import { bus } from "../bus.js";
 async function postSelfModApi(endpoint, payload) {
   const response = await fetch(new URL(`./api/${endpoint}`, document.baseURI), {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
