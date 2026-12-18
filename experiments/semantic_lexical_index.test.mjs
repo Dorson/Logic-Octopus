@@ -151,6 +151,57 @@ test("source line replacement removes stale aliases and updates provenance", () 
   assert.equal(index.clearSource("dictionary_core.txt"), 0);
 });
 
+test("serialized lexical index restores only for the matching manifest version", () => {
+  const source = new SemanticLexicalIndex();
+  source.addCluster({
+    sourceFile: "dictionary_physics.txt",
+    domain: "physics",
+    lineNumber: 14,
+    terms: ["charge", "electrical flow", "electric property"]
+  });
+  source.addCluster({
+    sourceFile: "dictionary_law_governance.txt",
+    domain: "law governance",
+    lineNumber: 22,
+    terms: ["charge", "accusation", "legal obligation"]
+  });
+
+  const serialized = source.serialize("manifest-v1");
+  const restored = new SemanticLexicalIndex();
+  assert.equal(restored.loadSerialized(serialized, "manifest-v1"), true);
+  assert.deepEqual(restored.lookup("charge").map(item => item.id).sort(),
+    source.lookup("charge").map(item => item.id).sort());
+  assert.equal(restored.getStats().clusterCount, 2);
+
+  const mismatch = new SemanticLexicalIndex();
+  mismatch.addCluster({
+    sourceFile: "dictionary_core.txt",
+    domain: "core",
+    lineNumber: 1,
+    terms: ["existing", "retained"]
+  });
+  assert.equal(mismatch.loadSerialized(serialized, "manifest-v2"), false);
+  assert.equal(mismatch.lookup("existing").length, 1, "failed restore must not replace the live index");
+  assert.equal(mismatch.lookup("charge").length, 0);
+});
+
+test("serialized lexical index rejects malformed, oversized and structurally invalid snapshots", () => {
+  const index = new SemanticLexicalIndex();
+  assert.equal(index.loadSerialized("{malformed", "manifest-v1"), false);
+  assert.equal(index.loadSerialized("x".repeat(5 * 1024 * 1024 + 1), "manifest-v1"), false);
+  assert.equal(index.loadSerialized(JSON.stringify({
+    schemaVersion: 2,
+    manifestKey: "manifest-v1",
+    clusters: []
+  }), "manifest-v1"), false);
+  assert.equal(index.loadSerialized(JSON.stringify({
+    schemaVersion: 1,
+    manifestKey: "manifest-v1",
+    clusters: [{ sourceFile: "", lineNumber: 0, terms: ["one", "two"] }]
+  }), "manifest-v1"), false);
+  assert.equal(index.clusterCount, 0);
+});
+
 test("invalid clusters and unknown words fail closed without corrupting the index", () => {
   const index = new SemanticLexicalIndex();
   assert.equal(index.addCluster({ sourceFile: "", lineNumber: 1, terms: ["one", "two"] }), false);
