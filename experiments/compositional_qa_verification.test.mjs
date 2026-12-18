@@ -328,24 +328,31 @@ test("modal clauses are not accepted as nominal assertion subjects", () => {
   assert.equal(result.independentEvidence, false);
 });
 
-test("known active past-tense assertions can form a finite core SVO assessment", () => {
-  const classifier = new BitwiseGrammarClassifier();
-  const engine = new CompositionalQAEngine(null, {}, classifier);
-  const calls = [];
-  engine.answerQuestion = (...args) => {
-    calls.push(args);
-    return { bestMatchConcept: "preliminary semantic constraints", similarity: 0.88, latencyMs: 0.4 };
-  };
+test("past-tense and historical-modifier assertions are withheld without temporal memory", () => {
+  const cases = [
+    {
+      assertion: "Frontier exploration generated preliminary semantic constraints (internal cloud coherence: 62.7%).",
+      parsed: parsedSvo({ verb: "generated" }),
+    },
+    {
+      assertion: "The engine formerly reduces entropy.",
+      parsed: parsedSvo(),
+    },
+    {
+      assertion: "The engine previously reduced entropy.",
+      parsed: parsedSvo({ verb: "reduced" }),
+    },
+  ];
 
-  const assertion = "Frontier exploration generated preliminary semantic constraints (internal cloud coherence: 62.7%).";
-  const result = engine.autonomousVerifyAssertion(assertion);
-
-  assert.equal(result.normalizedAssertion, "Frontier exploration generated preliminary semantic constraints");
-  assert.ok(result.removedPresentationLabels.includes("internal_cloud_coherence"));
-  assert.equal(result.reconstructionScope, "CORE_SVO");
-  assert.equal(result.parseEligible, true);
-  assert.equal(result.question, "What does Frontier exploration generate?");
-  assert.equal(result.verified, false);
-  assert.equal(result.independentEvidence, false);
-  assert.equal(calls.length, 1);
+  for (const item of cases) {
+    const { engine, calls } = makeEngine({ parsed: item.parsed });
+    const result = engine.autonomousVerifyAssertion(item.assertion);
+    assert.equal(result.parseEligible, false, item.assertion);
+    assert.equal(result.verificationStatus, "INELIGIBLE_PARSE", item.assertion);
+    assert.equal(result.reason, "TEMPORAL_SCOPE_UNSUPPORTED", item.assertion);
+    assert.equal(result.question, "", item.assertion);
+    assert.equal(result.verified, false, item.assertion);
+    assert.equal(result.independentEvidence, false, item.assertion);
+    assert.equal(calls.length, 0, "temporal claims must not be rewritten into present-tense retrieval");
+  }
 });
