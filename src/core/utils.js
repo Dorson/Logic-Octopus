@@ -715,11 +715,22 @@ export const Sys = {
     }
     return codeword;
   },
-  rsDecode8: (codeword) => {
+  rsDecode8Detailed: (codeword) => {
     if (Sys.GF256_ALOG[0] === 0) Sys.initGF256();
     if (!codeword || codeword.length < 12) {
-      throw new RangeError("rsDecode8 requires a twelve-symbol codeword");
+      throw new RangeError("rsDecode8Detailed requires a twelve-symbol codeword");
     }
+
+    const original = Uint8Array.from(codeword).subarray(0, 12);
+    const unchanged = (reason, observed = null) => ({
+      ok: false,
+      corrected: false,
+      reason,
+      correctedPosition: null,
+      data: original.slice(0, 8),
+      codeword: original,
+      syndromes: observed ? Uint8Array.from(observed) : null,
+    });
 
     // Codeword symbols are stored most-significant polynomial coefficient first:
     // symbol i represents x^(11-i), so S_k = C(alpha^k) uses exponent (11-i)*k.
@@ -741,10 +752,19 @@ export const Sys = {
       return combined === 0;
     };
 
-    if (calculateSyndromes(codeword, syndromes)) {
-      return codeword.slice(0, 8);
+    if (calculateSyndromes(original, syndromes)) {
+      return {
+        ok: true,
+        corrected: false,
+        reason: "CLEAN",
+        correctedPosition: null,
+        data: original.slice(0, 8),
+        codeword: original,
+        syndromes: Uint8Array.from(syndromes),
+      };
     }
 
+    const observedSyndromes = Uint8Array.from(syndromes);
     // This decoder intentionally corrects at most one byte-symbol error. For a
     // single error e at position i: S0=e and S1/S0=alpha^(11-i). This obtains
     // the candidate directly instead of brute-forcing all 12*255 possibilities.
@@ -753,7 +773,7 @@ export const Sys = {
     const errorMagnitude = syndromes[0];
     const firstSyndrome = syndromes[1];
     if (errorMagnitude === 0 || firstSyndrome === 0) {
-      return codeword.slice(0, 8);
+      return unchanged("UNCORRECTABLE_SYNDROME", observedSyndromes);
     }
 
     const errorExponent = (
@@ -761,19 +781,28 @@ export const Sys = {
     ) % 255;
     const errorPosition = 11 - errorExponent;
     if (!Number.isInteger(errorPosition) || errorPosition < 0 || errorPosition >= 12) {
-      return codeword.slice(0, 8);
+      return unchanged("UNCORRECTABLE_POSITION", observedSyndromes);
     }
 
-    const corrected = new Uint8Array(codeword);
+    const corrected = new Uint8Array(original);
     corrected[errorPosition] = Sys.gf256Add(
       corrected[errorPosition],
       errorMagnitude,
     );
     if (!calculateSyndromes(corrected, syndromes)) {
-      return codeword.slice(0, 8);
+      return unchanged("UNCORRECTABLE_MULTISYMBOL", observedSyndromes);
     }
-    return corrected.slice(0, 8);
+    return {
+      ok: true,
+      corrected: true,
+      reason: "SINGLE_SYMBOL_CORRECTED",
+      correctedPosition: errorPosition,
+      data: corrected.slice(0, 8),
+      codeword: corrected,
+      syndromes: Uint8Array.from(syndromes),
+    };
   },
+  rsDecode8: (codeword) => Sys.rsDecode8Detailed(codeword).data,
   hash: (s) => Sys.wyHash32(s).toString(36),
   murmur3Fmix,
   wyHash32,
@@ -2226,7 +2255,12 @@ export const Bitwise = {
       throw new RangeError("hdVectorECC_decode requires a twelve-word input and eight-word output");
     }
     const codeword = new Uint8Array(12);
+    const decodedWords = new Uint32Array(8);
+    let correctedSymbols = 0;
 
+    // Decode into a private buffer first. If any of the four RS blocks is
+    // uncorrectable, leave the caller's vector untouched so a later mutation
+    // cannot silently bless corrupted data with freshly generated parity.
     for (let slice = 0; slice < 4; slice++) {
       for (let b = 0; b < 12; b++) {
         if (b < 8) {
@@ -2242,17 +2276,29 @@ export const Bitwise = {
         }
       }
 
-      // Keep vector ECC on the same verified decoder and bounded error path.
-      const decoded = Sys.rsDecode8(codeword);
+      const decoded = Sys.rsDecode8Detailed(codeword);
+      if (!decoded.ok) {
+        return {
+          ok: false,
+          reason: decoded.reason,
+          failedSlice: slice,
+          correctedSymbols,
+        };
+      }
+      if (decoded.corrected) correctedSymbols++;
+
       for (let b = 0; b < 8; b++) {
         const globalByteIdx = slice * 8 + b;
         const wordIdx = globalByteIdx >>> 2;
         const byteIdx = globalByteIdx & 3;
         const shift = byteIdx * 8;
         const mask = ~(0xff << shift);
-        out[wordIdx] = (out[wordIdx] & mask) | (decoded[b] << shift);
+        decodedWords[wordIdx] = (decodedWords[wordIdx] & mask) | (decoded.data[b] << shift);
       }
     }
+
+    for (let i = 0; i < 8; i++) out[i] = decodedWords[i];
+    return { ok: true, reason: correctedSymbols > 0 ? "CORRECTED" : "CLEAN", correctedSymbols };
   },
   bind: (bufA, bufB, out) => {
     if (bufA.length === COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH) {
