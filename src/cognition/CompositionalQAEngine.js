@@ -11,8 +11,7 @@ const FINITE_PAST_VERBS = new Set([
 ]);
 
 function escapeRegExp(value) {
-  return String(value).replace(/[.*+?^$()|[\]\\]/g, "\\import { SemanticTensorPathEngine, semanticTensorPathEngine } from "./SemanticTensorPathEngine.js";
-");
+  return String(value).replace(/[.*+?^$()|[\]\\]/g, (character) => "\\" + character);
 }
 
 /**
@@ -70,9 +69,9 @@ export function normalizeAssertionCoreClause(assertion, classifier) {
   for (const token of modifierTokens) {
     const word = String(token?.word || "").trim();
     if (!word || !(word.toLowerCase().endsWith("ly") || word.toLowerCase() === "also")) continue;
-    const pattern = new RegExp("(^|\\\\s)" + escapeRegExp(word) + "(?=\\\\s|$)", "gi");
+    const pattern = new RegExp("(^|\\s)" + escapeRegExp(word) + "(?=\\s|$)", "gi");
     if (pattern.test(clause)) {
-      clause = clause.replace(pattern, "$1").replace(/\\s+/g, " ").trim();
+      clause = clause.replace(pattern, "$1").replace(/\s+/g, " ").trim();
       removedModifiers.push(word);
     }
   }
@@ -81,8 +80,8 @@ export function normalizeAssertionCoreClause(assertion, classifier) {
   const locator = String(parsed?.locator || "").trim();
   if (locator) {
     const prepositions = "across|in|on|at|through|within|during|between|into|onto|from";
-    const locatorPattern = new RegExp("\\\\s+(?:" + prepositions + ")\\\\s+" +
-      escapeRegExp(locator).replace(/\\\\ /g, "\\\\s+") + "$", "i");
+    const locatorPattern = new RegExp("\\s+(?:" + prepositions + ")\\s+" +
+      escapeRegExp(locator).replace(/\s+/g, "\\s+") + "$", "i");
     const match = clause.match(locatorPattern);
     if (match) {
       removedLocator = match[0].trim();
@@ -91,7 +90,7 @@ export function normalizeAssertionCoreClause(assertion, classifier) {
     }
   }
 
-  const rhetoricalLocator = clause.match(/\\s+(?:relative\\s+to|via)\\s+[^,.;!?]+$/i);
+  const rhetoricalLocator = clause.match(/\s+(?:relative\s+to|via)\s+[^,.;!?]+$/i);
   if (rhetoricalLocator) {
     removedLocator = [removedLocator, rhetoricalLocator[0].trim()].filter(Boolean).join(" | ");
     clause = clause.slice(0, rhetoricalLocator.index).trim();
