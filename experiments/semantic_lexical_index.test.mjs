@@ -1,0 +1,250 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { SemanticLexicalIndex, normalizeLexicalTerm } from "../src/agent/SemanticLexicalIndex.js";
+import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
+import { VFS } from "../src/vfs.js";
+
+test("normalization is Unicode-aware and unifies punctuation and compound separators", () => {
+  assert.equal(normalizeLexicalTerm("  CAFÉ  "), "café");
+  assert.equal(normalizeLexicalTerm("cafe\u0301"), "café");
+  assert.equal(normalizeLexicalTerm("spatial_above"), "spatial above");
+  assert.equal(normalizeLexicalTerm("spatial-above"), "spatial above");
+  assert.equal(normalizeLexicalTerm("spatial above"), "spatial above");
+  assert.equal(normalizeLexicalTerm("co-operate"), "co operate");
+  assert.equal(normalizeLexicalTerm(null), "");
+  assert.equal(normalizeLexicalTerm("   "), "");
+});
+
+test("one word preserves multiple cluster and domain memberships", () => {
+  const index = new SemanticLexicalIndex();
+  assert.equal(index.addCluster({
+    sourceFile: "dictionary_physics.txt",
+    domain: "physics",
+    lineNumber: 8,
+    terms: ["charge", "electrical load", "electric property"]
+  }), true);
+  assert.equal(index.addCluster({
+    sourceFile: "dictionary_law_governance.txt",
+    domain: "law governance",
+    lineNumber: 12,
+    terms: ["charge", "accusation", "legal obligation"]
+  }), true);
+
+  const candidates = index.lookup("CHARGE");
+  assert.equal(candidates.length, 2);
+  assert.deepEqual(new Set(candidates.map(item => item.domain)), new Set(["physics", "law governance"]));
+  assert.deepEqual(new Set(candidates.map(item => item.headword)), new Set(["charge"]));
+  assert.equal(index.termCount >= 5, true);
+  assert.equal(index.clusterCount, 2);
+});
+
+test("domain and local context rank only the exact word's candidate clusters", () => {
+  const index = new SemanticLexicalIndex();
+  index.addCluster({
+    sourceFile: "dictionary_physics.txt",
+    domain: "physics",
+    lineNumber: 1,
+    terms: ["charge", "electrical load", "electric property"]
+  });
+  index.addCluster({
+    sourceFile: "dictionary_law_governance.txt",
+    domain: "law governance",
+    lineNumber: 2,
+    terms: ["charge", "accusation", "legal obligation"]
+  });
+
+  const lawCandidates = index.lookup("charge", {
+    domain: "law_governance",
+    context: "court legal case"
+  });
+  assert.equal(lawCandidates.length, 2);
+  assert.equal(lawCandidates[0].domain, "law governance");
+  assert.equal(lawCandidates[0].domainMatch, true);
+  assert.equal(lawCandidates[0].contextOverlap > lawCandidates[1].contextOverlap, true);
+
+  const limited = index.lookup("charge", { limit: 1 });
+  assert.equal(limited.length, 1);
+  assert.equal(limited[0].matchedTerm, "charge");
+});
+
+test("normalization deduplicates aliases within one source cluster", () => {
+  const index = new SemanticLexicalIndex();
+  index.addCluster({
+    sourceFile: "dictionary_spatial.txt",
+    domain: "spatial",
+    lineNumber: 4,
+    terms: ["spatial_above", "spatial-above", "above"]
+  });
+
+  assert.equal(index.clusterCount, 1);
+  assert.equal(index.lookup("spatial above").length, 1);
+  assert.equal(index.lookup("spatial-above").length, 1);
+  assert.equal(index.lookup("above").length, 1);
+});
+
+test("source line replacement removes stale aliases and updates provenance", () => {
+  const index = new SemanticLexicalIndex();
+  index.addCluster({
+    sourceFile: "dictionary_core.txt",
+    domain: "core",
+    lineNumber: 4,
+    terms: ["bright", "smart", "clever"]
+  });
+  index.addCluster({
+    sourceFile: "dictionary_core.txt",
+    domain: "core",
+    lineNumber: 5,
+    terms: ["calm", "tranquil", "serene"]
+  });
+
+  assert.equal(index.addCluster({
+    sourceFile: "dictionary_core.txt",
+    domain: "core",
+    lineNumber: 4,
+    terms: ["bright", "radiant", "luminous"]
+  }), true);
+
+  assert.equal(index.lookup("smart").length, 0);
+  assert.equal(index.lookup("radiant").length, 1);
+  assert.equal(index.clusterCount, 2);
+  assert.equal(index.getStats().sourceFileCount, 1);
+
+  assert.equal(index.clearSource("dictionary_core.txt"), 2);
+  assert.equal(index.clusterCount, 0);
+  assert.equal(index.termCount, 0);
+  assert.equal(index.clearSource("dictionary_core.txt"), 0);
+});
+
+test("invalid clusters and unknown words fail closed without corrupting the index", () => {
+  const index = new SemanticLexicalIndex();
+  assert.equal(index.addCluster({ sourceFile: "", lineNumber: 1, terms: ["one", "two"] }), false);
+  assert.equal(index.addCluster({ sourceFile: "dictionary_x.txt", lineNumber: 0, terms: ["one", "two"] }), false);
+  assert.equal(index.addCluster({ sourceFile: "dictionary_x.txt", lineNumber: 1, terms: ["one"] }), false);
+  assert.deepEqual(index.lookup("unseen word"), []);
+  assert.equal(index.clusterCount, 0);
+});
+
+test("repeated exact lookups do not write to the VFS", async t => {
+  const index = new SemanticLexicalIndex();
+  index.addCluster({
+    sourceFile: "dictionary_cognitive_science.txt",
+    domain: "cognitive science",
+    lineNumber: 1,
+    terms: ["memory", "retention", "recall", "learning"]
+  });
+
+  const originalWrite = VFS.write;
+  let writes = 0;
+  VFS.write = async (...args) => {
+    writes++;
+    return originalWrite.apply(VFS, args);
+  };
+  t.after(() => {
+    VFS.write = originalWrite;
+  });
+
+  for (let i = 0; i < 2000; i++) {
+    assert.equal(index.lookup("memory")[0]?.headword, "memory");
+  }
+  assert.equal(writes, 0);
+});
+
+test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted graph data", async () => {
+  const fileName = "dictionary_core.txt";
+  const contents = [
+    "happy,pleased,glad,joyful",
+    "bright,intelligent,clever,smart"
+  ].join("\n");
+  const metadata = [{
+    name: fileName,
+    linesCount: 2,
+    sizeBytes: contents.length,
+    mtimeMs: 100
+  }];
+  const persistedState = {
+    [fileName]: {
+      linesCount: 2,
+      sizeBytes: contents.length,
+      mtimeMs: 100,
+      lastLoadedAt: 123
+    }
+  };
+  const graphCalls = [];
+  const agent = { graph: { nodes: { size: 500 } } };
+  const loader = new SemanticDataLoader(agent);
+  loader.fetchManifest = async () => metadata;
+  loader.fetchFileContent = async item => item.name === fileName ? contents : null;
+  loader.getLoadedState = () => ({ ...persistedState });
+  loader.saveLoadedState = state => {
+    for (const [key, value] of Object.entries(state)) persistedState[key] = value;
+  };
+  loader.processCluster = words => graphCalls.push([...words]);
+  loader.yieldControl = async () => {};
+
+  await loader.loadAll();
+
+  assert.equal(graphCalls.length, 0, "persisted graph clusters must not be ingested a second time");
+  assert.equal(loader.lookupWord("HAPPY").length, 1);
+  assert.equal(loader.lookupWord("smart")[0]?.sourceFile, fileName);
+  assert.equal(loader.getLexicalIndexStats().clusterCount, 2);
+});
+
+test("SemanticDataLoader incrementally indexes appended clusters and rebuilds edited sources", async () => {
+  const fileName = "dictionary_core.txt";
+  let contents = [
+    "happy,pleased,glad,joyful",
+    "bright,intelligent,clever,smart"
+  ].join("\n");
+  let metadata = [{
+    name: fileName,
+    linesCount: 2,
+    sizeBytes: contents.length,
+    mtimeMs: 100
+  }];
+  const persistedState = {};
+  const graphCalls = [];
+  const agent = { graph: { nodes: { size: 0 } } };
+  const loader = new SemanticDataLoader(agent);
+  loader.fetchManifest = async () => metadata;
+  loader.fetchFileContent = async () => contents;
+  loader.getLoadedState = () => ({ ...persistedState });
+  loader.saveLoadedState = state => {
+    for (const [key, value] of Object.entries(state)) persistedState[key] = value;
+  };
+  loader.processCluster = words => graphCalls.push([...words]);
+  loader.yieldControl = async () => {};
+
+  await loader.loadAll();
+  assert.equal(graphCalls.length, 2);
+  assert.equal(loader.lookupWord("smart").length, 1);
+
+  contents += "\ncalm,tranquil,serene,peaceful";
+  metadata = [{
+    name: fileName,
+    linesCount: 3,
+    sizeBytes: contents.length,
+    mtimeMs: 200
+  }];
+  await loader.loadAll();
+  assert.equal(graphCalls.length, 3, "only the newly appended graph cluster should be ingested");
+  assert.equal(loader.lookupWord("peaceful").length, 1);
+  assert.equal(loader.lookupWord("happy").length, 1);
+  assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
+
+  contents = [
+    "happy,pleased,glad,joyful",
+    "bright,shining,radiant,luminous",
+    "calm,tranquil,serene,peaceful"
+  ].join("\n");
+  metadata = [{
+    name: fileName,
+    linesCount: 3,
+    sizeBytes: contents.length,
+    mtimeMs: 300
+  }];
+  await loader.loadAll();
+
+  assert.equal(loader.lookupWord("intelligent").length, 0, "removed aliases must not survive a source replacement");
+  assert.equal(loader.lookupWord("radiant").length, 1);
+  assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
+});
