@@ -5,6 +5,41 @@ import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
 import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
 import { VFS } from "../src/vfs.js";
 
+function stubLexicalVfs(t, initial = {}) {
+  const originals = {
+    read: VFS.read,
+    write: VFS.write,
+    save: VFS.save,
+    dirtySet: VFS._dirtySet
+  };
+  const files = new Map(Object.entries(initial));
+  const reads = [];
+  const writes = [];
+  VFS._dirtySet = new Set();
+  VFS.read = async path => {
+    reads.push(path);
+    return files.get(path) ?? null;
+  };
+  VFS.write = async (path, content) => {
+    files.set(path, content);
+    writes.push(path);
+    VFS._dirtySet.add(path);
+    return true;
+  };
+  VFS.save = async () => {
+    VFS._dirtySet.clear();
+    return true;
+  };
+  t.after(() => {
+    VFS.read = originals.read;
+    VFS.write = originals.write;
+    VFS.save = originals.save;
+    VFS._dirtySet = originals.dirtySet;
+  });
+  return { files, reads, writes };
+}
+
+
 test("normalization is Unicode-aware and unifies punctuation and compound separators", () => {
   assert.equal(normalizeLexicalTerm("  CAFÉ  "), "café");
   assert.equal(normalizeLexicalTerm("cafe\u0301"), "café");
@@ -150,7 +185,8 @@ test("repeated exact lookups do not write to the VFS", async t => {
   assert.equal(writes, 0);
 });
 
-test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted graph data", async () => {
+test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted graph data", async t => {
+  const vfs = stubLexicalVfs(t);
   const fileName = "dictionary_core.txt";
   const contents = [
     "# core dictionary",
@@ -198,7 +234,8 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
   assert.equal(loader.getLexicalIndexStats().clusterCount, 2);
 });
 
-test("SemanticDataLoader incrementally indexes appended clusters and rebuilds edited sources", async () => {
+test("SemanticDataLoader incrementally indexes appended clusters and rebuilds edited sources", async t => {
+  const vfs = stubLexicalVfs(t);
   const fileName = "dictionary_core.txt";
   let contents = [
     "happy,pleased,glad,joyful",
@@ -260,7 +297,8 @@ test("SemanticDataLoader incrementally indexes appended clusters and rebuilds ed
 });
 
 
-test("fresh loader with persisted graph state indexes the old prefix and appended suffix", async () => {
+test("fresh loader with persisted graph state indexes the old prefix and appended suffix", async t => {
+  const vfs = stubLexicalVfs(t);
   const fileName = "dictionary_core.txt";
   const previousContents = [
     "happy,pleased,glad,joyful",
