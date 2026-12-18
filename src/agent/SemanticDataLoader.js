@@ -450,20 +450,37 @@ export class SemanticDataLoader {
       const lines = content.split(/\r?\n/).filter(l => l.trim() && !l.startsWith("#"));
       const totalLines = lines.length;
       const sizeBytes = content.length;
+      const sourceMtime = typeof fileItem === "object" && fileItem !== null && Number.isFinite(fileItem.mtimeMs)
+        ? fileItem.mtimeMs
+        : null;
 
-      // Check if file is new or modified/expanded
       const isNew = forceReload || !prevState;
-      const isExpanded = !forceReload && prevState && (totalLines > prevState.linesCount || sizeBytes !== prevState.sizeBytes);
+      const shapeChanged = Boolean(prevState) &&
+        (totalLines !== prevState.linesCount || sizeBytes !== prevState.sizeBytes);
+      const manifestVersionChanged = Boolean(
+        prevState &&
+        sourceMtime !== null &&
+        prevState.mtimeMs !== undefined &&
+        prevState.mtimeMs !== sourceMtime
+      );
+      const shouldUpdateGraph = isNew || shapeChanged || manifestVersionChanged;
+      const indexNeedsBuild = !this.lexicalIndex.hasSource(fileName);
 
-      if (!forceReload && !isNew && !isExpanded) {
+      // A fresh loader must reconstruct its RAM-only lexical index even when
+      // persistent graph state says that synonym ingestion already completed.
+      if (!shouldUpdateGraph && !indexNeedsBuild) {
         continue;
       }
 
-      anyFileUpdated = true;
-      let startLine = 0;
-      if (!forceReload && isExpanded && prevState && prevState.linesCount < totalLines) {
-        startLine = prevState.linesCount; // Load only newly appended clusters incrementally
-      }
+      anyFileUpdated = anyFileUpdated || shouldUpdateGraph;
+      const isAppendOnlyExpansion = Boolean(
+        !forceReload &&
+        prevState &&
+        totalLines > prevState.linesCount &&
+        sizeBytes >= prevState.sizeBytes
+      );
+      const startLine = isAppendOnlyExpansion ? prevState.linesCount : 0;
+      if (!isAppendOnlyExpansion) this.lexicalIndex.clearSource(fileName);
 
       const linesToProcess = lines.slice(startLine);
       const subTotal = linesToProcess.length;
@@ -509,8 +526,14 @@ export class SemanticDataLoader {
           .map(w => w.trim().toLowerCase())
           .filter(w => !offDomainSynonymStop.has(w) && !w.split(/[\s_-]+/).some(part => offDomainSynonymStop.has(part)) && Sys.isNaturalLanguageToken(w));
         if (words.length > 1) {
+          this.lexicalIndex.addCluster({
+            sourceFile: fileName,
+            domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
+            lineNumber: startLine + i + 1,
+            terms: words
+          });
           totalLoadedSynonyms += words.length;
-          this.processCluster(words);
+          if (shouldUpdateGraph) this.processCluster(words);
         }
 
         // Cooperative time slicing: yield every ~10ms to maintain 60fps UI responsiveness without freezing
@@ -528,13 +551,14 @@ export class SemanticDataLoader {
       // Record updated state for this file
       loadedState[fileName] = {
         linesCount: totalLines,
-        sizeBytes: sizeBytes,
+        sizeBytes,
+        mtimeMs: sourceMtime,
         lastLoadedAt: Date.now()
       };
       this.saveLoadedState(loadedState);
     }
 
-    if (this.agent && this.agent.graph && typeof this.agent.graph.incrementalUpdate === "function") {
+    if (anyFileUpdated && this.agent && this.agent.graph && typeof this.agent.graph.incrementalUpdate === "function") {
       // Allow GraphManager to handle insertion incrementally in the background
       VM.schedule(() => this.agent.graph.incrementalUpdate(), "SemanticData.LSH_Incremental");
     }
