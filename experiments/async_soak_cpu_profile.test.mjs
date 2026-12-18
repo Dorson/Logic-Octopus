@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { summarizeCpuProfile } from "./async_soak_cpu_profile.mjs";
+import { summarizeCpuProfile, summarizeDebuggerPause } from "./async_soak_cpu_profile.mjs";
 
 test("CPU profile summary ranks hot self frames and preserves call ancestry", () => {
   const profile = {
