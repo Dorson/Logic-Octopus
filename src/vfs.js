@@ -91,6 +91,7 @@ export const VFS = {
     }
 
     const lowerPath = path.toLowerCase();
+    const isArtifactDir = lowerPath.startsWith('/artifacts/');
     const isSelfDir = lowerPath.startsWith('/scratch/') ||
                       lowerPath.startsWith('/tmp/') ||
                       lowerPath.startsWith('/cache/') ||
@@ -109,7 +110,8 @@ export const VFS = {
                        lowerPath.endsWith('.tmp') ||
                        lowerPath.endsWith('.scratch');
 
-    const isSelfGenerated = isSelfDir || isSelfName;
+    // Artifact files are self-generated internal records, but they are not scratchpad content.
+    const isSelfGenerated = isSelfDir || isSelfName || isArtifactDir;
 
     return {
       origin: isSelfGenerated ? 'self' : 'external',

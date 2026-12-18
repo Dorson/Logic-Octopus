@@ -11,10 +11,10 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * Key Principles:
  * 1. Single Unified Thought Log (/memory/thought_log.txt):
  *    - Replaces wasteful individual thought files in /artifacts/ with a single FIFO rolling log.
- *    - Strictly enforces a maximum of 1,000 thoughts (FIFO pruning) to prevent memory bloat.
+ *    - Strictly enforces a maximum of 1,000 thoughts and 2,048 characters per entry (FIFO pruning) to prevent memory bloat.
  * 2. Self-Reasoning Scratchpad (/memory/scratchpad.txt):
  *    - Maintained as the dedicated, clean file for active trains of thought and chain-of-thought self-reasoning.
- *    - Automatically pruned and compacted via FIFO principles.
+ *    - Automatically pruned and compacted via FIFO principles, with each entry capped at 2,048 characters.
  * 3. Thought Trend Analysis & Self-Aware Conclusions:
  *    - Analyzes the recent rolling window of 1,000 thoughts for topic frequency, cognitive momentum,
  *      and semantic coherence, synthesizing articulate conclusions regarding the agent's mental trajectory.
@@ -25,7 +25,9 @@ export class ThoughtLogger {
   static LOG_PATH = "/memory/thought_log.txt";
   static SCRATCHPAD_PATH = "/memory/scratchpad.txt";
   static MAX_THOUGHTS = 1000;
+  static MAX_THOUGHT_CHARS = 2048;
   static MAX_SCRATCHPAD_LINES = 100;
+  static MAX_SCRATCHPAD_CHARS = 2048;
   static _thoughtQueue = Promise.resolve();
   static _scratchpadQueue = Promise.resolve();
 
@@ -58,7 +60,11 @@ export class ThoughtLogger {
       return Promise.resolve(false);
     }
 
-    const cleanText = thought.trim().replace(/\r?\n/g, " ");
+    const normalizedText = thought.trim().replace(/\r?\n/g, " ");
+    const truncationMarker = " [truncated]";
+    const cleanText = normalizedText.length > this.MAX_THOUGHT_CHARS
+      ? normalizedText.slice(0, Math.max(0, this.MAX_THOUGHT_CHARS - truncationMarker.length)) + truncationMarker
+      : normalizedText;
     const timeStr = new Date().toISOString();
     const entry = `[${timeStr}] [${source}] ${cleanText}`;
 
@@ -96,7 +102,11 @@ export class ThoughtLogger {
       return Promise.resolve(false);
     }
 
-    const cleanStep = step.trim().replace(/\r?\n/g, " ");
+    const normalizedStep = step.trim().replace(/\r?\n/g, " ");
+    const truncationMarker = " [truncated]";
+    const cleanStep = normalizedStep.length > this.MAX_SCRATCHPAD_CHARS
+      ? normalizedStep.slice(0, Math.max(0, this.MAX_SCRATCHPAD_CHARS - truncationMarker.length)) + truncationMarker
+      : normalizedStep;
     const timeStr = new Date().toISOString();
     const entry = `[${timeStr}] ${cleanStep}`;
 

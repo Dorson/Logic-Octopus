@@ -161,7 +161,7 @@ The reasoning chain then undergoes **four revision passes**:
    - **Short-Term Memory:** Appends the thought entry to `this.shortTermMemory` (FIFO ring buffer of max 16 items).
    - **Hebbian Synaptic Potentiation:** Potentiates synaptic weights between consecutively verified nodes in the Knowledge Graph.
    - **Lattice Crystallization:** Crystallizes the conclusion sentence into the graph lattice with high belief ($\text{blf} = 0.90$).
-   - **Long-Term Memory Persistence:** Appends machine-readable records to `/memory/long_term_knowledge.json`, appends the human-readable trace to `/memory/thought_chain.txt`, and logs to the centralized FIFO thought log (`/memory/thought_log.txt`).
+   - **Long-Term Memory Persistence:** Appends machine-readable records to `/memory/long_term_knowledge.json`, stores the detailed human-readable trace in the centralized FIFO thought log (`/memory/thought_log.txt`) and avoids a second append-only per-chain archive.
 
 ---
 
