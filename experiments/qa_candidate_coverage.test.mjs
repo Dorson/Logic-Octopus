@@ -89,14 +89,45 @@ function evenlySpacedLabels(entries, limit) {
   return selected;
 }
 
-function subjectNeighbourLabels(fixture) {
+function subjectRelationLabels(fixture, relation) {
   const byId = new Map(fixture.entries);
-  return (fixture.subjectNode.oIds || [])
+  const targetIds = fixture.subjectNode.oIds || [];
+  const relations = fixture.subjectNode.oRels || [];
+  return targetIds
+    .filter((_, index) => String(relations[index] || "").trim().toLowerCase() === relation.toLowerCase())
     .map(id => byId.get(id)?.lbl)
     .filter(isProductionEligibleLabel);
 }
 
-function runProductionQuery(fixture, { candidatePool = null, useFullGraph = false } = {}) {
+function makeRelationCollisionFixture(targetRank, { duplicateMeasure = false, missingMeasure = false } = {}) {
+  const fixture = makeFixture(targetRank);
+  const temperatureNode = fixture.entries[1][1];
+  temperatureNode.lbl = "temperature";
+  fixture.subjectNode.oIds = missingMeasure
+    ? ["node-1"]
+    : duplicateMeasure
+      ? ["node-1", `node-${targetRank}`]
+      : ["node-1", `node-${targetRank}`];
+  fixture.subjectNode.oNames = missingMeasure
+    ? ["temperature"]
+    : duplicateMeasure
+      ? ["temperature", EXPECTED]
+      : ["temperature", EXPECTED];
+  fixture.subjectNode.oRels = missingMeasure
+    ? ["records"]
+    : duplicateMeasure
+      ? ["measures", "measures"]
+      : ["records", "measures"];
+  return fixture;
+}
+
+function runProductionQuery(fixture, {
+  candidatePool = null,
+  useFullGraph = false,
+  question = QUESTION,
+  fact = FACT,
+  expected = EXPECTED,
+} = {}) {
   const graphNodes = useFullGraph ? fixture.nodes : new Map();
   const agent = { graph: { nodes: graphNodes } };
   const engine = new CompositionalQAEngine(agent);
@@ -111,7 +142,7 @@ function runProductionQuery(fixture, { candidatePool = null, useFullGraph = fals
 
   const startedAt = performance.now();
   try {
-    result = engine.answerQuestion(QUESTION, FACT, candidatePool);
+    result = engine.answerQuestion(question, fact, candidatePool);
   } finally {
     SDR.simHash = originalSimHash;
   }
@@ -122,11 +153,11 @@ function runProductionQuery(fixture, { candidatePool = null, useFullGraph = fals
   // before scoring graph candidates. Exclude those five setup calls so the
   // expected object in the sentence tensor is never mistaken for a candidate.
   const candidateScoringInputs = observedSimHashInputs.slice(5);
-  const observedCandidates = [...new Set(candidateScoringInputs.filter(label => graphLabels.has(label)))];;
+  const observedCandidates = [...new Set(candidateScoringInputs.filter(label => graphLabels.has(label)))];
 
   return {
     bestMatchConcept: result.bestMatchConcept,
-    exactMatch: result.bestMatchConcept === EXPECTED,
+    exactMatch: result.bestMatchConcept === expected,
     similarity: result.similarity,
     engineLatencyMs: result.latencyMs,
     wallTimeMs: Number(wallTimeMs.toFixed(3)),
@@ -175,7 +206,7 @@ function benchmarkFixture(fixture) {
     subjectRelationIndex: () => summarizeRepeated(
       fixture,
       () => runProductionQuery(fixture, {
-        candidatePool: subjectNeighbourLabels(fixture),
+        candidatePool: subjectRelationLabels(fixture, "measures"),
       }),
     ),
     fullCandidatePool: () => summarizeRepeated(
@@ -204,13 +235,75 @@ test("production QA candidate scan has a 65-label insertion-order boundary", () 
 
 test("subject-relation candidate lookup recovers a concept beyond the prefix cap", () => {
   const fixture = makeFixture(150);
-  const indexedLabels = subjectNeighbourLabels(fixture);
+  const indexedLabels = subjectRelationLabels(fixture, "measures");
   const indexed = runProductionQuery(fixture, { candidatePool: indexedLabels });
 
   assert.deepEqual(indexedLabels, [EXPECTED]);
   assert.equal(indexed.expectedCandidatePresent, true);
   assert.equal(indexed.bestMatchConcept, EXPECTED);
   assert.equal(indexed.exactMatch, true);
+});
+
+test("subject-relation candidates are filtered by the requested predicate", () => {
+  const fixture = makeRelationCollisionFixture(150);
+  const measureCandidates = subjectRelationLabels(fixture, "measures");
+  const recordCandidates = subjectRelationLabels(fixture, "records");
+
+  assert.deepEqual(measureCandidates, [EXPECTED]);
+  assert.deepEqual(recordCandidates, ["temperature"]);
+
+  const measure = runProductionQuery(fixture, {
+    candidatePool: measureCandidates,
+    question: "What does zephyrite gauge measure?",
+    fact: "The zephyrite gauge measures pressure.",
+    expected: "pressure",
+  });
+  const record = runProductionQuery(fixture, {
+    candidatePool: recordCandidates,
+    question: "What does zephyrite gauge record?",
+    fact: "The zephyrite gauge records temperature.",
+    expected: "temperature",
+  });
+
+  assert.equal(measure.bestMatchConcept, "pressure");
+  assert.equal(measure.exactMatch, true);
+  assert.equal(record.bestMatchConcept, "temperature");
+  assert.equal(record.exactMatch, true);
+});
+
+test("relation indexing preserves same-predicate ambiguity rather than inventing a unique edge", () => {
+  const fixture = makeRelationCollisionFixture(150, { duplicateMeasure: true });
+  const candidates = subjectRelationLabels(fixture, "measures");
+
+  assert.deepEqual(candidates, ["temperature", EXPECTED]);
+  const result = runProductionQuery(fixture, {
+    candidatePool: candidates,
+    question: "What does zephyrite gauge measure?",
+    fact: "The zephyrite gauge measures pressure.",
+    expected: EXPECTED,
+  });
+  assert.equal(result.expectedCandidatePresent, true);
+  assert.equal(result.bestMatchConcept, EXPECTED);
+  assert.equal(result.exactMatch, true);
+});
+
+test("missing or dangling subject relations do not manufacture the expected answer", () => {
+  const fixture = makeRelationCollisionFixture(150, { missingMeasure: true });
+  fixture.subjectNode.oIds.push("missing-node");
+  fixture.subjectNode.oNames.push("pressure");
+  fixture.subjectNode.oRels.push("measures");
+  const candidates = subjectRelationLabels(fixture, "measures");
+
+  assert.deepEqual(candidates, []);
+  const result = runProductionQuery(fixture, {
+    candidatePool: candidates,
+    question: "What does zephyrite gauge measure?",
+    fact: "The zephyrite gauge measures pressure.",
+    expected: EXPECTED,
+  });
+  assert.equal(result.expectedCandidatePresent, false);
+  assert.notEqual(result.bestMatchConcept, EXPECTED);
+  assert.equal(result.exactMatch, false);
 });
 
 test("benchmark compares coverage, exact reconstruction and latency across bounded strategies", () => {
