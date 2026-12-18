@@ -166,12 +166,23 @@ test("serialized lexical index restores only for the matching manifest version",
     terms: ["charge", "accusation", "legal obligation"]
   });
 
-  const serialized = source.serialize("manifest-v1");
+  const matchingManifestKey = JSON.stringify([
+    ["dictionary_law_governance.txt", 1, 120, 10],
+    ["dictionary_physics.txt", 1, 120, 10]
+  ]);
+  const serialized = source.serialize(matchingManifestKey);
   const restored = new SemanticLexicalIndex();
-  assert.equal(restored.loadSerialized(serialized, "manifest-v1"), true);
+  assert.equal(restored.loadSerialized(serialized, matchingManifestKey), true);
   assert.deepEqual(restored.lookup("charge").map(item => item.id).sort(),
     source.lookup("charge").map(item => item.id).sort());
   assert.equal(restored.getStats().clusterCount, 2);
+
+  const incompletePayload = JSON.parse(serialized);
+  incompletePayload.sourceFiles.pop();
+  assert.equal(new SemanticLexicalIndex().loadSerialized(
+    JSON.stringify(incompletePayload),
+    matchingManifestKey
+  ), false, "a cache missing one manifest source must be rejected");
 
   const mismatch = new SemanticLexicalIndex();
   mismatch.addCluster({
@@ -180,7 +191,11 @@ test("serialized lexical index restores only for the matching manifest version",
     lineNumber: 1,
     terms: ["existing", "retained"]
   });
-  assert.equal(mismatch.loadSerialized(serialized, "manifest-v2"), false);
+  const differentManifestKey = JSON.stringify([
+    ["dictionary_law_governance.txt", 1, 120, 10],
+    ["dictionary_physics.txt", 1, 121, 10]
+  ]);
+  assert.equal(mismatch.loadSerialized(serialized, differentManifestKey), false);
   assert.equal(mismatch.lookup("existing").length, 1, "failed restore must not replace the live index");
   assert.equal(mismatch.lookup("charge").length, 0);
 });
@@ -192,6 +207,7 @@ test("serialized lexical index rejects malformed, oversized and structurally inv
   assert.equal(index.loadSerialized(JSON.stringify({
     schemaVersion: 2,
     manifestKey: "manifest-v1",
+    sourceFiles: [],
     clusters: []
   }), "manifest-v1"), false);
   assert.equal(index.loadSerialized(JSON.stringify({
@@ -360,7 +376,7 @@ test("manifest changes invalidate the single-file dictionary cache and rebuild i
     terms: ["oldterm", "stale alias"]
   });
   const vfs = stubLexicalVfs(t, {
-    "/memory/semantic_lexical_index.json": staleCache.serialize("old-manifest")
+    "/memory/semantic_lexical_index.json": staleCache.serialize(JSON.stringify([["dictionary_core.txt", 1, 100, 100]]))
   });
   const fileName = "dictionary_core.txt";
   const contents = "newterm,current alias,updated meaning";
