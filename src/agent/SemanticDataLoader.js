@@ -427,6 +427,36 @@ export class SemanticDataLoader {
     console.log(`SemanticDataLoader: Checking multi-file semantic data (forceReload=${forceReload})...`);
     Profiler.start("SemanticDataLoader.loadAll", "Checking & ingesting multi-dictionary semantic data", true);
     const filesToLoad = await this.fetchManifest();
+    const lexicalManifestKey = this._buildLexicalManifestKey(filesToLoad);
+    let lexicalIndexReady = false;
+
+    if (!forceReload && lexicalManifestKey) {
+      if (this.lexicalIndexManifestKey === lexicalManifestKey && this.lexicalIndex.clusterCount > 0) {
+        lexicalIndexReady = true;
+      } else {
+        // Manifest changes invalidate the whole cached corpus. Do not mix stale
+        // source clusters with a partially rebuilt newer dictionary.
+        this.lexicalIndex = new SemanticLexicalIndex();
+        this.lexicalIndexManifestKey = null;
+        try {
+          const cachedIndex = await VFS.read(LEXICAL_INDEX_CACHE_PATH);
+          if (typeof cachedIndex === "string" &&
+              this.lexicalIndex.loadSerialized(cachedIndex, lexicalManifestKey)) {
+            lexicalIndexReady = true;
+            this.lexicalIndexManifestKey = lexicalManifestKey;
+            console.log("SemanticDataLoader: Restored versioned lexical index from VFS cache.");
+          }
+        } catch (cacheError) {
+          console.warn("SemanticDataLoader: Could not restore lexical index cache; rebuilding from source dictionaries.", cacheError);
+        }
+      }
+    } else if (!lexicalManifestKey) {
+      // A fallback file list has no trustworthy source version; avoid reusing
+      // an unverifiable cache across sessions.
+      this.lexicalIndex = new SemanticLexicalIndex();
+      this.lexicalIndexManifestKey = null;
+    }
+
     const loadedState = forceReload ? {} : this.getLoadedState();
     let totalLoadedSynonyms = 0;
     let anyFileUpdated = false;
@@ -559,12 +589,14 @@ export class SemanticDataLoader {
           .map(w => w.trim().toLowerCase())
           .filter(w => !offDomainSynonymStop.has(w) && !w.split(/[\s_-]+/).some(part => offDomainSynonymStop.has(part)) && Sys.isNaturalLanguageToken(w));
         if (words.length > 1) {
-          this.lexicalIndex.addCluster({
-            sourceFile: fileName,
-            domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
-            lineNumber: lineEntry.lineNumber,
-            terms: words
-          });
+          if (!lexicalIndexReady) {
+            this.lexicalIndex.addCluster({
+              sourceFile: fileName,
+              domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
+              lineNumber: lineEntry.lineNumber,
+              terms: words
+            });
+          }
           totalLoadedSynonyms += words.length;
           if (shouldUpdateGraph && i >= graphStartLine) {
             this.processCluster(words);
@@ -591,6 +623,32 @@ export class SemanticDataLoader {
         lastLoadedAt: Date.now()
       };
       this.saveLoadedState(loadedState);
+    }
+
+    if (lexicalManifestKey && !lexicalIndexReady) {
+      try {
+        requireVfsMutationSucceeded(
+          await VFS.write(
+            LEXICAL_INDEX_CACHE_PATH,
+            this.lexicalIndex.serialize(lexicalManifestKey),
+            { origin: "self", isScratchpad: false, generatedBySelf: true }
+          ),
+          "write",
+          LEXICAL_INDEX_CACHE_PATH
+        );
+        if (typeof VFS.save === "function") {
+          await VFS.save();
+          if (VFS._dirtySet?.has(LEXICAL_INDEX_CACHE_PATH)) {
+            throw new Error("Lexical index cache persistence remains pending.");
+          }
+        }
+        console.log("SemanticDataLoader: Persisted one versioned lexical index cache to VFS.");
+      } catch (cacheError) {
+        console.warn("SemanticDataLoader: Lexical index is ready in memory but could not be cached in VFS.", cacheError);
+      }
+      // Keep using the valid in-memory index for this session even if storage
+      // rejected the cache write; the next session may rebuild it from sources.
+      this.lexicalIndexManifestKey = lexicalManifestKey;
     }
 
     if (anyFileUpdated && this.agent && this.agent.graph && typeof this.agent.graph.incrementalUpdate === "function") {
