@@ -110,3 +110,55 @@ A green workflow, boot success, or lower latency alone is not sufficient. If rec
 4. Add typed relation and conflict/denial tests before wiring any path into autonomous QA.
 5. Run exact-source browser A/B, then a five-minute production-preview feed audit.
 6. Only then consider a narrowly scoped production change.
+
+
+## Additional hot-path scan inventory (main snapshot: 2026-12-18)
+
+This is a first-pass static inventory from the current `main` source. Runtime frequency is not inferred solely from the presence of a loop; each call path must be instrumented in the browser.
+
+### High-priority candidate paths
+
+1. **Reverse structured-fact lookup — `src/agent/KnowledgeManager.js:answerQuestionFromMemory()`.** For `targetRole === "SUBJECT"`, the current path loops through every graph node and checks its outgoing edges for matching predicate/object candidates (including negative claims). `AgentCore.handleUser()` calls `answerQuestionFromMemory()` during the normal question turn. This is a user-facing reverse-query path and the strongest first target for a typed reverse-relation index. Preserve multi-match ambiguity, negative assertions, locators, and conflict output exactly.
+2. **Topological analog fallback — `src/cognition/TopologicalRuleEngine.js:inferRelationalClosure()`.** When either endpoint is absent, it scans all graph nodes and scores SDR overlap plus a few label heuristics. `FocusedThoughtChainEngine` invokes it in its topological-reasoning method. This is an on-demand reasoning path; replace only after a retrieval-quality comparison, since analog selection changes reasoning semantics.
+3. **Graph search empty-index fallback — `src/memory/GraphManager.js:search()`.** An empty LSH candidate set causes an insertion-order walk of up to 2,001 IDs. This is bounded but has arbitrary coverage. Instrument empty-index rate and compare progressive widening against a full-search offline reference.
+4. **Unknown-concept forage — `src/engine/FocusedThoughtChainEngine.js:forageUnknowns()`.** A direct hash lookup is attempted first, then up to 512 graph labels are checked by substring for each unresolved term. `formulateThoughtChain()` invokes foraging on the unknown concepts in each thought chain. This path can multiply its bounded cost by the number of unknown terms; test indexed fuzzy retrieval against substring precision to avoid wrong concept capture.
+
+### Medium-priority bounded fallback paths
+
+- **Active curiosity** in `src/agent/AgentCore.js`: every 5 seconds, when idle and high entropy, it selects a focus node from active chunk/section candidates, but can fall back to the first 201 graph nodes if those are empty.
+- **Subconscious planning** in `src/agent/CognitionManager.js`: if `activeNodeSet` is empty, it inspects the first 64 nodes for a salient seed.
+- **Epistemic graph audit** in `src/intel/ContextualTruthValidator.js:auditGraphEpistemics()`: chunk and active-section candidates are preferred; otherwise it audits the first 500 nodes. The audit is time-sliced, but its fallback sample is insertion-order biased.
+- **Unknown definition forage** and **probabilistic classification** are task-scoped, bounded scans; instrument before treating them as continuous-loop bottlenecks.
+
+### Batch/maintenance scans — do not optimize first
+
+- `KnowledgeManager.getStructuredConflictSummary()` performs an initial graph scan once, then updates from `conflictDirtyNodeIds`. This is a useful incremental-cache pattern to preserve and study.
+- `LivingMemoirManager.synthesizeSessionReflection()` scans graph nodes during end-of-session/autobiographical reflection, then keeps only four top nodes per thematic chapter. It is a batch ranking task, not equivalent to per-turn retrieval.
+- `PersistenceManager` serializes the whole graph; this is a snapshot operation.
+- `KnowledgeAbstraction` samples a bounded first-40-node prefix for its small-graph bootstrap path; it is bounded but may bias abstraction toward early nodes.
+- UI lattice/statistics, diagnostics, and explicit graph-inspection tools may legitimately traverse large sections when called.
+
+### Reverse-relation indexing design constraint
+
+`GraphManager.addNeighbor()` maintains typed outgoing arrays `oIds/oNames/oRels` and marks the source node dirty. The bitwise adjacency matrix's directed reverse structure is populated only for the small `DIRECTIONAL_RELS` set (`is_all`, `is_singular`, `causes`, `prevents`, `greater than`, `part of`, `associated_cause`), not for arbitrary fact predicates such as `measures`. Therefore the existing reverse-directed matrix cannot safely replace the current all-relation subject scan by itself.
+
+A candidate reverse index must cover **all typed graph relations** while remaining synchronized for:
+- new edges and relation upgrades in `addNeighbor()`;
+- edge removal, node removal, and source-node mutation;
+- imports/reloads and legacy persisted graphs;
+- duplicate-edge and relation-upgrade semantics;
+- negative fact relation labels and locator-scoped encodings.
+
+A robust experiment can build a read-only reverse index from the graph snapshot at test startup, compare it with the current full scan for exact equality (positive/negative/locator/conflict outputs), and measure build cost plus per-query latency. Only after parity passes should incremental maintenance be tested. The full-scan implementation remains the offline oracle.
+
+### Refined first implementation target
+
+Start with `KnowledgeManager.answerQuestionFromMemory()` reverse SUBJECT retrieval rather than broad graph-wide optimization:
+1. Capture exact outputs from the existing full scan across positive, negative, multiple-match, locator, conflict, and no-match cases.
+2. Build an offline/read-only reverse-relation index for those fixtures and prove exact parity.
+3. Add adversarial graph sizes and node insertion permutations; answer sets must be invariant to insertion order.
+4. Measure index build/update cost, p50/p95 query latency, candidate count and memory overhead.
+5. Exercise persistence/reload, corrections and retractions before wiring the index into production.
+6. Keep the existing scan as test oracle; do not lower safety or ambiguity requirements to increase apparent recall.
+
+This focused test will provide a concrete answer to issue #55: a dynamic working scope can be fast, but its candidate set must be generated from the query's relation and graph structure—not from whichever nodes happen to appear first.
