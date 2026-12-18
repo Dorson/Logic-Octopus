@@ -221,7 +221,6 @@ test("Spike-then-contract entropy flywheel rises on unresolved conflicts, holds 
 
     // 3. Context scoping separates the competing claims but must not erase the
     // unresolved conflict, contract entropy, or award factual wisdom.
-    const wDuringConflict = agent.thoughtSelector.wisdomScore;
     const rec = agent.knowledge.reconcileStructuredConflict({
       subject: "zephyrite compass",
       verb: "measures",
