@@ -64,6 +64,8 @@ test("expected answer is not injected into the retrieval candidate pool", () => 
   assert.equal(result.retrievedAnswer, "gravity");
   assert.equal(result.retrievalMatchesExpected, false);
   assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_MISMATCH");
+  assert.equal(result.independentEvidence, false);
   assert.equal(result.verified, false);
 });
 
@@ -74,7 +76,9 @@ test("a high similarity score cannot verify a different retrieved answer", () =>
   const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
 
   assert.equal(result.similarity, 0.9999);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_MISMATCH");
   assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
   assert.equal(result.internallyConsistent, false);
 });
 
@@ -86,6 +90,21 @@ test("exact retrieval with weak tensor similarity is not internally consistent",
 
   assert.equal(result.retrievalMatchesExpected, true);
   assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_LOW_CONFIDENCE");
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+
+test("empty tensor retrieval remains unresolved rather than claiming internal consistency", () => {
+  const { engine } = makeEngine({
+    answer: { bestMatchConcept: "", similarity: 0 },
+  });
+  const result = engine.autonomousVerifyAssertion("The engine reduces entropy.");
+
+  assert.equal(result.retrievalMatchesExpected, false);
+  assert.equal(result.internallyConsistent, false);
+  assert.equal(result.verificationStatus, "INTERNAL_RETRIEVAL_EMPTY");
   assert.equal(result.verified, false);
   assert.equal(result.independentEvidence, false);
 });
