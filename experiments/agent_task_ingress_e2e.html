@@ -33,6 +33,11 @@
 
     async function run() {
       const previousPaused = window.isPaused;
+      const previousSwarmSetting = localStorage.getItem("enableSwarm");
+      // This E2E targets the real task queue, GoalManager and provenance ledger.
+      // Keep optional WebRTC networking out of the test to avoid external PeerJS
+      // data-channel races unrelated to local task-ingress correctness.
+      localStorage.setItem("enableSwarm", "false");
       let agent = null;
       let selector = null;
 
@@ -192,6 +197,8 @@
           }
         }
         window.isPaused = previousPaused;
+        if (previousSwarmSetting === null) localStorage.removeItem("enableSwarm");
+        else localStorage.setItem("enableSwarm", previousSwarmSetting);
       }
     }
 
