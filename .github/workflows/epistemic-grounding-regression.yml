@@ -163,7 +163,7 @@ jobs:
           CANDIDATE_URL: http://127.0.0.1:4174
         timeout-minutes: 5
         run: node experiments/dialogue_possessive_context_browser_ab.mjs
-      - name: Run structured fact-memory browser diagnostic
+      - name: Run structured-memory self-assessment and persisted fact-memory browser A/B
         working-directory: candidate
         env:
           FACT_MEMORY_BASELINE_URL: http://127.0.0.1:4175
