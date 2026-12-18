@@ -8,6 +8,8 @@ import { bus } from "../bus.js";
 import { OctetMentalSpace } from "../cognition/OctetMentalSpace.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 
+const WORKING_MEMORY_ECC_VERSION = 2;
+
 export class WorkingMemory {
   constructor() {
     this.nodes = new Map(); // Kept for compatibility with ReasoningEngine
@@ -125,8 +127,11 @@ export class WorkingMemory {
       SDR.release(sdr);
       SDR.release(lstmOut.h);
       SDR.release(lstmOut.c);
-      if(!node.ecc) node.ecc = new Uint32Array(12);
+      if (!(node.ecc instanceof Uint32Array) || node.ecc.length !== 12) {
+        node.ecc = new Uint32Array(12);
+      }
       Bitwise.hdVectorECC_encode(node.sdr.b, node.ecc);
+      node.eccVersion = WORKING_MEMORY_ECC_VERSION;
       return node;
     }
 
@@ -140,6 +145,7 @@ export class WorkingMemory {
       lbl,
       sdr,
       ecc: new Uint32Array(12),
+      eccVersion: WORKING_MEMORY_ECC_VERSION,
       act: 1.0,
       blf,
       ft: 128,
@@ -214,15 +220,33 @@ export class WorkingMemory {
       const retention = 1.0 / (1.0 + Math.exp(-(actLevel - threshold) / s));
       node.act = Math.max(0.01, Math.min(1.0, retention));
       
-      // Synergistic Intelligence Application: Bitwise Temporal Discounting
-      // We also decay the underlying SDR natively, causing fine-grained semantic
-      // forgetting rather than just a scalar activity drop.
+      // ECC must describe the exact SDR that it protects. Correct a rare
+      // single-symbol fault against the previously stored parity first, then
+      // apply the intentional temporal transform, and finally refresh parity.
+      // Decoding after temporal discounting would mistake intentional SDR
+      // changes for corruption and could "repair" the vector toward stale data.
       const strength = Math.max(1.0, (node.blf || 0.5) * 40.0);
       if (node.sdr) {
-         Bitwise.bitwiseTemporalDiscounting(node.sdr.b, elapsedSeconds, strength, node.sdr.b);
-         if (node.ecc && RNG.next() < 0.05) {
-           Bitwise.hdVectorECC_decode(node.ecc, node.sdr.b);
-         }
+        const hasCurrentParity =
+          node.eccVersion === WORKING_MEMORY_ECC_VERSION &&
+          node.ecc instanceof Uint32Array &&
+          node.ecc.length === 12;
+        if (hasCurrentParity && RNG.next() < 0.05) {
+          Bitwise.hdVectorECC_decode(node.ecc, node.sdr.b);
+        }
+
+        Bitwise.bitwiseTemporalDiscounting(
+          node.sdr.b,
+          elapsedSeconds,
+          strength,
+          node.sdr.b,
+        );
+
+        if (!(node.ecc instanceof Uint32Array) || node.ecc.length !== 12) {
+          node.ecc = new Uint32Array(12);
+        }
+        Bitwise.hdVectorECC_encode(node.sdr.b, node.ecc);
+        node.eccVersion = WORKING_MEMORY_ECC_VERSION;
       }
     }
   }
