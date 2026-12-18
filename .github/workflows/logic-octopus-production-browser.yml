@@ -1,10 +1,18 @@
-name: Logic Octopus production build and live Pages browser test
+name: Logic Octopus production Pages browser and cognitive audit
 
 on:
   push:
     branches: [main]
-  pull_request:
-    branches: [main]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "experiments/production_cognitive_feed_audit.mjs"
+      - "experiments/smoke_github_pages_browser.mjs"
+      - ".github/workflows/logic-octopus-production-browser.yml"
   workflow_dispatch:
     inputs:
       cognitive_audit_duration_ms:
@@ -23,82 +31,25 @@ permissions:
 concurrency:
   # Each commit gets an independent validation run; a stale runner for an older
   # commit must never block the latest production build or browser audit.
-  group: logic-octopus-pages-validation-${{ github.ref }}-${{ github.sha }}
+  group: logic-octopus-pages-validation-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   production-and-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
 
       - name: Install locked application dependencies
         run: npm ci --no-audit --no-fund
-
-      - name: Run internal-only contextual truth scope regressions
-        timeout-minutes: 3
-        run: npm run test:contextual-truth-scope
-
-      - name: Run provenance and goal admission regressions
-        timeout-minutes: 3
-        run: npm run test:provenance-goal-boundary
-
-      - name: Bound hierarchical subgoal priority and task admission
-        timeout-minutes: 3
-        run: npm run test:goal-priority-admission
-
-      - name: Ensure live cognitive audit is read-only
-        timeout-minutes: 3
-        run: npm run test:production-cognitive-audit
-      - name: Test compositional QA verification boundaries
-        timeout-minutes: 3
-        run: npm run test:compositional-qa
-      - name: Test exact semantic tensor inverses with optional roles
-        timeout-minutes: 3
-        run: npm run test:semantic-tensor-inverses
-      - name: Test scheduled metaprocess metric refresh and graph baseline
-        timeout-minutes: 3
-        run: npm run test:metaprocess-metrics
-
-      - name: Test adjacency edge-count and graph-density metrics
-        timeout-minutes: 3
-        run: npm run test:adjacency-metrics
-
-      - name: Test progress-aware interrupt watchdog and single-flight recovery
-        timeout-minutes: 3
-        run: npm run test:interrupt-controller
-
-      - name: Test systematic RS(12,8) ECC correctness and bounded decoding
-        timeout-minutes: 3
-        run: npm run test:rs-ecc
-
-      - name: Guard production browser smoke failure propagation
-        timeout-minutes: 2
-        run: node --test experiments/production_browser_smoke_contract.test.mjs
-
-      - name: Run strict global-workspace grounding regressions
-        timeout-minutes: 3
-        run: npm run test:global-workspace-grounding
-
-      - name: Run closed world-fact ingestion boundary regressions
-        timeout-minutes: 3
-        run: npm run test:action-stream-world-fact-gate
-
-      - name: Test ActionStream automated action counter accounting
-        timeout-minutes: 3
-        run: npm run test:action-retry-budget
-
-      - name: Test canonical automated action counter across execution sources
-        timeout-minutes: 3
-        run: npm run test:automated-action-counter
 
       - name: Audit source-branch GitHub Pages contract
         run: npm run audit:pages
@@ -113,38 +64,8 @@ jobs:
         timeout-minutes: 5
         run: npx playwright install chromium
 
-      - name: Start local preview for pull-request browser validation
-        id: local_preview
-        if: github.event_name == 'pull_request'
-        run: |
-          npm run preview -- --host 0.0.0.0 --port 4173 --strictPort > local-preview.log 2>&1 &
-          echo $! > local-preview.pid
-          node --input-type=module <<'NODE'
-          import { setTimeout as delay } from "node:timers/promises";
-          for (let attempt = 1; attempt <= 60; attempt++) {
-            try {
-              const response = await fetch("http://logic-octopus.localhost:4173/");
-              if (response.ok) {
-                console.log("PR Vite preview is serving the built dist bundle.");
-                process.exit(0);
-              }
-            } catch {}
-            await delay(1000);
-          }
-          throw new Error("Timed out waiting for the local Vite preview.");
-          NODE
-
-      - name: Exercise structured-memory self-assessment in real Chromium
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 5
-        env:
-          PAGES_URL: http://logic-octopus.localhost:4173/
-          STRUCTURED_QA_BROWSER_REPORT: artifacts/qa/structured-memory-self-assessment-browser.json
-        run: node experiments/structured_memory_self_assessment_browser.mjs
-
       - name: Wait for GitHub Pages deployment for this commit
         id: pages_deploy
-        if: github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -192,7 +113,6 @@ jobs:
 
       - name: Wait for the matching GitHub Pages assets
         id: pages_assets
-        if: github.event_name != 'pull_request'
         env:
           PAGES_URL: https://dorson.github.io/Logic-Octopus/
         run: |
@@ -251,22 +171,22 @@ jobs:
         timeout-minutes: 6
         shell: bash
         env:
-          PAGES_URL: ${{ github.event_name == 'pull_request' && 'http://logic-octopus.localhost:4173/' || 'https://dorson.github.io/Logic-Octopus/' }}
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
         run: npm run smoke:pages 2>&1 | tee browser-smoke.log
 
       - name: Capture live cognitive terminal feed and state trajectories
         id: cognitive_audit
-        if: always() && ((github.event_name == 'pull_request' && steps.local_preview.outcome == 'success') || (github.event_name != 'pull_request' && steps.pages_deploy.outcome == 'success' && steps.pages_assets.outcome == 'success'))
+        if: always() && steps.pages_deploy.outcome == 'success' && steps.pages_assets.outcome == 'success'
         timeout-minutes: 7
         env:
-          PAGES_URL: ${{ github.event_name == 'pull_request' && 'http://logic-octopus.localhost:4173/' || 'https://dorson.github.io/Logic-Octopus/' }}
-          COGNITIVE_FEED_AUDIT_MS: ${{ github.event_name == 'pull_request' && '300000' || (github.event.inputs.cognitive_audit_duration_ms || '60000') }}
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+          COGNITIVE_FEED_AUDIT_MS: ${{ github.event_name == 'push' && '60000' || (github.event.inputs.cognitive_audit_duration_ms || '300000') }}
           COGNITIVE_FEED_AUDIT_OUT: artifacts/flywheel/production-cognitive-feed-audit.json
         run: node experiments/production_cognitive_feed_audit.mjs
 
       - name: Upload production bundle, browser log, and cognitive audit
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: logic-octopus-production-browser-report
           path: |
@@ -274,7 +194,6 @@ jobs:
             artifacts/flywheel/production-cognitive-feed-audit.json
             artifacts/qa/structured-memory-self-assessment-browser.json
             dist/
-            local-preview.log
           if-no-files-found: warn
           retention-days: 7
 

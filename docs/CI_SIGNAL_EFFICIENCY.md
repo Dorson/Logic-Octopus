@@ -1,3 +1,17 @@
+## Current workflow topology (18 December 2026)
+
+The repository now uses three deliberately distinct workflows:
+
+1. **Sequential PR quality gate** (`pr-quality-gate.yml`): one job runs the 45 deterministic Node regression files and eight logic benchmarks sequentially, then the Pages source audit, TypeScript check, and production build. It is the only automatically triggered pull-request workflow.
+2. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs after relevant pushes to `main` or by manual dispatch. It verifies the deployed Pages assets, runs real Chromium smoke tests, captures the live cognitive feed, and uploads the evidence. It does not duplicate the full unit suite.
+3. **Manual selector/fact-locator A/B reference** (`fact-locator-pairing.yml`): a deliberately expensive, manually dispatched example of pinned baselines, dependency parity, sequential Chromium A/B experiments, bounded timeouts, and evidence capture.
+
+All other dedicated workflow definitions have been retired after their deterministic test files and logic benchmarks were folded into the sequential PR gate. The browser harnesses remain available for focused manual investigation; they are not all launched automatically on every PR.
+
+Operational rule: allow a workflow its expected runtime, set one reminder for the check, then inspect the run once after the reminder. If it is still active, wait another appropriate interval; do not poll it continuously or start a duplicate run.
+
+---
+
 # CI Signal Efficiency and Test Reliability
 
 **Purpose:** make Logic Octopus experiments cheaper to evaluate and make failures attributable. This is test-infrastructure work only; it does not change cognition or production behavior.

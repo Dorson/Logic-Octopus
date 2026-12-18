@@ -51,6 +51,7 @@
     "test:runtime-health": "node --test --test-timeout=20000 --test-force-exit experiments/runtime_health_monitor.test.mjs",
     "test:unit": "node --test --test-concurrency=1 --test-timeout=60000 --test-force-exit experiments/*.test.mjs",
     "test:dev-api-security": "node --test --test-timeout=20000 --test-force-exit experiments/local_dev_api_security.test.mjs experiments/local_dev_api_security_integration.test.mjs",
+    "test:logic-benchmarks": "npm run test:consequence-ledger:logic && npm run test:action-outcome:logic && npm run test:goal-proof:logic && npm run test:vfs-mutation:logic && npm run test:selector-provenance:logic && npm run test:motivation-field:logic && npm run test:vfs-commit:logic && npm run test:user-task-provenance:logic",
     "test:selftest-cascade-isolation": "node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs"
   },
   "dependencies": {
