@@ -30,22 +30,24 @@ export async function normalizeHistoricalBrowserBaseline(rootPath, rootName) {
   if (reassignmentIndex < 0 || original.indexOf(REASSIGNMENT, reassignmentIndex + REASSIGNMENT.length) >= 0) {
     throw new Error("Expected exactly one post-context reassignment of t in " + rootName + ".");
   }
-  const declarationPattern = /(?:const|let) t = txt\\.trim\\(\\)\\.toLowerCase\\(\\);/g;
   const declarations = [];
-  for (const match of original.matchAll(declarationPattern)) {
-    if (match.index < guardIndex) declarations.push({ index: match.index, value: match[0] });
+  for (const declaration of [BROKEN_DECLARATION, COMPATIBLE_DECLARATION]) {
+    let offset = 0;
+    while (true) {
+      const index = original.indexOf(declaration, offset);
+      if (index < 0) break;
+      if (index < guardIndex) declarations.push({ index, value: declaration });
+      offset = index + declaration.length;
+    }
   }
+  declarations.sort((a, b) => a.index - b.index);
   const target = declarations[declarations.length - 1];
   if (!target) throw new Error("No t declaration precedes the _processInternal context guard in " + rootName + ".");
   const afterGuard = original.slice(guardIndex, reassignmentIndex);
   if (!afterGuard.includes("resolvedIntent")) throw new Error("Expected the deictic reassignment block was not found in " + rootName + ".");
-  if (target.value === COMPATIBLE_DECLARATION) {
-    return { root: rootName, status: "already-compatible", file: TARGET_FILE };
-  }
+  if (target.value === COMPATIBLE_DECLARATION) return { root: rootName, status: "already-compatible", file: TARGET_FILE };
   if (target.value !== BROKEN_DECLARATION) throw new Error("Unexpected t declaration before context guard in " + rootName + ".");
   const updated = original.slice(0, target.index) + COMPATIBLE_DECLARATION + original.slice(target.index + target.value.length);
-  const expected = original.slice(0, target.index) + COMPATIBLE_DECLARATION + original.slice(target.index + target.value.length);
-  if (updated !== expected) throw new Error("Unexpected source mutation while normalizing " + rootName + ".");
   await writeFile(sourcePath, updated, "utf8");
   return { root: rootName, status: "patched", file: TARGET_FILE };
 }
