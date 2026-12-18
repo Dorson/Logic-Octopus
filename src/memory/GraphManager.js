@@ -1468,6 +1468,9 @@ export class GraphManager {
     if (!skipGNN && this.bitIntel && this.bitIntel.gnn) {
       this.bitIntel.gnn.applyMessagePassing(this, n.id);
     }
+    // Micro-features and the optional GNN pass both mutate the protected SDR.
+    // Refresh once after the final mutation, including when GNN is unavailable.
+    this.refreshNodeECC(n);
   }
 
   cleanupPollution(maxNodesToScan = 256) {
@@ -1815,6 +1818,7 @@ export class GraphManager {
                 const targetNode = this.nodes.get(neighbors[0].id);
                 if (targetNode && targetNode.sdr && node.sdr) {
                   node.sdr.moveTowards(targetNode.sdr, 0.1);
+                  this.refreshNodeECC(node);
                   node.act = Math.min(1.0, node.act + 0.1);
                   node.blf = Math.max(0.1, node.blf * 1.05);
                 }
