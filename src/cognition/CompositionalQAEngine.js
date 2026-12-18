@@ -46,10 +46,13 @@ export function normalizeAssertionCoreClause(assertion, classifier) {
     if (!matched) break;
   }
 
-  clause = clause
-    .replace(/\s*\((?:cloud coherence|internal cloud coherence):[^)]*\)/gi, "")
-    .replace(/\s+Decision reached via\s+[^.?!]+\.?\s*$/i, "")
-    .trim();
+  const coherenceAnnotation = clause.match(/\s*\((?:cloud coherence|internal cloud coherence):[^)]*\)/i);
+  if (coherenceAnnotation) removedPresentationLabels.push("internal_cloud_coherence");
+  clause = clause.replace(/\s*\((?:cloud coherence|internal cloud coherence):[^)]*\)/gi, "");
+
+  const decisionAnnotation = clause.match(/\s+Decision reached via\s+[^.?!]+\.?\s*$/i);
+  if (decisionAnnotation) removedPresentationLabels.push("decision_reached_via");
+  clause = clause.replace(/\s+Decision reached via\s+[^.?!]+\.?\s*$/i, "").trim();
 
   const leadingFrame = clause.match(/^\s*(?:by|in relation to|given|through|based on|according to)\b[^,]{1,180},\s*/i);
   if (leadingFrame && clause.length > leadingFrame[0].length + 8) {
