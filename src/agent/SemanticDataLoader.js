@@ -447,7 +447,9 @@ export class SemanticDataLoader {
       }
 
       const prevState = forceReload ? null : loadedState[fileName];
-      const lines = content.split(/\r?\n/).filter(l => l.trim() && !l.startsWith("#"));
+      const lines = content.split(/\r?\n/)
+        .map((text, index) => ({ text, lineNumber: index + 1 }))
+        .filter(line => line.text.trim() && !line.text.startsWith("#"));
       const totalLines = lines.length;
       const sizeBytes = content.length;
       const sourceMtime = typeof fileItem === "object" && fileItem !== null && Number.isFinite(fileItem.mtimeMs)
@@ -522,7 +524,8 @@ export class SemanticDataLoader {
         "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish"
       ]);
       for (let i = 0; i < subTotal; i++) {
-        const line = linesToProcess[i];
+        const lineEntry = linesToProcess[i];
+        const line = lineEntry.text;
         const words = line
           .split(",")
           .map(w => w.trim().toLowerCase())
@@ -531,7 +534,7 @@ export class SemanticDataLoader {
           this.lexicalIndex.addCluster({
             sourceFile: fileName,
             domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
-            lineNumber: i + 1,
+            lineNumber: lineEntry.lineNumber,
             terms: words
           });
           totalLoadedSynonyms += words.length;
