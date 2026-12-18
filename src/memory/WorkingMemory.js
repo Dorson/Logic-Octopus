@@ -231,8 +231,22 @@ export class WorkingMemory {
           node.eccVersion === WORKING_MEMORY_ECC_VERSION &&
           node.ecc instanceof Uint32Array &&
           node.ecc.length === 12;
-        if (hasCurrentParity && RNG.next() < 0.05) {
-          Bitwise.hdVectorECC_decode(node.ecc, node.sdr.b);
+        if (hasCurrentParity) {
+          const decodeResult = Bitwise.hdVectorECC_decode(node.ecc, node.sdr.b);
+          if (!decodeResult?.ok) {
+            // Preserve both the current vector and its old parity when one or
+            // more blocks are outside the single-symbol correction capability.
+            // Applying temporal decay and re-encoding here would erase the
+            // corruption evidence and bless an uncorrectable vector as valid.
+            node.eccDecodeFailures = Number.isSafeInteger(node.eccDecodeFailures)
+              ? node.eccDecodeFailures + 1
+              : 1;
+            continue;
+          }
+          if (decodeResult.correctedSymbols > 0) {
+            node.eccCorrections = (Number.isSafeInteger(node.eccCorrections) ? node.eccCorrections : 0) +
+              decodeResult.correctedSymbols;
+          }
         }
 
         Bitwise.bitwiseTemporalDiscounting(
