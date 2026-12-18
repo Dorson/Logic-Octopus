@@ -178,7 +178,10 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
   loader.saveLoadedState = state => {
     for (const [key, value] of Object.entries(state)) persistedState[key] = value;
   };
-  loader.processCluster = words => graphCalls.push([...words]);
+  loader.processCluster = words => {
+    graphCalls.push([...words]);
+    graph.nodes.size += words.length;
+  };
   loader.yieldControl = async () => {};
 
   await loader.loadAll();
@@ -203,7 +206,8 @@ test("SemanticDataLoader incrementally indexes appended clusters and rebuilds ed
   }];
   const persistedState = {};
   const graphCalls = [];
-  const agent = { graph: { nodes: { size: 0 } } };
+  const graph = { nodes: { size: 0 } };
+  const agent = { graph };
   const loader = new SemanticDataLoader(agent);
   loader.fetchManifest = async () => metadata;
   loader.fetchFileContent = async () => contents;
