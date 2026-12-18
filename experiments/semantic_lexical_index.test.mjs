@@ -288,6 +288,112 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
   assert.equal(vfs.writes.filter(path => path === "/memory/semantic_lexical_index.json").length, 1);
 });
 
+test("version-matched VFS dictionary cache restores without refetching source dictionaries", async t => {
+  const vfs = stubLexicalVfs(t);
+  const fileName = "dictionary_core.txt";
+  const contents = [
+    "happy,pleased,glad,joyful",
+    "bright,intelligent,clever,smart"
+  ].join("\n");
+  const metadata = [{
+    name: fileName,
+    linesCount: 2,
+    sizeBytes: contents.length,
+    mtimeMs: 100
+  }];
+  const persistedState = {};
+
+  const firstAgent = { graph: { nodes: { size: 0 } } };
+  const firstLoader = new SemanticDataLoader(firstAgent);
+  firstLoader.fetchManifest = async () => metadata;
+  firstLoader.fetchFileContent = async () => contents;
+  firstLoader.getLoadedState = () => ({ ...persistedState });
+  firstLoader.saveLoadedState = state => {
+    for (const [key, value] of Object.entries(state)) persistedState[key] = value;
+  };
+  firstLoader.processCluster = () => {};
+  firstLoader.yieldControl = async () => {};
+
+  await firstLoader.loadAll();
+  const cachedFile = vfs.files.get("/memory/semantic_lexical_index.json");
+  assert.ok(cachedFile, "first load should persist one combined dictionary file");
+  assert.equal(vfs.writes.filter(path => path === "/memory/semantic_lexical_index.json").length, 1);
+  assert.equal(firstLoader.lookupWord("happy").length, 1);
+
+  const readsBeforeSecondBoot = vfs.reads.length;
+  const writesBeforeSecondBoot = vfs.writes.length;
+  let sourceFetchCount = 0;
+  let graphIngestions = 0;
+  const secondAgent = { graph: { nodes: { size: 500 } } };
+  const secondLoader = new SemanticDataLoader(secondAgent);
+  secondLoader.fetchManifest = async () => metadata;
+  secondLoader.fetchFileContent = async () => {
+    sourceFetchCount++;
+    throw new Error("raw dictionary sources should not be fetched when the cache version matches");
+  };
+  secondLoader.getLoadedState = () => ({ ...persistedState });
+  secondLoader.saveLoadedState = state => {
+    for (const [key, value] of Object.entries(state)) persistedState[key] = value;
+  };
+  secondLoader.processCluster = () => {
+    graphIngestions++;
+  };
+  secondLoader.yieldControl = async () => {};
+
+  await secondLoader.loadAll();
+
+  assert.equal(sourceFetchCount, 0);
+  assert.equal(graphIngestions, 0);
+  assert.equal(secondLoader.lookupWord("HAPPY").length, 1);
+  assert.equal(secondLoader.lookupWord("smart")[0]?.sourceFile, fileName);
+  assert.equal(secondLoader.lexicalIndexManifestKey, firstLoader.lexicalIndexManifestKey);
+  assert.equal(vfs.reads.length, readsBeforeSecondBoot + 1, "one cache read should restore the complete in-memory index");
+  assert.equal(vfs.writes.length, writesBeforeSecondBoot, "a cache hit must not rewrite the dictionary file");
+});
+
+test("manifest changes invalidate the single-file dictionary cache and rebuild it", async t => {
+  const staleCache = new SemanticLexicalIndex();
+  staleCache.addCluster({
+    sourceFile: "dictionary_core.txt",
+    domain: "core",
+    lineNumber: 1,
+    terms: ["oldterm", "stale alias"]
+  });
+  const vfs = stubLexicalVfs(t, {
+    "/memory/semantic_lexical_index.json": staleCache.serialize("old-manifest")
+  });
+  const fileName = "dictionary_core.txt";
+  const contents = "newterm,current alias,updated meaning";
+  const metadata = [{
+    name: fileName,
+    linesCount: 1,
+    sizeBytes: contents.length,
+    mtimeMs: 200
+  }];
+  const loader = new SemanticDataLoader({ graph: { nodes: { size: 500 } } });
+  let sourceFetchCount = 0;
+  loader.fetchManifest = async () => metadata;
+  loader.fetchFileContent = async () => {
+    sourceFetchCount++;
+    return contents;
+  };
+  loader.getLoadedState = () => ({
+    [fileName]: { linesCount: 1, sizeBytes: contents.length, mtimeMs: 200 }
+  });
+  loader.saveLoadedState = () => {};
+  loader.processCluster = () => {};
+  loader.yieldControl = async () => {};
+
+  await loader.loadAll();
+
+  assert.equal(sourceFetchCount, 1);
+  assert.equal(loader.lookupWord("oldterm").length, 0);
+  assert.equal(loader.lookupWord("newterm").length, 1);
+  const cached = JSON.parse(vfs.files.get("/memory/semantic_lexical_index.json"));
+  assert.equal(cached.manifestKey, loader.lexicalIndexManifestKey);
+  assert.equal(vfs.writes.filter(path => path === "/memory/semantic_lexical_index.json").length, 1);
+});
+
 test("SemanticDataLoader incrementally indexes appended clusters and rebuilds edited sources", async t => {
   const vfs = stubLexicalVfs(t);
   const fileName = "dictionary_core.txt";
