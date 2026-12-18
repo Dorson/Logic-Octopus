@@ -2179,6 +2179,7 @@ export class AgentCore {
         let subNode = this.graph.add(subLbl, 0.5);
         subNode.sdr = SDR.from(node.sdr);
         axes[i].mod(subNode.sdr);
+        this.graph.refreshNodeECC?.(subNode);
         subNode.level = 0; // Leaf sub-octet
 
         BitIntel.adjMatrix.addDirectedEdge(node.id, subNode.id, true);
@@ -2273,6 +2274,7 @@ export class AgentCore {
         if (!this.graph.nodes.has(Sys.hash(lbl))) {
           const sn = this.graph.add(lbl, 0.8);
           sn.sdr = centroidSDR;
+          this.graph.refreshNodeECC?.(sn);
           sn.level = 1;
           BitIntel.trackConcept(lbl);
           this.shifts++;
