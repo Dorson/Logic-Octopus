@@ -48,7 +48,8 @@
     "test:fact-memory-baseline-prepare": "node --test --test-timeout=20000 --test-force-exit experiments/prepare_fact_memory_baseline.test.mjs",
     "test:rs-ecc": "node --test --test-timeout=20000 --test-force-exit experiments/rs_ecc_correctness.test.mjs",
     "test:action-retry-budget": "node --test --test-timeout=20000 --test-force-exit experiments/action_retry_budget.test.mjs",
-    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs"
+    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs",
+    "test:knowledge-ingest-backpressure": "node --test --test-timeout=20000 --test-force-exit experiments/knowledge_ingest_backpressure.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",
