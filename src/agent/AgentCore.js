@@ -2252,6 +2252,7 @@ export class AgentCore {
           } else {
             n.sdr.moveTowards(centroidSDR, 0.05); // Prototype anchors itself
           }
+          this.graph.refreshNodeECC?.(n);
 
           cliqueNodes.forEach((peer) => {
             if (n !== peer) this.graph.addNeighbor(n, peer.id, peer.lbl);
