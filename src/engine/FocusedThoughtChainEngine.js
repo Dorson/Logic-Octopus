@@ -1940,7 +1940,7 @@ export class FocusedThoughtChainEngine {
       stepCount: revisionResult.revisedSteps.length,
       conclusion: conclusionObj.conclusionText,
       nextSeed: conclusionObj.nextThoughtSeed,
-      artifact: epistemicArtifact ? { id: epistemicArtifact.id, path: `/artifacts/epistemic_brief_${epistemicArtifact.id}.json` } : null
+      artifact: epistemicArtifact?.storagePath ? { id: epistemicArtifact.id, path: epistemicArtifact.storagePath } : null
     });
 
     bus.emit("SYS_LOG", {
