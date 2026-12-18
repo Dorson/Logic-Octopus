@@ -360,6 +360,9 @@ export class CascadingBeliefPropagator {
         if (updateSDR && node.sdr && blfChange > 0.1) {
           node.sdr.setMicroFeature(0, postP1 > 0.8);
           node.sdr.setMicroFeature(1, (node.act || 0) > 0.8);
+          // This posterior-derived write follows updateMicroFeatures(), so
+          // refresh parity again after the final mutation.
+          graphManager.refreshNodeECC?.(node);
         }
 
         // Recalculate parent canopy aggregate if hierarchy node
