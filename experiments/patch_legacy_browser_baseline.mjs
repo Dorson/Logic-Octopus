@@ -26,10 +26,18 @@ export async function normalizeHistoricalBrowserBaseline(rootPath, rootName) {
   if (guardIndex < 0 || original.indexOf(CONTEXT_GUARD, guardIndex + CONTEXT_GUARD.length) >= 0) {
     throw new Error("Expected exactly one _processInternal context guard in " + rootName + ".");
   }
-  const reassignmentIndex = original.indexOf(REASSIGNMENT, guardIndex + CONTEXT_GUARD.length);
-  if (reassignmentIndex < 0 || original.indexOf(REASSIGNMENT, reassignmentIndex + REASSIGNMENT.length) >= 0) {
-    throw new Error("Expected exactly one post-context reassignment of t in " + rootName + ".");
+  const reassignmentLocations = [];
+  let lineOffset = 0;
+  for (const line of original.split("\n")) {
+    if (lineOffset >= guardIndex && line.trim() === REASSIGNMENT) {
+      reassignmentLocations.push(lineOffset + line.indexOf(REASSIGNMENT));
+    }
+    lineOffset += line.length + 1;
   }
+  if (reassignmentLocations.length !== 1) {
+    throw new Error("Expected exactly one bare post-context reassignment of t in " + rootName + "; found " + reassignmentLocations.length + ".");
+  }
+  const reassignmentIndex = reassignmentLocations[0];
   const declarations = [];
   for (const declaration of [BROKEN_DECLARATION, COMPATIBLE_DECLARATION]) {
     let offset = 0;
