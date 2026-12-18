@@ -71,6 +71,8 @@ test("production-observed argument-taking tools declare required argument contra
     nars_query: ["subject", "predicate"],
     bit_minhash_sim: ["text1", "text2"],
     bitwise_mask_hierarchy_apply: ["query"],
+    fuzzy_logic_verifier: ["concept"],
+    fuzzy_evaluate: ["concept"],
   };
 
   for (const [toolName, fields] of Object.entries(contracts)) {
@@ -204,4 +206,26 @@ test("a later duplicate goal can reactivate an argument-blocked goal", async () 
   );
   assert.match(source, /g\.suspended = false/);
   assert.match(source, /if \(goal\.suspended\) continue/);
+});
+
+
+test("fuzzy evaluation and verification withhold empty concepts before graph lookup", async () => {
+  const source = await readFile(new URL("../src/tools/LogicTools.js", import.meta.url), "utf8");
+  const evaluation = nativeRegistration(source, "fuzzy_evaluate");
+  const verification = nativeRegistration(source, "fuzzy_logic_verifier");
+
+  for (const block of [evaluation, verification]) {
+    assert.match(block, /name:\s*["']concept["']/);
+    assert.equal(validateToolArguments({ argsDef: [{ name: "concept" }] }, "").valid, false);
+    assert.equal(validateToolArguments({ argsDef: [{ name: "concept" }] }, "heat").valid, true);
+  }
+  assert.match(evaluation, /if \(!concept\)/);
+  assert.match(evaluation, /Fault: Missing required argument 'concept'/);
+  assert.match(verification, /Concept name required/);
+  const emptyGuardIndex = evaluation.indexOf("if (!concept)");
+  const graphLookupIndex = evaluation.indexOf("forge.agent?.graph?.nodes?.get(Sys.hash(concept))");
+  assert.ok(emptyGuardIndex >= 0 && graphLookupIndex > emptyGuardIndex,
+    "blank concepts must be rejected before the graph is queried");
+  assert.match(evaluation, /Concept \[\$\{concept\}\] is unknown/,
+    "non-empty concepts absent from the graph should retain the ordinary unknown-concept response");
 });
