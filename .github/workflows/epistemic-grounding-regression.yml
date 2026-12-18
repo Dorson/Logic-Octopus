@@ -164,7 +164,8 @@ jobs:
         env:
           FACT_MEMORY_BASELINE_URL: http://127.0.0.1:4175
           CANDIDATE_URL: http://127.0.0.1:4174
-        timeout-minutes: 6
+          FACT_MEMORY_AGENT_BOOT_TIMEOUT_MS: 90000
+        timeout-minutes: 8
         run: node experiments/structured_fact_recall_browser_ab.mjs
       - name: Run fact correction and retraction browser A/B
         working-directory: candidate
