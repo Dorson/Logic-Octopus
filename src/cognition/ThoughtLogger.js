@@ -25,7 +25,9 @@ export class ThoughtLogger {
   static LOG_PATH = "/memory/thought_log.txt";
   static SCRATCHPAD_PATH = "/memory/scratchpad.txt";
   static MAX_THOUGHTS = 1000;
+  static MAX_THOUGHT_CHARS = 2048;
   static MAX_SCRATCHPAD_LINES = 100;
+  static MAX_SCRATCHPAD_CHARS = 2048;
   static _thoughtQueue = Promise.resolve();
   static _scratchpadQueue = Promise.resolve();
 
@@ -58,7 +60,11 @@ export class ThoughtLogger {
       return Promise.resolve(false);
     }
 
-    const cleanText = thought.trim().replace(/\r?\n/g, " ");
+    const normalizedText = thought.trim().replace(/\r?\n/g, " ");
+    const truncationMarker = " [truncated]";
+    const cleanText = normalizedText.length > this.MAX_THOUGHT_CHARS
+      ? normalizedText.slice(0, Math.max(0, this.MAX_THOUGHT_CHARS - truncationMarker.length)) + truncationMarker
+      : normalizedText;
     const timeStr = new Date().toISOString();
     const entry = `[${timeStr}] [${source}] ${cleanText}`;
 
@@ -96,7 +102,11 @@ export class ThoughtLogger {
       return Promise.resolve(false);
     }
 
-    const cleanStep = step.trim().replace(/\r?\n/g, " ");
+    const normalizedStep = step.trim().replace(/\r?\n/g, " ");
+    const truncationMarker = " [truncated]";
+    const cleanStep = normalizedStep.length > this.MAX_SCRATCHPAD_CHARS
+      ? normalizedStep.slice(0, Math.max(0, this.MAX_SCRATCHPAD_CHARS - truncationMarker.length)) + truncationMarker
+      : normalizedStep;
     const timeStr = new Date().toISOString();
     const entry = `[${timeStr}] ${cleanStep}`;
 
