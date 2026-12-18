@@ -29,6 +29,8 @@ export class EpistemicArtifactSynthesizer {
     this.lastArtifact = null;
     this.recentArtifacts = []; // In-memory bounded cache
     this.maxCache = 25;
+    this._artifactIndexQueue = Promise.resolve();
+    this._knowledgeSynthesisQueue = Promise.resolve();
   }
 
   /**
@@ -417,6 +419,13 @@ export class EpistemicArtifactSynthesizer {
    * @private
    */
   async _updateArtifactsIndex(entry) {
+    const operation = () => this._updateArtifactsIndexSerial(entry);
+    const queued = this._artifactIndexQueue.catch(() => {}).then(operation);
+    this._artifactIndexQueue = queued.catch(() => {});
+    return await queued;
+  }
+
+  async _updateArtifactsIndexSerial(entry) {
     const indexPath = "/artifacts/index.json";
     let index = [];
     const raw = await VFS.read(indexPath);
@@ -545,6 +554,13 @@ export class EpistemicArtifactSynthesizer {
    * @private
    */
   async _updateKnowledgeSynthesis(artifact) {
+    const operation = () => this._updateKnowledgeSynthesisSerial(artifact);
+    const queued = this._knowledgeSynthesisQueue.catch(() => {}).then(operation);
+    this._knowledgeSynthesisQueue = queued.catch(() => {});
+    return await queued;
+  }
+
+  async _updateKnowledgeSynthesisSerial(artifact) {
     let synth = { totalArtifacts: 0, theorems: [], dialecticSyntheses: [], lastUpdated: null };
     try {
       const raw = await VFS.read("/memory/knowledge_synthesis.json");
