@@ -1,0 +1,45 @@
+name: Reverse subject index evidence
+
+on:
+  push:
+    branches:
+      - experiment/reverse-subject-index-20261218
+    paths:
+      - "experiments/reverse_subject_relation_index.mjs"
+      - "experiments/reverse_subject_relation_index.test.mjs"
+      - ".github/workflows/reverse-subject-index-evidence.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "experiments/reverse_subject_relation_index.mjs"
+      - "experiments/reverse_subject_relation_index.test.mjs"
+      - ".github/workflows/reverse-subject-index-evidence.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reverse-subject-index-evidence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  parity-and-safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Syntax-check the experimental index and parity suite
+        run: |
+          node --check experiments/reverse_subject_relation_index.mjs
+          node --check experiments/reverse_subject_relation_index.test.mjs
+      - name: Compare indexed and full-scan answers across semantic edge cases
+        run: node --test --test-timeout=20000 --test-force-exit experiments/reverse_subject_relation_index.test.mjs
+      - name: Build production bundle as a non-regression check
+        run: npm run build
