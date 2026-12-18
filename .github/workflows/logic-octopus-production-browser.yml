@@ -272,6 +272,7 @@ jobs:
           path: |
             browser-smoke.log
             artifacts/flywheel/production-cognitive-feed-audit.json
+            artifacts/qa/structured-memory-self-assessment-browser.json
             dist/
             local-preview.log
           if-no-files-found: warn
