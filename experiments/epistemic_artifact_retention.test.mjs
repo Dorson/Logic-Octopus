@@ -168,8 +168,15 @@ test("independently validated epistemic content persists as one JSON record", as
   assert.equal(markdownPaths.length, 0, "Markdown is generated in memory, not duplicated as a permanent VFS file");
 
   const storedArtifact = JSON.parse(io.files.get(artifact.storagePath).content);
+  assert.equal(storedArtifact.schemaVersion, 1);
   assert.equal(storedArtifact.persistenceStatus, "DURABLE_VERIFIED");
   assert.equal(storedArtifact.storagePath, artifact.storagePath);
+  assert.equal(storedArtifact.validationProvenance.source, "EpistemicEvidenceLedger");
+  assert.deepEqual(storedArtifact.validationProvenance.validatedClaimIds, ["claim-1"]);
+  assert.equal(storedArtifact.conclusionSummaryStatus, "INTERNAL_NOT_INDEPENDENTLY_VERIFIED");
+  assert.equal(Object.hasOwn(storedArtifact, "markdownSummary"), false);
+  assert.equal(Object.hasOwn(storedArtifact, "provisionalPropositions"), false);
+  assert.equal(Object.hasOwn(storedArtifact, "candidateSyntheses"), false);
   assert.equal(io.files.get(artifact.storagePath).metadata.generatedBySelf, true);
 
   const index = JSON.parse(io.files.get("/artifacts/index.json").content);
