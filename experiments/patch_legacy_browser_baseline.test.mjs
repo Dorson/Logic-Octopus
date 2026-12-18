@@ -7,6 +7,8 @@ import { normalizeHistoricalBrowserBaseline } from "./patch_legacy_browser_basel
 
 const BROKEN = "const t = txt.trim().toLowerCase();";
 const FIXED = "let t = txt.trim().toLowerCase();";
+const GUARD = "if (!context) {";
+const REASSIGN = "t = txt.trim().toLowerCase();";
 
 async function makeBaseline(rootName, content) {
   const temp = await mkdtemp(path.join(os.tmpdir(), "legacy-vite-baseline-"));
@@ -17,18 +19,30 @@ async function makeBaseline(rootName, content) {
   return { temp, root, source };
 }
 
-test("historical baseline shim changes only the const token that blocks Vite parsing", async () => {
-  const input = ["function process(txt) {", "  " + BROKEN, "  if (resolvedIntent) {", "    t = txt.trim().toLowerCase();", "  }", "}", ""].join("\n");
+test("shim repairs only the t binding that is reassigned after the context guard", async () => {
+  const input = [
+    "function unrelated(txt) { " + BROKEN + " }",
+    "function process(txt) {",
+    "  " + BROKEN,
+    "  " + GUARD,
+    "    context = { depth: 0 };",
+    "  }",
+    "  " + REASSIGN,
+    "}",
+    "function another(txt) { " + BROKEN + " }",
+    ""
+  ].join("\\n");
+  const expected = input.replace("function process(txt) {\\n  " + BROKEN, "function process(txt) {\\n  " + FIXED);
   const fixture = await makeBaseline("baseline", input);
   try {
     const result = await normalizeHistoricalBrowserBaseline(fixture.root, "baseline");
     assert.equal(result.status, "patched");
-    assert.equal(await readFile(fixture.source, "utf8"), input.replace(BROKEN, FIXED));
+    assert.equal(await readFile(fixture.source, "utf8"), expected);
   } finally { await rm(fixture.temp, { recursive: true, force: true }); }
 });
 
-test("historical baseline shim is idempotent", async () => {
-  const input = "function process(txt) {\n  " + FIXED + "\n  t = txt.trim().toLowerCase();\n}\n";
+test("shim is idempotent when the targeted binding is already let", async () => {
+  const input = ["function process(txt) {", "  " + FIXED, "  " + GUARD, "  }", "  " + REASSIGN, "}", ""].join("\\n");
   const fixture = await makeBaseline("state-baseline", input);
   try {
     const result = await normalizeHistoricalBrowserBaseline(fixture.root, "state-baseline");
@@ -37,15 +51,15 @@ test("historical baseline shim is idempotent", async () => {
   } finally { await rm(fixture.temp, { recursive: true, force: true }); }
 });
 
-test("historical baseline shim refuses ambiguous, unrelated, or candidate checkouts", async () => {
-  const duplicate = await makeBaseline("fact-baseline", BROKEN + "\n" + BROKEN + "\n");
-  const unrelated = await makeBaseline("negative-baseline", "const value = 1;\n");
+test("shim refuses a missing or ambiguous target context and unsupported roots", async () => {
+  const missing = await makeBaseline("fact-baseline", BROKEN + "\\n");
+  const ambiguous = await makeBaseline("negative-baseline", [BROKEN, GUARD, REASSIGN, GUARD, REASSIGN].join("\\n"));
   try {
-    await assert.rejects(normalizeHistoricalBrowserBaseline(duplicate.root, "fact-baseline"), /Expected exactly one historical/);
-    await assert.rejects(normalizeHistoricalBrowserBaseline(unrelated.root, "negative-baseline"), /Expected exactly one historical/);
-    await assert.rejects(normalizeHistoricalBrowserBaseline(duplicate.root, "candidate"), /Refusing unsupported baseline root/);
+    await assert.rejects(normalizeHistoricalBrowserBaseline(missing.root, "fact-baseline"), /context guard/);
+    await assert.rejects(normalizeHistoricalBrowserBaseline(ambiguous.root, "negative-baseline"), /exactly one _processInternal context guard/);
+    await assert.rejects(normalizeHistoricalBrowserBaseline(missing.root, "candidate"), /Refusing unsupported baseline root/);
   } finally {
-    await rm(duplicate.temp, { recursive: true, force: true });
-    await rm(unrelated.temp, { recursive: true, force: true });
+    await rm(missing.temp, { recursive: true, force: true });
+    await rm(ambiguous.temp, { recursive: true, force: true });
   }
 });
