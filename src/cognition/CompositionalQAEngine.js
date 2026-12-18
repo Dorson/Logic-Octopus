@@ -547,6 +547,24 @@ export class CompositionalQAEngine {
       this.successfulInternalConsistencyChecks++;
     }
 
+    // Keep the epistemic status aligned with the observed retrieval outcome.
+    // A parseable claim is not internally consistent merely because probing ran.
+    const hasRetrievedAnswer = normalize(res.bestMatchConcept).length > 0;
+    const verificationStatus = internallyConsistent
+      ? "INTERNAL_CONSISTENCY_ONLY"
+      : !hasRetrievedAnswer
+        ? "INTERNAL_RETRIEVAL_EMPTY"
+        : !retrievalMatchesExpected
+          ? "INTERNAL_RETRIEVAL_MISMATCH"
+          : "INTERNAL_RETRIEVAL_LOW_CONFIDENCE";
+    const reason = internallyConsistent
+      ? "A strong exact tensor reconstruction supports internal consistency only; it is not independent evidence of external truth."
+      : !hasRetrievedAnswer
+        ? "The tensor retrieval returned no answer for the parsed object role; no internal consistency can be claimed."
+        : !retrievalMatchesExpected
+          ? "The tensor retrieval returned a different concept than the parsed object role; this is an internal retrieval mismatch, not a contradiction in prior structured memory."
+          : "The retrieved concept matches the parsed object role, but the tensor similarity is below the internal-consistency threshold; treat it as low-confidence retrieval.";
+
     return emitAssessment({
       assertion: sentence,
       normalizedAssertion: primaryClause,
@@ -562,9 +580,9 @@ export class CompositionalQAEngine {
       retrievalMatchesExpected,
       internallyConsistent,
       independentEvidence: false,
-      verificationStatus: "INTERNAL_CONSISTENCY_ONLY",
+      verificationStatus,
       verified: false,
-      reason: "Internal tensor reconstruction is not independent evidence of external truth.",
+      reason,
       similarity: res.similarity,
       latencyMs: res.latencyMs,
     });
