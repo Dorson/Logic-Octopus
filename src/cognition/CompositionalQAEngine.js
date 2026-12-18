@@ -380,13 +380,136 @@ export class CompositionalQAEngine {
     const question = "What does " + parsed.subject + " " + baseVerb + "?";
     const expected = String(parsed.object).trim();
 
-    // Do not seed cleanup memory with the answer being tested. The graph and
-    // baseline concepts remain internal retrieval sources, not independent evidence.
-    const res = this.answerQuestion(question, primaryClause);
     const normalize = (value) => String(value || "")
       .toLowerCase()
       .replace(/\s+/g, " ")
       .trim();
+
+    // Prefer a pre-existing, typed subject-predicate memory when one is available.
+    // Sentence crystallization does not create these SVO edges, so this lookup
+    // reads prior structured memory rather than the sentence currently assessed.
+    // A structured conflict or denial must stop here; tensor cleanup must not
+    // silently select one side or turn a denial into positive support.
+    const knowledge = this.agent?.knowledge;
+    if (typeof knowledge?.answerQuestionFromMemory === "function") {
+      const memoryStartedAt = performance.now();
+      let memoryResult = null;
+      try {
+        memoryResult = knowledge.answerQuestionFromMemory(question);
+      } catch (error) {
+        this.totalQueriesExecuted++;
+        return emitAssessment({
+          assertion: sentence,
+          normalizedAssertion: primaryClause,
+          reconstructionScope: normalized.reconstructionScope,
+          removedPresentationLabels: normalized.removedPresentationLabels,
+          removedLeadingClauses: normalized.removedLeadingClauses,
+          removedModifiers: normalized.removedModifiers,
+          removedLocator: normalized.removedLocator,
+          question,
+          expectedAnswer: expected,
+          retrievedAnswer: "",
+          parseEligible: true,
+          retrievalMatchesExpected: false,
+          internallyConsistent: false,
+          independentEvidence: false,
+          verificationStatus: "INTERNAL_MEMORY_LOOKUP_FAILED",
+          verified: false,
+          reason: `Prior structured-memory lookup failed; tensor fallback was withheld to avoid masking an incomplete memory result: ${error?.message || error}`,
+          similarity: null,
+          latencyMs: Number((performance.now() - memoryStartedAt).toFixed(3)),
+          retrievalSource: "structured-memory",
+        });
+      }
+
+      if (memoryResult) {
+        this.totalQueriesExecuted++;
+        const latencyMs = Number((performance.now() - memoryStartedAt).toFixed(3));
+        const source = String(memoryResult.source || "unknown");
+        const memorySubjectMatches = normalize(memoryResult.subject) === normalize(parsed.subject);
+        const memoryVerbMatches = [
+          normalize(parsed.verb),
+          normalize(baseVerb),
+        ].includes(normalize(memoryResult.verb));
+
+        const emitStructuredResult = ({
+          status,
+          retrievedAnswer = "",
+          retrievalMatchesExpected = false,
+          internallyConsistent = false,
+          reason,
+        }) => {
+          if (internallyConsistent) this.successfulInternalConsistencyChecks++;
+          return emitAssessment({
+            assertion: sentence,
+            normalizedAssertion: primaryClause,
+            reconstructionScope: normalized.reconstructionScope,
+            removedPresentationLabels: normalized.removedPresentationLabels,
+            removedLeadingClauses: normalized.removedLeadingClauses,
+            removedModifiers: normalized.removedModifiers,
+            removedLocator: normalized.removedLocator,
+            question,
+            expectedAnswer: expected,
+            retrievedAnswer,
+            parseEligible: true,
+            retrievalMatchesExpected,
+            internallyConsistent,
+            independentEvidence: false,
+            verificationStatus: status,
+            verified: false,
+            reason,
+            similarity: null,
+            latencyMs,
+            retrievalSource: "structured-memory",
+            structuredMemorySource: source,
+          });
+        };
+
+        if (memoryResult.conflict === true || source.includes("conflict") || memoryResult.reconciled === true) {
+          return emitStructuredResult({
+            status: "INTERNAL_MEMORY_CONFLICT",
+            reason: "Prior structured memory contains multiple or context-scoped claims; tensor fallback was withheld rather than selecting one claim. This is internal memory, not independent evidence.",
+          });
+        }
+
+        if (memoryResult.polarity === "negative" || source === "structured-memory-negative") {
+          return emitStructuredResult({
+            status: "INTERNAL_MEMORY_DENIAL",
+            retrievedAnswer: normalize(memoryResult.object),
+            reason: "Prior structured memory contains a denial for this predicate; it is not positive support for the assertion. Tensor fallback was withheld. This is internal memory, not independent evidence.",
+          });
+        }
+
+        if (source === "structured-memory" && memoryResult.polarity === "positive") {
+          const retrievedAnswer = normalize(memoryResult.object);
+          const retrievalMatchesExpected =
+            memorySubjectMatches &&
+            memoryVerbMatches &&
+            retrievedAnswer === normalize(expected);
+          return emitStructuredResult({
+            status: retrievalMatchesExpected ? "INTERNAL_CONSISTENCY_ONLY" : "INTERNAL_MEMORY_MISMATCH",
+            retrievedAnswer,
+            retrievalMatchesExpected,
+            internallyConsistent: retrievalMatchesExpected,
+            reason: retrievalMatchesExpected
+              ? "A unique prior structured-memory assertion matches this core SVO claim. This is internal consistency only, not independent evidence of external truth."
+              : "Prior structured memory contains a different object or role binding for this predicate. Tensor fallback was withheld rather than guessing another answer.",
+          });
+        }
+
+        // Do not ignore a non-null but unfamiliar memory result and fall back to
+        // tensor similarity: it may represent a scoped, partial, or future conflict.
+        return emitStructuredResult({
+          status: "INTERNAL_MEMORY_UNRESOLVED",
+          reason: `Prior structured memory returned an unsupported result type (${source}); tensor fallback was withheld. This is not external verification.`,
+        });
+      }
+    }
+
+    // No prior structured memory exists for this subject-predicate query.
+    // Preserve the established tensor route as a fallback, without promoting it
+    // to independent evidence.
+    const res = this.answerQuestion(question, primaryClause);
     const retrievalMatchesExpected = normalize(res.bestMatchConcept) === normalize(expected);
 
     // This subsystem has no external evidence input. Therefore no result from it
@@ -401,6 +524,12 @@ export class CompositionalQAEngine {
 
     return emitAssessment({
       assertion: sentence,
+      normalizedAssertion: primaryClause,
+      reconstructionScope: normalized.reconstructionScope,
+      removedPresentationLabels: normalized.removedPresentationLabels,
+      removedLeadingClauses: normalized.removedLeadingClauses,
+      removedModifiers: normalized.removedModifiers,
+      removedLocator: normalized.removedLocator,
       question,
       expectedAnswer: expected,
       retrievedAnswer: res.bestMatchConcept,
@@ -413,6 +542,7 @@ export class CompositionalQAEngine {
       reason: "Internal tensor reconstruction is not independent evidence of external truth.",
       similarity: res.similarity,
       latencyMs: res.latencyMs,
+      retrievalSource: "tensor",
     });
   }
 
