@@ -480,15 +480,11 @@ export class SemanticDataLoader {
         sizeBytes >= prevState.sizeBytes
       );
       const graphStartLine = isAppendOnlyExpansion ? prevState.linesCount : 0;
-      // A fresh Map has no old postings even when persisted graph state is
-      // already at the previous dictionary version. Rebuild lexical postings
-      // from the file beginning, while graph ingestion can still use the suffix.
-      const lexicalStartLine = isAppendOnlyExpansion && this.lexicalIndex.hasSource(fileName)
-        ? prevState.linesCount
-        : 0;
-      if (lexicalStartLine === 0) this.lexicalIndex.clearSource(fileName);
-
-      const linesToProcess = lines.slice(lexicalStartLine);
+      // Rebuild this source's lexical postings from the complete file version.
+      // Graph ingestion can still process only the appended suffix; the Map
+      // rebuild is a source-update operation, never part of exact lookup.
+      this.lexicalIndex.clearSource(fileName);
+      const linesToProcess = lines;
       const subTotal = linesToProcess.length;
       let lastYieldTime = performance.now();
 
@@ -535,11 +531,11 @@ export class SemanticDataLoader {
           this.lexicalIndex.addCluster({
             sourceFile: fileName,
             domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
-            lineNumber: lexicalStartLine + i + 1,
+            lineNumber: i + 1,
             terms: words
           });
           totalLoadedSynonyms += words.length;
-          if (shouldUpdateGraph && lexicalStartLine + i >= graphStartLine) {
+          if (shouldUpdateGraph && i >= graphStartLine) {
             this.processCluster(words);
           }
         }
