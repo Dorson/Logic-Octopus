@@ -1009,6 +1009,7 @@ export class DreamingEngine {
             const nexusNode = this.agent.graph.add(nexusName, 0.5);
             if (nexusNode) {
                  for(let i=0; i<generatedSdr.b.length; i++) nexusNode.sdr.b[i] = generatedSdr.b[i];
+                 this.agent.graph.refreshNodeECC?.(nexusNode);
                  this.agent.graph.addNeighbor(nexusNode, cands[0], labels[0], "diffused_from");
                  this.agent.graph.addNeighbor(nexusNode, cands[1], labels[1], "diffused_from");
 

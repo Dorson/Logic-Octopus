@@ -20,6 +20,8 @@ const DIRECTIONAL_RELS = new Set([
   "associated_cause",
 ]);
 
+const GRAPH_ECC_FORMAT_VERSION = 2;
+
 export class GraphManager {
   constructor(bitIntel) {
     this.bitIntel = bitIntel;
@@ -245,6 +247,27 @@ export class GraphManager {
     this.conflictDirtyNodeIds.add(id);
   }
 
+  /**
+   * Rebuild parity after an intentional semantic SDR mutation. This is separate
+   * from verifyAndRepairECC(), which may correct an unexpected single-symbol
+   * fault only when the stored parity is known to describe the current SDR.
+   */
+  refreshNodeECC(nodeOrId) {
+    const node = nodeOrId && typeof nodeOrId === "object"
+      ? nodeOrId
+      : this.nodes.get(nodeOrId);
+    if (!node?.sdr || typeof node.sdr.getECCParity !== "function") return false;
+    node.ecc = node.sdr.getECCParity();
+    node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
+    // The full node object (including SDR, parity bytes and format version) is
+    // persisted from persistenceDirtySet. Centralize this obligation here so
+    // every parity refresh also persists the matching semantic vector.
+    if (node.id !== undefined && this.nodes?.get?.(node.id) === node) {
+      this.markDirty(node.id);
+    }
+    return true;
+  }
+
   setNode(id, node) {
     const isNew = !this.nodes.has(id);
     if (isNew) {
@@ -254,6 +277,7 @@ export class GraphManager {
     }
 
     this.nodes.set(id, node);
+    this.refreshNodeECC(node);
     if (this.chunkManager) {
       this.chunkManager.assignNode(node);
     }
@@ -354,6 +378,7 @@ export class GraphManager {
       }
 
       node.sdr = newSdr;
+      this.refreshNodeECC(node);
       this.markDirty(id);
       this.updateMicroFeatures(node);
       if (this.bitIntel && this.bitIntel.adjMatrix) {
@@ -1449,6 +1474,9 @@ export class GraphManager {
     if (!skipGNN && this.bitIntel && this.bitIntel.gnn) {
       this.bitIntel.gnn.applyMessagePassing(this, n.id);
     }
+    // Micro-features and the optional GNN pass both mutate the protected SDR.
+    // Refresh once after the final mutation, including when GNN is unavailable.
+    this.refreshNodeECC(n);
   }
 
   cleanupPollution(maxNodesToScan = 256) {
@@ -1564,6 +1592,7 @@ export class GraphManager {
         SDR.release(node.sdr);
       }
       node.sdr = targetSDR;
+      this.refreshNodeECC(node);
       this.lshBuckets.insert(node.id, targetSDR);
       this.markDirty(node.id);
     }
@@ -1795,6 +1824,7 @@ export class GraphManager {
                 const targetNode = this.nodes.get(neighbors[0].id);
                 if (targetNode && targetNode.sdr && node.sdr) {
                   node.sdr.moveTowards(targetNode.sdr, 0.1);
+                  this.refreshNodeECC(node);
                   node.act = Math.min(1.0, node.act + 0.1);
                   node.blf = Math.max(0.1, node.blf * 1.05);
                 }
@@ -2285,16 +2315,30 @@ export class GraphManager {
     let generateCount = 0;
     for (const [id, node] of this.nodes.entries()) {
       if (!node.sdr) continue;
-      if (!node.ecc) {
+
+      // The former encoder/decoder pair did not preserve the eight message
+      // symbols and used the opposite syndrome order. Rebuild unversioned or
+      // legacy parity once; never try to "repair" data against those bytes.
+      const currentEcc = node.eccVersion === GRAPH_ECC_FORMAT_VERSION &&
+        node.ecc instanceof Uint8Array && node.ecc.length === 16;
+      if (!currentEcc) {
         node.ecc = node.sdr.getECCParity();
+        node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
+        this.markDirty(id);
         generateCount++;
-      } else {
-        const beforeHash = node.sdr.hash();
-        node.sdr.repairWithParity(node.ecc);
-        const afterHash = node.sdr.hash();
-        if (beforeHash !== afterHash) {
-          repairCount++;
-        }
+        continue;
+      }
+
+      const beforeHash = node.sdr.hash();
+      const beforeEcc = node.ecc.slice();
+      node.sdr.repairWithParity(node.ecc);
+      const afterHash = node.sdr.hash();
+      const parityChanged = node.ecc.some((value, index) => value !== beforeEcc[index]);
+      if (beforeHash !== afterHash || parityChanged) {
+        // A single-symbol error can be confined to a parity byte, leaving the
+        // semantic SDR hash unchanged. Persist repaired parity as well.
+        this.markDirty(id);
+        repairCount++;
       }
     }
     return { generateCount, repairCount };

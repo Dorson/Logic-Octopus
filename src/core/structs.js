@@ -2550,7 +2550,16 @@ export class SDR {
       for (let p = 0; p < 4; p++) {
         codeword[8 + p] = parityBytes[slice * 4 + p];
       }
-      const corrected = Sys.rsDecode8(codeword);
+      const decoded = Sys.rsDecode8Detailed(codeword);
+      // A correctable parity-symbol fault is repaired in the stored parity as
+      // well as in data. An uncorrectable slice is returned unchanged and keeps
+      // its original parity for a later retry.
+      const corrected = decoded.data;
+      if (decoded.corrected) {
+        for (let p = 0; p < 4; p++) {
+          parityBytes[slice * 4 + p] = decoded.codeword[8 + p];
+        }
+      }
       for (let i = 0; i < 8; i++) {
         outputBytes[slice * 8 + i] = corrected[i];
       }

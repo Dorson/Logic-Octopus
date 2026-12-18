@@ -1804,9 +1804,17 @@ export class KnowledgeManager {
     const totalChunks = Math.ceil(tks.length / chunkSz);
 
     for (let cIdx = 0; cIdx < totalChunks; cIdx++) {
-      // Dynamic backpressure: wait cooperatively if batcher is under heavy load
-      while (BitIntel.batcher && BitIntel.batcher.queueDepth > 80) {
-        await Sys.yield();
+      // Backpressure must count work that can actually run. asyncWaitQueue
+      // contains tasks deferred behind the batcher's concurrency limit; they
+      // cannot drain until active promises settle, and may themselves be
+      // waiting for this ingestion to enqueue synchronous chunks.
+      const batcher = BitIntel.batcher;
+      while (batcher && (
+        typeof batcher.runnableQueueDepth === "number"
+          ? batcher.runnableQueueDepth
+          : batcher.queueDepth
+      ) > 80) {
+        await Sys.yieldToTaskBoundary("knowledge-ingest-backpressure");
       }
 
       const start = cIdx * chunkSz;

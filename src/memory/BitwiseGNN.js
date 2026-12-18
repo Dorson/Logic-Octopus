@@ -89,10 +89,11 @@ export class BitwiseGNN {
     // We blend the structural message with the node's original semantic state
     // Top 50% structural, 50% original semantics
     for (let i = 0; i < 8; i++) {
-       const mixMask = Sys.bitwiseSample(String(startNode.id).charCodeAt(0) + i, 0.25); 
+       const mixMask = Sys.bitwiseSample(String(startNode.id).charCodeAt(0) + i, 0.25);
        startNode.sdr.b[i] = (startNode.sdr.b[i] & ~mixMask) | (msgSDR.b[i] & mixMask);
     }
-    
+
+    graphManager.refreshNodeECC?.(startNode);
     SDR.release(msgSDR);
   }
 

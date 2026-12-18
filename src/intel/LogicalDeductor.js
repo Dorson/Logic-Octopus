@@ -1308,6 +1308,8 @@ export class LogicalDeductor {
             if (sourceNode.sdr && targetNode.sdr) {
               sourceNode.sdr.moveTowards(targetNode.sdr, 0.15);
               targetNode.sdr.moveTowards(sourceNode.sdr, 0.15);
+              agent.graph.refreshNodeECC?.(sourceNode);
+              agent.graph.refreshNodeECC?.(targetNode);
             }
             
             // Find and upgrade octet clusters associated with these logic rules
@@ -1320,6 +1322,7 @@ export class LogicalDeductor {
                      node.blf = Math.min(1.0, node.blf + 0.1);
                      if (node.sdr && sourceNode.sdr) {
                         node.sdr.moveTowards(sourceNode.sdr, 0.15); // Proven logic upgrades octet weight
+                         agent.graph.refreshNodeECC?.(node);
                      }
                   }
                }

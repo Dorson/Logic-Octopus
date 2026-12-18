@@ -573,6 +573,7 @@ export class SemanticDataLoader {
       if (node !== prototypeNode) {
         // Continuous linguistic alignment towards the cluster centroid (Homeostasis)
         node.sdr.moveTowards(centroidSDR, 0.12);
+        this.agent.graph.refreshNodeECC?.(node);
 
         this.agent.graph.addNeighbor(node, prototypeNode.id, prototypeNode.lbl, "semantic_prototype");
         this.agent.graph.addNeighbor(prototypeNode, node.id, node.lbl, "synonymous_octet");
@@ -582,6 +583,7 @@ export class SemanticDataLoader {
       } else {
         // Prototype itself slightly anchors to the centroid
         node.sdr.moveTowards(centroidSDR, 0.05);
+        this.agent.graph.refreshNodeECC?.(node);
       }
     }
     SDR.release(centroidSDR);
@@ -645,6 +647,7 @@ export class SemanticDataLoader {
                     n.blf = Math.max(0.1, n.blf * 0.95);
                     // Continuous semantic improvement: Active homeostasis alignment
                     n.sdr.moveTowards(centroid, 0.08);
+                    this.agent.graph.refreshNodeECC?.(n);
                   }
                   SDR.release(centroid);
                 }
