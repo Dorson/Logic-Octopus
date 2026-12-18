@@ -81,12 +81,32 @@ async function probeBuild(browser, build, url) {
   page.setDefaultTimeout(12000);
   page.setDefaultNavigationTimeout(30000);
   const pageErrors = [];
+  const resourceConsoleErrors = [];
+  const resourceFailures = [];
   page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => {
-    if (message.type() === "error") pageErrors.push("console: " + message.text());
+    if (message.type() !== "error") return;
+    const value = message.text();
+    // Chromium reports HTTP resource failures as generic console errors too.
+    // Keep that signal, but classify it separately from uncaught JS errors.
+    if (/^Failed to load resource:/i.test(value)) resourceConsoleErrors.push(value);
+    else pageErrors.push("console: " + value);
   });
   page.on("requestfailed", request => {
     pageErrors.push("requestfailed: " + request.method() + " " + request.url() + " :: " + (request.failure()?.errorText || "failed"));
+  });
+  page.on("response", response => {
+    const request = response.request();
+    if (response.status() < 400) return;
+    let sameOrigin = false;
+    try { sameOrigin = new URL(response.url()).origin === new URL(url).origin; } catch (_) {}
+    if (!sameOrigin) return;
+    resourceFailures.push({
+      status: response.status(),
+      resourceType: request.resourceType(),
+      method: request.method(),
+      url: response.url(),
+    });
   });
 
   logPhase(build, "page.goto started");
@@ -283,7 +303,7 @@ async function probeBuild(browser, build, url) {
   logPhase(build, "post-reload retrieval completed");
 
   await withHostDeadline(() => page.close(), build + ": page.close", 5000);
-  return { build, phase1, phase2, pageErrors };
+  return { build, phase1, phase2, pageErrors, resourceConsoleErrors, resourceFailures };
 }
 
 function summarize(run) {
@@ -318,6 +338,8 @@ function summarize(run) {
     deicticDoIt: run.phase2.deicticDoIt,
     deicticFixIt: run.phase2.deicticFixIt,
     pageErrors: run.pageErrors,
+    resourceConsoleErrors: run.resourceConsoleErrors,
+    resourceFailures: run.resourceFailures,
     queryResults: qr
   };
 }
@@ -364,7 +386,14 @@ try {
       candidateSummary.deicticFixIt.ok &&
       candidateSummary.deicticFixIt.observed.includes("Resolve issues and fix: stabilize harmonic manifold"),
     noBrowserPageErrors:
-      baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
+      baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
+    noUnexpectedAppResourceFailures:
+      [...baseline.resourceFailures, ...candidate.resourceFailures].every(failure => {
+        let pathname = "";
+        try { pathname = new URL(failure.url).pathname; } catch (_) {}
+        // Missing optional page icons do not affect the application or test path.
+        return failure.resourceType === "image" && /\/favicon(?:\.[a-z0-9]+)?$/i.test(pathname);
+      })
   };
 
   const report = {
