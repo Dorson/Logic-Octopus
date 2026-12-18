@@ -37,8 +37,6 @@ export class SemanticLexicalIndex {
     this.termToClusterIds = new Map();
     this.clustersById = new Map();
     this.sourceToClusterIds = new Map();
-    this.normalizedTermCount = 0;
-    this.postingCount = 0;
   }
 
   get clusterCount() {
@@ -202,6 +200,11 @@ export class SemanticLexicalIndex {
   has(query) {
     const normalizedQuery = normalizeLexicalTerm(query);
     return Boolean(normalizedQuery && this.termToClusterIds.has(normalizedQuery));
+  }
+
+  hasSource(sourceFile) {
+    const ids = this.sourceToClusterIds.get(String(sourceFile || ""));
+    return Boolean(ids && ids.size > 0);
   }
 
   getStats() {
