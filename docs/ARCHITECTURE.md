@@ -38,7 +38,7 @@ The codebase is structured into strictly cohesive, domain-specific subdirectorie
   - `AutonomousScheduler.js`: Multi-Level Feedback Queue (MLFQ) priority scheduler with aging bonus.
   - `StateTransitionVerifier.js`: Verification of productive state transitions and stuck-cycle mitigation.
   - `CognitiveGovernor.js`: Inference-to-Yield Ratio (IYR) monitoring and throttling.
-  - `SelfTest.js`: Comprehensive 315-phase diagnostic verification test suite.
+  - `RuntimeHealthMonitor.js`: Passive read-only health snapshots; detailed regression suites remain in `experiments/` and CI.
 - `src/tools/`: Dynamic tool registry (`ToolForge.js`) and native tool suites (`FSTools`, `WebTools`, `MathTools`, `LogicTools`, `SelfTestTools`).
 - `src/ui/`: Lightweight, throttled terminal and diagnostic views (`TerminalView`, `HDCContextView`, `GraphView`, `MetricsView`).
 

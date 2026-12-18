@@ -1,0 +1,52 @@
+name: Sequential PR quality gate
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "server.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "index.html"
+      - "public/**"
+      - "experiments/**"
+      - ".github/workflows/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-quality-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sequential-quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+      - name: Run all deterministic regression tests sequentially
+        timeout-minutes: 12
+        run: npm run test:unit
+      - name: Run deterministic logic benchmarks sequentially
+        timeout-minutes: 10
+        run: npm run test:logic-benchmarks
+      - name: Audit the source-branch GitHub Pages contract
+        timeout-minutes: 2
+        run: npm run audit:pages
+      - name: Type-check candidate
+        timeout-minutes: 5
+        run: npm run lint
+      - name: Build and audit production bundle
+        timeout-minutes: 5
+        run: npm run build

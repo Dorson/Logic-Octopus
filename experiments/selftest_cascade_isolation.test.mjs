@@ -135,23 +135,11 @@ test("normal GraphManager cascades still publish workspace and bus events", () =
   }
 });
 
-test("500-year self-diagnostic uses a detached GraphManager with non-lexical fixture labels and destroys it", async () => {
-  const source = await readFile(new URL("../src/agent/SelfTest.js", import.meta.url), "utf8");
-  const start = source.indexOf('this.registerTest("500-Year Cascading Belief Propagation Test"');
-  const end = source.indexOf('this.registerTest("Epistemic Context Isolation', start);
-  assert.ok(start >= 0 && end > start);
-  const testBody = source.slice(start, end);
-
-  assert.match(testBody, /new GraphManager\(null\)/);
-  assert.match(testBody, /!diagnostic-root-\$\{uid\}/);
-  assert.match(testBody, /!diagnostic-consequence-\$\{uid\}/);
-  assert.doesNotMatch(testBody, /agent\.graph\.(?:add|addNeighbor|updateNodeBelief)/);
-  assert.match(testBody, /fixtureGraph\.updateNodeBelief\([\s\S]*?suppressWorkspace:\s*true/);
-  assert.match(testBody, /suppressSentenceCrystallization:\s*true/);
-  assert.match(testBody, /suppressEventBus:\s*true/);
-  assert.match(testBody, /fixtureGraph\.removeNode\(root\.id\)/);
-  assert.match(testBody, /fixtureGraph\.removeNode\(consequence\.id\)/);
-  assert.match(testBody, /fixtureGraph\.destroy\(\)/);
+test("AgentCore does not load or schedule the legacy mutation-capable self-test suite", async () => {
+  const source = await readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /import\s*\{\s*SelfTest\s*\}/);
+  assert.doesNotMatch(source, /this\.selfTest\s*=\s*new\s+SelfTest/);
+  assert.doesNotMatch(source, /runDiagnostics/);
 });
 
 test("diagnostic cascade suppresses SYS_LOG and BELIEF_UPDATED at the event source", async () => {

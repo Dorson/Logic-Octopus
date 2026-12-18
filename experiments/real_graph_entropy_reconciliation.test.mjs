@@ -219,7 +219,8 @@ test("Spike-then-contract entropy flywheel rises on unresolved conflicts, holds 
     assert.equal(agent.knowledge.getStructuredConflictSummary().totalConflicts, 1);
     assert.ok(hConflict1 > hPrior, `Remaining unresolved conflict must keep entropy above prior baseline (${hConflict1} vs ${hPrior})`);
 
-    // 3. Reconcile remaining functional conflict via Dialectic Context Scoping
+    // 3. Context scoping separates the competing claims but must not erase the
+    // unresolved conflict, contract entropy, or award factual wisdom.
     const rec = agent.knowledge.reconcileStructuredConflict({
       subject: "zephyrite compass",
       verb: "measures",
@@ -230,17 +231,33 @@ test("Spike-then-contract entropy flywheel rises on unresolved conflicts, holds 
       domain: "NavigationSensors"
     });
     assert.equal(rec.reconciled, true);
+    assert.equal(rec.resolutionStatus, "CONTEXT_PARTITIONED");
+    assert.equal(rec.epistemicallyResolved, false);
+    assert.equal(rec.evidenceGrounded, false);
+    assert.equal(rec.totalConflicts, 1);
+    assert.equal(agent.knowledge.getStructuredConflictSummary().totalConflicts, 1);
+
+    agent.cognition.metaReasoning();
+    const hPartitioned = agent.entropy;
+    assert.ok(hPartitioned >= hPrior, `Context partition must preserve unresolved conflict pressure (${hPartitioned} vs ${hPrior})`);
+    assert.equal(agent.thoughtSelector.wisdomScore, wDuringConflict);
+    assert.equal(agent.dialecticFlywheel.wisdomScore, wDuringConflict);
+
+    // Only an explicit retraction removes this remaining conflict. A retraction
+    // releases the temporary conflict surcharge; it is not independent evidence
+    // and therefore must not manufacture additional wisdom.
+    const compassRetraction = agent.knowledge.retractStructuredAssertion(
+      "Retract: The zephyrite compass measures direction in degrees."
+    );
+    assert.equal(compassRetraction?.retracted, true);
     assert.equal(agent.knowledge.getStructuredConflictSummary().totalConflicts, 0);
 
     agent.cognition.metaReasoning();
     const hResolved = agent.entropy;
-    const lhResolved = agent.flywheelEngine.stepCycle().entropy;
     const wResolved = agent.thoughtSelector.wisdomScore;
-
-    assert.ok(hResolved < hPrior, `Expected resolved entropy < prior (${hResolved} vs ${hPrior})`);
-    assert.ok(hResolved < hConflict2, `Expected resolved entropy < conflict (${hResolved} vs ${hConflict2})`);
-    assert.ok(lhResolved < lhPrior, `Expected resolved LongHorizon entropy < prior (${lhResolved} vs ${lhPrior})`);
-    assert.ok(wResolved > wPrior, `Expected monotonic wisdom growth after real reconciliation (${wPrior} -> ${wResolved})`);
+    assert.ok(hResolved <= hPrior + 1e-6, `Explicit retraction should release the conflict surcharge (${hResolved} vs ${hPrior})`);
+    assert.ok(hResolved < hConflict2, `Resolved entropy should be below the two-conflict state (${hResolved} vs ${hConflict2})`);
+    assert.equal(wResolved, wPrior, "Retraction and context partitioning do not award evidence-validated wisdom");
     assert.equal(agent.dialecticFlywheel.wisdomScore, wResolved);
 
     // Idle subsequent cycles stay non-increasing

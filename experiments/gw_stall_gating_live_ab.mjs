@@ -2,7 +2,7 @@
 /**
  * Cycle 5 Evidence-Based Benchmark & Live Chromium Audit Harness
  * Measures Global Workspace repetition, VERIFY_PENDING floods, StateTransitionVerifier
- * false stall interventions, self_test_run churn, and long-horizon stability.
+ * false stall interventions, runtime-health tool calls, and long-horizon stability.
  *
  * Strictly read-only during live feed observation; lives outside src/.
  *
@@ -10,7 +10,6 @@
  *   node experiments/gw_stall_gating_live_ab.mjs --mode=baseline
  *   node experiments/gw_stall_gating_live_ab.mjs --mode=candidate
  *   node experiments/gw_stall_gating_live_ab.mjs --mode=live --duration-ms=180000 --no-ab --out=artifacts/flywheel/gw-stall-3min-live.json
- *   node experiments/gw_stall_gating_live_ab.mjs --selftest
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -33,13 +32,11 @@ const APP_URL = (process.env.LOCAL_APP_URL || getArg("--url=", "http://127.0.0.1
 const MODE = getArg("--mode=", argSet.has("--baseline") ? "baseline" : "candidate");
 const DURATION_MS = Math.max(5_000, Math.min(300_000, Number(getArg("--duration-ms=", "30000"))));
 const NO_AB = argSet.has("--no-ab");
-const RUN_SELFTEST = argSet.has("--selftest");
 const BASELINE_PATH = getArg("--baseline-out=", "artifacts/flywheel/gw-stall-baseline.json");
 const DEFAULT_OUT = MODE === "baseline"
   ? BASELINE_PATH
   : (NO_AB ? "artifacts/flywheel/gw-stall-live.json" : "artifacts/flywheel/gw-stall-ab.json");
 const OUT_PATH = getArg("--out=", DEFAULT_OUT);
-const SELFTEST_OUT = getArg("--selftest-out=", "artifacts/flywheel/gw-stall-selftest.json");
 const EVENT_LIMIT = 20_000;
 
 function safeString(value) {
@@ -263,7 +260,8 @@ async function runReadOnlyLiveAudit(label, durationMs) {
         breakthroughEnqueueCount,
         abstainedPathSphereCount,
         toolCounts,
-        selfTestRunCount: toolCounts.self_test_run || 0,
+        runtimeHealthToolCallCount:
+          (toolCounts.self_test_run || 0) + (toolCounts.run_self_diagnostics || 0),
         exactRepetitionRatio: events.length ? Number((1 - exactMap.size / events.length).toFixed(4)) : 0,
         templateRepetitionRatio: events.length ? Number((1 - templateMap.size / events.length).toFixed(4)) : 0,
         topRepeatedExact: topRepeats(exactMap),
@@ -331,8 +329,8 @@ function evaluateAbGates(baseline, candidate) {
         : c.staleGoalEchoCount < b.staleGoalEchoCount && c.staleGoalEchoCount <= 1,
     falseStuckWarningsEliminated:
       c.stuckWarningsCount === 0 && c.stuckInterventionsCount === 0,
-    selfTestRunStormEliminated:
-      c.selfTestRunCount <= Math.max(1, Math.ceil(minutes)),
+    runtimeHealthToolCallsBounded:
+      c.runtimeHealthToolCallCount <= Math.max(1, Math.ceil(minutes)),
     pathSphereAbstentionThrottled:
       c.abstainedPathSphereCount <= Math.max(2, Math.ceil(minutes * 2)),
     graphAndEntropyStable:
@@ -352,82 +350,14 @@ function evaluateAbGates(baseline, candidate) {
       staleGoalEchoDelta: c.staleGoalEchoCount - b.staleGoalEchoCount,
       stuckWarningsDelta: c.stuckWarningsCount - b.stuckWarningsCount,
       stuckInterventionsDelta: c.stuckInterventionsCount - b.stuckInterventionsCount,
-      selfTestRunDelta: c.selfTestRunCount - b.selfTestRunCount,
+      runtimeHealthToolCallDelta: c.runtimeHealthToolCallCount - b.runtimeHealthToolCallCount,
       abstainedPathSphereDelta: c.abstainedPathSphereCount - b.abstainedPathSphereCount,
       exactRepetitionDelta: Number((c.exactRepetitionRatio - b.exactRepetitionRatio).toFixed(4)),
     },
   };
 }
 
-async function runBrowserSelfTests() {
-  const browser = await launchBrowser();
-  try {
-    const { page, pageErrors, requestFailures, badResponses, bootTimeMs } = await createMonitoredPage(browser);
-    const res = await page.evaluate(async () => {
-      const a = window.Octopus;
-      if (!a.selfTest || typeof a.selfTest.runAll !== "function") {
-        throw new Error("window.Octopus.selfTest.runAll is unavailable");
-      }
-      const started = performance.now();
-      const summary = await a.selfTest.runAll();
-      const results = Array.isArray(summary)
-        ? summary.map((r) => ({
-            name: r.name,
-            passed: r.status === "PASS",
-            status: r.status,
-            error: r.error || null,
-            result: r.result || null,
-          }))
-        : [];
-      return {
-        durationMs: Math.round(performance.now() - started),
-        summary,
-        results,
-      };
-    });
-
-    const failedTests = res.results.filter((r) => !r.passed);
-    const uncaughtPageErrors = pageErrors.filter((msg) => !/^\[FAIL\]\s+/i.test(msg));
-    const report = {
-      timestamp: new Date().toISOString(),
-      appUrl: APP_URL,
-      bootTimeMs,
-      durationMs: res.durationMs,
-      totalTests: res.results.length,
-      passedCount: res.results.filter((r) => r.passed).length,
-      failedCount: failedTests.length,
-      failedTests,
-      uncaughtPageErrors,
-      pageErrors,
-      requestFailures,
-      badResponses,
-      summary: res.summary,
-    };
-
-    fs.mkdirSync(path.dirname(SELFTEST_OUT), { recursive: true });
-    fs.writeFileSync(SELFTEST_OUT, JSON.stringify(report, null, 2));
-    console.log(JSON.stringify({
-      mode: "selftest",
-      savedTo: SELFTEST_OUT,
-      totalTests: report.totalTests,
-      passedCount: report.passedCount,
-      failedCount: report.failedCount,
-      failedTests: report.failedTests,
-      durationMs: report.durationMs,
-      pageErrorCount: report.pageErrors.length,
-    }, null, 2));
-
-    if (report.failedCount > 0 || report.pageErrors.length > 0 || report.requestFailures.length > 0 || report.badResponses.length > 0) {
-      process.exitCode = 1;
-    }
-  } finally {
-    await browser.close();
-  }
-}
-
-if (RUN_SELFTEST) {
-  await runBrowserSelfTests();
-} else if (MODE === "baseline") {
+if (MODE === "baseline") {
   const baseline = await runReadOnlyLiveAudit("baseline", DURATION_MS);
   fs.mkdirSync(path.dirname(OUT_PATH), { recursive: true });
   fs.writeFileSync(OUT_PATH, JSON.stringify(baseline, null, 2));
@@ -446,7 +376,7 @@ if (RUN_SELFTEST) {
     stuckWarningsCount: baseline.stuckWarningsCount,
     stuckInterventionsCount: baseline.stuckInterventionsCount,
     antiRuminationCount: baseline.antiRuminationCount,
-    selfTestRunCount: baseline.selfTestRunCount,
+    runtimeHealthToolCallCount: baseline.runtimeHealthToolCallCount,
     abstainedPathSphereCount: baseline.abstainedPathSphereCount,
     exactRepetitionRatio: baseline.exactRepetitionRatio,
     entropyInitial: baseline.entropyInitial,
@@ -477,7 +407,7 @@ if (RUN_SELFTEST) {
     stuckWarningsCount: liveReport.stuckWarningsCount,
     stuckInterventionsCount: liveReport.stuckInterventionsCount,
     antiRuminationCount: liveReport.antiRuminationCount,
-    selfTestRunCount: liveReport.selfTestRunCount,
+    runtimeHealthToolCallCount: liveReport.runtimeHealthToolCallCount,
     abstainedPathSphereCount: liveReport.abstainedPathSphereCount,
     exactRepetitionRatio: liveReport.exactRepetitionRatio,
     entropyInitial: liveReport.entropyInitial,
@@ -532,7 +462,7 @@ if (RUN_SELFTEST) {
       stuckWarningsCount: candidate.stuckWarningsCount,
       stuckInterventionsCount: candidate.stuckInterventionsCount,
       antiRuminationCount: candidate.antiRuminationCount,
-      selfTestRunCount: candidate.selfTestRunCount,
+      runtimeHealthToolCallCount: candidate.runtimeHealthToolCallCount,
       abstainedPathSphereCount: candidate.abstainedPathSphereCount,
       exactRepetitionRatio: candidate.exactRepetitionRatio,
       entropyInitial: candidate.entropyInitial,

@@ -183,7 +183,6 @@ import { KnowledgeManager } from "./KnowledgeManager.js";
 import { PersistenceManager } from "./PersistenceManager.js";
 import { CognitionManager } from "./CognitionManager.js";
 import { EpisodicMemory } from "./EpisodicMemory.js";
-import { SelfTest } from "./SelfTest.js";
 import { SemanticDataLoader } from "./SemanticDataLoader.js";
 import { InterruptController } from "./InterruptController.js";
 import { StateTransitionVerifier } from "./StateTransitionVerifier.js";
@@ -298,7 +297,6 @@ export class AgentCore {
     this.globalWorkspace = new GlobalWorkspaceOrchestrator(this);
     this.predictiveCoding = new PredictiveCoding(3, this);
     this.cognition = new CognitionManager(this);
-    this.selfTest = new SelfTest(this);
     this.environmentMapper = new EnvironmentMapper(this);
     this.actionStream = new ActionStreamEngine(this);
     this.actionStreamEngine = this.actionStream;
@@ -1263,28 +1261,6 @@ export class AgentCore {
       { category: "maintenance", priority: 0.8, maxBudgetMs: 20 }
     );
 
-    this.scheduler.registerTask(
-      "runDiagnostics",
-      45000,
-      async () => {
-        try {
-          const diag = await this.selfTest.runDiagnostics(false);
-          if (
-            diag.includes("[FAIL]") &&
-            typeof window !== "undefined" &&
-            window.UI &&
-            window.UI.log
-          ) {
-            window.UI.log("ERR", `Self-Diagnostics failed: ${diag}`);
-          }
-        } catch (err) {
-          if (typeof window !== "undefined" && window.UI && window.UI.log) {
-            window.UI.log("ERR", `Self-Diagnostics Error: ${err.message}`);
-          }
-        }
-      },
-      { category: "maintenance", priority: 0.5, maxBudgetMs: 50, maxTimeoutMs: 15000 }
-    );
 
     this.scheduler.registerTask(
       "evaluateSemanticDrift",

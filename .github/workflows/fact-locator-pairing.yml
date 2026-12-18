@@ -1,59 +1,58 @@
-name: Fact locator pairing browser A/B
+name: Reference: Sequential selector and fact-locator browser A/B
 on:
-  pull_request:
-    branches: [main]
+  workflow_dispatch:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: manual-browser-evidence-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 jobs:
   locator-pairing:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.sha }}
           path: candidate
       # Exact main commit immediately before this diagnostic PR.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 9f1332618f598dbbff558f38d24930dfd20efc18
           path: baseline
       # Exact current main before the missing-locator diagnostic PR.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ac81a701c2460b5e490384d81661f53c7a416cda
           path: missing-baseline
       # Exact main commit from which the temporary-SDR ownership candidate branches.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: c04cb76f3cb91ed0690a2a191fd68c35ab0f0de3
           path: selector-baseline
       # Exact main commit immediately before the graph-scan fairness experiment is tested.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 0d2b8782fdb5c546b619e39fdb481c7818f3baaa
           path: graph-baseline
       # Exact main commit immediately before validation-yield selector changes.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: a74140dcd0aa447bf69e7ecdb110693381b85e5b
           path: validation-yield-baseline
       # Exact main commit before the premise-signature producer correction.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 25dd6a578da6d51241be96123b033d65034b271a
           path: rumination-baseline
       # Exact current main before the independent curiosity-drive experiment.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
           path: curiosity-baseline
       # Exact main commit before the sensory-sweep boundedness fix.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7.0.1
         with:
           ref: 5d0752ca2271a31639e8622f1eec6321703e82fd
           path: sensory-baseline
@@ -85,7 +84,7 @@ jobs:
           end
 
           paths = [
-            ".github/workflows/epistemic-grounding-regression.yml",
+            ".github/workflows/pr-quality-gate.yml",
             ".github/workflows/fact-locator-pairing.yml"
           ]
           paths.each do |path|
@@ -95,7 +94,7 @@ jobs:
             puts "#{path}: YAML parsed with no duplicate mapping keys"
           end
           RUBY
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
       - name: Install baseline dependencies
@@ -144,12 +143,12 @@ jobs:
           CMF_AB_BROWSER_TIMEOUT_MS: 180000
         run: npm run test:motivation-field
       - name: Bootstrap VFS IndexedDB commit tests for the introducing PR
-        if: github.event.pull_request.head.ref == 'experiment/vfs-indexeddb-commit-ack'
+        if: github.ref_name == 'experiment/vfs-indexeddb-commit-ack'
         working-directory: candidate
         timeout-minutes: 2
         run: npm run test:vfs-commit:logic
       - name: Bootstrap actual VFS IndexedDB transaction regression for the introducing PR
-        if: github.event.pull_request.head.ref == 'experiment/vfs-indexeddb-commit-ack'
+        if: github.ref_name == 'experiment/vfs-indexeddb-commit-ack'
         working-directory: candidate
         timeout-minutes: 5
         run: npm run test:vfs-commit:browser
@@ -184,7 +183,7 @@ jobs:
         env:
           BASELINE_ROOT: ../sensory-baseline
           BASELINE_SHA: 5d0752ca2271a31639e8622f1eec6321703e82fd
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_SHA: ${{ github.sha }}
           SENSORY_SWEEP_SAMPLES: 7
           SENSORY_SWEEP_FILES: 8000
         timeout-minutes: 8
@@ -211,7 +210,7 @@ jobs:
         env:
           BASELINE_ROOT: ../validation-yield-baseline
           BASELINE_SHA: a74140dcd0aa447bf69e7ecdb110693381b85e5b
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_SHA: ${{ github.sha }}
           SELECTOR_AB_SAMPLES: 7
         timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_yield_browser_ab.mjs
@@ -220,7 +219,7 @@ jobs:
         env:
           BASELINE_ROOT: ../rumination-baseline
           BASELINE_SHA: 25dd6a578da6d51241be96123b033d65034b271a
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_SHA: ${{ github.sha }}
           RUMINATION_AB_SAMPLES: 7
         timeout-minutes: 5
         run: node experiments/rumination_signature_contract_browser_ab.mjs
@@ -229,7 +228,7 @@ jobs:
         env:
           BASELINE_ROOT: ../curiosity-baseline
           BASELINE_SHA: 3c08f9b305947c3489e792a7a7b358e33f4e72bf
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          CANDIDATE_SHA: ${{ github.sha }}
           CURIOSITY_DRIVE_SAMPLES: 7
         timeout-minutes: 5
         run: node experiments/autonomous_thought_selector_curiosity_drive_browser_ab.mjs
@@ -264,7 +263,7 @@ jobs:
         run: npm run build
       - name: Upload locator-pairing evidence
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: fact-locator-pairing-browser-ab
           path: |
