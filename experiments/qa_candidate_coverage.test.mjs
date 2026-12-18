@@ -63,8 +63,8 @@ function isProductionEligibleLabel(label) {
   if (!label || typeof label !== "string") return false;
   const candidate = label.trim();
   if (candidate.length < 3 || candidate.length > 64) return false;
-  if (/_/.test(candidate) || /\\d$/.test(candidate)) return false;
-  if (/^(?:file:|tool:|affordance:|macro_|syn_|bit_|oct_|sentence:|flywheel_|meta_domain|invariant_|octet_forest|concept\\s*\\(|hash_)/i.test(candidate)) {
+  if (/_/.test(candidate) || /\d$/.test(candidate)) return false;
+  if (/^(?:file:|tool:|affordance:|macro_|syn_|bit_|oct_|sentence:|flywheel_|meta_domain|invariant_|octet_forest|concept\s*\(|hash_)/i.test(candidate)) {
     return false;
   }
   if (/^(?:fulfill|fulfills|fulfilled|fulfil|assess|assesses|assessed|nuclear|internal|external|reciprocal|socrates|plato|aristotle|sheldon|allah)$/i.test(candidate)) {
