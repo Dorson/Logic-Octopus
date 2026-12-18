@@ -200,10 +200,19 @@ try {
       audit.qaAssessments.push({
         t: Math.round(performance.now() - audit.startedAt),
         assertion: String(event.assertion || "").slice(0, 1_000),
+        normalizedAssertion: String(event.normalizedAssertion || "").slice(0, 1_000),
+        reconstructionScope: String(event.reconstructionScope || ""),
+        removedPresentationLabels: Array.isArray(event.removedPresentationLabels) ? event.removedPresentationLabels.slice(0, 8) : [],
+        removedLeadingClauses: Array.isArray(event.removedLeadingClauses) ? event.removedLeadingClauses.slice(0, 4) : [],
+        removedModifiers: Array.isArray(event.removedModifiers) ? event.removedModifiers.slice(0, 8) : [],
+        removedLocator: String(event.removedLocator || "").slice(0, 500),
         question: String(event.question || "").slice(0, 500),
         expectedAnswer: String(event.expectedAnswer || "").slice(0, 500),
         retrievedAnswer: String(event.retrievedAnswer || "").slice(0, 500),
         parseEligible: event.parseEligible === true,
+        retrievalMatchesExpected: typeof event.retrievalMatchesExpected === "boolean" ? event.retrievalMatchesExpected : null,
+        retrievalSource: String(event.retrievalSource || "not-attempted"),
+        structuredMemorySource: String(event.structuredMemorySource || ""),
         internallyConsistent: event.internallyConsistent === true,
         independentEvidence: event.independentEvidence === true,
         verificationStatus: String(event.verificationStatus || "UNKNOWN"),
@@ -580,6 +589,25 @@ try {
           counts[status] = (counts[status] || 0) + 1;
           return counts;
         }, {}),
+        retrievalSourceCounts: qaAssessments.reduce((counts, event) => {
+          const source = event.retrievalSource || "not-attempted";
+          counts[source] = (counts[source] || 0) + 1;
+          return counts;
+        }, {}),
+        structuredMemorySourceCounts: qaAssessments.reduce((counts, event) => {
+          const source = event.structuredMemorySource || "unspecified";
+          if (event.retrievalSource === "structured-memory") counts[source] = (counts[source] || 0) + 1;
+          return counts;
+        }, {}),
+        structuredMemoryAssessmentCount: qaAssessments.filter((event) => event.retrievalSource === "structured-memory").length,
+        tensorFallbackAssessmentCount: qaAssessments.filter((event) => event.retrievalSource === "tensor").length,
+        retrievalMatchCount: qaAssessments.filter((event) => event.retrievalMatchesExpected === true).length,
+        retrievalMismatchCount: qaAssessments.filter((event) => event.retrievalMatchesExpected === false).length,
+        retrievalUnassessedCount: qaAssessments.filter((event) => event.retrievalMatchesExpected === null).length,
+        coreSvoScopeCount: qaAssessments.filter((event) => event.reconstructionScope === "CORE_SVO").length,
+        normalizedWrapperCount: qaAssessments.filter((event) =>
+          Array.isArray(event.removedPresentationLabels) && event.removedPresentationLabels.length > 0
+        ).length,
         meanSimilarity: qaAssessments.some((event) => Number.isFinite(event.similarity))
           ? Number((qaAssessments.filter((event) => Number.isFinite(event.similarity)).reduce((sum, event) => sum + event.similarity, 0) /
             qaAssessments.filter((event) => Number.isFinite(event.similarity)).length).toFixed(4))

@@ -1,4 +1,7 @@
 import { chromium } from "playwright";
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
@@ -14,25 +17,113 @@ const assertionTurns = [
 ];
 
 const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+const callTimeoutMs = Number(process.env.CROSS_TURN_CALL_TIMEOUT_MS) || 8000;
+const phaseTimeoutMs = Number(process.env.CROSS_TURN_PHASE_TIMEOUT_MS) || 65000;
+let activeBuild = "startup";
+let activePhase = "browser launch";
 
-async function waitForAgent(page) {
-  await page.waitForFunction(
-    () => Boolean(window.Octopus && window.Octopus._booted),
-    null,
-    { timeout: 180000 }
-  );
+function logPhase(build, phase) {
+  activeBuild = build;
+  activePhase = phase;
+  console.log("[cross-turn-anaphora-ab] " + new Date().toISOString() + " " + build + ": " + phase);
+}
+
+function withHostDeadline(operation, label, timeoutMs = phaseTimeoutMs) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(operation),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(label + " exceeded host-side deadline of " + timeoutMs + " ms.")), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+async function waitForAgent(page, build) {
+  logPhase(build, "agent boot wait started");
+  try {
+    await withHostDeadline(
+      () => page.waitForFunction(
+        () => Boolean(window.Octopus && window.Octopus._booted),
+        null,
+        { timeout: 25000 }
+      ),
+      build + ": AgentCore boot",
+      30000
+    );
+    logPhase(build, "agent boot completed");
+  } catch (error) {
+    let snapshot = null;
+    try {
+      snapshot = await withHostDeadline(() => page.evaluate(() => {
+        const agent = window.Octopus;
+        return {
+          readyState: document.readyState,
+          url: location.href,
+          agentAvailable: Boolean(agent),
+          booted: agent?._booted ?? null,
+          generation: agent?.generation ?? null,
+          bootPromiseAvailable: Boolean(agent?.bootPromise),
+          terminalTail: Array.from(document.querySelectorAll("#terminal-log .t-msg"))
+            .slice(-8).map(node => String(node.textContent || "").trim().slice(0, 180)),
+          scriptSources: Array.from(document.scripts).map(node => node.src).filter(Boolean).slice(-10)
+        };
+      }), build + ": boot diagnostic snapshot", 3000);
+    } catch (snapshotError) {
+      snapshot = { unavailable: String(snapshotError?.message || snapshotError) };
+    }
+    console.error("[cross-turn-anaphora-ab] " + build + ": AgentCore boot failed: " + (error?.message || error) + "; snapshot=" + JSON.stringify(snapshot));
+    throw error;
+  }
 }
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(180000);
+  page.setDefaultTimeout(12000);
+  page.setDefaultNavigationTimeout(30000);
   const pageErrors = [];
+  const resourceConsoleErrors = [];
+  const resourceFailures = [];
   page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    const value = message.text();
+    // Chromium reports HTTP resource failures as generic console errors too.
+    // Keep that signal, but classify it separately from uncaught JS errors.
+    if (/^Failed to load resource:/i.test(value)) resourceConsoleErrors.push(value);
+    else pageErrors.push("console: " + value);
+  });
+  page.on("requestfailed", request => {
+    pageErrors.push("requestfailed: " + request.method() + " " + request.url() + " :: " + (request.failure()?.errorText || "failed"));
+  });
+  page.on("response", response => {
+    const request = response.request();
+    if (response.status() < 400) return;
+    let sameOrigin = false;
+    try { sameOrigin = new URL(response.url()).origin === new URL(url).origin; } catch (_) {}
+    if (!sameOrigin) return;
+    resourceFailures.push({
+      status: response.status(),
+      resourceType: request.resourceType(),
+      method: request.method(),
+      url: response.url(),
+    });
+  });
 
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+  logPhase(build, "page.goto started");
+  await withHostDeadline(
+    () => page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 }),
+    build + ": page.goto",
+    35000
+  );
+  logPhase(build, "page.goto completed");
+  await waitForAgent(page, build);
 
-  const phase1 = await page.evaluate(async ({ turns }) => {
+  logPhase(build, "assertion ingestion started");
+  const phase1 = await withHostDeadline(() => page.evaluate(async ({ turns, callTimeoutMs }) => {
+    const withTimeout = (promise, label) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(label + " exceeded " + callTimeoutMs + " ms")), callTimeoutMs))
+    ]);
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     if (!agent) throw new Error("window.Octopus not exposed.");
@@ -44,7 +135,7 @@ async function probeBuild(browser, build, url) {
     const turnReplies = [];
     try {
       for (const turn of turns) {
-        const reply = await agent.handleUser(turn);
+        const reply = await withTimeout(agent.handleUser(turn), "AgentCore.handleUser assertion: " + turn);
         turnReplies.push({ turn, reply: String(reply || "") });
       }
     } finally {
@@ -89,12 +180,25 @@ async function probeBuild(browser, build, url) {
       hasLiteralItFactNode: Boolean(literalItNode),
       flushedIds: requiredIds.length
     };
-  }, { turns: assertionTurns });
+  }, { turns: assertionTurns, callTimeoutMs }),
+  build + ": assertion ingestion phase",
+  callTimeoutMs * assertionTurns.length + 10000);
+  logPhase(build, "assertion ingestion completed");
 
-  await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
-  await waitForAgent(page);
+  logPhase(build, "reload started");
+  await withHostDeadline(
+    () => page.reload({ waitUntil: "domcontentloaded", timeout: 30000 }),
+    build + ": page.reload",
+    35000
+  );
+  await waitForAgent(page, build);
 
-  const phase2 = await page.evaluate(async () => {
+  logPhase(build, "post-reload retrieval started");
+  const phase2 = await withHostDeadline(() => page.evaluate(async ({ callTimeoutMs }) => {
+    const withTimeout = (promise, label) => Promise.race([
+      promise,
+      new Promise((_, reject) => setTimeout(() => reject(new Error(label + " exceeded " + callTimeoutMs + " ms")), callTimeoutMs))
+    ]);
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     window.isPaused = true;
@@ -133,7 +237,7 @@ async function probeBuild(browser, build, url) {
     try {
       for (const q of probeQueries) {
         const beforeCalls = reasoningCalls;
-        const reply = await agent.handleUser(q);
+        const reply = await withTimeout(agent.handleUser(q), "AgentCore.handleUser query: " + q);
         queryResults.push({
           question: q,
           reply: String(reply || ""),
@@ -168,14 +272,14 @@ async function probeBuild(browser, build, url) {
     try {
       try {
         const idx = observedInputs.length;
-        const res = await agent.reasoning._processInternal("do it");
+        const res = await withTimeout(agent.reasoning._processInternal("do it"), "ReasoningEngine do-it dispatch");
         deicticDoIt = { ok: true, observed: observedInputs[idx] || "", reply: String(res?.text || ""), error: "" };
       } catch (err) {
         deicticDoIt = { ok: false, observed: "", reply: "", error: String(err?.message || err) };
       }
       try {
         const idx = observedInputs.length;
-        const res = await agent.reasoning._processInternal("fix it");
+        const res = await withTimeout(agent.reasoning._processInternal("fix it"), "ReasoningEngine fix-it dispatch");
         deicticFixIt = { ok: true, observed: observedInputs[idx] || "", reply: String(res?.text || ""), error: "" };
       } catch (err) {
         deicticFixIt = { ok: false, observed: "", reply: "", error: String(err?.message || err) };
@@ -193,10 +297,13 @@ async function probeBuild(browser, build, url) {
       deicticDoIt,
       deicticFixIt
     };
-  });
+  }, { callTimeoutMs }),
+  build + ": post-reload retrieval phase",
+  phaseTimeoutMs);
+  logPhase(build, "post-reload retrieval completed");
 
-  await page.close();
-  return { build, phase1, phase2, pageErrors };
+  await withHostDeadline(() => page.close(), build + ": page.close", 5000);
+  return { build, phase1, phase2, pageErrors, resourceConsoleErrors, resourceFailures };
 }
 
 function summarize(run) {
@@ -231,17 +338,18 @@ function summarize(run) {
     deicticDoIt: run.phase2.deicticDoIt,
     deicticFixIt: run.phase2.deicticFixIt,
     pageErrors: run.pageErrors,
+    resourceConsoleErrors: run.resourceConsoleErrors,
+    resourceFailures: run.resourceFailures,
     queryResults: qr
   };
 }
 
-import fs from "node:fs";
 
 const defaultExec = chromium.executablePath();
 const fallbackExec = "/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell";
-const executablePath = fs.existsSync(defaultExec)
+const executablePath = existsSync(defaultExec)
   ? defaultExec
-  : (fs.existsSync(fallbackExec) ? fallbackExec : undefined);
+  : (existsSync(fallbackExec) ? fallbackExec : undefined);
 
 const browser = await chromium.launch({
   headless: true,
@@ -260,7 +368,7 @@ try {
       !baselineSummary.crossTurnPronounLocativePass ||
       !baselineSummary.crossTurnPronounDenialPass ||
       !baselineSummary.inverseSubjectRecallPass,
-    baselineRetainsHistoricalDeicticAssignmentFailure:
+    baselineCrashesOnDeicticDispatch:
       !baselineSummary.deicticDoIt.ok &&
       /assignment to constant variable/i.test(baselineSummary.deicticDoIt.error),
     candidatePersistsCrossTurnPronounFacts:
@@ -278,20 +386,25 @@ try {
       candidateSummary.deicticFixIt.ok &&
       candidateSummary.deicticFixIt.observed.includes("Resolve issues and fix: stabilize harmonic manifold"),
     noBrowserPageErrors:
-      baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
+      baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0,
+    noUnexpectedAppResourceFailures:
+      [...baseline.resourceFailures, ...candidate.resourceFailures].every(failure => {
+        let pathname = "";
+        try { pathname = new URL(failure.url).pathname; } catch (_) {}
+        // Missing optional page icons do not affect the application or test path.
+        return failure.resourceType === "image" && /\/favicon(?:\.[a-z0-9]+)?$/i.test(pathname);
+      })
   };
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B verifying cross-turn anaphora resolution before structured memory routing (pronoun assertions, scoped negation, correction, retraction, IndexedDB reload persistence, inverse SUBJECT lookup, grounded verification) and deictic ReasoningEngine dispatch. The pinned historical baseline receives a behavior-preserving build-compatibility rewrite: its const binding is made parsable and the exact reassignment is replaced with the same TypeError. The baseline must therefore retain the historical assignment failure while the candidate must dispatch deictic intent successfully.",
+    design: "Paired Chromium A/B verifying cross-turn anaphora resolution before structured memory routing (pronoun assertions, scoped negation, correction, retraction, IndexedDB reload persistence, inverse SUBJECT lookup, grounded verification) and deictic ReasoningEngine dispatch.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,
     promotionEligible: Object.values(gates).every(Boolean)
   };
 
-  const fs = await import("node:fs/promises");
-  const path = await import("node:path");
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
   await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
   console.log(JSON.stringify({
@@ -322,7 +435,21 @@ try {
   if (!report.promotionEligible) process.exitCode = 1;
 } catch (error) {
   console.error("[cross-turn-anaphora-ab] fatal:", error);
+  try {
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, JSON.stringify({
+      status: "FAIL",
+      generatedAt: new Date().toISOString(),
+      activeBuild,
+      activePhase,
+      error: error?.stack || String(error),
+    }, null, 2));
+  } catch (reportError) {
+    console.error("[cross-turn-anaphora-ab] failure report could not be written:", reportError);
+  }
   process.exitCode = 1;
 } finally {
-  await browser.close();
+  const closed = await withHostDeadline(() => browser.close(), "Chromium shutdown", 5000)
+    .then(() => true, error => { console.error("[cross-turn-anaphora-ab] bounded shutdown:", error?.message || error); return false; });
+  if (!closed) process.exit(process.exitCode ?? 1);
 }
