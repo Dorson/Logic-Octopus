@@ -248,19 +248,99 @@ test("leading subordinate frame, adverbial modifier and trailing rhetorical loca
   assert.equal(calls.length, 1);
 });
 
+
+test("prepositional predicates are ineligible rather than silently dropping their preposition", () => {
+  const parsed = parsedSvo({
+    subject: "Cryovolcanism",
+    verb: "relates",
+    object: "Europa",
+    tokens: [
+      { word: "Cryovolcanism", role: "SUBJECT" },
+      { word: "relates", role: "VERB" },
+      { word: "Europa", role: "OBJECT" },
+    ],
+  });
+  const { engine, calls } = makeEngine({ parsed });
+  const result = engine.autonomousVerifyAssertion("Cryovolcanism relates to Europa.");
+
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+  assert.equal(result.reason, "UNSUPPORTED_PREPOSITIONAL_PREDICATE");
+  assert.equal(result.question, "");
+  assert.equal(calls.length, 0);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
+test("predicative complements and clause-shaped objects are withheld from direct-object unbinding", () => {
+  const cases = [
+    {
+      sentence: "Attest functions as intrinsic catalyst that interacts architectures thereby establishing balanced coherence.",
+      parsed: parsedSvo({
+        subject: "Attest", verb: "functions",
+        object: "as intrinsic catalyst that interacts architectures thereby establishing balanced coherence",
+      }),
+      reason: "UNSUPPORTED_PREDICATIVE_COMPLEMENT",
+    },
+    {
+      sentence: "Frontier exploration generated preliminary semantic constraints for explore.",
+      parsed: parsedSvo({
+        subject: "Frontier exploration", verb: "generated",
+        object: "preliminary semantic constraints for explore",
+      }),
+      reason: "OBJECT_ROLE_CONTAINS_EMBEDDED_CLAUSE",
+    },
+    {
+      sentence: "The mechanism governs principles that shape architectures thereby establishing coherence.",
+      parsed: parsedSvo({
+        subject: "mechanism", verb: "governs",
+        object: "principles that shape architectures thereby establishing coherence",
+      }),
+      reason: "OBJECT_ROLE_CONTAINS_EMBEDDED_CLAUSE",
+    },
+  ];
+
+  for (const item of cases) {
+    const { engine, calls } = makeEngine({ parsed: item.parsed });
+    const result = engine.autonomousVerifyAssertion(item.sentence);
+    assert.equal(result.parseEligible, false, item.sentence);
+    assert.equal(result.reason, item.reason, item.sentence);
+    assert.equal(result.question, "", item.sentence);
+    assert.equal(result.verified, false, item.sentence);
+    assert.equal(result.independentEvidence, false, item.sentence);
+    assert.equal(calls.length, 0, item.sentence);
+  }
+});
+
+test("modal clauses are not accepted as nominal assertion subjects", () => {
+  const parsed = parsedSvo({
+    subject: "I must explore my function",
+    verb: "modulates",
+    object: "working memory",
+  });
+  const { engine, calls } = makeEngine({ parsed });
+  const result = engine.autonomousVerifyAssertion("I must explore my function modulates working memory.");
+
+  assert.equal(result.parseEligible, false);
+  assert.equal(result.reason, "SUBJECT_CONTAINS_MODAL_CLAUSE");
+  assert.equal(calls.length, 0);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+});
+
 test("known active past-tense assertions can form a finite core SVO assessment", () => {
   const classifier = new BitwiseGrammarClassifier();
   const engine = new CompositionalQAEngine(null, {}, classifier);
   const calls = [];
   engine.answerQuestion = (...args) => {
     calls.push(args);
-    return { bestMatchConcept: "preliminary semantic constraints explore", similarity: 0.88, latencyMs: 0.4 };
+    return { bestMatchConcept: "preliminary semantic constraints", similarity: 0.88, latencyMs: 0.4 };
   };
 
-  const assertion = "Frontier exploration generated preliminary semantic constraints for explore (internal cloud coherence: 62.7%).";
+  const assertion = "Frontier exploration generated preliminary semantic constraints (internal cloud coherence: 62.7%).";
   const result = engine.autonomousVerifyAssertion(assertion);
 
-  assert.equal(result.normalizedAssertion, "Frontier exploration generated preliminary semantic constraints for explore");
+  assert.equal(result.normalizedAssertion, "Frontier exploration generated preliminary semantic constraints");
   assert.ok(result.removedPresentationLabels.includes("internal_cloud_coherence"));
   assert.equal(result.reconstructionScope, "CORE_SVO");
   assert.equal(result.parseEligible, true);
