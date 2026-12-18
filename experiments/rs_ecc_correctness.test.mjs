@@ -306,7 +306,10 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
   let generated = 0;
   const graph = Object.create(GraphManager.prototype);
   graph.nodes = new Map();
+  graph.dirtySet = new Set();
+  graph.persistenceDirtySet = new Set();
   const node = {
+    id: "ecc-refresh-persisted-node",
     sdr: {
       getECCParity() {
         generated++;
@@ -314,8 +317,11 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
       },
     },
   };
+  graph.nodes.set(node.id, node);
 
   assert.equal(graph.refreshNodeECC(node), true);
+  assert.equal(graph.dirtySet.has(node.id), true);
+  assert.equal(graph.persistenceDirtySet.has(node.id), true);
   assert.equal(node.ecc, parity);
   assert.equal(node.eccVersion, 2);
   assert.equal(generated, 1);
@@ -387,4 +393,39 @@ test("GraphManager refreshes parity after micro-feature SDR mutation even when G
   assert.equal(parityRefreshes, 1);
   assert.equal(node.eccVersion, 2);
   assert.deepEqual([...node.ecc], new Array(16).fill(0x5a));
+});
+
+
+test("legacy ECC migration and successful correction mark graph nodes dirty for persistence", () => {
+  const graph = Object.create(GraphManager.prototype);
+  graph.nodes = new Map();
+  graph.dirtySet = new Set();
+  graph.persistenceDirtySet = new Set();
+  const legacyNode = {
+    id: "legacy-ecc-node",
+    sdr: {
+      getECCParity: () => new Uint8Array(16),
+    },
+  };
+  graph.nodes.set(legacyNode.id, legacyNode);
+
+  let repaired = false;
+  const correctedNode = {
+    id: "corrected-ecc-node",
+    eccVersion: 2,
+    ecc: new Uint8Array(16),
+    sdr: {
+      hash: () => (repaired ? 2 : 1),
+      repairWithParity: () => { repaired = true; },
+    },
+  };
+  graph.nodes.set(correctedNode.id, correctedNode);
+
+  const result = graph.verifyAndRepairECC();
+  assert.equal(result.generateCount, 1);
+  assert.equal(result.repairCount, 1);
+  assert.equal(graph.dirtySet.has(legacyNode.id), true);
+  assert.equal(graph.persistenceDirtySet.has(legacyNode.id), true);
+  assert.equal(graph.dirtySet.has(correctedNode.id), true);
+  assert.equal(graph.persistenceDirtySet.has(correctedNode.id), true);
 });
