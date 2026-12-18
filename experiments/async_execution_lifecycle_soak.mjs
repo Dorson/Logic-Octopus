@@ -55,6 +55,50 @@ async function captureDebuggerPause(reason) {
       captureReason: reason,
       capturedAt: new Date().toISOString(),
     };
+
+    // While V8 is paused, inspect lexical locals in KnowledgeManager.ingestAsync.
+    // This differentiates runnable backlog from concurrency-deferred work,
+    // which is essential when diagnosing a producer blocked by backpressure.
+    const topFrame = paused?.callFrames?.[0];
+    if (topFrame?.callFrameId) {
+      try {
+        const expression = `JSON.stringify((() => {
+          const batcher = typeof BitIntel !== "undefined" ? BitIntel.batcher : null;
+          return {
+            chunkIndex: typeof cIdx === "number" ? cIdx : null,
+            totalChunks: typeof totalChunks === "number" ? totalChunks : null,
+            chunkSize: typeof chunkSz === "number" ? chunkSz : null,
+            batcher: batcher ? {
+              queueDepth: Number.isFinite(batcher.queueDepth) ? batcher.queueDepth : null,
+              runnableQueueDepth: Number.isFinite(batcher.runnableQueueDepth) ? batcher.runnableQueueDepth : null,
+              runnableTasks: Number.isFinite(batcher.q?.length) ? batcher.q.length : null,
+              deferredAsyncTasks: Number.isFinite(batcher.asyncWaitQueue?.length) ? batcher.asyncWaitQueue.length : null,
+              bitOperations: Number.isFinite(batcher.bitOpQueue?.length) ? batcher.bitOpQueue.length : null,
+              activeAsyncCount: Number.isFinite(batcher.activeAsyncCount) ? batcher.activeAsyncCount : null,
+              maxConcurrentAsync: Number.isFinite(batcher.maxConcurrentAsync) ? batcher.maxConcurrentAsync : null,
+              running: Boolean(batcher.running),
+              isProcessing: Boolean(batcher.isProcessing),
+              frames: Number.isFinite(batcher.stats?.frames) ? batcher.stats.frames : null
+            } : null
+          };
+        })())`;
+        const frameState = await withTimeout(
+          () => cdpSession.send("Debugger.evaluateOnCallFrame", {
+            callFrameId: topFrame.callFrameId,
+            expression,
+            returnByValue: true,
+            silent: true
+          }),
+          1_500,
+          "CDP paused ingestion-frame state"
+        );
+        report.debuggerPauseDiagnostics.pausedFrameState =
+          frameState?.result?.value ?? frameState?.exceptionDetails?.text ?? null;
+      } catch (error) {
+        report.debuggerPauseDiagnostics.pausedFrameStateError =
+          error?.stack || error?.message || String(error);
+      }
+    }
   } catch (error) {
     captureError = error?.stack || error?.message || String(error);
     if (!report.debuggerPauseDiagnostics) {
