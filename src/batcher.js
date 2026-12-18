@@ -60,6 +60,12 @@ export class AsyncFrameBatcher {
     return this.q.length + this.bitOpQueue.length + this.asyncWaitQueue.length;
   }
 
+  // Only work that the processor can dequeue now. asyncWaitQueue tasks are
+  // intentionally excluded because they are blocked by activeAsyncCount.
+  get runnableQueueDepth() {
+    return this.q.length + this.bitOpQueue.length;
+  }
+
   get avgOps() {
     return this.stats.frames ? Math.round(this.stats.ops / this.stats.frames) : 0;
   }
