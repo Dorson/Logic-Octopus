@@ -401,11 +401,11 @@ export class CompositionalQAEngine {
         return emitAssessment({
           assertion: sentence,
           normalizedAssertion: primaryClause,
-          reconstructionScope: normalized.reconstructionScope,
-          removedPresentationLabels: normalized.removedPresentationLabels,
-          removedLeadingClauses: normalized.removedLeadingClauses,
-          removedModifiers: normalized.removedModifiers,
-          removedLocator: normalized.removedLocator,
+
+
+
+
+
           question,
           expectedAnswer: expected,
           retrievedAnswer: "",
@@ -443,11 +443,11 @@ export class CompositionalQAEngine {
           return emitAssessment({
             assertion: sentence,
             normalizedAssertion: primaryClause,
-            reconstructionScope: normalized.reconstructionScope,
-            removedPresentationLabels: normalized.removedPresentationLabels,
-            removedLeadingClauses: normalized.removedLeadingClauses,
-            removedModifiers: normalized.removedModifiers,
-            removedLocator: normalized.removedLocator,
+  
+  
+  
+  
+  
             question,
             expectedAnswer: expected,
             retrievedAnswer,
@@ -525,11 +525,11 @@ export class CompositionalQAEngine {
     return emitAssessment({
       assertion: sentence,
       normalizedAssertion: primaryClause,
-      reconstructionScope: normalized.reconstructionScope,
-      removedPresentationLabels: normalized.removedPresentationLabels,
-      removedLeadingClauses: normalized.removedLeadingClauses,
-      removedModifiers: normalized.removedModifiers,
-      removedLocator: normalized.removedLocator,
+
+
+
+
+
       question,
       expectedAnswer: expected,
       retrievedAnswer: res.bestMatchConcept,
