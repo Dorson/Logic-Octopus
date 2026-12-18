@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import path from "node:path";
 
 const baselineUrl = process.env.BASELINE_URL || "http://127.0.0.1:4173";
@@ -324,9 +325,9 @@ function summarize(run) {
 
 const defaultExec = chromium.executablePath();
 const fallbackExec = "/ms-playwright/chrome-headless-shell-linux64/chrome-headless-shell";
-const executablePath = fs.existsSync(defaultExec)
+const executablePath = existsSync(defaultExec)
   ? defaultExec
-  : (fs.existsSync(fallbackExec) ? fallbackExec : undefined);
+  : (existsSync(fallbackExec) ? fallbackExec : undefined);
 
 const browser = await chromium.launch({
   headless: true,
