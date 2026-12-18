@@ -21,9 +21,10 @@ const PORT = Number.isInteger(Number(process.env.PORT)) && Number(process.env.PO
   ? Number(process.env.PORT)
   : 3000;
 const HOST = getServerBindHost(process.env.NODE_ENV, process.env.HOST);
+const configuredDevSecret = process.env.DEV_SECRET;
 const DEV_SESSION_TOKEN =
-  typeof process.env.DEV_SECRET === "string" && process.env.DEV_SECRET.length >= 32
-    ? process.env.DEV_SECRET
+  typeof configuredDevSecret === "string" && /^[A-Za-z0-9_-]{32,}$/.test(configuredDevSecret)
+    ? configuredDevSecret
     : randomBytes(32).toString("hex");
 const MAX_API_BODY_BYTES = 1 * 1024 * 1024;
 const requestTimestamps = new Map();
@@ -80,6 +81,7 @@ async function parseBody(req): Promise<any> {
     let totalBytes = 0;
     let tooLarge = false;
 
+    req.setTimeout(10_000, () => reject(httpError("Request body timed out.", 408)));
     req.on("data", (chunk: Buffer) => {
       totalBytes += chunk.length;
       if (totalBytes > MAX_API_BODY_BYTES) {
@@ -113,18 +115,26 @@ async function parseBody(req): Promise<any> {
   });
 }
 
-async function resolveSafeSourceFile(filePath: string, projectRootReal: string) {
+async function resolveSafeSourceFile(filePath: string, projectRootReal: string, sourceRootReal: string) {
   const candidatePath = resolveDevSourcePath(PROJECT_ROOT, filePath);
   let realPath: string;
   try {
+    const candidateStat = await fs.lstat(candidatePath);
+    if (candidateStat.isSymbolicLink()) {
+      throw httpError("Symbolic-link source files cannot be modified.", 403);
+    }
     realPath = await fs.realpath(candidatePath);
   } catch (error: any) {
     if (error?.code === "ENOENT") throw httpError("Source file does not exist.", 404);
     throw error;
   }
 
-  if (!isPathInsideRoot(projectRootReal, realPath)) {
-    throw httpError("Access denied: canonical source path escapes the project directory.", 403);
+  if (!isPathInsideRoot(projectRootReal, realPath) ||
+      !isPathInsideRoot(sourceRootReal, realPath)) {
+    throw httpError("Access denied: canonical source path escapes the allowed src/ tree.", 403);
+  }
+  if (![".js", ".ts"].includes(path.extname(realPath).toLowerCase())) {
+    throw httpError("Canonical target must be a JavaScript or TypeScript source file.", 403);
   }
 
   const stat = await fs.stat(realPath);
@@ -230,6 +240,7 @@ async function readSafeBackup(backupPath: string, projectRootReal: string) {
 
 async function startServer() {
   const projectRootReal = await fs.realpath(PROJECT_ROOT);
+  const sourceRootReal = await fs.realpath(path.join(PROJECT_ROOT, "src"));
   let vite;
 
   if (process.env.NODE_ENV !== "production") {
@@ -275,7 +286,7 @@ async function startServer() {
             return res.end(JSON.stringify({ error: "Required fields: source filePath, non-empty search, and string replace" }));
           }
 
-          const { fullPath } = await resolveSafeSourceFile(filePath, projectRootReal);
+          const { fullPath } = await resolveSafeSourceFile(filePath, projectRootReal, sourceRootReal);
           const { content, stat } = await readRegularFileNoFollow(fullPath);
           if (!content.includes(search)) {
             res.statusCode = 404;
@@ -309,7 +320,7 @@ async function startServer() {
             return res.end(JSON.stringify({ error: "Missing source filePath" }));
           }
 
-          const { fullPath, stat } = await resolveSafeSourceFile(filePath, projectRootReal);
+          const { fullPath, stat } = await resolveSafeSourceFile(filePath, projectRootReal, sourceRootReal);
           const backupPath = fullPath + ".bak";
           const backupContent = await readSafeBackup(backupPath, projectRootReal);
           await atomicWriteFile(fullPath, backupContent, stat.mode);
@@ -394,6 +405,10 @@ async function startServer() {
       }
     }
   });
+
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
 
   server.listen(PORT, HOST, () => {
     console.log(`Server running on http://${HOST}:${PORT}`);
