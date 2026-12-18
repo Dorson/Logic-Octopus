@@ -374,9 +374,15 @@ try {
           const count = Number.isSafeInteger(window.Octopus?.autoActCount)
             ? String(window.Octopus.autoActCount)
             : null;
-          const compact = document.getElementById("ui-auto-acts")?.textContent?.trim() ?? null;
-          const detailed = document.getElementById("ui-auto-acts-mind")?.textContent?.trim() ?? null;
-          const settled = count !== null && compact === count && detailed === count;
+          const compactElement = document.getElementById("ui-auto-acts");
+          const compact = compactElement?.textContent?.trim() ?? null;
+          const detailedElement = document.getElementById("ui-auto-acts-mind");
+          const detailed = detailedElement?.textContent?.trim() ?? null;
+          // The compact counter is optional in the current production layout.
+          // Require the real detailed display and check the compact one only
+          // when that element is actually mounted.
+          const settled = count !== null && detailedElement !== null &&
+            detailed === count && (compactElement === null || compact === count);
           if (settled || frames >= maxUiCounterSettleFrames) {
             sample(t, { settled, frames });
             resolve();
