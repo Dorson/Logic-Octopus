@@ -24,6 +24,7 @@ on:
       - "src/tools/LogicTools.js"
       - "experiments/action_argument_contract.test.mjs"
       - "experiments/qa_candidate_coverage.test.mjs"
+      - "experiments/qa_structured_memory_self_assessment.test.mjs"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/cognition-evidence-regressions.yml"
@@ -33,6 +34,7 @@ on:
       - "src/cognition/CompositionalQAEngine.js"
       - "experiments/compositional_qa_verification.test.mjs"
       - "experiments/qa_candidate_coverage.test.mjs"
+      - "experiments/qa_structured_memory_self_assessment.test.mjs"
       - "package.json"
       - "package-lock.json"
       - ".github/workflows/cognition-evidence-regressions.yml"
@@ -76,6 +78,8 @@ jobs:
         run: npm run test:action-argument-contract
       - name: Benchmark QA candidate coverage and insertion-order sensitivity
         run: npm run test:qa-candidate-coverage
+      - name: Compare structured prior memory with tensor self-assessment
+        run: node --test --test-timeout=20000 --test-force-exit experiments/qa_structured_memory_self_assessment.test.mjs
       - name: Install Playwright declarations for repository TypeScript checks
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Type-check candidate
