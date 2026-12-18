@@ -60,7 +60,11 @@ test("full-app soak instruments scheduler, detached tools, and synchronous VFS l
   assert.match(source, /VFS\.list = function\(prefix = "\/"\)/);
   assert.match(source, /navigator\.sendBeacon\(beaconUrl, payload\)/);
   assert.match(source, /keepalive: true/);
+  assert.match(source, /send\("heartbeat", "eventLoop"/);
+  assert.match(source, /eventLoopHeartbeatIntervalMs: 250/);
   assert.match(source, /schedulerTaskBeaconDiagnostics/);
+  assert.match(source, /cdpSession\.send\("Debugger\.pause"\)/);
+  assert.match(source, /summarizeDebuggerPause\(paused\)/);
 });
 
 
