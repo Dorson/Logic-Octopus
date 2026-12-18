@@ -90,6 +90,11 @@ jobs:
       - name: Install Chromium
         working-directory: candidate
         run: npx playwright install --with-deps chromium
+
+      - name: Normalize historical Vite baselines without changing tested logic
+        run: |
+          node --test candidate/experiments/patch_legacy_browser_baseline.test.mjs
+          node candidate/experiments/patch_legacy_browser_baseline.mjs baseline fact-baseline state-baseline negative-baseline
       - name: Start baseline Vite server
         working-directory: baseline
         run: |
