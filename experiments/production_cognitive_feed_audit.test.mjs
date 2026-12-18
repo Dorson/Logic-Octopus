@@ -99,8 +99,8 @@ test("UI coalesces immediate ActionStream counter events into one animation fram
 });
 
 
-test("production audit waits for the rendered Auto Actions displays to match the model count", () => {
-  const source = readFileSync(new URL("./production_cognitive_feed_audit.mjs", import.meta.url), "utf8");
+test("production audit waits for the rendered Auto Actions displays to match the model count", async () => {
+  const source = await readFile(new URL("./production_cognitive_feed_audit.mjs", import.meta.url), "utf8");
   assert.match(source, /const maxUiCounterSettleFrames = 12/);
   assert.match(source, /compact === count && detailed === count/);
   assert.match(source, /frames >= maxUiCounterSettleFrames/);
