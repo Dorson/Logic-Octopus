@@ -58,3 +58,25 @@ test("self-editing API path allowlist confines writes to normalized JS/TS files 
   assert.equal(isPathInsideRoot(root, path.join(root, "src/agent/AgentCore.js")), true);
   assert.equal(isPathInsideRoot(root, "/tmp/outside.js"), false);
 });
+
+test("server wires the security guards into both source-edit endpoints", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const server = await readFile(new URL("../server.ts", import.meta.url), "utf8");
+  const client = await readFile(new URL("../src/tools/SelfModTools.js", import.meta.url), "utf8");
+
+  assert.match(server, /getServerBindHost\(process\.env\.NODE_ENV, process\.env\.HOST\)/);
+  assert.match(server, /isTrustedDevOrigin\(req\.headers\.origin, req\.headers\.host, PORT\)/);
+  assert.match(server, /hasValidDevSession\(req\.headers\.cookie, DEV_SESSION_TOKEN\)/);
+  assert.match(server, /HttpOnly; SameSite=Strict; Path=\//);
+  assert.match(server, /resolveDevSourcePath\(PROJECT_ROOT, filePath\)/);
+  assert.match(server, /await fs\.realpath\(candidatePath\)/);
+  assert.match(server, /stat\.nlink > 1/);
+  assert.match(server, /MAX_API_BODY_BYTES = 1 \* 1024 \* 1024/);
+  assert.match(server, /process\.env\.NODE_ENV === "production"/);
+  assert.doesNotMatch(server, /x-dev-auth/);
+  assert.doesNotMatch(server, /path\.join\(__dirname, filePath\)/);
+
+  assert.match(client, /new URL\(\.\/api\/\$\{endpoint\}, document\.baseURI\)/);
+  assert.match(client, /credentials:\s*"same-origin"/);
+  assert.doesNotMatch(client, /DEV_SECRET|x-dev-auth/i);
+});
