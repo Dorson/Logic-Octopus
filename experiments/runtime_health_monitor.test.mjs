@@ -72,7 +72,7 @@ test("runtime health snapshot surfaces bounded pressure warnings without side ef
 
 test("runtime health snapshot handles partially initialized and unavailable agents", () => {
   const partial = collectRuntimeHealthSnapshot({});
-  assert.equal(partial.status, "healthy");
+  assert.equal(partial.status, "partial");
   assert.equal(partial.graphNodeCount, null);
   assert.equal(partial.metrics.entropy, null);
 
@@ -103,7 +103,8 @@ test("legacy diagnostic tool names return passive snapshots rather than running 
     assert.equal(result.graphNodeCount, 1);
     assert.equal(result.status, "healthy");
     assert.match(tool.description, /read-only/i);
-    assert.doesNotMatch(tool.description, /run full|write to memory/i);
+    assert.match(tool.description, /does not run tests/i);
+    assert.doesNotMatch(tool.description, /runs? the full suite|starts? a diagnostic suite/i);
   }
   assert.equal(registered.size, 2);
 });

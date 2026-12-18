@@ -65,10 +65,15 @@ export function collectRuntimeHealthSnapshot(agent) {
     warnings.push("LOW_EFFICIENCY_UNDER_LOAD");
   }
 
+  const requiredStateAvailable =
+    graphNodeCount !== null &&
+    metrics.entropy !== null &&
+    metrics.load !== null;
+
   return {
     capturedAt,
     readOnly: true,
-    status: warnings.length ? "warning" : "healthy",
+    status: warnings.length ? "warning" : requiredStateAvailable ? "healthy" : "partial",
     graphNodeCount,
     workingMemoryBufferLength,
     metrics,

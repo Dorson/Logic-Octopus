@@ -1,39 +1,42 @@
-name: Runtime health and diagnostic isolation regression
+name: Runtime health, security, and regression validation
 
 on:
   push:
     branches: [maintenance/runtime-health-isolation-20261218]
     paths:
-      - "src/agent/RuntimeHealthMonitor.js"
-      - "src/agent/AgentCore.js"
+      - "src/agent/**"
       - "src/tools/SelfTestTools.js"
-      - "experiments/runtime_health_monitor.test.mjs"
-      - "experiments/selftest_cascade_isolation.test.mjs"
+      - "src/tools/SelfModTools.js"
+      - "src/security/**"
+      - "server.ts"
       - "package.json"
+      - "package-lock.json"
+      - "experiments/*.test.mjs"
       - ".github/workflows/selftest-cascade-isolation.yml"
   pull_request:
     branches: [main]
     paths:
-      - "src/agent/RuntimeHealthMonitor.js"
-      - "src/tools/SelfTestTools.js"
-      - "experiments/runtime_health_monitor.test.mjs"
-      - "src/agent/AgentCore.js"
-      - "src/memory/GraphManager.js"
-      - "src/intel/CascadingBeliefPropagator.js"
-      - "experiments/selftest_cascade_isolation.test.mjs"
-      - ".github/workflows/selftest-cascade-isolation.yml"
+      - "src/**"
+      - "server.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "index.html"
+      - "experiments/*.test.mjs"
+      - ".github/workflows/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: selftest-cascade-isolation-${{ github.event.pull_request.number || github.ref }}
+  group: runtime-health-validation-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  cascade-isolation:
+  quality-and-isolation:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -41,26 +44,32 @@ jobs:
           node-version: 22
           cache: npm
       - name: Install locked repository dependencies
+        timeout-minutes: 5
         run: npm ci --no-audit --no-fund
       - name: Check changed JavaScript syntax
+        timeout-minutes: 2
         run: |
           node --check src/agent/RuntimeHealthMonitor.js
           node --check src/tools/SelfTestTools.js
-          node --check src/agent/AgentCore.js
-          node --check src/memory/GraphManager.js
-          node --check src/intel/CascadingBeliefPropagator.js
+          node --check src/tools/SelfModTools.js
+          node --check src/security/LocalDevApiSecurity.js
+          node --check experiments/runtime_health_monitor.test.mjs
           node --check experiments/selftest_cascade_isolation.test.mjs
-      - name: Run detached cascade and live-publication regressions
+          node --check experiments/local_dev_api_security.test.mjs
+          node --check experiments/local_dev_api_security_integration.test.mjs
+          node --check experiments/gw_stall_gating_live_ab.mjs
+      - name: Run all deterministic regression tests sequentially
+        timeout-minutes: 10
+        run: npm run test:unit
+      - name: Audit the source-branch GitHub Pages contract
         timeout-minutes: 2
-        run: npm run test:selftest-cascade-isolation
-      - name: Run passive runtime health snapshot regressions
-        timeout-minutes: 2
-        run: npm run test:runtime-health
+        run: npm run audit:pages
       - name: Install Playwright declarations for repository TypeScript checks
+        timeout-minutes: 3
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Type-check candidate
         timeout-minutes: 4
         run: npm run lint
-      - name: Build production bundle
-        timeout-minutes: 4
+      - name: Build and audit production bundle
+        timeout-minutes: 5
         run: npm run build
