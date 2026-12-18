@@ -6,6 +6,7 @@ const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
 const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 6000;
 const hostRpcTimeoutMs = Number(process.env.FACT_MEMORY_HOST_RPC_TIMEOUT_MS) || 30000;
+const agentBootTimeoutMs = Number(process.env.FACT_MEMORY_AGENT_BOOT_TIMEOUT_MS) || 90000;
 let activeBuild = "startup";
 let activePhase = "browser launch";
 
@@ -94,10 +95,10 @@ async function waitForAgent(page, build) {
       () => page.waitForFunction(
         () => Boolean(window.isPaused === true && window.Octopus && window.Octopus._booted),
         null,
-        { timeout: 20000 }
+        { timeout: agentBootTimeoutMs }
       ),
       phase,
-      25000
+      agentBootTimeoutMs + 5000
     );
     logPhase(build, "agent boot completed");
   } catch (error) {
@@ -141,6 +142,13 @@ async function probeBuild(browser, build, url) {
     });
   });
   const pageErrors = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") pageErrors.push("console: " + message.text());
+  });
+  page.on("requestfailed", request => {
+    pageErrors.push("requestfailed: " + request.method() + " " + request.url() + " :: " + (request.failure()?.errorText || "failed"));
+  });
   let phase = "page.goto";
   activeBuild = build;
   page.on("pageerror", error => pageErrors.push(error.message));
