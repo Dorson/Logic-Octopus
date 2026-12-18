@@ -62,3 +62,22 @@ test("full-app soak instruments scheduler, detached tools, and synchronous VFS l
   assert.match(source, /keepalive: true/);
   assert.match(source, /schedulerTaskBeaconDiagnostics/);
 });
+
+
+test("beacon summary separates event-loop heartbeats from task ownership", () => {
+  const events = [
+    { phase: "start", task: "autonomic", executionId: 1, receivedAt: 100 },
+    { phase: "heartbeat", task: "eventLoop", executionId: "hb-1", receivedAt: 110 },
+    { phase: "end", task: "autonomic", executionId: 1, receivedAt: 120 },
+    { phase: "heartbeat", task: "eventLoop", executionId: "hb-2", receivedAt: 130 },
+    { phase: "start", task: "metaReasoning", executionId: 2, receivedAt: 140 },
+  ];
+  const summary = summarizeSchedulerTaskBeacons(events);
+
+  assert.equal(summary.heartbeatCount, 2);
+  assert.equal(summary.lastHeartbeat.executionId, "hb-2");
+  assert.equal(summary.outstandingCount, 1);
+  assert.equal(summary.outstandingExecutions[0].task, "metaReasoning");
+  assert.equal(summary.lastTaskEvents.length, 3);
+  assert.equal(summary.lastHeartbeatEvents.length, 2);
+});
