@@ -523,3 +523,34 @@ test("WorkingMemory preserves uncorrectable current-version vectors and parity",
     Bitwise.hdVectorECC_decode = originalDecode;
   }
 });
+
+
+test("GraphManager marks parity-only single-symbol repairs dirty even when SDR data is unchanged", () => {
+  const sdr = SDR.acquire();
+  try {
+    sdr.b.set(Uint32Array.from([
+      0x10203040, 0x50607080, 0x91a2b3c4, 0xd5e6f708,
+      0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01,
+    ]));
+    const originalData = sdr.b.slice();
+    const parity = sdr.getECCParity();
+    const originalParity = parity.slice();
+    parity[3] ^= 0x5b;
+
+    const node = { id: "parity-only", sdr, ecc: parity, eccVersion: 2 };
+    const graph = Object.create(GraphManager.prototype);
+    graph.nodes = new Map([[node.id, node]]);
+    graph.dirtySet = new Set();
+    graph.persistenceDirtySet = new Set();
+
+    const result = graph.verifyAndRepairECC();
+
+    assert.deepEqual(result, { generateCount: 0, repairCount: 1 });
+    assert.deepEqual([...sdr.b], [...originalData]);
+    assert.deepEqual([...node.ecc], [...originalParity]);
+    assert.equal(graph.dirtySet.has(node.id), true);
+    assert.equal(graph.persistenceDirtySet.has(node.id), true);
+  } finally {
+    SDR.release(sdr);
+  }
+});
