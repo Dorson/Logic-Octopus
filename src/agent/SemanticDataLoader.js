@@ -418,7 +418,7 @@ export class SemanticDataLoader {
           metaBytes !== undefined &&
           prevState.linesCount === metaLines &&
           prevState.sizeBytes === metaBytes &&
-          (metaMtime === undefined || prevState.mtimeMs === undefined || prevState.mtimeMs === metaMtime);
+          (metaMtime === undefined || prevState.mtimeMs === metaMtime);
         // Graph state may already be persisted, but the lexical Map is RAM-only.
         // Never skip an unchanged source until this loader instance has indexed it.
         if (sameContentVersion && this.lexicalIndex.hasSource(fileName)) {
