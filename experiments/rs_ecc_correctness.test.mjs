@@ -40,26 +40,29 @@ test("RS(12,8) decoder corrects one symbol at every data and parity position wit
   const originalMultiply = Sys.gf256Mul;
 
   for (let position = 0; position < 12; position++) {
-    const damaged = new Uint8Array(codeword);
-    damaged[position] ^= 0x5b;
-    let multiplyCalls = 0;
-    Sys.gf256Mul = (a, b) => {
-      multiplyCalls++;
-      return originalMultiply(a, b);
-    };
+    for (const delta of [0x01, 0x3d, 0xff]) {
+      const damaged = new Uint8Array(codeword);
+      damaged[position] ^= delta;
+      let multiplyCalls = 0;
+      Sys.gf256Mul = (a, b) => {
+        multiplyCalls++;
+        return originalMultiply(a, b);
+      };
 
-    let decoded;
-    try {
-      decoded = Sys.rsDecode8(damaged);
-    } finally {
-      Sys.gf256Mul = originalMultiply;
+      let decoded;
+      try {
+        decoded = Sys.rsDecode8(damaged);
+      } finally {
+        Sys.gf256Mul = originalMultiply;
+      }
+
+      assert.deepEqual([...decoded], [...data],
+        `symbol position ${position}, delta ${delta}`);
+      assert.ok(
+        multiplyCalls <= 96,
+        `symbol position ${position}, delta ${delta} used ${multiplyCalls} GF multiplications; expected at most 96`,
+      );
     }
-
-    assert.deepEqual([...decoded], [...data], `symbol position ${position}`);
-    assert.ok(
-      multiplyCalls <= 96,
-      `symbol position ${position} used ${multiplyCalls} GF multiplications; expected at most 96`,
-    );
   }
 });
 
