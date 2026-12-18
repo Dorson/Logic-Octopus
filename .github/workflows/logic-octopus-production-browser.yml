@@ -72,6 +72,10 @@ jobs:
         timeout-minutes: 3
         run: npm run test:adjacency-metrics
 
+      - name: Test progress-aware interrupt watchdog and single-flight recovery
+        timeout-minutes: 3
+        run: npm run test:interrupt-controller
+
       - name: Test systematic RS(12,8) ECC correctness and bounded decoding
         timeout-minutes: 3
         run: npm run test:rs-ecc

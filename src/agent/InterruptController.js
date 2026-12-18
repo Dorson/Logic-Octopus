@@ -2,6 +2,18 @@ import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { SDR } from "../core/structs.js";
 
+// These channels represent completed or substantive internal cognitive work.
+// Heartbeat/telemetry channels (for example DRIVE and SYS) are deliberately
+// excluded so a periodic status log cannot mask a genuinely stalled reasoner.
+const COGNITIVE_PROGRESS_LOG_TYPES = new Set([
+  "ACT", "OBS", "GOAL", "HIV", "INTERPLAY",
+  "THK", "THK_CHAIN", "THK_SELECT",
+  "LOGIC", "META", "EPISTEMIC", "EXPERIENCE",
+  "FLYWHEEL", "THEORY_REVISED", "ABDUCTION", "DEBATE",
+  "REFLECTION", "CURRICULUM_PROBE", "INTERNAL_SUPPORT",
+  "INTERNAL_REFUTATION", "TDA", "SWM",
+]);
+
 /**
  * Interrupt Vectors
  */
@@ -57,6 +69,9 @@ export class InterruptController {
     this.totalPreemptions = 0;
     this.interruptHistory = []; // Ring buffer of last 32 interrupts
     this.maxHistory = 32;
+    this._handlingInterrupt = false;
+    this.totalProgressEvents = 0;
+    this.lastOutputType = null;
     
     this._bindEventListeners();
   }
@@ -66,8 +81,9 @@ export class InterruptController {
    */
   _bindEventListeners() {
     this._unsubLog = bus.on("SYS_LOG", (data) => {
-      if (data && (data.type === "ACT" || data.type === "THK" || data.type === "OBS" || data.type === "GOAL" || data.type === "HIV" || data.type === "INTERPLAY")) {
-        this.notifyOutputEmitted(data.type, data.msg);
+      const type = String(data?.type || "").toUpperCase();
+      if (COGNITIVE_PROGRESS_LOG_TYPES.has(type)) {
+        this.notifyOutputEmitted(type, data?.msg);
       }
     });
 
@@ -91,6 +107,8 @@ export class InterruptController {
   notifyOutputEmitted(type, payload = null) {
     this.cyclesSinceLastOutput = 0;
     this.lastOutputTimestamp = Date.now();
+    this.lastOutputType = String(type || "UNKNOWN").toUpperCase();
+    this.totalProgressEvents++;
   }
 
   /**
@@ -197,8 +215,10 @@ export class InterruptController {
    * @returns {Promise<boolean>} True if interrupt was handled and yielded
    */
   async handleInterrupt(interrupt) {
-    if (!interrupt || !interrupt.interruptTriggered) return false;
+    if (!interrupt || !interrupt.interruptTriggered || this._handlingInterrupt) return false;
+    this._handlingInterrupt = true;
 
+    try {
     this.totalInterruptsFired++;
     const timestamp = Date.now();
     
@@ -283,6 +303,9 @@ export class InterruptController {
     }
 
     return true;
+    } finally {
+      this._handlingInterrupt = false;
+    }
   }
 
   /**
@@ -292,12 +315,14 @@ export class InterruptController {
    * @returns {Promise<boolean>} True if interrupt fired
    */
   async checkAndEnforce(state, contextSDR = null) {
+    // Cognition and metaprocess schedulers can reach this controller from
+    // separate async loops. Do not accumulate more watchdog cycles or start a
+    // second recovery while the first intervention is still executing.
+    if (this._handlingInterrupt) return false;
+
     const check = this.checkInterrupt(state, contextSDR);
-    if (check.interruptTriggered) {
-      await this.handleInterrupt(check);
-      return true;
-    }
-    return false;
+    if (!check.interruptTriggered) return false;
+    return this.handleInterrupt(check);
   }
 
   /**
@@ -316,6 +341,10 @@ export class InterruptController {
       totalInterruptsFired: this.totalInterruptsFired,
       totalYieldsForced: this.totalYieldsForced,
       totalPreemptions: this.totalPreemptions,
+      handlingInterrupt: this._handlingInterrupt,
+      totalProgressEvents: this.totalProgressEvents,
+      lastOutputType: this.lastOutputType,
+      lastOutputAgeMs: Math.max(0, Date.now() - this.lastOutputTimestamp),
       recentInterrupts: [...this.interruptHistory]
     };
   }
