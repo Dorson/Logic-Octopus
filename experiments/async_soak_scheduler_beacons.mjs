@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 
 function isValidBeacon(value) {
   return value &&
-    (value.phase === "start" || value.phase === "end" || value.phase === "reject" || value.phase === "throw") &&
+    (value.phase === "start" || value.phase === "end" || value.phase === "reject" || value.phase === "throw" || value.phase === "heartbeat") &&
     typeof value.task === "string" &&
     value.task.length > 0 &&
     (typeof value.executionId === "number" || typeof value.executionId === "string");
@@ -14,8 +14,17 @@ export function summarizeSchedulerTaskBeacons(events = []) {
   let ends = 0;
   let rejects = 0;
   let throws = 0;
+  let heartbeatCount = 0;
+  let lastHeartbeat = null;
+  const taskEvents = [];
 
   for (const event of events) {
+    if (event.phase === "heartbeat") {
+      heartbeatCount++;
+      lastHeartbeat = event;
+      continue;
+    }
+    taskEvents.push(event);
     const key = String(event.executionId);
     if (event.phase === "start") {
       starts++;
@@ -38,8 +47,15 @@ export function summarizeSchedulerTaskBeacons(events = []) {
     endCount: ends,
     rejectCount: rejects,
     throwCount: throws,
+    heartbeatCount,
+    lastHeartbeat,
+    heartbeatAgeMs: lastHeartbeat?.receivedAt
+      ? Math.max(0, Date.now() - lastHeartbeat.receivedAt)
+      : null,
     outstandingCount: pending.size,
     outstandingExecutions: [...pending.values()].slice(-20),
+    lastTaskEvents: taskEvents.slice(-40),
+    lastHeartbeatEvents: events.filter(event => event.phase === "heartbeat").slice(-12),
     lastEvents: events.slice(-40),
   };
 }
