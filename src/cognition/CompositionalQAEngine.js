@@ -10,6 +10,9 @@ const FINITE_PAST_VERBS = new Set([
   "reconciled", "synthesized", "sustained", "determined", "accelerated",
 ]);
 
+const HISTORICAL_TEMPORAL_CUE_RE =
+  /\b(?:did\s+not|didn't|did|was\s+not|wasn't|were\s+not|weren't|was|were|had\s+not|hadn't|had|yesterday|previously|formerly|earlier|in\s+the\s+past|ago|last\s+(?:night|week|month|year|cycle|run|session|time))\b|(?<!\b(?:is|are|am)\s)\bused\s+to\b/i;
+
 function escapeRegExp(value) {
   return String(value).replace(/[.*+?^$()|[\]\\]/g, (character) => "\\" + character);
 }
@@ -407,6 +410,14 @@ export class CompositionalQAEngine {
       ineligibleReason = "MISSING_SVO_SLOT";
     } else if (!roles.has("SUBJECT") || !roles.has("VERB") || !roles.has("OBJECT")) {
       ineligibleReason = "NO_EXPLICIT_SVO_TOKEN_ROLES";
+    } else if (
+      HISTORICAL_TEMPORAL_CUE_RE.test(String(sentence)) ||
+      FINITE_PAST_VERBS.has(String(parsed.verb || "").trim().toLowerCase())
+    ) {
+      // The current fact graph and QA unbinders are not time-indexed. A past
+      // claim must not be rewritten into a present-tense query and matched to
+      // a current fact (nor have "formerly" stripped as a harmless adverb).
+      ineligibleReason = "TEMPORAL_SCOPE_UNSUPPORTED";
     } else if (/^(?:i|we|you|they|he|she)\s+(?:must|should|could|may|might|can|will|would|need to|have to)\b/i.test(String(parsed.subject).trim())) {
       // A clause such as "I must explore ..." is not a nominal subject, even
       // when the grammar classifier assigns token roles to a fragment of it.
