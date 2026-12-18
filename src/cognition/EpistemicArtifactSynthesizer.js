@@ -175,9 +175,33 @@ export class EpistemicArtifactSynthesizer {
       let artifactWriteAccepted = false;
       let catalogueCommitted = false;
 
+      const durableRecord = {
+        schemaVersion: 1,
+        id: artifact.id,
+        index: artifact.index,
+        timestamp: artifact.timestamp,
+        premise: artifact.premise,
+        conclusionSummary: artifact.conclusion,
+        conclusionSummaryStatus: "INTERNAL_NOT_INDEPENDENTLY_VERIFIED",
+        status: artifact.status,
+        internalStatus: artifact.internalStatus,
+        evidenceValidated: true,
+        evidenceGain: artifact.evidenceGain,
+        theorems: artifact.theorems,
+        dialecticTriads: artifact.dialecticTriads,
+        validationProvenance: {
+          source: "EpistemicEvidenceLedger",
+          validatedClaimIds: artifact.theorems.map(item => item.claimId),
+          validatedDialecticCount: artifact.dialecticTriads.length
+        },
+        wisdom: artifact.wisdom,
+        persistenceStatus: "DURABLE_VERIFIED",
+        storagePath: jsonPath
+      };
+
       try {
         requireVfsMutationSucceeded(
-          await VFS.write(jsonPath, JSON.stringify(artifact, null, 2), {
+          await VFS.write(jsonPath, JSON.stringify(durableRecord, null, 2), {
             origin: "self",
             isScratchpad: false,
             generatedBySelf: true
