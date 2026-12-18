@@ -208,8 +208,9 @@ export class SemanticLexicalIndex {
       terms: [...cluster.terms]
     }));
     return JSON.stringify({
-      schemaVersion: 1,
+      schemaVersion: 2,
       manifestKey,
+      sourceFiles: [...this.sourceToClusterIds.keys()].sort(),
       clusters
     });
   }
@@ -236,10 +237,25 @@ export class SemanticLexicalIndex {
     }
 
     if (!payload ||
-        payload.schemaVersion !== 1 ||
+        payload.schemaVersion !== 2 ||
         payload.manifestKey !== expectedManifestKey ||
+        !Array.isArray(payload.sourceFiles) ||
         !Array.isArray(payload.clusters) ||
-        payload.clusters.length > 10000) {
+        payload.clusters.length > 10000 ||
+        payload.sourceFiles.some(source => typeof source !== "string" || !source) ||
+        new Set(payload.sourceFiles).size !== payload.sourceFiles.length) {
+      return false;
+    }
+
+    let expectedSources;
+    try {
+      expectedSources = JSON.parse(expectedManifestKey).map(entry => entry[0]).sort();
+    } catch {
+      return false;
+    }
+    const declaredSources = [...payload.sourceFiles].sort();
+    if (expectedSources.length !== declaredSources.length ||
+        expectedSources.some((source, index) => source !== declaredSources[index])) {
       return false;
     }
 
@@ -248,6 +264,11 @@ export class SemanticLexicalIndex {
       if (!candidate.addCluster(cluster)) return false;
     }
     if (candidate.clusterCount !== payload.clusters.length) return false;
+    const indexedSources = [...candidate.sourceToClusterIds.keys()].sort();
+    if (indexedSources.length !== declaredSources.length ||
+        indexedSources.some((source, index) => source !== declaredSources[index])) {
+      return false;
+    }
 
     this.termToClusterIds = candidate.termToClusterIds;
     this.clustersById = candidate.clustersById;
