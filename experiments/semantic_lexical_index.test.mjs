@@ -373,13 +373,13 @@ test("manifest changes invalidate the single-file dictionary cache and rebuild i
     sourceFile: "dictionary_core.txt",
     domain: "core",
     lineNumber: 1,
-    terms: ["oldterm", "stale alias"]
+    terms: ["calm", "tranquil", "serene"]
   });
   const vfs = stubLexicalVfs(t, {
     "/memory/semantic_lexical_index.json": staleCache.serialize(JSON.stringify([["dictionary_core.txt", 1, 100, 100]]))
   });
   const fileName = "dictionary_core.txt";
-  const contents = "newterm,current alias,updated meaning";
+  const contents = "bright,shining,radiant,luminous";
   const metadata = [{
     name: fileName,
     linesCount: 1,
@@ -403,8 +403,8 @@ test("manifest changes invalidate the single-file dictionary cache and rebuild i
   await loader.loadAll();
 
   assert.equal(sourceFetchCount, 1);
-  assert.equal(loader.lookupWord("oldterm").length, 0);
-  assert.equal(loader.lookupWord("newterm").length, 1);
+  assert.equal(loader.lookupWord("tranquil").length, 0);
+  assert.equal(loader.lookupWord("bright").length, 1);
   const cached = JSON.parse(vfs.files.get("/memory/semantic_lexical_index.json"));
   assert.equal(cached.manifestKey, loader.lexicalIndexManifestKey);
   assert.equal(vfs.writes.filter(path => path === "/memory/semantic_lexical_index.json").length, 1);
