@@ -94,7 +94,10 @@ jobs:
       - name: Normalize historical Vite baselines without changing tested logic
         run: |
           node --test candidate/experiments/patch_legacy_browser_baseline.test.mjs
-          node candidate/experiments/patch_legacy_browser_baseline.mjs baseline fact-baseline state-baseline negative-baseline
+          # The old reasoning/state/polarity controls need the compatibility shim.
+          # fact-baseline is already the current-main pre-feature source (let binding),
+          # so preserve it exactly rather than rewriting its tested behavior.
+          node candidate/experiments/patch_legacy_browser_baseline.mjs baseline state-baseline negative-baseline
       - name: Syntax-check long-running browser A/B harnesses
         working-directory: candidate
         timeout-minutes: 1
