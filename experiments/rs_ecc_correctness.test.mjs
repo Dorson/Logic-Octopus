@@ -129,17 +129,20 @@ test("SDR parity and full-vector ECC share the corrected systematic codec", (t) 
   encoded[6] ^= 0x5a000000;
   const decodedVector = new Uint32Array(8);
   let decodeCalls = 0;
-  const originalDecode = Sys.rsDecode8;
-  Sys.rsDecode8 = (bytes) => {
+  const originalDecode = Sys.rsDecode8Detailed;
+  Sys.rsDecode8Detailed = (bytes) => {
     decodeCalls++;
     return originalDecode(bytes);
   };
+  let decodeResult;
   try {
-    Bitwise.hdVectorECC_decode(encoded, decodedVector);
+    decodeResult = Bitwise.hdVectorECC_decode(encoded, decodedVector);
   } finally {
-    Sys.rsDecode8 = originalDecode;
+    Sys.rsDecode8Detailed = originalDecode;
   }
   assert.equal(decodeCalls, 4);
+  assert.equal(decodeResult.ok, true);
+  assert.equal(decodeResult.correctedSymbols, 4);
   assert.deepEqual([...decodedVector], [...vector]);
 });
 
@@ -192,7 +195,7 @@ test("WorkingMemory migrates legacy vector parity, corrects only current parity,
       encodeCalls++;
       ecc.fill(0x2a);
     };
-    Bitwise.hdVectorECC_decode = () => { decodeCalls++; };
+    Bitwise.hdVectorECC_decode = () => { decodeCalls++; return { ok: true, correctedSymbols: 0 }; };
     RNG.next = () => 0;
 
     const memory = Object.create(WorkingMemory.prototype);
@@ -233,6 +236,7 @@ test("WorkingMemory corrects against prior parity, applies intentional decay, th
     Bitwise.hdVectorECC_decode = (_ecc, sdr) => {
       calls.push("decode-before-decay");
       sdr[0] ^= 0x10;
+      return { ok: true, correctedSymbols: 1 };
     };
     Bitwise.bitwiseTemporalDiscounting = (input, _elapsed, _strength, output) => {
       calls.push("temporal-decay");
@@ -448,4 +452,74 @@ test("legacy ECC migration and successful correction mark graph nodes dirty for 
   assert.equal(graph.persistenceDirtySet.has(legacyNode.id), true);
   assert.equal(graph.dirtySet.has(correctedNode.id), true);
   assert.equal(graph.persistenceDirtySet.has(correctedNode.id), true);
+});
+
+
+test("full-vector ECC decode is atomic when any RS block is uncorrectable", () => {
+  const vector = Uint32Array.from([
+    0x10203040, 0x50607080, 0x91a2b3c4, 0xd5e6f708,
+    0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01,
+  ]);
+  const encoded = new Uint32Array(12);
+  Bitwise.hdVectorECC_encode(vector, encoded);
+
+  // Slice 0 has one correctable symbol; slice 1 has two uncorrectable symbols.
+  encoded[0] ^= 0x0000005a;
+  encoded[2] ^= 0x00000031;
+  encoded[2] ^= 0x00002c00;
+
+  const output = Uint32Array.from([
+    0xaaaaaaaa, 0xbbbbbbbb, 0xcccccccc, 0xdddddddd,
+    0xeeeeeeee, 0x12345678, 0x87654321, 0x55555555,
+  ]);
+  const originalOutput = output.slice();
+  const result = Bitwise.hdVectorECC_decode(encoded, output);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.failedSlice, 1);
+  assert.equal(result.correctedSymbols, 1);
+  assert.deepEqual([...output], [...originalOutput], "no earlier slice may be committed on partial failure");
+});
+
+test("WorkingMemory preserves uncorrectable current-version vectors and parity", () => {
+  const originalTemporal = Bitwise.bitwiseTemporalDiscounting;
+  const originalEncode = Bitwise.hdVectorECC_encode;
+  const originalDecode = Bitwise.hdVectorECC_decode;
+  const calls = [];
+  const originalVector = Uint32Array.from([
+    0x10203040, 0x50607080, 0x91a2b3c4, 0xd5e6f708,
+    0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff01,
+  ]);
+  const originalParity = new Uint32Array(12).fill(0x7b7b7b7b);
+
+  try {
+    Bitwise.hdVectorECC_decode = () => {
+      calls.push("decode");
+      return { ok: false, reason: "UNCORRECTABLE_MULTISYMBOL", failedSlice: 2, correctedSymbols: 0 };
+    };
+    Bitwise.bitwiseTemporalDiscounting = () => { calls.push("decay"); };
+    Bitwise.hdVectorECC_encode = () => { calls.push("encode"); };
+
+    const memory = Object.create(WorkingMemory.prototype);
+    const node = {
+      sdr: { b: originalVector.slice() },
+      ecc: originalParity.slice(),
+      eccVersion: 2,
+      timestamp: Date.now(),
+      blf: 0.5,
+    };
+    memory.nodes = new Map([["damaged", node]]);
+    memory.computeRationalActivation = () => 1;
+
+    memory.decay();
+
+    assert.deepEqual(calls, ["decode"], "an uncorrectable vector must not be decayed or re-encoded");
+    assert.deepEqual([...node.sdr.b], [...originalVector]);
+    assert.deepEqual([...node.ecc], [...originalParity]);
+    assert.equal(node.eccDecodeFailures, 1);
+  } finally {
+    Bitwise.bitwiseTemporalDiscounting = originalTemporal;
+    Bitwise.hdVectorECC_encode = originalEncode;
+    Bitwise.hdVectorECC_decode = originalDecode;
+  }
 });
