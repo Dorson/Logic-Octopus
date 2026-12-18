@@ -49,7 +49,7 @@ jobs:
       - name: Install Playwright test runner
         working-directory: candidate
         timeout-minutes: 5
-        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
 
       - name: Verify pinned dependency parity and share candidate node_modules
         timeout-minutes: 2
