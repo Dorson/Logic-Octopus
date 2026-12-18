@@ -369,7 +369,8 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.match(memoryOrchestrator, /node\.sdr\.moveTowards\(targetNode\.sdr, 0\.1\);[\s\S]{0,100}?agent\.graph\.refreshNodeECC\?\.\(node\)/);
   assert.match(memoryOrchestrator, /node\.sdr\.mutate\(0\.02\);\s*agent\.graph\.refreshNodeECC\?\.\(node\)/);
   assert.match(memoryOrchestrator, /sourceNode\.sdr\.moveTowards\(targetNode\.sdr, 0\.2\);[\s\S]{0,180}?agent\.graph\.refreshNodeECC\?\.\(sourceNode\);[\s\S]{0,80}?agent\.graph\.refreshNodeECC\?\.\(targetNode\)/);
-  assert.match(cascadingBelief, /node\.sdr\.setMicroFeature\(1, \(node\.act \|\| 0\) > 0\.8\);[\s\S]{0,180}?graphManager\.refreshNodeECC\?\.\(node\)/);
+  assert.match(cascadingBelief, /node\.blf = postP1;[\s\S]{0,250}?graphManager\.updateMicroFeatures\(node\)/);
+  assert.doesNotMatch(cascadingBelief, /if \(updateSDR && node\.sdr && blfChange > 0\.1\)/);
   assert.match(agentCore, /subNode\.sdr = SDR\.from\(node\.sdr\);\s*axes\[i\]\.mod\(subNode\.sdr\);\s*this\.graph\.refreshNodeECC\?\.\(subNode\)/);
   assert.match(agentCore, /sn\.sdr = centroidSDR;\s*this\.graph\.refreshNodeECC\?\.\(sn\)/);
   // Binary export format 4 intentionally omits redundant ECC bytes; import
