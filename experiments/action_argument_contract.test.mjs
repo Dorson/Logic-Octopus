@@ -222,6 +222,12 @@ test("fuzzy evaluation and verification withhold empty concepts before graph loo
   assert.match(evaluation, /if \(!concept\)/);
   assert.match(evaluation, /Fault: Missing required argument 'concept'/);
   assert.match(verification, /Concept name required/);
+  assert.match(verification, /String\(args \?\? ""\)\.trim\(\)\.toLowerCase\(\)/,
+    "the verifier must safely normalize missing or non-string input");
+  const verificationGuardIndex = verification.indexOf("if (!concept)");
+  const verificationCallIndex = verification.indexOf("BitwiseFuzzyLogicGate.verifyFuzzyConsistencyAndRecalibrate");
+  assert.ok(verificationGuardIndex >= 0 && verificationCallIndex > verificationGuardIndex,
+    "blank concepts must be rejected before fuzzy verification or graph recalibration");
   const emptyGuardIndex = evaluation.indexOf("if (!concept)");
   const graphLookupIndex = evaluation.indexOf("forge.agent?.graph?.nodes?.get(Sys.hash(concept))");
   assert.ok(emptyGuardIndex >= 0 && graphLookupIndex > emptyGuardIndex,
