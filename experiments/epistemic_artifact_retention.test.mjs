@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { EpistemicArtifactSynthesizer, MAX_DURABLE_ARTIFACTS, isDurableEpistemicArtifact } from "../src/cognition/EpistemicArtifactSynthesizer.js";
 import { VFS } from "../src/vfs.js";
+import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 
 function stubVfs(t) {
   const keys = [
@@ -270,4 +271,48 @@ test("artifact directory paths are classified as internal but not scratchpad con
   assert.equal(result.origin, "self");
   assert.equal(result.generatedBySelf, true);
   assert.equal(result.isScratchpad, false);
+});
+
+
+test("rolling thought and scratchpad entries have a per-entry size ceiling", async t => {
+  const io = stubVfs(t);
+  const originalThoughtQueue = ThoughtLogger._thoughtQueue;
+  const originalScratchpadQueue = ThoughtLogger._scratchpadQueue;
+  ThoughtLogger._thoughtQueue = Promise.resolve();
+  ThoughtLogger._scratchpadQueue = Promise.resolve();
+  t.after(() => {
+    ThoughtLogger._thoughtQueue = originalThoughtQueue;
+    ThoughtLogger._scratchpadQueue = originalScratchpadQueue;
+  });
+
+  await ThoughtLogger.appendThought("T".repeat(5000), "SIZE_TEST");
+  await ThoughtLogger.appendScratchpad("S".repeat(5000));
+
+  const thoughtLine = io.files.get(ThoughtLogger.LOG_PATH).content.trim();
+  const scratchLine = io.files.get(ThoughtLogger.SCRATCHPAD_PATH).content.trim();
+  assert.ok(thoughtLine.endsWith("[truncated]"));
+  assert.ok(scratchLine.endsWith("[truncated]"));
+
+  const thoughtText = thoughtLine.replace(/^\[[^\]]+\] \[[^\]]+\] /, "");
+  const scratchText = scratchLine.replace(/^\[[^\]]+\] /, "");
+  assert.equal(thoughtText.length, ThoughtLogger.MAX_THOUGHT_CHARS);
+  assert.equal(scratchText.length, ThoughtLogger.MAX_SCRATCHPAD_CHARS);
+});
+
+test("unified thought log remains bounded by its FIFO entry count", async t => {
+  const io = stubVfs(t);
+  const originalThoughtQueue = ThoughtLogger._thoughtQueue;
+  ThoughtLogger._thoughtQueue = Promise.resolve();
+  t.after(() => {
+    ThoughtLogger._thoughtQueue = originalThoughtQueue;
+  });
+
+  for (let index = 0; index < ThoughtLogger.MAX_THOUGHTS + 5; index++) {
+    await ThoughtLogger.appendThought("bounded entry " + index, "FIFO_TEST");
+  }
+
+  const lines = io.files.get(ThoughtLogger.LOG_PATH).content.split("\n").filter(Boolean);
+  assert.equal(lines.length, ThoughtLogger.MAX_THOUGHTS);
+  assert.match(lines[0], /bounded entry 5$/);
+  assert.match(lines.at(-1), /bounded entry 1004$/);
 });
