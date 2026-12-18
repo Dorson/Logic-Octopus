@@ -177,3 +177,76 @@ test("assessment event is emitted with an explicit epistemic boundary", () => {
     unsubscribe();
   }
 });
+
+
+test("generated hypothesis wrappers normalize to an auditable core SVO claim", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "energy dissipation and procedure and trigonometry", similarity: 0.91, latencyMs: 0.4 };
+  };
+
+  const assertion = "Internally supported hypothesis: Computation drives energy dissipation and procedure and trigonometry through verified empirical dynamics. Decision reached via LANGUAGE_SYNTAX_MODEL: ACCEPTED_BRANCH_ALPHA.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.assertion, assertion);
+  assert.equal(result.normalizedAssertion, "Computation drives energy dissipation and procedure and trigonometry");
+  assert.deepEqual(result.removedPresentationLabels, [
+    "internally_supported_hypothesis",
+    "decision_reached_via",
+  ]);
+  assert.equal(result.removedLocator, "through verified empirical dynamics");
+  assert.equal(result.reconstructionScope, "CORE_SVO");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][1], result.normalizedAssertion);
+});
+
+test("leading subordinate frame, adverbial modifier and trailing rhetorical locator are explicit omissions", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "structural working memory", similarity: 0.92, latencyMs: 0.4 };
+  };
+
+  const assertion = "Internally supported hypothesis: By modulating fundamental working memory, subject peer swarm gossip coherently generates structural working memory relative to active inferential reasoning. Decision reached via TEMPORAL_LOGIC: ACCEPTED_BRANCH_ALPHA.";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.normalizedAssertion, "subject peer swarm gossip generates structural working memory");
+  assert.deepEqual(result.removedLeadingClauses, ["By modulating fundamental working memory"]);
+  assert.deepEqual(result.removedModifiers, ["coherently"]);
+  assert.equal(result.removedLocator, "relative to active inferential reasoning");
+  assert.equal(result.reconstructionScope, "CORE_SVO");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(calls.length, 1);
+});
+
+test("known active past-tense assertions can form a finite core SVO assessment", () => {
+  const classifier = new BitwiseGrammarClassifier();
+  const engine = new CompositionalQAEngine(null, {}, classifier);
+  const calls = [];
+  engine.answerQuestion = (...args) => {
+    calls.push(args);
+    return { bestMatchConcept: "preliminary semantic constraints explore", similarity: 0.88, latencyMs: 0.4 };
+  };
+
+  const assertion = "Frontier exploration generated preliminary semantic constraints for explore (internal cloud coherence: 62.7%).";
+  const result = engine.autonomousVerifyAssertion(assertion);
+
+  assert.equal(result.normalizedAssertion, "Frontier exploration generated preliminary semantic constraints for explore");
+  assert.ok(result.removedPresentationLabels.includes("internal_cloud_coherence"));
+  assert.equal(result.reconstructionScope, "CORE_SVO");
+  assert.equal(result.parseEligible, true);
+  assert.equal(result.question, "What does Frontier exploration generate?");
+  assert.equal(result.verified, false);
+  assert.equal(result.independentEvidence, false);
+  assert.equal(calls.length, 1);
+});
