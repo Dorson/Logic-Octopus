@@ -79,3 +79,16 @@ export function resolveDevSourcePath(projectRoot, filePath) {
   }
   return resolved;
 }
+
+export function isLoopbackAddress(address) {
+  if (typeof address !== "string") return false;
+  const normalized = address.toLowerCase();
+  if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
+
+  // Node may report IPv4 clients as IPv4-mapped IPv6 addresses.
+  const ipv4 = normalized.startsWith("::ffff:") ? normalized.slice(7) : normalized;
+  const octets = ipv4.split(".");
+  if (octets.length !== 4 || octets.some(part => !/^\d{1,3}$/.test(part))) return false;
+  const values = octets.map(Number);
+  return values.every(value => value >= 0 && value <= 255) && values[0] === 127;
+}

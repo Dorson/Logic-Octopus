@@ -5,6 +5,7 @@ import {
   DEV_API_COOKIE,
   getServerBindHost,
   hasValidDevSession,
+  isLoopbackAddress,
   isPathInsideRoot,
   isTrustedDevOrigin,
   resolveDevSourcePath,
@@ -65,6 +66,7 @@ test("server wires the security guards into both source-edit endpoints", async (
   const client = await readFile(new URL("../src/tools/SelfModTools.js", import.meta.url), "utf8");
 
   assert.match(server, /getServerBindHost\(process\.env\.NODE_ENV, process\.env\.HOST\)/);
+  assert.match(server, /isLoopbackAddress\(req\.socket\?\.remoteAddress\)/);
   assert.match(server, /isTrustedDevOrigin\(req\.headers\.origin, req\.headers\.host, PORT\)/);
   assert.match(server, /hasValidDevSession\(req\.headers\.cookie, DEV_SESSION_TOKEN\)/);
   assert.match(server, /HttpOnly; SameSite=Strict; Path=\//);
@@ -84,4 +86,13 @@ test("server wires the security guards into both source-edit endpoints", async (
   assert.match(client, /new URL\(\.\/api\/\$\{endpoint\}, document\.baseURI\)/);
   assert.match(client, /credentials:\s*"same-origin"/);
   assert.doesNotMatch(client, /DEV_SECRET|x-dev-auth/i);
+});
+
+test("loopback client validation rejects LAN and public addresses, including mapped IPv6", () => {
+  for (const address of ["127.0.0.1", "127.0.0.2", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1"]) {
+    assert.equal(isLoopbackAddress(address), true, address);
+  }
+  for (const address of ["192.168.1.10", "10.0.0.2", "172.16.0.1", "8.8.8.8", "::ffff:192.168.1.10", "::", undefined]) {
+    assert.equal(isLoopbackAddress(address), false, String(address));
+  }
 });

@@ -10,6 +10,7 @@ import {
   DEV_API_COOKIE,
   getServerBindHost,
   hasValidDevSession,
+  isLoopbackAddress,
   isPathInsideRoot,
   isTrustedDevOrigin,
   resolveDevSourcePath,
@@ -57,6 +58,12 @@ function requireDevAuth(req, res) {
   if (process.env.NODE_ENV === "production") {
     res.statusCode = 403;
     res.end(JSON.stringify({ error: "Access denied: API disabled in production" }));
+    return false;
+  }
+
+  if (!isLoopbackAddress(req.socket?.remoteAddress)) {
+    res.statusCode = 403;
+    res.end(JSON.stringify({ error: "Access denied: development API accepts loopback clients only" }));
     return false;
   }
 
