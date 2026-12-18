@@ -1,7 +1,18 @@
 import { bus } from "../bus.js";
 import { VFS } from "../vfs.js";
 import { Sys } from "../core/utils.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { SDR } from "../core/structs.js";
+
+export const MAX_DURABLE_ARTIFACTS = 50;
+
+export function isDurableEpistemicArtifact(artifact) {
+  return Boolean(
+    artifact?.evidenceValidated === true &&
+    ((Array.isArray(artifact.theorems) && artifact.theorems.length > 0) ||
+      (Array.isArray(artifact.dialecticTriads) && artifact.dialecticTriads.length > 0))
+  );
+}
 
 /**
  * EpistemicArtifactSynthesizer
@@ -144,58 +155,115 @@ export class EpistemicArtifactSynthesizer {
       coreUpdates: thoughtData.coreUpdatesApplied || options.coreUpdatesApplied || {},
       toolsDispatched,
       frontiers,
-      markdownSummary: ""
+      markdownSummary: "",
+      persistenceStatus: "EPHEMERAL_UNVERIFIED",
+      storagePath: null
     };
 
     // 6. Generate human-readable Markdown representation
     artifact.markdownSummary = this._generateMarkdownSummary(artifact);
 
-    // 7. Commit Artifact Files to VFS Asynchronously (Non-blocking)
-    try {
-      const jsonPath = `/artifacts/epistemic_brief_${id}.json`;
-      const mdPath = `/artifacts/epistemic_brief_${id}.md`;
+    // Only independently validated propositions/resolutions become durable files.
+    // Ordinary thought-chain output is already retained in the bounded thought log,
+    // scratchpad and in-memory recentArtifacts cache.
+    if (isDurableEpistemicArtifact(artifact)) {
+      const jsonPath = "/artifacts/epistemic_brief_" + id + ".json";
+      artifact.persistenceStatus = "DURABLE_VERIFIED";
+      artifact.storagePath = jsonPath;
+      let artifactWriteAccepted = false;
+      let catalogueCommitted = false;
 
-      await VFS.write(jsonPath, JSON.stringify(artifact, null, 2));
-      await VFS.write(mdPath, artifact.markdownSummary);
+      try {
+        requireVfsMutationSucceeded(
+          await VFS.write(jsonPath, JSON.stringify(artifact, null, 2), {
+            origin: "self",
+            isScratchpad: false,
+            generatedBySelf: true
+          }),
+          "write",
+          jsonPath
+        );
+        artifactWriteAccepted = true;
 
-      // Update /artifacts/index.json catalogue
-      await this._updateArtifactsIndex({
-        id: artifact.id,
-        index: artifact.index,
-        timestamp: artifact.timestamp,
-        premise: artifact.premise,
-        status: artifact.status,
-        internalStatus: artifact.internalStatus,
-        evidenceValidated: artifact.evidenceValidated,
-        evidenceGain: artifact.evidenceGain,
-        internalProgressScore: artifact.internalProgressScore,
-        theoremsCount: artifact.theorems.length,
-        provisionalPropositionsCount: artifact.provisionalPropositions.length,
-        dialecticCount: artifact.dialecticTriads.length,
-        candidateSynthesisCount: artifact.candidateSyntheses.length,
-        jsonFile: jsonPath,
-        mdFile: mdPath
-      });
-
-      // Update consolidated /memory/knowledge_synthesis.json
-      if (artifact.evidenceValidated && (theorems.length > 0 || dialecticTriads.length > 0)) {
-        await this._updateKnowledgeSynthesis(artifact);
+        await this._updateArtifactsIndex({
+          id: artifact.id,
+          index: artifact.index,
+          timestamp: artifact.timestamp,
+          premise: artifact.premise,
+          status: artifact.status,
+          internalStatus: artifact.internalStatus,
+          evidenceValidated: artifact.evidenceValidated,
+          evidenceGain: artifact.evidenceGain,
+          internalProgressScore: artifact.internalProgressScore,
+          theoremsCount: artifact.theorems.length,
+          provisionalPropositionsCount: artifact.provisionalPropositions.length,
+          dialecticCount: artifact.dialecticTriads.length,
+          candidateSynthesisCount: artifact.candidateSyntheses.length,
+          jsonFile: jsonPath,
+          mdFile: null
+        });
+        catalogueCommitted = true;
+      } catch (ioErr) {
+        // If the catalogue did not commit, roll back the just-written record.
+        // Do not remove it after catalogue success: at that point it is durable.
+        if (artifactWriteAccepted && !catalogueCommitted) {
+          try {
+            await VFS.delete(jsonPath);
+            if (typeof VFS.save === "function") await VFS.save();
+          } catch (rollbackError) {
+            console.warn("Epistemic artifact rollback could not complete:", rollbackError);
+          }
+        }
+        artifact.persistenceStatus = "PERSISTENCE_FAILED";
+        artifact.storagePath = null;
+        console.warn("Failed to commit verified epistemic artifact to VFS:", ioErr);
       }
 
-      // Append concise audit line to scratchpad
-      await VFS.append(
-        "/memory/scratchpad.txt",
-        `\n[Artifact Committed] #${artifact.index} "${artifact.premise}" -> ${artifact.status} (Validated: ${artifact.evidenceValidated}, Evidence Gain: ${artifact.evidenceGain}, Internal Progress: ${artifact.internalProgressScore}, Provisional Propositions: ${artifact.provisionalPropositions.length}, Theorems: ${artifact.theorems.length}, Candidate Syntheses: ${artifact.candidateSyntheses.length})\n`
-      );
+      if (catalogueCommitted) {
+        try {
+          await this._updateKnowledgeSynthesis(artifact);
+        } catch (synthesisError) {
+          // The verified artifact itself remains committed; report a separate
+          // aggregate-update failure rather than pretending the record vanished.
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: "Verified artifact was stored, but the knowledge synthesis aggregate did not update: " +
+              String(synthesisError?.message || synthesisError).slice(0, 240)
+          });
+        }
 
-      bus.emit("SYS_EPISTEMIC_ARTIFACT", artifact);
-      bus.emit("SYS_LOG", {
-        type: "ARTIFACT",
-        msg: `[Epistemic Artifact #${artifact.index}] Committed: ${jsonPath} [${artifact.status} | Gain: ${artifact.evidenceGain}]`
-      });
-    } catch (ioErr) {
-      console.warn("Failed to write epistemic artifact to VFS:", ioErr);
+        try {
+          requireVfsMutationSucceeded(
+            await VFS.append(
+              "/memory/scratchpad.txt",
+              "\n[Verified Artifact] #" + artifact.index + " \"" + artifact.premise +
+                "\" -> " + artifact.status + " (evidence gain: " + artifact.evidenceGain + ")\n",
+              { origin: "self", isScratchpad: true, generatedBySelf: true }
+            ),
+            "append",
+            "/memory/scratchpad.txt"
+          );
+        } catch (logError) {
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: "Verified artifact summary could not be appended to the scratchpad."
+          });
+        }
+
+        bus.emit("SYS_LOG", {
+          type: "ARTIFACT",
+          msg: "[Epistemic Artifact #" + artifact.index + "] Committed: " +
+            jsonPath + " [" + artifact.status + " | Gain: " + artifact.evidenceGain + "]"
+        });
+      }
+    } else {
+      artifact.persistenceStatus = "EPHEMERAL_UNVERIFIED";
+      artifact.storagePath = null;
     }
+
+    // Consumers can still inspect the bounded in-memory object, but a storage
+    // path is exposed only when a verified artifact was actually committed.
+    bus.emit("SYS_EPISTEMIC_ARTIFACT", artifact);
 
     this.lastArtifact = artifact;
     this.recentArtifacts.push(artifact);
@@ -349,19 +417,92 @@ export class EpistemicArtifactSynthesizer {
    * @private
    */
   async _updateArtifactsIndex(entry) {
+    const indexPath = "/artifacts/index.json";
     let index = [];
-    try {
-      const raw = await VFS.read("/artifacts/index.json");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) index = parsed;
+    const raw = await VFS.read(indexPath);
+
+    if (raw) {
+      let parsed;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (error) {
+        throw new Error("Artifact catalogue is invalid JSON; refusing to overwrite it: " + error.message);
       }
-    } catch (e) {}
+      if (!Array.isArray(parsed)) {
+        throw new Error("Artifact catalogue must be a JSON array; refusing to overwrite it.");
+      }
+      index = parsed;
+    }
 
     index.unshift(entry);
-    if (index.length > 50) index.pop();
+    const retained = index.slice(0, MAX_DURABLE_ARTIFACTS);
+    const evicted = index.slice(MAX_DURABLE_ARTIFACTS);
+    requireVfsMutationSucceeded(
+      await VFS.write(indexPath, JSON.stringify(retained, null, 2), {
+        origin: "self",
+        isScratchpad: false,
+        generatedBySelf: true
+      }),
+      "write",
+      indexPath
+    );
 
-    await VFS.write("/artifacts/index.json", JSON.stringify(index, null, 2));
+    // The artifact JSON and catalogue are flushed together before any old
+    // record is deleted. This avoids deleting the last referenced copy when a
+    // quota rejection or failed write prevents the replacement catalogue.
+    if (typeof VFS.save === "function") {
+      await VFS.save();
+      const pending = [indexPath, entry.jsonFile].filter(path => VFS._dirtySet?.has(path));
+      if (pending.length > 0) {
+        throw new Error("Artifact/index VFS commit remains pending: " + pending.join(", "));
+      }
+    }
+
+    const retainedPaths = new Set(
+      retained.flatMap(item => [item?.jsonFile, item?.mdFile].filter(Boolean))
+    );
+    const legacyArtifactPath = path =>
+      typeof path === "string" &&
+      /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.(?:json|md)$/i.test(path);
+    const deleteCandidates = new Set();
+
+    for (const item of evicted) {
+      for (const path of [item?.jsonFile, item?.mdFile]) {
+        if (legacyArtifactPath(path) && !retainedPaths.has(path)) {
+          deleteCandidates.add(path);
+        }
+      }
+    }
+
+    // Remove only files explicitly evicted from a previously valid catalogue.
+    // Unindexed legacy files are left untouched for a separate, auditable
+    // migration rather than being swept up by a broad directory deletion.
+    let deletedAny = false;
+    for (const path of deleteCandidates) {
+      if (!VFS.list("/artifacts/").includes(path)) continue;
+      const deleted = await VFS.delete(path);
+      if (!deleted && VFS.list("/artifacts/").includes(path)) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "Artifact retention could not delete an evicted file: " + path
+        });
+      } else {
+        deletedAny = deletedAny || deleted;
+      }
+    }
+
+    if (deletedAny && typeof VFS.save === "function") {
+      await VFS.save();
+      const pendingDeletes = [...deleteCandidates].filter(path => VFS._dirtySet?.has(path));
+      if (pendingDeletes.length > 0) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "Artifact retention deletion remains pending for " + pendingDeletes.length + " file(s)."
+        });
+      }
+    }
+
+    return retained;
   }
 
   /**
@@ -397,7 +538,13 @@ export class EpistemicArtifactSynthesizer {
     }
     if (synth.dialecticSyntheses.length > 50) synth.dialecticSyntheses = synth.dialecticSyntheses.slice(-50);
 
-    await VFS.write("/memory/knowledge_synthesis.json", JSON.stringify(synth, null, 2));
+    requireVfsMutationSucceeded(
+      await VFS.write("/memory/knowledge_synthesis.json", JSON.stringify(synth, null, 2), {
+        origin: "self", isScratchpad: true, generatedBySelf: true
+      }),
+      "write",
+      "/memory/knowledge_synthesis.json"
+    );
   }
 
   /**
