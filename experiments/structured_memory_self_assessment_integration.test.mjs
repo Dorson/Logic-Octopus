@@ -143,3 +143,17 @@ test("a structured-memory lookup error is visible and cannot be hidden by tensor
     assertEpistemicBoundary(result);
   } finally { harness.knowledge.destroy?.(); }
 });
+
+test("present-tense memory cannot support a past-tense assertion without temporal memory", () => {
+  const harness = makeHarness();
+  try {
+    harness.knowledge.ingestStructuredAssertion(ASSERTION, 0.8);
+    const result = harness.qa.autonomousVerifyAssertion("The engine reduced entropy.");
+    assert.equal(result.parseEligible, false);
+    assert.equal(result.verificationStatus, "INELIGIBLE_PARSE");
+    assert.equal(result.reason, "TEMPORAL_SCOPE_UNSUPPORTED");
+    assert.equal(result.question, "");
+    assert.equal(harness.tensorFallbackCount(), 0, "past claims must not be rewritten into present-tense retrieval");
+    assertEpistemicBoundary(result);
+  } finally { harness.knowledge.destroy?.(); }
+});
