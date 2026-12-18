@@ -81,7 +81,7 @@ function proxyMapWithValues(sourceMap, orderedIds, onVisit) {
           }
         };
       }
-      if (property === Symbol.iterator) {
+      if (property === "entries" || property === Symbol.iterator) {
         return function* entries() {
           for (const id of orderedIds) {
             const node = target.get(id);
@@ -130,7 +130,7 @@ export class ReadOnlyReverseSubjectIndex {
       nodeOrder.set(nodeId, order++);
       if (!node || !Array.isArray(node.oIds) || !Array.isArray(node.oRels)) continue;
 
-      for (let edgeIndex = 0; edgeIndex < node.oRels.length; edgeIndex++) {
+      for (let edgeIndex = 0; edgeIndex < node.oIds.length; edgeIndex++) {
         const relation = normalizeReverseIndexLabel(node.oRels[edgeIndex]);
         if (!relation) continue;
 
