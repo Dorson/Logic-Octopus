@@ -350,6 +350,19 @@ export const Sys = {
       }
     });
   },
+  // A true task-boundary yield for backpressure loops. scheduler.yield() may
+  // resume at elevated priority; a timer task lets MessageChannel/timer-driven
+  // batcher work run before the producer checks the queue again.
+  yieldToTaskBoundary: (checkpointName = null) => {
+    if (checkpointName) {
+      try {
+        if (typeof freezeDetector !== "undefined" && freezeDetector && typeof freezeDetector.markCheckpoint === "function") {
+          freezeDetector.markCheckpoint(checkpointName);
+        }
+      } catch (e) {}
+    }
+    return new Promise((resolve) => setTimeout(resolve, 10));
+  },
   checkpoint: (checkpointName) => {
     if (checkpointName) {
       try {
@@ -665,57 +678,101 @@ export const Sys = {
     if (a === 0 || b === 0) return 0;
     return Sys.GF256_ALOG[(Sys.GF256_LOG[a] + Sys.GF256_LOG[b]) % 255];
   },
+  // Systematic Reed-Solomon RS(12,8): the first eight symbols are retained
+  // verbatim and four parity symbols are appended. Division uses generator
+  // coefficients [1, 15, 54, 120, 64] over GF(256), primitive polynomial 0x11d.
   rsEncode8: (data) => {
     if (Sys.GF256_ALOG[0] === 0) Sys.initGF256();
-    const generatorPoly = [64, 120, 54, 15, 1];
+    const dataLength = COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH;
+    if (!data || data.length < dataLength) {
+      throw new RangeError("rsEncode8 requires eight data symbols");
+    }
+
+    const work = new Uint8Array(12);
     const codeword = new Uint8Array(12);
-    for (let i = 0; i < COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH; i++) codeword[i] = data[i];
-    for (let i = 0; i < COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH; i++) {
-      const coef = codeword[i];
-      if (coef !== 0) {
-        for (let j = 0; j < 4; j++) {
-          codeword[i + j + 1] = Sys.gf256Add(
-            codeword[i + j + 1],
-            Sys.gf256Mul(generatorPoly[3 - j], coef),
-          );
-        }
+    for (let i = 0; i < dataLength; i++) {
+      const value = data[i] & 0xff;
+      codeword[i] = value;
+      work[i] = value;
+    }
+
+    // The leading generator coefficient is one, so each division step cancels
+    // work[i] and updates the next four symbols. Preserve the original message
+    // separately; only the final four work bytes are parity.
+    const generatorTail = [15, 54, 120, 64];
+    for (let i = 0; i < dataLength; i++) {
+      const coefficient = work[i];
+      if (coefficient === 0) continue;
+      for (let j = 0; j < 4; j++) {
+        work[i + j + 1] = Sys.gf256Add(
+          work[i + j + 1],
+          Sys.gf256Mul(generatorTail[j], coefficient),
+        );
       }
+    }
+    for (let p = 0; p < 4; p++) {
+      codeword[dataLength + p] = work[dataLength + p];
     }
     return codeword;
   },
   rsDecode8: (codeword) => {
     if (Sys.GF256_ALOG[0] === 0) Sys.initGF256();
+    if (!codeword || codeword.length < 12) {
+      throw new RangeError("rsDecode8 requires a twelve-symbol codeword");
+    }
+
+    // Codeword symbols are stored most-significant polynomial coefficient first:
+    // symbol i represents x^(11-i), so S_k = C(alpha^k) uses exponent (11-i)*k.
     const syndromes = new Uint8Array(4);
-    for (let k = 0; k < 4; k++) {
-      let s = 0;
-      for (let i = 0; i < 12; i++) {
-        const alphaPow = Sys.GF256_ALOG[(i * k) % 255];
-        s = Sys.gf256Add(s, Sys.gf256Mul(codeword[i], alphaPow));
-      }
-      syndromes[k] = s;
-    }
-    if ((syndromes[0] | syndromes[1] | syndromes[2] | syndromes[3]) === 0)
-      return codeword.slice(0, 8);
-    for (let i = 0; i < 12; i++) {
-      for (let e = 1; e < 256; e++) {
-        const trial = new Uint8Array(codeword);
-        trial[i] = Sys.gf256Add(trial[i], e);
-        let ok = true;
-        for (let k = 0; k < 4; k++) {
-          let s = 0;
-          for (let j = 0; j < 12; j++) {
-            const alphaPow = Sys.GF256_ALOG[(j * k) % 255];
-            s = Sys.gf256Add(s, Sys.gf256Mul(trial[j], alphaPow));
-          }
-          if (s !== 0) {
-            ok = false;
-            break;
-          }
+    const calculateSyndromes = (candidate, output) => {
+      let combined = 0;
+      for (let k = 0; k < 4; k++) {
+        let syndrome = 0;
+        for (let i = 0; i < 12; i++) {
+          const alphaPow = Sys.GF256_ALOG[((11 - i) * k) % 255];
+          syndrome = Sys.gf256Add(
+            syndrome,
+            Sys.gf256Mul(candidate[i], alphaPow),
+          );
         }
-        if (ok) return trial.slice(0, 8);
+        output[k] = syndrome;
+        combined |= syndrome;
       }
+      return combined === 0;
+    };
+
+    if (calculateSyndromes(codeword, syndromes)) {
+      return codeword.slice(0, 8);
     }
-    return codeword.slice(0, 8);
+
+    // This decoder intentionally corrects at most one byte-symbol error. For a
+    // single error e at position i: S0=e and S1/S0=alpha^(11-i). This obtains
+    // the candidate directly instead of brute-forcing all 12*255 possibilities.
+    // Rechecking all four syndromes prevents a multi-symbol error from being
+    // incorrectly accepted as a one-symbol correction.
+    const errorMagnitude = syndromes[0];
+    const firstSyndrome = syndromes[1];
+    if (errorMagnitude === 0 || firstSyndrome === 0) {
+      return codeword.slice(0, 8);
+    }
+
+    const errorExponent = (
+      Sys.GF256_LOG[firstSyndrome] - Sys.GF256_LOG[errorMagnitude] + 255
+    ) % 255;
+    const errorPosition = 11 - errorExponent;
+    if (!Number.isInteger(errorPosition) || errorPosition < 0 || errorPosition >= 12) {
+      return codeword.slice(0, 8);
+    }
+
+    const corrected = new Uint8Array(codeword);
+    corrected[errorPosition] = Sys.gf256Add(
+      corrected[errorPosition],
+      errorMagnitude,
+    );
+    if (!calculateSyndromes(corrected, syndromes)) {
+      return codeword.slice(0, 8);
+    }
+    return corrected.slice(0, 8);
   },
   hash: (s) => Sys.wyHash32(s).toString(36),
   murmur3Fmix,
@@ -2138,81 +2195,62 @@ export const Bitwise = {
     }
   },
   hdVectorECC_encode: (sig, out) => {
-    if (Sys.GF256_ALOG[0] === 0) Sys.initGF256();
-    for(let i=0; i<8; i+=4) {
-      out[i] = sig[i]; out[i+1] = sig[i+1];
-      out[i+2] = sig[i+2]; out[i+3] = sig[i+3];
+    if (!sig || sig.length < 8 || !out || out.length < 12) {
+      throw new RangeError("hdVectorECC_encode requires an eight-word input and twelve-word output");
     }
-    for(let i=0; i<4; i+=4) {
-      out[8+i] = 0; out[8+i+1] = 0; out[8+i+2] = 0; out[8+i+3] = 0;
-    }
-    const RS_GEN = new Uint8Array([64, 120, 54, 15, 1]);
+    for (let i = 0; i < 8; i++) out[i] = sig[i];
+
     const eccData = new Uint8Array(8);
-    const codeword = new Uint8Array(12);
-    for(let slice=0; slice<4; slice++){
-      for(let b=0; b<8; b++){
-        const wordIdx = (slice * 8 + b) >>> 2, byteIdx = (slice * 8 + b) & 3;
-        eccData[b] = (sig[wordIdx] >>> (byteIdx * 8)) & 0xFF;
+    for (let slice = 0; slice < 4; slice++) {
+      for (let b = 0; b < 8; b++) {
+        const globalByteIdx = slice * 8 + b;
+        const wordIdx = globalByteIdx >>> 2;
+        const byteIdx = globalByteIdx & 3;
+        eccData[b] = (sig[wordIdx] >>> (byteIdx * 8)) & 0xff;
       }
-      for(let i=0;i<12;i++) codeword[i] = i<8 ? eccData[i] : 0;
-      for(let i=0;i<8;i++){
-        const coef = codeword[i];
-        if(coef !== 0) {
-          for(let j=0;j<4;j++) {
-            codeword[i+j+1] = Sys.gf256Add(codeword[i+j+1], Sys.gf256Mul(RS_GEN[3-j], coef));
-          }
-        }
-      }
-      for(let p=0; p<4; p++){
-        const parityWordIdx = 8 + ((slice * 4 + p) >>> 2), parityByteIdx = (slice * 4 + p) & 3;
-        const mask = ~(0xFF << (parityByteIdx * 8));
-        out[parityWordIdx] = (out[parityWordIdx] & mask) | (codeword[8+p] << (parityByteIdx * 8));
+
+      // Reuse the canonical systematic RS(12,8) encoder used by SDR.getECCParity.
+      const codeword = Sys.rsEncode8(eccData);
+      for (let p = 0; p < 4; p++) {
+        const parityGlobalIdx = slice * 4 + p;
+        const parityWordIdx = 8 + (parityGlobalIdx >>> 2);
+        const parityByteIdx = parityGlobalIdx & 3;
+        const shift = parityByteIdx * 8;
+        const mask = ~(0xff << shift);
+        out[parityWordIdx] = (out[parityWordIdx] & mask) | (codeword[8 + p] << shift);
       }
     }
   },
   hdVectorECC_decode: (sig, out) => {
-    if (Sys.GF256_ALOG[0] === 0) Sys.initGF256();
+    if (!sig || sig.length < 12 || !out || out.length < 8) {
+      throw new RangeError("hdVectorECC_decode requires a twelve-word input and eight-word output");
+    }
     const codeword = new Uint8Array(12);
-    const syndromes = new Uint8Array(4);
-    const trial = new Uint8Array(12);
 
-    for(let slice=0; slice<4; slice++){
-      for(let b=0; b<12; b++){
-        const globalByteIdx = slice * 8 + b, wordIdx = globalByteIdx >>> 2, byteIdx = globalByteIdx & 3;
-        if(b < 8){
-          codeword[b] = (sig[wordIdx] >>> (byteIdx * 8)) & 0xFF;
+    for (let slice = 0; slice < 4; slice++) {
+      for (let b = 0; b < 12; b++) {
+        if (b < 8) {
+          const globalByteIdx = slice * 8 + b;
+          const wordIdx = globalByteIdx >>> 2;
+          const byteIdx = globalByteIdx & 3;
+          codeword[b] = (sig[wordIdx] >>> (byteIdx * 8)) & 0xff;
         } else {
-          const parityGlobalIdx = slice * 4 + (b - 8), pWordIdx = 8 + (parityGlobalIdx >>> 2), pByteIdx = parityGlobalIdx & 3;
-          codeword[b] = (sig[pWordIdx] >>> (pByteIdx * 8)) & 0xFF;
-        }
-      }
-      
-      for(let k=0;k<4;k++){
-        let s = 0; for(let i=0;i<12;i++) s = Sys.gf256Add(s, Sys.gf256Mul(codeword[i], Sys.GF256_ALOG[(i*k)%255]));
-        syndromes[k] = s;
-      }
-      let decoded = codeword.subarray(0,8);
-      if((syndromes[0]|syndromes[1]|syndromes[2]|syndromes[3])!==0) {
-        let fixed = false;
-        for(let i=0;i<12;i++){
-          for(let e=1;e<256;e++){
-            for(let x=0; x<12; x++) trial[x] = codeword[x];
-            trial[i] = Sys.gf256Add(trial[i], e);
-            let ok=true;
-            for(let k=0;k<4;k++){
-              let s=0; for(let j=0;j<12;j++) s = Sys.gf256Add(s, Sys.gf256Mul(trial[j], Sys.GF256_ALOG[(j*k)%255]));
-              if(s!==0){ok=false;break;}
-            }
-            if(ok) { decoded = trial.subarray(0,8); fixed = true; break; }
-          }
-          if(fixed) break;
+          const parityGlobalIdx = slice * 4 + (b - 8);
+          const parityWordIdx = 8 + (parityGlobalIdx >>> 2);
+          const parityByteIdx = parityGlobalIdx & 3;
+          codeword[b] = (sig[parityWordIdx] >>> (parityByteIdx * 8)) & 0xff;
         }
       }
 
-      for(let b=0; b<8; b++){
-        const globalByteIdx = slice * 8 + b, wordIdx = globalByteIdx >>> 2, byteIdx = globalByteIdx & 3;
-        const mask = ~(0xFF << (byteIdx * 8));
-        out[wordIdx] = (out[wordIdx] & mask) | (decoded[b] << (byteIdx * 8));
+      // Keep vector ECC on the same verified decoder and bounded error path.
+      const decoded = Sys.rsDecode8(codeword);
+      for (let b = 0; b < 8; b++) {
+        const globalByteIdx = slice * 8 + b;
+        const wordIdx = globalByteIdx >>> 2;
+        const byteIdx = globalByteIdx & 3;
+        const shift = byteIdx * 8;
+        const mask = ~(0xff << shift);
+        out[wordIdx] = (out[wordIdx] & mask) | (decoded[b] << shift);
       }
     }
   },
