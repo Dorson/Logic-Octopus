@@ -87,6 +87,42 @@ jobs:
             ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/$baseline/node_modules"
           done
 
+      - name: Repair historical baseline compile-only mutability blocker
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          // Some pinned historical controls predate a const->let correction
+          // in ReasoningEngine._processInternal. Preserve their behavior while
+          // allowing the already-existing deictic-rewrite reassignment to parse.
+          // Only baseline checkouts are touched; candidate remains byte-for-byte unchanged.
+          for (const root of ["baseline", "fact-baseline", "state-baseline", "negative-baseline"]) {
+            const path = join(root, "src/engine/ReasoningEngine.js");
+            let source = readFileSync(path, "utf8");
+            const assignment = /^\s*t = txt\.trim\(\)\.toLowerCase\(\);$/m.exec(source);
+            if (!assignment) {
+              console.log(`No deictic reassignment in ${root}; no shim required.`);
+              continue;
+            }
+
+            const declaration = "const t = txt.trim().toLowerCase();";
+            const declarationIndex = source.lastIndexOf(declaration, assignment.index);
+            if (declarationIndex < 0) {
+              if (source.lastIndexOf("let t = txt.trim().toLowerCase();", assignment.index) >= 0) {
+                console.log(`${root}: historical mutability correction already present.`);
+                continue;
+              }
+              throw new Error(`${root}: found reassignment but no preceding local t declaration.`);
+            }
+
+            source = source.slice(0, declarationIndex) +
+              "let t = txt.trim().toLowerCase();" +
+              source.slice(declarationIndex + declaration.length);
+            writeFileSync(path, source);
+            console.log(`${root}: changed only the local t binding to let.`);
+          }
+          NODE
       - name: Install Chromium
         working-directory: candidate
         run: npx playwright install --with-deps chromium
