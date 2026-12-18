@@ -214,7 +214,7 @@ try {
       });
     });
 
-    const sample = (t) => {
+    const sample = (t, uiCounterReadiness = {}) => {
       const current = window.Octopus;
       const goals = current.metaprocess?.goalManager?.goals || [];
       const metaprocess = current.metaprocess || null;
@@ -339,6 +339,10 @@ try {
           actionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.length,
           latestActionCounterEventCount: window.__productionCognitiveAudit.actionCounterEvents.at(-1)?.count ??
             window.__productionCognitiveAudit.initialActionCounters.agentAutoActCount,
+          uiCounterSettled: uiCounterReadiness.settled === true,
+          uiCounterSettleFrames: Number.isSafeInteger(uiCounterReadiness.frames)
+            ? uiCounterReadiness.frames
+            : null,
         },
         uiParameters: {
           state: document.getElementById("ui-sys-text")?.textContent?.trim() ?? null,
@@ -358,12 +362,36 @@ try {
         terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
       });
     };
-    // Wait for the decoupled UI render and metric update before reading the DOM.
+    // Wait for the rendered counter itself to catch up with the model. A fixed
+    // two-frame delay can still race an event emitted just after the first frame;
+    // this bounded settle loop observes the actual UI contract instead.
+    const maxUiCounterSettleFrames = 12;
     window.__productionCognitiveAudit.takeSample = (t) => new Promise((resolve) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        sample(t);
-        resolve();
-      }));
+      let frames = 0;
+      const attempt = () => {
+        requestAnimationFrame(() => {
+          frames++;
+          const count = Number.isSafeInteger(window.Octopus?.autoActCount)
+            ? String(window.Octopus.autoActCount)
+            : null;
+          const compactElement = document.getElementById("ui-auto-acts");
+          const compact = compactElement?.textContent?.trim() ?? null;
+          const detailedElement = document.getElementById("ui-auto-acts-mind");
+          const detailed = detailedElement?.textContent?.trim() ?? null;
+          // The compact counter is optional in the current production layout.
+          // Require the real detailed display and check the compact one only
+          // when that element is actually mounted.
+          const settled = count !== null && detailedElement !== null &&
+            detailed === count && (compactElement === null || compact === count);
+          if (settled || frames >= maxUiCounterSettleFrames) {
+            sample(t, { settled, frames });
+            resolve();
+            return;
+          }
+          attempt();
+        });
+      };
+      attempt();
     });
     await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
@@ -656,7 +684,8 @@ try {
           agentCount >= streamCount &&
           Number.isSafeInteger(uiCount) &&
           uiCount === agentCount &&
-          sample.actionCounterDiagnostics?.latestActionCounterEventCount === agentCount;
+          sample.actionCounterDiagnostics?.latestActionCounterEventCount === agentCount &&
+          sample.actionCounterDiagnostics?.uiCounterSettled === true;
       }) &&
       liveFeed.actionCounterEventCount ===
         (Number.isSafeInteger(liveFeed.scalarSeries.at(-1)?.actionCounterDiagnostics?.agentAutoActCount)
