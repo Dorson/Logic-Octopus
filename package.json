@@ -46,7 +46,8 @@
     "test:interrupt-controller": "node --test --test-timeout=20000 --test-force-exit experiments/interrupt_controller_progress.test.mjs",
     "test:rs-ecc": "node --test --test-timeout=20000 --test-force-exit experiments/rs_ecc_correctness.test.mjs",
     "test:action-retry-budget": "node --test --test-timeout=20000 --test-force-exit experiments/action_retry_budget.test.mjs",
-    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs"
+    "test:automated-action-counter": "node --test --test-timeout=20000 --test-force-exit experiments/automated_action_counter.test.mjs",
+    "test:qa-candidate-coverage": "node --test --test-timeout=20000 --test-force-exit experiments/qa_candidate_coverage.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

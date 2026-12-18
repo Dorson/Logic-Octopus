@@ -1,0 +1,76 @@
+name: QA candidate live graph coverage snapshot
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/cognition/CompositionalQAEngine.js"
+      - "experiments/qa_candidate_coverage.test.mjs"
+      - "experiments/qa_candidate_graph_snapshot_browser.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/qa-candidate-live-graph-snapshot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: qa-candidate-live-graph-snapshot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live-graph-snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Build candidate application
+        run: npm run build
+      - name: Install Playwright test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+      - name: Start local preview
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > qa-graph-preview.log 2>&1 &
+          echo $! > qa-graph-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("Candidate preview is serving the production build.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the candidate Vite preview.");
+          NODE
+      - name: Capture read-only graph candidate coverage
+        timeout-minutes: 4
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          QA_GRAPH_SNAPSHOT_OUT: artifacts/fact-state/qa-candidate-graph-snapshot.json
+        run: node experiments/qa_candidate_graph_snapshot_browser.mjs
+      - name: Upload graph snapshot evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: qa-candidate-live-graph-snapshot
+          path: |
+            artifacts/fact-state/qa-candidate-graph-snapshot.json
+            qa-graph-preview.log
+          if-no-files-found: warn
+          retention-days: 7
