@@ -261,7 +261,8 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
     }
   };
   const graphCalls = [];
-  const agent = { graph: { nodes: { size: 500 } } };
+  const graph = { nodes: { size: 500 } };
+  const agent = { graph };
   const loader = new SemanticDataLoader(agent);
   loader.fetchManifest = async () => metadata;
   loader.fetchFileContent = async item => item.name === fileName ? contents : null;
@@ -283,6 +284,8 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
   assert.equal(loader.lookupWord("happy")[0]?.lineNumber, 2);
   assert.equal(loader.lookupWord("smart")[0]?.lineNumber, 5);
   assert.equal(loader.getLexicalIndexStats().clusterCount, 2);
+  assert.ok(vfs.files.has("/memory/semantic_lexical_index.json"));
+  assert.equal(vfs.writes.filter(path => path === "/memory/semantic_lexical_index.json").length, 1);
 });
 
 test("SemanticDataLoader incrementally indexes appended clusters and rebuilds edited sources", async t => {
@@ -345,6 +348,9 @@ test("SemanticDataLoader incrementally indexes appended clusters and rebuilds ed
   assert.equal(loader.lookupWord("intelligent").length, 0, "removed aliases must not survive a source replacement");
   assert.equal(loader.lookupWord("radiant").length, 1);
   assert.equal(loader.getLexicalIndexStats().clusterCount, 3);
+  assert.ok(vfs.files.has("/memory/semantic_lexical_index.json"));
+  const cached = JSON.parse(vfs.files.get("/memory/semantic_lexical_index.json"));
+  assert.equal(cached.manifestKey, loader.lexicalIndexManifestKey);
 });
 
 
