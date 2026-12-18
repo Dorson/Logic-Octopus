@@ -19,8 +19,8 @@ export function isDurableEpistemicArtifact(artifact) {
  * 
  * Compiles high-density, citation-grounded, schema-validated Knowledge Artifacts
  * from resolved thought chains, dialectic syntheses, and completed autonomous goals.
- * Persists durable structured JSON and human-readable Markdown onto the Virtual File System (VFS),
- * updating global knowledge synthesis indexes and broadcasting telemetry.
+ * Keeps ordinary reasoning artifacts ephemeral and persists only independently validated
+ * knowledge as bounded structured JSON records in the Virtual File System (VFS).
  */
 export class EpistemicArtifactSynthesizer {
   constructor(agent) {
@@ -437,25 +437,60 @@ export class EpistemicArtifactSynthesizer {
     index.unshift(entry);
     const retained = index.slice(0, MAX_DURABLE_ARTIFACTS);
     const evicted = index.slice(MAX_DURABLE_ARTIFACTS);
-    requireVfsMutationSucceeded(
-      await VFS.write(indexPath, JSON.stringify(retained, null, 2), {
-        origin: "self",
-        isScratchpad: false,
-        generatedBySelf: true
-      }),
-      "write",
-      indexPath
-    );
 
-    // The artifact JSON and catalogue are flushed together before any old
-    // record is deleted. This avoids deleting the last referenced copy when a
-    // quota rejection or failed write prevents the replacement catalogue.
-    if (typeof VFS.save === "function") {
-      await VFS.save();
-      const pending = [indexPath, entry.jsonFile].filter(path => VFS._dirtySet?.has(path));
-      if (pending.length > 0) {
-        throw new Error("Artifact/index VFS commit remains pending: " + pending.join(", "));
+    try {
+      requireVfsMutationSucceeded(
+        await VFS.write(indexPath, JSON.stringify(retained, null, 2), {
+          origin: "self",
+          isScratchpad: false,
+          generatedBySelf: true
+        }),
+        "write",
+        indexPath
+      );
+
+      // Commit the record and the index in one IndexedDB transaction. If the
+      // transaction is unavailable or rejected, fail closed rather than
+      // claiming that a durable artifact exists.
+      if (typeof VFS.commitPathsToIndexedDB !== "function") {
+        throw new Error("VFS does not expose an atomic durable commit for artifact records.");
       }
+      const commit = await VFS.commitPathsToIndexedDB([entry.jsonFile, indexPath]);
+      if (commit?.status !== "COMMITTED" || commit?.storage !== "INDEXEDDB") {
+        throw new Error("VFS did not confirm the artifact/index IndexedDB commit.");
+      }
+    } catch (error) {
+      // The strict transaction is atomic. Restore the in-memory catalogue to
+      // the last committed version before the caller rolls back the new record.
+      try {
+        if (raw === null || raw === undefined) {
+          await VFS.delete(indexPath);
+        } else {
+          requireVfsMutationSucceeded(
+            await VFS.write(indexPath, raw, {
+              origin: "self",
+              isScratchpad: false,
+              generatedBySelf: true
+            }),
+            "write",
+            indexPath
+          );
+        }
+        if (typeof VFS.save === "function") await VFS.save();
+        if (VFS._dirtySet?.has(indexPath)) {
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: "Artifact catalogue rollback is pending a VFS persistence retry."
+          });
+        }
+      } catch (rollbackError) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "Artifact catalogue rollback could not complete: " +
+            String(rollbackError?.message || rollbackError).slice(0, 240)
+        });
+      }
+      throw error;
     }
 
     const retainedPaths = new Set(
@@ -474,9 +509,8 @@ export class EpistemicArtifactSynthesizer {
       }
     }
 
-    // Remove only files explicitly evicted from a previously valid catalogue.
-    // Unindexed legacy files are left untouched for a separate, auditable
-    // migration rather than being swept up by a broad directory deletion.
+    // The new index is already durably committed. Deletion failure can leave
+    // an unindexed orphan, but cannot make a retained artifact unreachable.
     let deletedAny = false;
     for (const path of deleteCandidates) {
       if (!VFS.list("/artifacts/").includes(path)) continue;
@@ -504,6 +538,7 @@ export class EpistemicArtifactSynthesizer {
 
     return retained;
   }
+
 
   /**
    * Updates /memory/knowledge_synthesis.json catalog in VFS.
