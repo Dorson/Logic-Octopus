@@ -157,6 +157,8 @@ test("GraphManager rebuilds unversioned legacy parity once before using the new 
   };
   const graph = Object.create(GraphManager.prototype);
   graph.nodes = new Map([["legacy", node]]);
+  graph.dirtySet = new Set();
+  graph.persistenceDirtySet = new Set();
 
   const migration = graph.verifyAndRepairECC();
   assert.deepEqual(migration, { generateCount: 1, repairCount: 0 });
@@ -164,6 +166,8 @@ test("GraphManager rebuilds unversioned legacy parity once before using the new 
   assert.equal(node.ecc, replacementParity);
   assert.equal(parityGenerations, 1);
   assert.equal(repairCalls, 0);
+  assert.equal(graph.dirtySet.has("legacy"), true);
+  assert.equal(graph.persistenceDirtySet.has("legacy"), true);
 
   const currentPass = graph.verifyAndRepairECC();
   assert.deepEqual(currentPass, { generateCount: 0, repairCount: 0 });
