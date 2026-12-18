@@ -259,6 +259,12 @@ export class GraphManager {
     if (!node?.sdr || typeof node.sdr.getECCParity !== "function") return false;
     node.ecc = node.sdr.getECCParity();
     node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
+    // The full node object (including SDR, parity bytes and format version) is
+    // persisted from persistenceDirtySet. Centralize this obligation here so
+    // every parity refresh also persists the matching semantic vector.
+    if (node.id !== undefined && this.nodes?.get?.(node.id) === node) {
+      this.markDirty(node.id);
+    }
     return true;
   }
 
@@ -2318,6 +2324,7 @@ export class GraphManager {
       if (!currentEcc) {
         node.ecc = node.sdr.getECCParity();
         node.eccVersion = GRAPH_ECC_FORMAT_VERSION;
+        this.markDirty(id);
         generateCount++;
         continue;
       }
@@ -2325,7 +2332,10 @@ export class GraphManager {
       const beforeHash = node.sdr.hash();
       node.sdr.repairWithParity(node.ecc);
       const afterHash = node.sdr.hash();
-      if (beforeHash !== afterHash) repairCount++;
+      if (beforeHash !== afterHash) {
+        this.markDirty(id);
+        repairCount++;
+      }
     }
     return { generateCount, repairCount };
   }
