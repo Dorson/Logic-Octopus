@@ -209,6 +209,13 @@ function benchmarkFixture(fixture) {
         candidatePool: subjectRelationLabels(fixture, "measures"),
       }),
     ),
+    relationSupplementedPrefix65: () => summarizeRepeated(
+      fixture,
+      () => runProductionQuery(fixture, {
+        useFullGraph: true,
+        candidatePool: subjectRelationLabels(fixture, "measures"),
+      }),
+    ),
     fullCandidatePool: () => summarizeRepeated(
       fixture,
       () => runProductionQuery(fixture, { candidatePool: allValidLabels }),
@@ -242,6 +249,32 @@ test("subject-relation candidate lookup recovers a concept beyond the prefix cap
   assert.equal(indexed.expectedCandidatePresent, true);
   assert.equal(indexed.bestMatchConcept, EXPECTED);
   assert.equal(indexed.exactMatch, true);
+});
+
+test("relation-index supplementation recovers late neighbors while preserving prefix fallback", () => {
+  const lateNeighbor = makeFixture(150);
+  const indexed = runProductionQuery(lateNeighbor, {
+    useFullGraph: true,
+    candidatePool: subjectRelationLabels(lateNeighbor, "measures"),
+  });
+
+  assert.equal(indexed.expectedCandidatePresent, true);
+  assert.equal(indexed.bestMatchConcept, EXPECTED);
+  assert.equal(indexed.exactMatch, true);
+  assert.equal(indexed.candidateCount, DEFAULT_CANDIDATE_LIMIT + 1);
+
+  const noRelation = makeRelationCollisionFixture(150, { missingMeasure: true });
+  noRelation.subjectNode.oIds.push("missing-node");
+  noRelation.subjectNode.oNames.push(EXPECTED);
+  noRelation.subjectNode.oRels.push("measures");
+  const fallback = runProductionQuery(noRelation, {
+    useFullGraph: true,
+    candidatePool: subjectRelationLabels(noRelation, "measures"),
+  });
+
+  assert.equal(fallback.expectedCandidatePresent, false);
+  assert.notEqual(fallback.bestMatchConcept, EXPECTED);
+  assert.equal(fallback.candidateCount, DEFAULT_CANDIDATE_LIMIT);
 });
 
 test("subject-relation candidates are filtered by the requested predicate", () => {
