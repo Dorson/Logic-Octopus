@@ -1213,6 +1213,7 @@ export class MemoryOrchestrator {
         const iCount = node.iIds ? node.iIds.length : 0;
         if (oCount === 0 && iCount === 0 && Sys.totalSDRsProcessed % 100 === 0) {
           node.sdr.mutate(0.02);
+          agent.graph.refreshNodeECC?.(node);
           bus.emit("SYS_LOG", {
             type: "BIT",
             msg: `Homeostasis: Eroding unreferenced concept [${node.lbl}]`,
