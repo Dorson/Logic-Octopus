@@ -153,7 +153,10 @@ test("repeated exact lookups do not write to the VFS", async t => {
 test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted graph data", async () => {
   const fileName = "dictionary_core.txt";
   const contents = [
+    "# core dictionary",
     "happy,pleased,glad,joyful",
+    "",
+    "# second cluster",
     "bright,intelligent,clever,smart"
   ].join("\n");
   const metadata = [{
@@ -190,6 +193,8 @@ test("SemanticDataLoader rebuilds its RAM index without re-ingesting persisted g
   assert.equal(graphCalls.length, 0, "persisted graph clusters must not be ingested a second time");
   assert.equal(loader.lookupWord("HAPPY").length, 1);
   assert.equal(loader.lookupWord("smart")[0]?.sourceFile, fileName);
+  assert.equal(loader.lookupWord("happy")[0]?.lineNumber, 2);
+  assert.equal(loader.lookupWord("smart")[0]?.lineNumber, 5);
   assert.equal(loader.getLexicalIndexStats().clusterCount, 2);
 });
 
