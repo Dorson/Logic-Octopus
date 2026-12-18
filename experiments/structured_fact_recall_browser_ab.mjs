@@ -4,7 +4,7 @@ const baselineUrl = process.env.FACT_MEMORY_BASELINE_URL || process.env.BASELINE
 const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
-const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 30000;
+const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 6000;
 
 async function settleBrowserOperation(operation, label, timeoutMs = 5000) {
   let timer;
@@ -69,27 +69,34 @@ const questions = [
 
 const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
 
+function logPhase(build, phase) {
+  console.log(`[fact-memory-ab] ${new Date().toISOString()} ${build}: ${phase}`);
+}
+
 async function waitForAgent(page) {
   await page.waitForFunction(
     () => Boolean(window.Octopus && window.Octopus._booted),
     null,
-    { timeout: 180000 }
+    { timeout: 20000 }
   );
 }
 
 async function probeBuild(browser, build, url) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(30000);
+  page.setDefaultTimeout(10000);
   const pageErrors = [];
   let phase = "page.goto";
   page.on("pageerror", error => pageErrors.push(error.message));
 
   try {
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    logPhase(build, "page.goto");
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
     phase = "agent boot";
+    logPhase(build, phase);
     await waitForAgent(page);
 
     phase = "fact ingestion and persistence";
+    logPhase(build, phase);
     const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
@@ -204,15 +211,17 @@ async function probeBuild(browser, build, url) {
     };
   }, { assertions, questions, callTimeoutMs },
   "fact ingestion and persistence",
-  callTimeoutMs * (assertions.length + 2) + 15000);
+  callTimeoutMs * (assertions.length + 1) + 8000);
 
     // A new document must restore the typed relations from IndexedDB before
     // normal chat can answer. This guards against a session-only memory fix.
     phase = "reload and agent boot";
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    logPhase(build, phase);
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
     await waitForAgent(page);
 
     phase = "post-reload fact retrieval";
+    logPhase(build, phase);
     const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
@@ -307,7 +316,7 @@ async function probeBuild(browser, build, url) {
       directQaAnswer: directQa?.bestMatchConcept || null,
       directQaSimilarity: directQa?.similarity ?? null
     };
-    }, { questions, callTimeoutMs }, "post-reload fact retrieval", callTimeoutMs * questions.length + 15000);
+    }, { questions, callTimeoutMs }, "post-reload fact retrieval", callTimeoutMs * questions.length + 8000);
 
     return { build, ingestion, retrieval, pageErrors };
   } catch (error) {
@@ -363,8 +372,12 @@ function summarize(run) {
 
 const browser = await chromium.launch({ headless: true });
 try {
+  logPhase("baseline", "probe start");
   const baseline = await probeBuild(browser, "baseline", baselineUrl);
+  logPhase("baseline", "probe complete");
+  logPhase("candidate", "probe start");
   const candidate = await probeBuild(browser, "candidate", candidateUrl);
+  logPhase("candidate", "probe complete");
   const baselineSummary = summarize(baseline);
   const candidateSummary = summarize(candidate);
 
