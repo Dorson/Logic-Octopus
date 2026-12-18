@@ -378,7 +378,8 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.match(persistenceManager, /packer\.writeUint32\(4\);/);
   assert.match(persistenceManager, /unpacker\.readSDR\(sdr\);/);
   assert.match(persistenceManager, /a\.graph\.setNode\(id,/);
-  assert.match(graph, /setNode\(id, node\)[\s\S]{0,120}?this\.refreshNodeECC\(node\)/);
+  assert.match(graph, /setNode\(id, node\) \{/);
+  assert.match(graph, /this\.nodes\.set\(id, node\);\s*this\.refreshNodeECC\(node\);/);
 });
 
 
