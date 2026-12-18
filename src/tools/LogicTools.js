@@ -25,7 +25,7 @@ export function registerLogicTools(forge) {
       return report.summary;
     },
     "Runs consistency checks on fuzzy truth values for a concept. If determined to be both highly likely and logically impossible (contradiction), triggers automatic re-computation and recalibration of the bitwise mask.",
-    [],
+    [{ name: "concept", type: "string", description: "Grounded concept name or identifier to verify." }],
     null,
     null,
     "LOGIC",
@@ -33,7 +33,10 @@ export function registerLogicTools(forge) {
   forge._nat(
     "fuzzy_evaluate",
     (args) => {
-      let concept = args.trim().toLowerCase();
+      let concept = String(args ?? "").trim().toLowerCase();
+      if (!concept) {
+        return "Fault: Missing required argument 'concept' for fuzzy_evaluate.";
+      }
       let node = forge.agent?.graph?.nodes?.get(Sys.hash(concept));
       if (!node)
         return `Concept [${concept}] is unknown. Fuzzy Truth: 0.00, Fuzzy Possibility: 0.00`;
@@ -42,7 +45,7 @@ export function registerLogicTools(forge) {
       return `Fuzzy Evaluation of [${concept}]: Truth = ${ft.toFixed(2)}, Possibility = ${fp.toFixed(2)}. (Calculated via integer bit-shifts in O(1))`;
     },
     "Calculates the fuzzy truth and possibility of a statement based on the current context mask.",
-    [],
+    [{ name: "concept", type: "string", description: "Grounded concept name or identifier to evaluate." }],
     null,
     null,
     "LOGIC",
