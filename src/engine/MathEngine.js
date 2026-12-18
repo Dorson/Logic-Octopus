@@ -947,6 +947,7 @@ export class MathEngine {
       if (numNode.sdr && SDR.thermometer) {
         const thermoSDR = SDR.thermometer(n.val, 10, 0);
         numNode.sdr.b.set(thermoSDR.b);
+        agent.graph.refreshNodeECC?.(numNode);
       }
 
       const wordNode = agent.graph.add(n.word, 1.0, true);
