@@ -31,55 +31,65 @@ async function captureDebuggerPause(reason) {
   debuggerPauseAttempted = true;
 
   let resolvePaused;
-  let listener;
   const pausedEvent = new Promise(resolve => { resolvePaused = resolve; });
-  listener = event => resolvePaused(event);
+  const listener = event => resolvePaused(event);
   cdpSession.on("Debugger.paused", listener);
 
+  let paused = null;
+  let captureError = null;
   try {
     await withTimeout(
       () => cdpSession.send("Debugger.pause"),
       3_000,
       "CDP debugger pause request"
     );
-    const paused = await withTimeout(
+    paused = await withTimeout(
       () => pausedEvent,
       5_000,
       "CDP debugger paused event"
     );
-
+    // Persist the stack before attempting resume. A resume failure must never
+    // erase the most valuable diagnostic from this timeout.
     report.debuggerPauseDiagnostics = {
       ...summarizeDebuggerPause(paused),
       captureReason: reason,
       capturedAt: new Date().toISOString(),
     };
+  } catch (error) {
+    captureError = error?.stack || error?.message || String(error);
+    if (!report.debuggerPauseDiagnostics) {
+      report.debuggerPauseDiagnostics = {
+        captureReason: reason,
+        capturedAt: new Date().toISOString(),
+        captureError,
+      };
+    } else {
+      report.debuggerPauseDiagnostics.captureError = captureError;
+    }
+  } finally {
+    cdpSession.off("Debugger.paused", listener);
+  }
 
-    // Resume immediately after serializing the stack. The profile stop may
-    // still time out if the isolate remains unhealthy, but the diagnostic
-    // capture must not intentionally leave the application paused.
+  // A pause command can still be in flight after its Node-side timeout. Try a
+  // best-effort resume independently, but retain any stack already captured.
+  try {
     await withTimeout(
       () => cdpSession.send("Debugger.resume"),
       3_000,
       "CDP debugger resume"
     );
-    return true;
   } catch (error) {
+    const resumeError = error?.stack || error?.message || String(error);
     report.debuggerPauseDiagnostics = {
-      captureReason: reason,
-      capturedAt: new Date().toISOString(),
-      captureError: error?.stack || error?.message || String(error),
+      ...(report.debuggerPauseDiagnostics || {
+        captureReason: reason,
+        capturedAt: new Date().toISOString(),
+      }),
+      resumeError,
     };
-    try {
-      await withTimeout(
-        () => cdpSession.send("Debugger.resume"),
-        1_500,
-        "CDP debugger recovery resume"
-      );
-    } catch {}
-    return false;
-  } finally {
-    if (listener) cdpSession.off("Debugger.paused", listener);
   }
+
+  return Boolean(paused);
 }
 
 async function stopCpuProfiler(reason) {
