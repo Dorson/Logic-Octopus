@@ -13,6 +13,7 @@ const index = new SemanticLexicalIndex();
 const sourceClusters = [];
 let sourceBytes = 0;
 
+const heapBeforeBuild = process.memoryUsage().heapUsed;
 const buildStarted = performance.now();
 for (const file of manifest.files) {
   const fullPath = path.join(ROOT, "public/semantic_data", file.name);
@@ -107,7 +108,7 @@ const report = {
   },
   build: {
     elapsedMs: Number(buildMs.toFixed(3)),
-    heapDeltaBytes: Math.max(0, heapAfterBuild - Number(process.env.HEAP_BEFORE || heapAfterBuild - 0))
+    heapDeltaBytes: heapAfterBuild - heapBeforeBuild
   },
   lookup: {
     queries: queries.length,
