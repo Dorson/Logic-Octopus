@@ -407,22 +407,22 @@ export class CompositionalQAEngine {
       ineligibleReason = "MISSING_SVO_SLOT";
     } else if (!roles.has("SUBJECT") || !roles.has("VERB") || !roles.has("OBJECT")) {
       ineligibleReason = "NO_EXPLICIT_SVO_TOKEN_ROLES";
-    } else if (/^(?:i|we|you|they|he|she)\\s+(?:must|should|could|may|might|can|will|would|need to|have to)\\b/i.test(String(parsed.subject).trim())) {
+    } else if (/^(?:i|we|you|they|he|she)\s+(?:must|should|could|may|might|can|will|would|need to|have to)\b/i.test(String(parsed.subject).trim())) {
       // A clause such as "I must explore ..." is not a nominal subject, even
       // when the grammar classifier assigns token roles to a fragment of it.
       ineligibleReason = "SUBJECT_CONTAINS_MODAL_CLAUSE";
-    } else if (/\\bfunction(?:s|ed|ing)?\\s+as\\b/i.test(primaryClause) || /^\\s*as\\s+/i.test(String(parsed.object || ""))) {
+    } else if (/\bfunction(?:s|ed|ing)?\s+as\b/i.test(primaryClause) || /^\s*as\s+/i.test(String(parsed.object || ""))) {
       // "Functions as ..." introduces a predicative complement, not a direct
       // object. The current tensor unbinder has no complement-role operator.
       ineligibleReason = "UNSUPPORTED_PREDICATIVE_COMPLEMENT";
-    } else if (/\\b(?:relates?|corresponds?|pertains?|refers?|belongs?)\\s+to\\b/i.test(primaryClause)) {
+    } else if (/\b(?:relates?|corresponds?|pertains?|refers?|belongs?)\s+to\b/i.test(primaryClause)) {
       // These are prepositional predicates. Dropping "to" changes the relation
       // being queried (e.g. "relates to Europa" -> "relates Europa").
       ineligibleReason = "UNSUPPORTED_PREPOSITIONAL_PREDICATE";
     } else if (
-      /\\b(?:thereby|thus|therefore|consequently|moreover|because|whereas|while)\\b/i.test(String(parsed.object || "")) ||
-      /\\b(?:that|which|who)\\s+(?:is|are|was|were|has|have|had|can|could|will|would|must|should|may|might|[a-z]+(?:s|ed|ing))\\b/i.test(String(parsed.object || "")) ||
-      /\\bfor\\s+(?:explore|fetch|understand|discover|investigate|analyze|analyse|examine|measure|retrieve|search|find)\\b/i.test(String(parsed.object || ""))
+      /\b(?:thereby|thus|therefore|consequently|moreover|because|whereas|while)\b/i.test(String(parsed.object || "")) ||
+      /\b(?:that|which|who)\s+(?:is|are|was|were|has|have|had|can|could|will|would|must|should|may|might|[a-z]+(?:s|ed|ing))\b/i.test(String(parsed.object || "")) ||
+      /\bfor\s+(?:explore|fetch|understand|discover|investigate|analyze|analyse|examine|measure|retrieve|search|find)\b/i.test(String(parsed.object || ""))
     ) {
       // Keep relative/consequence/purpose clauses out of a single direct-object
       // unbinding. Do not select an arbitrary noun phrase from the clause.
