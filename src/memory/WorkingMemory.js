@@ -1,4 +1,4 @@
-import { Sys, Bitwise , RNG} from "../utils.js";
+import { Sys, Bitwise } from "../utils.js";
 import { SDR } from "../structs.js";
 import { SparseDistributedMemory } from "./SparseDistributedMemory.js";
 import { BitwiseLSTM } from "./BitwiseLSTM.js";
