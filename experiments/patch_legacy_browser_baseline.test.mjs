@@ -31,8 +31,8 @@ test("shim repairs only the t binding that is reassigned after the context guard
     "}",
     "function another(txt) { " + BROKEN + " }",
     ""
-  ].join("\\n");
-  const expected = input.replace("function process(txt) {\\n  " + BROKEN, "function process(txt) {\\n  " + FIXED);
+  ].join("\n");
+  const expected = input.replace("function process(txt) {\n  " + BROKEN, "function process(txt) {\n  " + FIXED);
   const fixture = await makeBaseline("baseline", input);
   try {
     const result = await normalizeHistoricalBrowserBaseline(fixture.root, "baseline");
@@ -42,7 +42,7 @@ test("shim repairs only the t binding that is reassigned after the context guard
 });
 
 test("shim is idempotent when the targeted binding is already let", async () => {
-  const input = ["function process(txt) {", "  " + FIXED, "  " + GUARD, "  }", "  " + REASSIGN, "}", ""].join("\\n");
+  const input = ["function process(txt) {", "  " + FIXED, "  " + GUARD, "  }", "  " + REASSIGN, "}", ""].join("\n");
   const fixture = await makeBaseline("state-baseline", input);
   try {
     const result = await normalizeHistoricalBrowserBaseline(fixture.root, "state-baseline");
@@ -52,8 +52,8 @@ test("shim is idempotent when the targeted binding is already let", async () => 
 });
 
 test("shim refuses a missing or ambiguous target context and unsupported roots", async () => {
-  const missing = await makeBaseline("fact-baseline", BROKEN + "\\n");
-  const ambiguous = await makeBaseline("negative-baseline", [BROKEN, GUARD, REASSIGN, GUARD, REASSIGN].join("\\n"));
+  const missing = await makeBaseline("fact-baseline", BROKEN + "\n");
+  const ambiguous = await makeBaseline("negative-baseline", [BROKEN, GUARD, REASSIGN, GUARD, REASSIGN].join("\n"));
   try {
     await assert.rejects(normalizeHistoricalBrowserBaseline(missing.root, "fact-baseline"), /context guard/);
     await assert.rejects(normalizeHistoricalBrowserBaseline(ambiguous.root, "negative-baseline"), /exactly one _processInternal context guard/);
