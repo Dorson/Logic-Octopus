@@ -260,7 +260,7 @@ try {
       !baselineSummary.crossTurnPronounLocativePass ||
       !baselineSummary.crossTurnPronounDenialPass ||
       !baselineSummary.inverseSubjectRecallPass,
-    baselineCrashesOnDeicticDispatch:
+    baselineRetainsHistoricalDeicticAssignmentFailure:
       !baselineSummary.deicticDoIt.ok &&
       /assignment to constant variable/i.test(baselineSummary.deicticDoIt.error),
     candidatePersistsCrossTurnPronounFacts:
@@ -283,7 +283,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium A/B verifying cross-turn anaphora resolution before structured memory routing (pronoun assertions, scoped negation, correction, retraction, IndexedDB reload persistence, inverse SUBJECT lookup, grounded verification) and deictic ReasoningEngine dispatch.",
+    design: "Paired Chromium A/B verifying cross-turn anaphora resolution before structured memory routing (pronoun assertions, scoped negation, correction, retraction, IndexedDB reload persistence, inverse SUBJECT lookup, grounded verification) and deictic ReasoningEngine dispatch. The pinned historical baseline receives a behavior-preserving build-compatibility rewrite: its const binding is made parsable and the exact reassignment is replaced with the same TypeError. The baseline must therefore retain the historical assignment failure while the candidate must dispatch deictic intent successfully.",
     baseline: baselineSummary,
     candidate: candidateSummary,
     gates,

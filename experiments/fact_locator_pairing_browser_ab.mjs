@@ -150,6 +150,27 @@ function summarize(run) {
   };
 }
 
+async function closeBrowserBounded(browser, timeoutMs = 5000) {
+  let timer;
+  const closePromise = browser.close().then(
+    () => true,
+    error => {
+      console.error("[browser-ab] browser.close() rejected:", error?.message || error);
+      return true;
+    },
+  );
+  try {
+    return await Promise.race([
+      closePromise,
+      new Promise(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const browser = await chromium.launch({ headless: true });
 try {
   const baseline = summarize(await probeBuild(browser, "pre-change main", baselineUrl));
@@ -210,5 +231,9 @@ try {
   console.error("[fact-locator-pairing-ab] fatal:", error);
   process.exitCode = 1;
 } finally {
-  await browser.close();
+  const closed = await closeBrowserBounded(browser);
+  if (!closed) {
+    console.error("[browser-ab] Chromium shutdown exceeded 5000ms after page cleanup; force-exiting with the test result.");
+    process.exit(process.exitCode ?? 0);
+  }
 }
