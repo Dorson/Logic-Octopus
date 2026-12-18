@@ -323,7 +323,7 @@ test("GraphManager refreshes version-two parity after an intentional semantic SD
 });
 
 test("graph SDR mutation call sites refresh parity instead of leaving stale ECC", async () => {
-  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax] = await Promise.all([
+  const [graph, fuzzy, gnn, dreaming, sleep, abstraction, math, syntax, semanticLoader] = await Promise.all([
     readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8"),
     readFile(new URL("../src/intel/BitwiseFuzzyLogicGate.js", import.meta.url), "utf8"),
     readFile(new URL("../src/memory/BitwiseGNN.js", import.meta.url), "utf8"),
@@ -332,6 +332,7 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
     readFile(new URL("../src/agent/KnowledgeAbstraction.js", import.meta.url), "utf8"),
     readFile(new URL("../src/engine/MathEngine.js", import.meta.url), "utf8"),
     readFile(new URL("../src/engine/SyntaxFlywheel.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/agent/SemanticDataLoader.js", import.meta.url), "utf8"),
   ]);
   assert.match(graph, /this\.refreshNodeECC\(node\)/);
   assert.match(graph, /this\.refreshNodeECC\(node\);\s*$/m);
@@ -343,4 +344,37 @@ test("graph SDR mutation call sites refresh parity instead of leaving stale ECC"
   assert.match(graph, /node\.sdr = targetSDR;\s*this\.refreshNodeECC\(node\)/);
   assert.match(math, /numNode\.sdr\.b\.set\(thermoSDR\.b\);\s*agent\.graph\.refreshNodeECC\?\.\(numNode\)/);
   assert.match(syntax, /node\.sdr = sdr;\s*this\.agent\.graph\.refreshNodeECC\?\.\(node\)/);
+  assert.match(graph, /updateMicroFeatures\(n, skipGNN = false\)[\s\S]*?this\.refreshNodeECC\(n\)/);
+  assert.match(graph, /node\.sdr\.moveTowards\(targetNode\.sdr, 0\.1\);\s*this\.refreshNodeECC\(node\)/);
+  assert.equal((semanticLoader.match(/\.sdr\.moveTowards\(/g) || []).length, 3);
+  assert.equal((semanticLoader.match(/refreshNodeECC\?\.\(/g) || []).length, 3);
+});
+
+
+test("GraphManager refreshes parity after micro-feature SDR mutation even when GNN is skipped", () => {
+  const graph = Object.create(GraphManager.prototype);
+  graph.bitIntel = null;
+  let parityRefreshes = 0;
+  const node = {
+    id: "micro-feature-node",
+    lbl: "conceptual reasoning",
+    flags: 0,
+    blf: 0.2,
+    act: 0.3,
+    sdr: {
+      b: new Uint32Array(8),
+      setMicroFeature(index, enabled) {
+        if (enabled) this.b[index >>> 5] |= (1 << (index & 31)) >>> 0;
+      },
+      getECCParity() {
+        parityRefreshes++;
+        return new Uint8Array(16).fill(0x5a);
+      },
+    },
+  };
+
+  graph.updateMicroFeatures(node, true);
+  assert.equal(parityRefreshes, 1);
+  assert.equal(node.eccVersion, 2);
+  assert.deepEqual([...node.ecc], new Array(16).fill(0x5a));
 });
