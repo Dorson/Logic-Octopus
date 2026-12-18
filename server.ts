@@ -190,7 +190,7 @@ async function assertSourceSyntax(filePath: string, content: string) {
     return;
   }
 
-  const temporaryPath = `${filePath}.syntax-${randomBytes(8).toString("hex")}`;
+  const temporaryPath = `${filePath}.syntax-${randomBytes(8).toString("hex")}.js`;
   try {
     await fs.writeFile(temporaryPath, content, { encoding: "utf8", flag: "wx" });
     const result = spawnSync("node", ["--check", temporaryPath], {
