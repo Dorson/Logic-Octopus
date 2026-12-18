@@ -224,7 +224,7 @@ test("evicting a legacy indexed artifact also removes its old Markdown duplicate
   for (let index = 0; index < MAX_DURABLE_ARTIFACTS; index++) {
     const id = "legacy-" + index;
     const jsonFile = "/artifacts/epistemic_brief_" + id + ".json";
-    const mdFile = index === 0 ? "/artifacts/epistemic_brief_" + id + ".md" : null;
+    const mdFile = index === MAX_DURABLE_ARTIFACTS - 1 ? "/artifacts/epistemic_brief_" + id + ".md" : null;
     const record = {
       id,
       index,
@@ -246,9 +246,9 @@ test("evicting a legacy indexed artifact also removes its old Markdown duplicate
   const synthesizer = new EpistemicArtifactSynthesizer(makeAgent());
   await synthesizer.synthesizeArtifact(verifiedThought(999));
 
-  assert.equal(io.files.has("/artifacts/epistemic_brief_legacy-0.json"), false);
-  assert.equal(io.files.has("/artifacts/epistemic_brief_legacy-0.md"), false);
-  assert.ok(io.deletes.includes("/artifacts/epistemic_brief_legacy-0.md"));
+  assert.equal(io.files.has("/artifacts/epistemic_brief_legacy-49.json"), false);
+  assert.equal(io.files.has("/artifacts/epistemic_brief_legacy-49.md"), false);
+  assert.ok(io.deletes.includes("/artifacts/epistemic_brief_legacy-49.md"));
 });
 
 test("concurrent verified chains do not overwrite each other's catalogue entries", async t => {
