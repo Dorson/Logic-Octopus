@@ -89,3 +89,38 @@ test("ingestion backs off on runnable work using a real task-boundary yield", as
   assert.equal(queued.length, 1);
   assert.equal(cooperativeYields, 1);
 });
+
+
+test("batcher continues runnable synchronous ingestion while async slots are saturated", () => {
+  const batcher = Object.create(AsyncFrameBatcher.prototype);
+  let processed = 0;
+  const tasks = [() => { processed++; }];
+  batcher.q = {
+    get length() { return tasks.length; },
+    shift() { return tasks.shift(); },
+  };
+  batcher.bitOpQueue = { length: 0 };
+  batcher.asyncWaitQueue = { length: 95 };
+  batcher.activeAsyncCount = 8;
+  batcher.maxConcurrentAsync = 8;
+  batcher.baseBudget = 10;
+  batcher.running = true;
+  batcher.isProcessing = false;
+  batcher.lastProcessTime = performance.now();
+  batcher.stats = { frames: 0, ops: 0, totalMs: 0, hist: [] };
+  batcher._drainAsyncWaitQueue = () => {};
+  batcher._processBitOps = () => 0;
+  batcher._schedule = () => {
+    throw new Error("the saturated batcher should pause after runnable work drains");
+  };
+
+  assert.equal(batcher.queueDepth, 96);
+  assert.equal(batcher.runnableQueueDepth, 1);
+  batcher._process();
+
+  assert.equal(processed, 1);
+  assert.equal(batcher.runnableQueueDepth, 0);
+  assert.equal(batcher.queueDepth, 95);
+  assert.equal(batcher.running, false);
+  assert.equal(batcher.activeAsyncCount, 8);
+});
