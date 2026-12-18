@@ -8,8 +8,8 @@ The `/api/patch_code` and `/api/rollback_code` routes exist only for local devel
 - Production retains the `0.0.0.0` default so hosted deployments can receive traffic.
 - The edit API requires an exact same-origin HTTP request using a loopback host and the configured application port.
 - The development index response issues a host-only `HttpOnly; SameSite=Strict` session cookie. The secret is not injected into browser JavaScript.
-- The session value is generated randomly per server process unless a `DEV_SECRET` of at least 32 characters is supplied.
-- JSON request bodies are limited to 1 MB and the API remains rate-limited.
+- The session value is generated randomly per server process unless a `DEV_SECRET` of at least 32 base64url characters is supplied (`A-Z`, `a-z`, `0-9`, underscore, or hyphen).
+- JSON request bodies are limited to 1 MB, request/header timeouts are bounded, and the API remains rate-limited.
 
 ## File mutation boundary
 
