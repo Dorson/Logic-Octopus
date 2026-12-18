@@ -86,3 +86,54 @@ export function summarizeCpuProfile(profile, options = {}) {
     topStacks: sortStats([...stackStats.values()]).slice(0, topStacks),
   };
 }
+
+
+/**
+ * Extracts a bounded, serializable synchronous and async call stack from a
+ * Chrome DevTools Protocol Debugger.paused event.
+ *
+ * @param {object} paused CDP Debugger.paused payload
+ * @param {{maxFrames?:number,maxAsyncDepth?:number,maxAsyncFrames?:number}} options
+ */
+export function summarizeDebuggerPause(paused, options = {}) {
+  const maxFrames = Math.max(1, Math.min(100, options.maxFrames || 40));
+  const maxAsyncDepth = Math.max(0, Math.min(12, options.maxAsyncDepth ?? 4));
+  const maxAsyncFrames = Math.max(1, Math.min(40, options.maxAsyncFrames || 12));
+
+  const summarizeFrame = (frame) => {
+    const location = frame?.location || frame?.functionLocation || {};
+    return {
+      functionName: frame?.functionName || "(anonymous)",
+      url: frame?.url || "(native or unresolved script)",
+      lineNumber: Number.isInteger(location.lineNumber) ? location.lineNumber + 1 : null,
+      columnNumber: Number.isInteger(location.columnNumber) ? location.columnNumber + 1 : null,
+    };
+  };
+
+  const summarizeAsync = (trace, depth = 0) => {
+    if (!trace || depth >= maxAsyncDepth) return null;
+    return {
+      description: trace.description || null,
+      callFrames: (Array.isArray(trace.callFrames) ? trace.callFrames : [])
+        .slice(0, maxAsyncFrames)
+        .map(summarizeFrame),
+      parent: summarizeAsync(trace.parent, depth + 1),
+    };
+  };
+
+  return {
+    reason: String(paused?.reason || "unknown"),
+    data: paused?.data && typeof paused.data === "object" ? paused.data : null,
+    hitBreakpoints: Array.isArray(paused?.hitBreakpoints) ? paused.hitBreakpoints.slice(0, 20) : [],
+    callFrames: (Array.isArray(paused?.callFrames) ? paused.callFrames : [])
+      .slice(0, maxFrames)
+      .map(summarizeFrame),
+    asyncStackTrace: summarizeAsync(paused?.asyncStackTrace),
+    asyncStackTraceId: paused?.asyncStackTraceId
+      ? {
+          id: String(paused.asyncStackTraceId.id || ""),
+          debuggerId: String(paused.asyncStackTraceId.debuggerId || ""),
+        }
+      : null,
+  };
+}
