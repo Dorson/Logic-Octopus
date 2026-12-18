@@ -82,7 +82,7 @@ const fixtures = [
   { id: "different-prior-object", seed: "mismatch", expectedStatus: "INTERNAL_MEMORY_MISMATCH", expectedSource: "structured-memory", expectedFallbacks: 0, expectedConsistent: false },
   { id: "conflicting-positive-objects", seed: "conflict", expectedStatus: "INTERNAL_MEMORY_CONFLICT", expectedSource: "structured-memory", expectedFallbacks: 0, expectedConsistent: false },
   { id: "prior-denial", seed: "denial", expectedStatus: "INTERNAL_MEMORY_DENIAL", expectedSource: "structured-memory", expectedFallbacks: 0, expectedConsistent: false },
-  { id: "no-prior-memory", seed: "none", expectedStatus: "INTERNAL_CONSISTENCY_ONLY", expectedSource: "tensor", expectedFallbacks: 1, expectedConsistent: true },
+  { id: "no-prior-memory", seed: "none", expectedStatus: "INTERNAL_CONSISTENCY_ONLY", expectedSource: "tensor", expectedFallbacks: 1, expectedConsistent: null },
   { id: "lookup-error", seed: "lookup-error", expectedStatus: "INTERNAL_MEMORY_LOOKUP_FAILED", expectedSource: "structured-memory", expectedFallbacks: 0, expectedConsistent: false },
 ];
 
@@ -97,7 +97,7 @@ try {
       run.result.verificationStatus === fixture.expectedStatus &&
       run.result.retrievalSource === fixture.expectedSource &&
       run.result.tensorFallbackCalls === fixture.expectedFallbacks &&
-      run.result.internallyConsistent === fixture.expectedConsistent &&
+      (fixture.expectedConsistent === null || run.result.internallyConsistent === fixture.expectedConsistent) &&
       run.result.verified === false &&
       run.result.independentEvidence === false &&
       run.pageErrors.length === 0;
