@@ -5,6 +5,7 @@ import {
   validateToolArguments,
   formatMissingToolArguments,
 } from "../src/cognition/ToolArgumentContract.js";
+import { registerLogicTools } from "../src/tools/LogicTools.js";
 import { extractCanonicalTopic, extractMaskHierarchyQuery } from "../src/cognition/ProvenanceGate.js";
 
 test("zero-argument tools remain invocable without a schema", () => {
@@ -234,4 +235,27 @@ test("fuzzy evaluation and verification withhold empty concepts before graph loo
     "blank concepts must be rejected before the graph is queried");
   assert.match(evaluation, /Concept \[\$\{concept\}\] is unknown/,
     "non-empty concepts absent from the graph should retain the ordinary unknown-concept response");
+});
+
+
+test("registered fuzzy tools safely reject missing and non-string concepts", () => {
+  const registrations = new Map();
+  const forge = {
+    agent: { graph: { nodes: new Map() } },
+    _nat(name, handler, description, argsDef) {
+      registrations.set(name, { handler, argsDef });
+    },
+  };
+  registerLogicTools(forge);
+
+  const verifier = registrations.get("fuzzy_logic_verifier");
+  const evaluator = registrations.get("fuzzy_evaluate");
+  assert.ok(verifier && evaluator, "both fuzzy tools must register");
+  assert.ok(verifier.argsDef.some(field => field.name === "concept"));
+  assert.ok(evaluator.argsDef.some(field => field.name === "concept"));
+
+  for (const invalid of [undefined, null, "", "  ", 42, {}]) {
+    assert.match(verifier.handler(invalid), /Concept name required/);
+    assert.match(evaluator.handler(invalid), /Missing required argument 'concept'/);
+  }
 });
