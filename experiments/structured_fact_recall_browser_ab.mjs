@@ -5,6 +5,19 @@ const candidateUrl = process.env.CANDIDATE_URL || "http://127.0.0.1:4174";
 const reportPath = process.env.FACT_MEMORY_REPORT ||
   "artifacts/fact-memory/structured-fact-recall-browser-ab.json";
 const callTimeoutMs = Number(process.env.FACT_MEMORY_CALL_TIMEOUT_MS) || 6000;
+const hostRpcTimeoutMs = Number(process.env.FACT_MEMORY_HOST_RPC_TIMEOUT_MS) || 30000;
+let activeBuild = "startup";
+let activePhase = "browser launch";
+
+function withHostDeadline(operation, label, timeoutMs = hostRpcTimeoutMs) {
+  let timer;
+  return Promise.race([
+    Promise.resolve().then(operation),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(label + " exceeded host-side deadline of " + timeoutMs + " ms.")), timeoutMs);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
 
 async function settleBrowserOperation(operation, label, timeoutMs = 5000) {
   let timer;
@@ -73,12 +86,43 @@ function logPhase(build, phase) {
   console.log(`[fact-memory-ab] ${new Date().toISOString()} ${build}: ${phase}`);
 }
 
-async function waitForAgent(page) {
-  await page.waitForFunction(
-    () => Boolean(window.Octopus && window.Octopus._booted),
-    null,
-    { timeout: 20000 }
-  );
+async function waitForAgent(page, build) {
+  const phase = build + ": wait for AgentCore boot";
+  logPhase(build, "agent boot wait started");
+  try {
+    await withHostDeadline(
+      () => page.waitForFunction(
+        () => Boolean(window.Octopus && window.Octopus._booted),
+        null,
+        { timeout: 20000 }
+      ),
+      phase,
+      25000
+    );
+    logPhase(build, "agent boot completed");
+  } catch (error) {
+    let snapshot = null;
+    try {
+      snapshot = await withHostDeadline(() => page.evaluate(() => {
+        const agent = window.Octopus;
+        return {
+          readyState: document.readyState,
+          url: location.href,
+          agentAvailable: Boolean(agent),
+          booted: agent?._booted ?? null,
+          generation: agent?.generation ?? null,
+          bootPromiseAvailable: Boolean(agent?.bootPromise),
+          terminalTail: Array.from(document.querySelectorAll("#terminal-log .t-msg"))
+            .slice(-8).map(node => String(node.textContent || "").trim().slice(0, 180)),
+          scriptSources: Array.from(document.scripts).map(node => node.src).filter(Boolean).slice(-10)
+        };
+      }), build + ": boot diagnostic snapshot", 3000);
+    } catch (snapshotError) {
+      snapshot = { unavailable: String(snapshotError?.message || snapshotError) };
+    }
+    console.error("[fact-memory-ab] " + build + ": AgentCore boot failed: " + (error?.message || error) + "; snapshot=" + JSON.stringify(snapshot));
+    throw error;
+  }
 }
 
 async function probeBuild(browser, build, url) {
@@ -86,17 +130,32 @@ async function probeBuild(browser, build, url) {
   page.setDefaultTimeout(10000);
   const pageErrors = [];
   let phase = "page.goto";
+  activeBuild = build;
   page.on("pageerror", error => pageErrors.push(error.message));
+  page.on("console", message => {
+    if (message.type() === "error") pageErrors.push("console: " + message.text());
+  });
+  page.on("requestfailed", request => {
+    pageErrors.push("requestfailed: " + request.method() + " " + request.url() + " :: " + (request.failure()?.errorText || "failed"));
+  });
 
   try {
-    logPhase(build, "page.goto");
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 });
+    activePhase = phase;
+    logPhase(build, "page.goto started");
+    await withHostDeadline(
+      () => page.goto(url, { waitUntil: "domcontentloaded", timeout: 20000 }),
+      build + ": page.goto",
+      25000
+    );
+    logPhase(build, "page.goto completed");
     phase = "agent boot";
+    activePhase = phase;
     logPhase(build, phase);
-    await waitForAgent(page);
+    await waitForAgent(page, build);
 
     phase = "fact ingestion and persistence";
-    logPhase(build, phase);
+    activePhase = phase;
+    logPhase(build, phase + " started");
     const ingestion = await evaluateBounded(page, async ({ assertions, questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
@@ -212,16 +271,23 @@ async function probeBuild(browser, build, url) {
   }, { assertions, questions, callTimeoutMs },
   "fact ingestion and persistence",
   callTimeoutMs * (assertions.length + 1) + 8000);
+    logPhase(build, "fact ingestion and persistence completed");
 
     // A new document must restore the typed relations from IndexedDB before
     // normal chat can answer. This guards against a session-only memory fix.
     phase = "reload and agent boot";
-    logPhase(build, phase);
-    await page.reload({ waitUntil: "domcontentloaded", timeout: 20000 });
-    await waitForAgent(page);
+    activePhase = phase;
+    logPhase(build, phase + " started");
+    await withHostDeadline(
+      () => page.reload({ waitUntil: "domcontentloaded", timeout: 20000 }),
+      build + ": page.reload",
+      25000
+    );
+    await waitForAgent(page, build);
 
     phase = "post-reload fact retrieval";
-    logPhase(build, phase);
+    activePhase = phase;
+    logPhase(build, phase + " started");
     const retrieval = await evaluateBounded(page, async ({ questions, callTimeoutMs }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const withTimeout = (promise, label) => {
@@ -317,9 +383,11 @@ async function probeBuild(browser, build, url) {
       directQaSimilarity: directQa?.similarity ?? null
     };
     }, { questions, callTimeoutMs }, "post-reload fact retrieval", callTimeoutMs * questions.length + 8000);
+    logPhase(build, "post-reload fact retrieval completed");
 
     return { build, ingestion, retrieval, pageErrors };
   } catch (error) {
+    activePhase = phase;
     throw new Error(`${build} build failed during ${phase}: ${error?.message || error}`);
   } finally {
     await closePageBounded(page, `${build}: page cleanup`);
