@@ -153,11 +153,24 @@ export class MemoryRecallIndex {
   }
 }
 
-/** Preserve the existing blank-line chunk boundaries and minimum text length. */
+/** Iterate the existing blank-line chunks without materializing a second array. */
+export function* iterateMemoryRecallChunks(content) {
+  if (typeof content !== "string") return;
+  const separator = /\\n\\s*\\n/g;
+  let start = 0;
+  let match;
+  while ((match = separator.exec(content)) !== null) {
+    yield content.slice(start, match.index);
+    start = separator.lastIndex;
+  }
+  yield content.slice(start);
+}
+
+/** Preserve the existing chunk boundaries and minimum text length. */
 export function buildMemoryRecallChunks(content, encodeChunk) {
   if (typeof content !== "string" || typeof encodeChunk !== "function") return [];
   const chunks = [];
-  for (const rawChunk of content.split(/\n\s*\n/)) {
+  for (const rawChunk of iterateMemoryRecallChunks(content)) {
     const text = rawChunk.trim();
     if (text.length <= 20) continue;
     const bits = encodeChunk(text);
@@ -170,31 +183,66 @@ export function buildMemoryRecallChunks(content, encodeChunk) {
 }
 
 /**
- * Load a memory file through the versioned cache. VFS metadata is required
- * for cache reuse; missing/untrusted metadata falls back to a safe source read.
+ * Visit each stored chunk without retaining a full uncached archive in memory.
+ * A complete file snapshot is cached only when it fits the configured budget.
  */
-export async function loadMemoryRecallFileChunks(index, vfs, path, encodeChunk) {
-  if (!index || !vfs || typeof vfs.read !== "function" || typeof path !== "string") {
-    return [];
+export async function visitMemoryRecallFileChunks(index, vfs, path, encodeChunk, visitChunk) {
+  if (!index || !vfs || typeof vfs.read !== "function" ||
+      typeof path !== "string" || typeof encodeChunk !== "function" ||
+      typeof visitChunk !== "function") {
+    return 0;
   }
+
   const version = getFileVersion(vfs.files?.get(path));
   if (version) {
     const cached = index.get(path, version);
-    if (cached !== null) return cached;
+    if (cached !== null) {
+      for (const chunk of cached) visitChunk(chunk);
+      return cached.length;
+    }
   }
 
   const content = await vfs.read(path);
-  if (typeof content !== "string") return [];
-  const chunks = buildMemoryRecallChunks(content, encodeChunk);
+  if (typeof content !== "string") return 0;
+
+  let chunkCount = 0;
+  let estimatedBytes = 96;
+  let cacheable = !!version;
+  const cacheCandidate = [];
+
+  for (const rawChunk of iterateMemoryRecallChunks(content)) {
+    const text = rawChunk.trim();
+    if (text.length <= 20) continue;
+
+    const bits = encodeChunk(text);
+    if (!(bits instanceof Uint32Array) || bits.length !== SDR_WORD_COUNT) {
+      throw new TypeError("Memory recall encoder must return an eight-word Uint32Array");
+    }
+
+    const chunk = { text, bits };
+    chunkCount++;
+
+    if (cacheable) {
+      estimatedBytes += text.length * 2 + bits.byteLength + 64;
+      if (chunkCount > index.maxChunks || estimatedBytes > index.maxBytes) {
+        // Keep scoring this file, but drop the partial cache candidate.
+        cacheable = false;
+        cacheCandidate.length = 0;
+      } else {
+        cacheCandidate.push(chunk);
+      }
+    }
+
+    visitChunk(chunk);
+  }
 
   // A concurrent write may have changed the file while it was being read.
-  // Use the chunks for this recall, but only cache if the source version stayed stable.
+  // The current recall can use its snapshot, but only a stable complete file is cached.
   const currentVersion = getFileVersion(vfs.files?.get(path));
-  if (version && currentVersion === version) {
-    index.set(path, version, chunks);
+  if (cacheable && version && currentVersion === version) {
+    index.set(path, version, cacheCandidate);
   }
-  return chunks;
+  return chunkCount;
 }
-
 export { getFileVersion };
 
