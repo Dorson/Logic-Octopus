@@ -173,8 +173,10 @@ test("bounded mutation telemetry records actual write, append, conditional repla
   ]);
   assert.equal(events[0].storageClass, "episodic_daily");
   assert.equal(events[1].storageClass, "working_memory");
-  assert.equal(events[2].deltaSize < 0, true,
-    "failed stale replacement reports the attempted size delta without mutating the VFS");
+  assert.equal(events[2].success, false);
+  assert.equal(events[2].newSize, "stale replacement".length);
+  assert.equal(VFS.files.get("/memory/scratchpad.txt").content, "updated",
+    "failed stale replacement leaves the current VFS file untouched");
   assert.equal(events[4].deltaSize < 0, true);
   assert.equal(events[5].newSize, 0);
 
