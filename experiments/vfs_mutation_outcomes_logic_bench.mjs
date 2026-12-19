@@ -75,10 +75,14 @@ check("memory record checks append and lets mutation errors reach ToolForge", ()
   assert.ok(!fsTools.includes("Fault: Memory record failed:"),
     "memory_record must not stringify and swallow the thrown mutation error");
 });
-check("weekly condensation commits its summary before deleting source logs", () => {
-  const guard = condenser.indexOf('requireVfsMutationSucceeded(\n            await VFS.write(weekPath, summary)');
-  const deletion = condenser.indexOf("for (const p of paths)", guard);
-  assert.ok(guard >= 0 && deletion > guard, "source deletion must follow confirmed summary write");
+check("weekly condensation verifies the durable summary before atomic source retirement", () => {
+  const write = condenser.indexOf("await VFS.write(weekPath, nextWeekly)");
+  const strictCommit = condenser.indexOf("await VFS.commitPathsToIndexedDB([weekPath])", write);
+  const retirement = condenser.indexOf("await VFS.deleteManyIfUnchanged(", strictCommit);
+  assert.ok(write >= 0 && strictCommit > write && retirement > strictCommit,
+    "daily sources may only be retired after a strict IndexedDB commit/read-back acknowledgement");
+  assert.ok(condenser.includes("sourceDeltaForWeeklyArchive"),
+    "retry must identify already archived source versions and appended tails");
 });
 check("scratchpad compaction is idempotent on retry after a partial commit", () => {
   const compactStart = condenser.indexOf("async compactScratchpad()");

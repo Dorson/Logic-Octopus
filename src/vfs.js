@@ -689,6 +689,103 @@ export const VFS = {
     }
   },
 
+  /**
+   * Delete a file only when it is still the exact snapshot the caller inspected.
+   * This prevents a concurrent append from being erased after a replacement
+   * archive was committed.
+   *
+   * @param {string} path
+   * @param {{modified:number,size:number,content:any}} expected
+   * @returns {Promise<boolean>} false when the path changed or no longer exists
+   */
+  async deleteIfUnchanged(path, expected) {
+    if (typeof path !== "string" || !path ||
+        !expected || typeof expected !== "object") {
+      throw new TypeError("deleteIfUnchanged requires a path and exact file snapshot");
+    }
+    const result = await this.deleteManyIfUnchanged([{
+      path,
+      modified: expected.modified,
+      size: expected.size,
+      content: expected.content,
+    }]);
+    return Array.isArray(result?.deleted) && result.deleted.includes(path);
+  },
+
+  /**
+   * Delete a set of files only when every file still matches its inspected
+   * snapshot. All path locks are acquired in lexical order, so a concurrent
+   * append either completes before validation (and prevents deletion) or waits
+   * until the whole batch has been retired.
+   *
+   * @param {Array<{path:string,modified:number,size:number,content:any}>} snapshots
+   * @returns {Promise<{deleted:string[],retained:string[]}>}
+   */
+  async deleteManyIfUnchanged(snapshots) {
+    if (!Array.isArray(snapshots) || snapshots.length === 0) {
+      throw new TypeError("deleteManyIfUnchanged requires a non-empty snapshot array");
+    }
+    const seen = new Set();
+    for (const snapshot of snapshots) {
+      if (!snapshot || typeof snapshot.path !== "string" || !snapshot.path ||
+          !Number.isFinite(snapshot.modified) || !Number.isFinite(snapshot.size) ||
+          !Object.prototype.hasOwnProperty.call(snapshot, "content") ||
+          seen.has(snapshot.path)) {
+        throw new TypeError("deleteManyIfUnchanged requires unique exact file snapshots");
+      }
+      seen.add(snapshot.path);
+    }
+
+    const ordered = [...snapshots].sort((a, b) => a.path.localeCompare(b.path));
+    const releases = [];
+    try {
+      for (const snapshot of ordered) {
+        releases.push(await this._acquireLock(snapshot.path));
+      }
+
+      const retained = [];
+      for (const snapshot of snapshots) {
+        const file = this.files.get(snapshot.path);
+        if (!file ||
+            file.modified !== snapshot.modified ||
+            file.size !== snapshot.size ||
+            !sameVfsContent(file.content, snapshot.content)) {
+          retained.push(snapshot.path);
+        }
+      }
+      if (retained.length > 0) {
+        return { deleted: [], retained };
+      }
+
+      const deleted = [];
+      for (const snapshot of snapshots) {
+        const path = snapshot.path;
+        const file = this.files.get(path);
+        if (!file || !this.files.delete(path)) {
+          // All locks are held, so reaching this branch indicates an internal
+          // inconsistency. Do not proceed with a partial retirement.
+          throw new Error("VFS snapshot changed while all deletion locks were held: " + path);
+        }
+        this._totalSize = Math.max(0, this._totalSize - file.size);
+        const cacheIndex = this._cacheQueue.indexOf(path);
+        if (cacheIndex !== -1) {
+          this._cacheQueue.splice(cacheIndex, 1);
+          this._cacheSize = Math.max(0, this._cacheSize - file.size);
+        }
+        this._cleanSemanticIndex(path);
+        this._dirtySet.add(path);
+        deleted.push(path);
+      }
+
+      if (deleted.length > 0) this.scheduleSave();
+      return { deleted, retained: [] };
+    } finally {
+      for (const release of releases.reverse()) {
+        try { release(); } catch (_) {}
+      }
+    }
+  },
+
   async delete(path) {
     let deletedAny = false;
     if (path.endsWith("/")) {
