@@ -13,6 +13,17 @@ import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
+import { MemoryRecallIndex, visitMemoryRecallFileChunks } from "../memory/MemoryRecallIndex.js";
+
+const memoryRecallIndex = new MemoryRecallIndex();
+
+// A VFS write invalidates only the affected in-memory recall snapshot.
+// Deleted paths are reconciled from VFS.list() during the next recall.
+bus.on("VFS_FILE_WRITTEN", ({ path }) => {
+  if (typeof path === "string" && path.startsWith("/memory/")) {
+    memoryRecallIndex.invalidate(path);
+  }
+});
 
 export function registerLogicTools(forge) {
   forge._nat(
@@ -2731,7 +2742,7 @@ export function registerLogicTools(forge) {
   forge._nat(
     "bit_recall_memory",
     async (args) => {
-      // Step 109: Contextual Memory Retrieval via SDR
+      // Contextual SDR recall over a versioned, bounded cache of stored memory.
       let query = args ? args.trim() : "";
       let targetSDR = null;
       let isTargetSdrOwned = false;
@@ -2745,65 +2756,98 @@ export function registerLogicTools(forge) {
         return "No context or query provided for memory recall.";
       }
 
-      let memoryFiles = ["/memory/long_term.txt", "/memory/scratchpad.txt"];
-      if (VFS) {
-        let weekFiles = VFS.list("/memory/week_");
-        memoryFiles = memoryFiles.concat(weekFiles);
-      }
+      try {
+        let memoryFiles = [];
+        if (VFS) {
+          memoryFiles = ["/memory/long_term.txt", "/memory/scratchpad.txt"]
+            .filter(path => VFS.files?.has(path));
+          memoryFiles = memoryFiles.concat(
+            VFS.list("/memory/week_"),
+            VFS.list("/memory/logs_"),
+          );
+        }
+        // Preserve the established long-term/scratchpad/week order for stable score ties.
+        memoryFiles = [...new Set(memoryFiles)];
+        memoryRecallIndex.retainPaths(memoryFiles);
 
-      let chunks = [];
-      for (let file of memoryFiles) {
-        let content = VFS ? await VFS.read(file) : null;
-        if (content) {
-          // Split by double newline or single newline if short
-          let fileChunks = content.split(/\n\s*\n/);
-          for (let chunk of fileChunks) {
-            let text = chunk.trim();
-            if (text.length > 20) {
-              chunks.push({ file, text });
-            }
+        const encodeMemoryText = (text) => {
+          const chunkSDR = HierarchicalBinder.encodeSentenceSDR(text);
+          try {
+            // Copy pooled SDR storage before returning it to the shared pool.
+            return new Uint32Array(chunkSDR.b);
+          } finally {
+            SDR.release(chunkSDR);
           }
+        };
+
+        // Keep only the best three while visiting chunks; no full-archive result array.
+        // Cache admission prioritizes the most recently modified files so a
+        // corpus larger than the cache retains a useful warm working set.
+        // Ties in recall results still use the original source-file/chunk order.
+        const sourceFileOrder = new Map(memoryFiles.map((file, index) => [file, index]));
+        const cachePriorityFiles = [...memoryFiles].sort((a, b) => {
+          const aModified = VFS.files?.get(a)?.modified;
+          const bModified = VFS.files?.get(b)?.modified;
+          const aTime = Number.isFinite(aModified) ? aModified : -Infinity;
+          const bTime = Number.isFinite(bModified) ? bModified : -Infinity;
+          return bTime - aTime || sourceFileOrder.get(a) - sourceFileOrder.get(b);
+        });
+
+        const topChunks = [];
+        let totalChunkCount = 0;
+        for (const file of cachePriorityFiles) {
+          let fileChunkOrder = 0;
+          const sourceOrder = sourceFileOrder.get(file);
+          totalChunkCount += await visitMemoryRecallFileChunks(
+            memoryRecallIndex,
+            VFS,
+            file,
+            encodeMemoryText,
+            chunk => {
+              const chunkOrder = fileChunkOrder++;
+              const overlap = Bitwise.popcount256And(chunk.bits, 0, targetSDR.b, 0);
+              if (overlap <= 5) return;
+
+              const candidate = { file, text: chunk.text, overlap, sourceOrder, chunkOrder };
+              // Match the prior stable Array.sort order even though files are scanned
+              // newest-first for cache admission.
+              const insertAt = topChunks.findIndex(existing =>
+                overlap > existing.overlap ||
+                (overlap === existing.overlap &&
+                  (sourceOrder < existing.sourceOrder ||
+                    (sourceOrder === existing.sourceOrder && chunkOrder < existing.chunkOrder)))
+              );
+              if (insertAt >= 0) {
+                topChunks.splice(insertAt, 0, candidate);
+              } else if (topChunks.length < 3) {
+                topChunks.push(candidate);
+              }
+              if (topChunks.length > 3) topChunks.pop();
+            },
+          );
+        }
+
+        if (totalChunkCount === 0) {
+          return "No memories found in storage.";
+        }
+        if (topChunks.length === 0) {
+          return "No relevant memories found for the current context.";
+        }
+
+        const res = topChunks
+          .map(
+            (c) =>
+              "[" + c.file + " | Overlap: " + c.overlap + "]: " + c.text.substring(0, 200) + "...",
+          )
+          .join("\n\n");
+        return "Contextual Memory Recall (SDR Overlap):\n" + res;
+      } finally {
+        if (isTargetSdrOwned && targetSDR) {
+          SDR.release(targetSDR);
         }
       }
-
-      if (chunks.length === 0) {
-        if (isTargetSdrOwned && targetSDR) SDR.release(targetSDR);
-        return "No memories found in storage.";
-      }
-
-      // Compute SDR for each chunk and score
-      let scoredChunks = [];
-      for (let chunk of chunks) {
-        let chunkSDR = HierarchicalBinder.encodeSentenceSDR(chunk.text);
-        const csb = chunkSDR.b;
-        const tsb = targetSDR.b;
-        let overlap = Bitwise.popcount256And(csb, 0, tsb, 0);
-        SDR.release(chunkSDR);
-        if (overlap > 5) {
-          // Minimum overlap threshold
-          scoredChunks.push({ ...chunk, overlap });
-        }
-      }
-
-      scoredChunks.sort((a, b) => b.overlap - a.overlap);
-      let topChunks = scoredChunks.slice(0, 3);
-
-      if (isTargetSdrOwned && targetSDR) {
-        SDR.release(targetSDR);
-      }
-
-      if (topChunks.length === 0)
-        return "No relevant memories found for the current context.";
-
-      let res = topChunks
-        .map(
-          (c) =>
-            `[${c.file} | Overlap: ${c.overlap}]: ${c.text.substring(0, 200)}...`,
-        )
-        .join("\n\n");
-      return `Contextual Memory Recall (SDR Overlap):\n${res}`;
     },
-    "Retrieves relevant historical memories from long-term storage by converting the query (or current context) into an SDR and finding the highest bitwise overlap with memory chunks.",
+    "Retrieves contextual historical memories from long-term, weekly, scratchpad, and uncondensed daily logs using cached SDR overlap scoring.",
     [],
     null,
     null,
