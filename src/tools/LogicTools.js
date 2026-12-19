@@ -2781,21 +2781,42 @@ export function registerLogicTools(forge) {
         };
 
         // Keep only the best three while visiting chunks; no full-archive result array.
+        // Cache admission prioritizes the most recently modified files so a
+        // corpus larger than the cache retains a useful warm working set.
+        // Ties in recall results still use the original source-file/chunk order.
+        const sourceFileOrder = new Map(memoryFiles.map((file, index) => [file, index]));
+        const cachePriorityFiles = [...memoryFiles].sort((a, b) => {
+          const aModified = VFS.files?.get(a)?.modified;
+          const bModified = VFS.files?.get(b)?.modified;
+          const aTime = Number.isFinite(aModified) ? aModified : -Infinity;
+          const bTime = Number.isFinite(bModified) ? bModified : -Infinity;
+          return bTime - aTime || sourceFileOrder.get(a) - sourceFileOrder.get(b);
+        });
+
         const topChunks = [];
         let totalChunkCount = 0;
-        for (const file of memoryFiles) {
+        for (const file of cachePriorityFiles) {
+          let fileChunkOrder = 0;
+          const sourceOrder = sourceFileOrder.get(file);
           totalChunkCount += await visitMemoryRecallFileChunks(
             memoryRecallIndex,
             VFS,
             file,
             encodeMemoryText,
             chunk => {
+              const chunkOrder = fileChunkOrder++;
               const overlap = Bitwise.popcount256And(chunk.bits, 0, targetSDR.b, 0);
               if (overlap <= 5) return;
 
-              const candidate = { file, text: chunk.text, overlap };
-              // Insert only before a strictly lower score, preserving stable ties.
-              const insertAt = topChunks.findIndex(existing => overlap > existing.overlap);
+              const candidate = { file, text: chunk.text, overlap, sourceOrder, chunkOrder };
+              // Match the prior stable Array.sort order even though files are scanned
+              // newest-first for cache admission.
+              const insertAt = topChunks.findIndex(existing =>
+                overlap > existing.overlap ||
+                (overlap === existing.overlap &&
+                  (sourceOrder < existing.sourceOrder ||
+                    (sourceOrder === existing.sourceOrder && chunkOrder < existing.chunkOrder)))
+              );
               if (insertAt >= 0) {
                 topChunks.splice(insertAt, 0, candidate);
               } else if (topChunks.length < 3) {
