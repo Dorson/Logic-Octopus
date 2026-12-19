@@ -421,6 +421,102 @@ export const VFS = {
     }
   },
 
+  /**
+   * Replace a file only if it still matches the exact snapshot the caller read.
+   * The comparison and mutation happen under the same per-path lock, so a
+   * concurrent append cannot be overwritten between the check and the write.
+   *
+   * @param {string} path
+   * @param {{modified:number,size:number,content:any}} expected
+   * @param {string|ArrayBuffer|ArrayBufferView} content
+   * @param {object} [metadata]
+   * @returns {Promise<boolean>} false when the path changed or the write is rejected
+   */
+  async writeIfUnchanged(path, expected, content, metadata = {}) {
+    if (typeof path !== "string" || !path ||
+        !expected || typeof expected !== "object" ||
+        !Number.isFinite(expected.modified) ||
+        !Number.isFinite(expected.size) ||
+        !Object.prototype.hasOwnProperty.call(expected, "content")) {
+      throw new TypeError("writeIfUnchanged requires a path and exact file snapshot");
+    }
+
+    const release = await this._acquireLock(path);
+    try {
+      const oldFile = this.files.get(path);
+      if (!oldFile ||
+          oldFile.modified !== expected.modified ||
+          oldFile.size !== expected.size ||
+          !sameVfsContent(oldFile.content, expected.content)) {
+        return false;
+      }
+
+      const oldSize = oldFile.size;
+      const newSize = content?.byteLength ?? content?.length ?? 0;
+      if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        if (typeof bus !== "undefined") {
+          bus.emit("SYS_LOG", {
+            type: "WARN",
+            msg: `VFS storage limit reached. Conditional write to ${path} blocked.`,
+          });
+        }
+        return false;
+      }
+
+      const now = Date.now();
+      const originInfo = this._classifyFileOrigin(path, metadata);
+      const fileData = {
+        path,
+        content,
+        size: newSize,
+        type: this._detectType(path),
+        created: oldFile.created,
+        modified: now,
+        origin: originInfo.origin,
+        isScratchpad: originInfo.isScratchpad,
+        generatedBySelf: originInfo.generatedBySelf,
+        digested: metadata.digested || false,
+        digestedAt: metadata.digestedAt || null,
+      };
+
+      this._cleanSemanticIndex(path);
+      const isInternalPath =
+        path.startsWith("/memory/") ||
+        path.startsWith("/scratch/") ||
+        path.startsWith("/cache/") ||
+        path.startsWith("/tmp/") ||
+        path.startsWith("/logs/") ||
+        path.startsWith("/audits/") ||
+        path.startsWith("/goals/") ||
+        originInfo.isScratchpad ||
+        originInfo.generatedBySelf;
+
+      if (!isInternalPath && typeof content === "string" && fileData.type.startsWith("text")) {
+        this._scheduleSemanticIndex(path, content);
+      }
+
+      this.files.set(path, fileData);
+      this._totalSize = this._totalSize - oldSize + newSize;
+      this._addToCache(path, newSize);
+      this._dirtySet.add(path);
+      this.scheduleSave();
+      if (typeof bus !== "undefined") {
+        bus.emit("VFS_FILE_WRITTEN", {
+          path,
+          content,
+          size: newSize,
+          type: fileData.type,
+          origin: fileData.origin,
+          isScratchpad: fileData.isScratchpad,
+          generatedBySelf: fileData.generatedBySelf,
+        });
+      }
+      return true;
+    } finally {
+      release();
+    }
+  },
+
   _cleanSemanticIndex(path) {
     const oldChunks = this.semanticIndex.get(path);
     if (oldChunks && Array.isArray(oldChunks)) {
