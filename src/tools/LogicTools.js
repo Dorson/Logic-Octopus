@@ -2757,14 +2757,17 @@ export function registerLogicTools(forge) {
       }
 
       try {
-        let memoryFiles = ["/memory/long_term.txt", "/memory/scratchpad.txt"];
+        let memoryFiles = [];
         if (VFS) {
+          memoryFiles = ["/memory/long_term.txt", "/memory/scratchpad.txt"]
+            .filter(path => VFS.files?.has(path));
           memoryFiles = memoryFiles.concat(
             VFS.list("/memory/week_"),
             VFS.list("/memory/logs_"),
           );
         }
-        memoryFiles = [...new Set(memoryFiles)].sort();
+        // Preserve the established long-term/scratchpad/week order for stable score ties.
+        memoryFiles = [...new Set(memoryFiles)];
         memoryRecallIndex.retainPaths(memoryFiles);
 
         const encodeMemoryText = (text) => {
