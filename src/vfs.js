@@ -35,6 +35,47 @@ function sameVfsContent(left, right) {
   return true;
 }
 
+const VFS_MUTATION_HISTORY_LIMIT = 512;
+
+function classifyVfsStoragePath(path) {
+  if (typeof path !== "string" || !path) return "unknown";
+  if (path.startsWith("/tmp/") || path.startsWith("/cache/")) return "ephemeral_cache";
+  if (path === "/memory/scratchpad.txt" || path.startsWith("/scratch/")) return "working_memory";
+  if (/^\/memory\/logs_\d{4}-\d{2}-\d{2}\.txt$/.test(path)) return "episodic_daily";
+  if (/^\/memory\/week_\d{4}-W\d+\.txt$/.test(path)) return "episodic_weekly";
+  if (path === "/memory/long_term.txt") return "long_term_journal";
+  if (path === "/memory/long_term_knowledge.json" ||
+      path.startsWith("/knowledge/") ||
+      path.startsWith("/facts/")) return "structured_knowledge";
+  if (path === "/memory/semantic_lexical_index.json") return "derived_index";
+  if (path === "/memory/artifacts.json" ||
+      path === "/memory/thought_log.txt" ||
+      path === "/goals/completed.txt" ||
+      path.startsWith("/audits/") ||
+      path.startsWith("/logs/")) return "operational_audit";
+  if (path.startsWith("/memory/") || path.startsWith("/goals/")) return "other_internal";
+  return "user_or_unclassified";
+}
+
+function vfsDailyLogWeekKey(path) {
+  const match = typeof path === "string"
+    ? path.match(/^\/memory\/logs_(\d{4}-\d{2}-\d{2})\.txt$/)
+    : null;
+  if (!match) return null;
+  const sourceDate = new Date(match[1]);
+  if (Number.isNaN(sourceDate.getTime())) return null;
+  const groupingYear = sourceDate.getFullYear();
+  const isoDate = new Date(Date.UTC(
+    sourceDate.getFullYear(),
+    sourceDate.getMonth(),
+    sourceDate.getDate(),
+  ));
+  isoDate.setUTCDate(isoDate.getUTCDate() + 4 - (isoDate.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(isoDate.getUTCFullYear(), 0, 1));
+  const weekNumber = Math.ceil(((isoDate - yearStart) / 86400000 + 1) / 7);
+  return groupingYear + "-W" + weekNumber;
+}
+
 export const VFS = {
   files: new Map(), // path -> { path, type, created, modified, size, content? }
   _cacheQueue: [], // paths in LRU order
@@ -43,8 +84,282 @@ export const VFS = {
   _saveTimeout: null,
   _isSaving: false,
   _totalSize: 0,
-  _dirtySet: new Set(), // QA-01 FIX: Track dirty files for incremental saves
+  _dirtySet: new Set(),
+  // Process-local bounded telemetry only. It is intentionally not persisted.
+  _mutationTelemetry: [],
+  _mutationSequence: 0, // Monotonic id for process-local mutation telemetry
   semanticIndex: new Map(), // path -> array of chunks { text, sdr, bloom }
+
+  _recordMutation(operation, path, oldSize, newSize, success) {
+    const oldValue = Number.isFinite(oldSize) ? Math.max(0, oldSize) : 0;
+    const newValue = Number.isFinite(newSize) ? Math.max(0, newSize) : 0;
+    const event = {
+      sequence: ++this._mutationSequence,
+      at: Date.now(),
+      operation: String(operation || "unknown").slice(0, 32),
+      path: typeof path === "string" ? path.slice(0, 256) : "",
+      storageClass: classifyVfsStoragePath(path),
+      oldSize: oldValue,
+      newSize: newValue,
+      deltaSize: newValue - oldValue,
+      success: success === true,
+    };
+    this._mutationTelemetry.push(event);
+    if (this._mutationTelemetry.length > VFS_MUTATION_HISTORY_LIMIT) {
+      this._mutationTelemetry.splice(0, this._mutationTelemetry.length - VFS_MUTATION_HISTORY_LIMIT);
+    }
+    return event;
+  },
+
+  /**
+   * Read-only snapshot of current VFS storage metadata and bounded recent
+   * mutation telemetry. Sizes reflect the VFS accounting model (string length
+   * for text and byteLength for binary), not browser storage quota usage.
+   */
+  getStorageDiagnostics({ topFiles = 10, recentWindowMs = 60 * 60 * 1000 } = {}) {
+    const now = Date.now();
+    const topLimit = Number.isFinite(topFiles)
+      ? Math.min(25, Math.max(1, Math.floor(topFiles)))
+      : 10;
+    const windowMs = Number.isFinite(recentWindowMs)
+      ? Math.min(24 * 60 * 60 * 1000, Math.max(60 * 1000, Math.floor(recentWindowMs)))
+      : 60 * 60 * 1000;
+
+    const groups = new Map();
+    // Keep only the bounded largest-file view; do not duplicate metadata for
+    // every VFS path during a diagnostic scan.
+    const largestFileCandidates = [];
+    let metadataSizeTotal = 0;
+    let oldestFile = null;
+    let newestFile = null;
+    let dailyFiles = 0;
+    let weeklyFiles = 0;
+    let oldestDaily = null;
+    let newestDaily = null;
+    const dailyWeekGroups = new Map();
+    const weeklyArchiveKeys = new Set();
+
+    for (const [path, file] of this.files.entries()) {
+      const storageClass = classifyVfsStoragePath(path);
+      const size = Number.isFinite(file?.size) ? Math.max(0, file.size) : 0;
+      const modified = Number.isFinite(file?.modified) ? file.modified : null;
+      const created = Number.isFinite(file?.created) ? file.created : null;
+      metadataSizeTotal += size;
+
+      let group = groups.get(storageClass);
+      if (!group) {
+        group = {
+          storageClass,
+          fileCount: 0,
+          accountedSize: 0,
+          oldestModified: null,
+          newestModified: null,
+        };
+        groups.set(storageClass, group);
+      }
+      group.fileCount++;
+      group.accountedSize += size;
+      if (modified !== null) {
+        group.oldestModified = group.oldestModified === null
+          ? modified : Math.min(group.oldestModified, modified);
+        group.newestModified = group.newestModified === null
+          ? modified : Math.max(group.newestModified, modified);
+        if (!oldestFile || modified < oldestFile.modified) oldestFile = { path, modified };
+        if (!newestFile || modified > newestFile.modified) newestFile = { path, modified };
+      }
+
+      if (storageClass === "episodic_daily") {
+        dailyFiles++;
+        if (modified !== null) {
+          if (!oldestDaily || modified < oldestDaily.modified) oldestDaily = { path, modified };
+          if (!newestDaily || modified > newestDaily.modified) newestDaily = { path, modified };
+        }
+        const weekKey = vfsDailyLogWeekKey(path);
+        if (weekKey) {
+          let week = dailyWeekGroups.get(weekKey);
+          if (!week) {
+            week = {
+              weekKey,
+              dailyFileCount: 0,
+              oldestModified: null,
+              newestModified: null,
+            };
+            dailyWeekGroups.set(weekKey, week);
+          }
+          week.dailyFileCount++;
+          if (modified !== null) {
+            week.oldestModified = week.oldestModified === null
+              ? modified : Math.min(week.oldestModified, modified);
+            week.newestModified = week.newestModified === null
+              ? modified : Math.max(week.newestModified, modified);
+          }
+        }
+      } else if (storageClass === "episodic_weekly") {
+        weeklyFiles++;
+        const weeklyMatch = path.match(/^\/memory\/week_(\d{4}-W\d+)\.txt$/);
+        if (weeklyMatch) weeklyArchiveKeys.add(weeklyMatch[1]);
+      }
+
+      const candidate = {
+        path: path.slice(0, 256),
+        storageClass,
+        accountedSize: size,
+        created,
+        modified,
+        origin: typeof file?.origin === "string" ? file.origin.slice(0, 64) : null,
+        isScratchpad: file?.isScratchpad === true,
+        generatedBySelf: file?.generatedBySelf === true,
+      };
+      const insertAt = largestFileCandidates.findIndex(existing =>
+        candidate.accountedSize > existing.accountedSize ||
+        (candidate.accountedSize === existing.accountedSize &&
+          candidate.path.localeCompare(existing.path) < 0)
+      );
+      if (insertAt >= 0) {
+        largestFileCandidates.splice(insertAt, 0, candidate);
+      } else if (largestFileCandidates.length < topLimit) {
+        largestFileCandidates.push(candidate);
+      }
+      if (largestFileCandidates.length > topLimit) largestFileCandidates.pop();
+    }
+
+    const recent = this._mutationTelemetry.filter(event => event.at >= now - windowMs);
+    const mutationGroups = new Map();
+    for (const event of recent) {
+      let group = mutationGroups.get(event.storageClass);
+      if (!group) {
+        group = {
+          storageClass: event.storageClass,
+          eventCount: 0,
+          succeeded: 0,
+          rejectedOrStale: 0,
+          positiveDeltaSize: 0,
+          negativeDeltaSize: 0,
+          operations: {},
+        };
+        mutationGroups.set(event.storageClass, group);
+      }
+      group.eventCount++;
+      if (event.success) {
+        group.succeeded++;
+        // Only committed in-memory mutations contribute to observed growth.
+        // Rejected/stale attempts retain their attempted delta for diagnostics,
+        // but must not be mistaken for real storage growth.
+        if (event.deltaSize > 0) group.positiveDeltaSize += event.deltaSize;
+        else if (event.deltaSize < 0) group.negativeDeltaSize += Math.abs(event.deltaSize);
+      } else {
+        group.rejectedOrStale++;
+      }
+      group.operations[event.operation] = (group.operations[event.operation] || 0) + 1;
+    }
+
+    const observedWindowMs = recent.length
+      ? Math.max(1, Math.min(windowMs, now - Math.min(...recent.map(event => event.at))))
+      : 0;
+    const recentMutationGroups = [...mutationGroups.values()].map(group => {
+      const netDeltaSize = group.positiveDeltaSize - group.negativeDeltaSize;
+      return {
+        ...group,
+        netDeltaSize,
+        eventsPerMinute: observedWindowMs
+          ? group.eventCount * 60_000 / observedWindowMs
+          : 0,
+        netDeltaPerMinute: observedWindowMs
+          ? netDeltaSize * 60_000 / observedWindowMs
+          : 0,
+      };
+    }).sort((a, b) =>
+      b.eventCount - a.eventCount ||
+      a.storageClass.localeCompare(b.storageClass)
+    );
+
+    const cacheQueue = Array.isArray(this._cacheQueue) ? this._cacheQueue : [];
+    let residentCacheBytes = 0;
+    let residentCacheFileCount = 0;
+    let metadataOnlyCacheEntryCount = 0;
+    let missingCachePathCount = 0;
+    for (const path of cacheQueue) {
+      const file = this.files.get(path);
+      if (!file) {
+        missingCachePathCount++;
+      } else if (file.content === null || file.content === undefined) {
+        metadataOnlyCacheEntryCount++;
+      } else {
+        residentCacheFileCount++;
+        residentCacheBytes += Number.isFinite(file.size) ? Math.max(0, file.size) : 0;
+      }
+    }
+
+    const total = Number.isFinite(this._totalSize) ? this._totalSize : metadataSizeTotal;
+    const capacity = VFS_MAX_BYTES;
+    const contentCache = {
+      queuedPathCount: cacheQueue.length,
+      residentFileCount: residentCacheFileCount,
+      metadataOnlyEntryCount: metadataOnlyCacheEntryCount,
+      missingPathCount: missingCachePathCount,
+      trackedBytes: Number.isFinite(this._cacheSize) ? this._cacheSize : 0,
+      residentMetadataBytes: residentCacheBytes,
+      maxBytes: Number.isFinite(this.MAX_CACHE_SIZE) ? this.MAX_CACHE_SIZE : null,
+      remainingTrackedBytes: Number.isFinite(this.MAX_CACHE_SIZE)
+        ? Math.max(0, this.MAX_CACHE_SIZE - this._cacheSize)
+        : null,
+      trackedBytesMatchResidentMetadata: this._cacheSize === residentCacheBytes,
+    };
+    const orderedGroups = [...groups.values()].sort((a, b) =>
+      b.accountedSize - a.accountedSize ||
+      a.storageClass.localeCompare(b.storageClass)
+    );
+    const largestFiles = largestFileCandidates;
+    const dailyLogWeeks = [...dailyWeekGroups.values()]
+      .map(week => ({
+        ...week,
+        weeklyArchiveExists: weeklyArchiveKeys.has(week.weekKey),
+        belowThreeDailyFiles: week.dailyFileCount < 3,
+      }))
+      .sort((a, b) => a.weekKey.localeCompare(b.weekKey));
+
+    return {
+      generatedAt: now,
+      source: "live VFS in-memory file metadata; does not query browser quota or IndexedDB usage",
+      sizeAccounting: "string length for text; byteLength for binary",
+      capacity: {
+        accountedSize: total,
+        metadataSizeTotal,
+        maxSize: capacity,
+        remainingSize: Math.max(0, capacity - total),
+        utilization: capacity > 0 ? total / capacity : null,
+        metadataSizeMatchesTrackedSize: total === metadataSizeTotal,
+      },
+      fileCount: this.files.size,
+      contentCache,
+      fileAge: {
+        oldestModified: oldestFile,
+        newestModified: newestFile,
+      },
+      classes: orderedGroups,
+      largestFiles,
+      episodicBacklog: {
+        dailyFileCount: dailyFiles,
+        weeklyFileCount: weeklyFiles,
+        oldestDaily,
+        newestDaily,
+        dailyLogWeeks,
+        weeksBelowThreeDailyFiles: dailyLogWeeks.filter(week => week.belowThreeDailyFiles).length,
+        weeksWithWeeklyArchiveAndRemainingDailyFiles:
+          dailyLogWeeks.filter(week => week.weeklyArchiveExists).length,
+      },
+      recentMutations: {
+        windowMs,
+        observedWindowMs,
+        sampledEventCount: recent.length,
+        ringEntryCount: this._mutationTelemetry.length,
+        ringCapacity: VFS_MUTATION_HISTORY_LIMIT,
+        earliestSampleAt: this._mutationTelemetry.length
+          ? this._mutationTelemetry[0].at : null,
+        byClass: recentMutationGroups,
+      },
+    };
+  },
 
   _detectType(path) {
     const ext = path.split(".").pop().toLowerCase();
@@ -351,6 +666,7 @@ export const VFS = {
       const newSize = content?.byteLength ?? content?.length ?? 0;
 
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("write", path, oldSize, newSize, false);
         if (typeof bus !== "undefined")
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -415,6 +731,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("write", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -444,16 +761,25 @@ export const VFS = {
     const release = await this._acquireLock(path);
     try {
       const oldFile = this.files.get(path);
+      const attemptedSize = content?.byteLength ?? content?.length ?? 0;
       if (!oldFile ||
           oldFile.modified !== expected.modified ||
           oldFile.size !== expected.size ||
           !sameVfsContent(oldFile.content, expected.content)) {
+        this._recordMutation(
+          "conditional_replace",
+          path,
+          Number.isFinite(oldFile?.size) ? oldFile.size : 0,
+          attemptedSize,
+          false,
+        );
         return false;
       }
 
       const oldSize = oldFile.size;
-      const newSize = content?.byteLength ?? content?.length ?? 0;
+      const newSize = attemptedSize;
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("conditional_replace", path, oldSize, newSize, false);
         if (typeof bus !== "undefined") {
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -511,6 +837,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("conditional_replace", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -737,6 +1064,7 @@ export const VFS = {
       const newSize = newContent?.byteLength ?? newContent?.length ?? 0;
 
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("append", path, oldSize, newSize, false);
         if (typeof bus !== "undefined")
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -779,6 +1107,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("append", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -850,6 +1179,16 @@ export const VFS = {
         }
       }
       if (retained.length > 0) {
+        for (const snapshot of snapshots) {
+          const file = this.files.get(snapshot.path);
+          this._recordMutation(
+            "conditional_delete",
+            snapshot.path,
+            Number.isFinite(file?.size) ? file.size : snapshot.size,
+            0,
+            false,
+          );
+        }
         return { deleted: [], retained };
       }
 
@@ -870,6 +1209,7 @@ export const VFS = {
         }
         this._cleanSemanticIndex(path);
         this._dirtySet.add(path);
+        this._recordMutation("conditional_delete", path, file.size, 0, true);
         deleted.push(path);
       }
 
@@ -905,6 +1245,7 @@ export const VFS = {
             }
             this._cleanSemanticIndex(item.key);
             this._dirtySet.add(item.key);
+            this._recordMutation("delete", item.key, item.size, 0, true);
             deletedAny = true;
           }
         } finally {
@@ -929,6 +1270,7 @@ export const VFS = {
             }
             this._cleanSemanticIndex(path);
             this._dirtySet.add(path);
+            this._recordMutation("delete", path, size, 0, true);
           }
         }
       } finally {

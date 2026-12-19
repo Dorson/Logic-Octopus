@@ -1,0 +1,322 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { VFS } from "../src/vfs.js";
+import { registerLogicTools } from "../src/tools/LogicTools.js";
+
+const RESTORE_KEYS = [
+  "files",
+  "_totalSize",
+  "_mutationTelemetry",
+  "_mutationSequence",
+  "_dirtySet",
+  "_cacheQueue",
+  "_cacheSize",
+  "semanticIndex",
+  "_acquireLock",
+  "_addToCache",
+  "scheduleSave",
+  "_cleanSemanticIndex",
+  "_scheduleSemanticIndex",
+  "read",
+  "write",
+  "append",
+  "delete",
+  "writeIfUnchanged",
+  "deleteManyIfUnchanged",
+  "commitPathsToIndexedDB",
+  "save"
+];
+
+function snapshotVfs(t) {
+  const values = Object.fromEntries(RESTORE_KEYS.map(key => [key, VFS[key]]));
+  t.after(() => {
+    for (const key of RESTORE_KEYS) VFS[key] = values[key];
+  });
+}
+
+function metadata(path, content, modified = 100) {
+  return {
+    path,
+    content,
+    size: content.length,
+    created: modified - 10,
+    modified,
+    type: "text/plain",
+    origin: "system",
+    isScratchpad: path === "/memory/scratchpad.txt",
+    generatedBySelf: true
+  };
+}
+
+test("storage diagnostics are read-only and classify current VFS files by lifecycle", async t => {
+  snapshotVfs(t);
+  const rows = [
+    ["/memory/scratchpad.txt", metadata("/memory/scratchpad.txt", "scratch")],
+    ["/memory/logs_2026-12-18.txt", metadata("/memory/logs_2026-12-18.txt", "daily-log")],
+    ["/memory/week_2026-W51.txt", metadata("/memory/week_2026-W51.txt", "weekly")],
+    ["/memory/long_term.txt", metadata("/memory/long_term.txt", "long-term-memory")],
+    ["/memory/semantic_lexical_index.json", metadata("/memory/semantic_lexical_index.json", "{}")],
+    ["/cache/temporary.bin", metadata("/cache/temporary.bin", "tmp")],
+    ["/goals/completed.txt", metadata("/goals/completed.txt", "audit")],
+    ["/documents/user-notes.txt", metadata("/documents/user-notes.txt", "user")],
+    ["/memory/other-internal.txt", metadata("/memory/other-internal.txt", "internal")]
+  ];
+  VFS.files = new Map(rows);
+  VFS._totalSize = rows.reduce((sum, [, file]) => sum + file.size, 0);
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._cacheQueue = ["/cache/temporary.bin"];
+  VFS._cacheSize = 3;
+
+  let reads = 0;
+  let writes = 0;
+  let appends = 0;
+  let deletes = 0;
+  let strictCommits = 0;
+  VFS.read = async () => { reads++; throw new Error("diagnostics must not read file content"); };
+  VFS.write = async () => { writes++; throw new Error("diagnostics must not write"); };
+  VFS.append = async () => { appends++; throw new Error("diagnostics must not append"); };
+  VFS.delete = async () => { deletes++; throw new Error("diagnostics must not delete"); };
+  VFS.writeIfUnchanged = async () => { writes++; throw new Error("diagnostics must not replace"); };
+  VFS.deleteManyIfUnchanged = async () => { deletes++; throw new Error("diagnostics must not conditionally delete"); };
+  VFS.commitPathsToIndexedDB = async () => { strictCommits++; throw new Error("diagnostics must not commit"); };
+  VFS.save = async () => { strictCommits++; throw new Error("diagnostics must not save"); };
+
+  const beforeFiles = VFS.files;
+  const beforeSize = VFS._totalSize;
+  const beforeHistory = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics({ topFiles: 3 });
+
+  assert.equal(report.fileCount, rows.length);
+  assert.equal(report.capacity.accountedSize, beforeSize);
+  assert.equal(report.capacity.metadataSizeTotal, beforeSize);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true);
+  assert.equal(report.sizeAccounting, "string length for text; byteLength for binary");
+  assert.equal(report.source.includes("does not query browser quota"), true);
+
+  const groups = new Map(report.classes.map(group => [group.storageClass, group]));
+  assert.equal(groups.get("working_memory").fileCount, 1);
+  assert.equal(groups.get("episodic_daily").fileCount, 1);
+  assert.equal(groups.get("episodic_weekly").fileCount, 1);
+  assert.equal(groups.get("long_term_journal").fileCount, 1);
+  assert.equal(groups.get("derived_index").fileCount, 1);
+  assert.equal(groups.get("ephemeral_cache").fileCount, 1);
+  assert.equal(groups.get("operational_audit").fileCount, 1);
+  assert.equal(groups.get("user_or_unclassified").fileCount, 1);
+  assert.equal(groups.get("other_internal").fileCount, 1);
+
+  assert.equal(report.episodicBacklog.dailyFileCount, 1);
+  assert.equal(report.episodicBacklog.weeklyFileCount, 1);
+  assert.equal(report.episodicBacklog.dailyLogWeeks.length, 1);
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].weekKey, "2026-W51");
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].weeklyArchiveExists, true);
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].belowThreeDailyFiles, true);
+  assert.equal(report.episodicBacklog.weeksBelowThreeDailyFiles, 1);
+  assert.equal(report.episodicBacklog.weeksWithWeeklyArchiveAndRemainingDailyFiles, 1);
+  assert.deepEqual(report.fileAge.oldestModified, report.fileAge.newestModified,
+    "one-file metadata snapshot is both the oldest and newest file");
+  assert.equal(report.largestFiles.length, 3);
+  assert.ok(report.largestFiles[0].accountedSize >= report.largestFiles[1].accountedSize);
+  assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.equal(report.contentCache.queuedPathCount, 1);
+  assert.equal(report.contentCache.residentFileCount, 1);
+  assert.equal(report.contentCache.trackedBytes, 3);
+  assert.equal(report.contentCache.residentMetadataBytes, 3);
+  assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, true);
+
+  assert.equal(reads + writes + appends + deletes + strictCommits, 0);
+  assert.equal(VFS.files, beforeFiles);
+  assert.equal(VFS._totalSize, beforeSize);
+  assert.equal(VFS._mutationTelemetry, beforeHistory,
+    "diagnostics do not record themselves as mutations");
+});
+
+test("bounded mutation telemetry records actual write, append, conditional replace and delete operations", async t => {
+  snapshotVfs(t);
+  const scratch = metadata("/memory/scratchpad.txt", "source");
+  const daily = metadata("/memory/logs_2026-12-19.txt", "daily");
+  VFS.files = new Map([
+    [scratch.path, scratch],
+    [daily.path, daily]
+  ]);
+  VFS._totalSize = scratch.size + daily.size;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._dirtySet = new Set();
+  VFS._cacheQueue = [];
+  VFS._cacheSize = 0;
+  VFS.semanticIndex = new Map();
+  VFS._acquireLock = async () => () => {};
+  VFS._addToCache = () => {};
+  VFS.scheduleSave = () => {};
+  VFS._cleanSemanticIndex = () => {};
+  VFS._scheduleSemanticIndex = () => {};
+
+  assert.equal(await VFS.write("/memory/logs_2026-12-20.txt", "new daily"), true);
+  assert.equal(await VFS.append("/memory/scratchpad.txt", "-appended"), true);
+
+  const afterAppend = VFS.files.get("/memory/scratchpad.txt");
+  const stale = await VFS.writeIfUnchanged(
+    "/memory/scratchpad.txt",
+    { modified: -1, size: afterAppend.size, content: afterAppend.content },
+    "stale replacement",
+  );
+  assert.equal(stale, false, "stale conditional replacement is counted as rejected");
+  assert.equal(
+    VFS.files.get("/memory/scratchpad.txt").content,
+    afterAppend.content,
+    "the rejected stale replacement leaves the current file content unchanged",
+  );
+
+  const expected = {
+    modified: afterAppend.modified,
+    size: afterAppend.size,
+    content: afterAppend.content
+  };
+  assert.equal(await VFS.writeIfUnchanged(
+    "/memory/scratchpad.txt",
+    expected,
+    "updated",
+  ), true);
+
+  const dailySnapshot = VFS.files.get("/memory/logs_2026-12-20.txt");
+  const retirement = await VFS.deleteManyIfUnchanged([{
+    path: dailySnapshot.path,
+    modified: dailySnapshot.modified,
+    size: dailySnapshot.size,
+    content: dailySnapshot.content
+  }]);
+  assert.deepEqual(retirement, {
+    deleted: [dailySnapshot.path],
+    retained: []
+  });
+  assert.equal(await VFS.delete("/memory/scratchpad.txt"), true);
+
+  const events = VFS._mutationTelemetry;
+  assert.deepEqual(events.map(event => event.operation), [
+    "write",
+    "append",
+    "conditional_replace",
+    "conditional_replace",
+    "conditional_delete",
+    "delete"
+  ]);
+  assert.deepEqual(events.map(event => event.success), [
+    true, true, false, true, true, true
+  ]);
+  assert.equal(events[0].storageClass, "episodic_daily");
+  assert.equal(events[1].storageClass, "working_memory");
+  assert.equal(events[2].success, false);
+  assert.equal(events[2].newSize, "stale replacement".length);
+  assert.equal(events[4].deltaSize < 0, true);
+  assert.equal(events[5].newSize, 0);
+
+  const report = VFS.getStorageDiagnostics();
+  const recent = new Map(report.recentMutations.byClass.map(group => [group.storageClass, group]));
+  assert.equal(report.recentMutations.sampledEventCount, 6);
+  assert.equal(recent.get("episodic_daily").operations.write, 1);
+  assert.equal(recent.get("episodic_daily").operations.conditional_delete, 1);
+  assert.equal(recent.get("working_memory").operations.append, 1);
+  assert.equal(recent.get("working_memory").operations.conditional_replace, 2);
+  assert.equal(recent.get("working_memory").rejectedOrStale, 1);
+  assert.equal(recent.get("working_memory").operations.delete, 1);
+  assert.equal(recent.get("working_memory").netDeltaSize, -6,
+    "rejected attempted deltas must not be counted as actual storage growth");
+  assert.equal(recent.get("working_memory").positiveDeltaSize, 9);
+  assert.equal(recent.get("working_memory").negativeDeltaSize, 15);
+  assert.ok(Number.isFinite(recent.get("working_memory").eventsPerMinute));
+  assert.ok(Number.isFinite(recent.get("working_memory").netDeltaPerMinute));
+  assert.ok(report.recentMutations.observedWindowMs >= 1);
+  assert.equal(JSON.stringify(events).includes("source-appended"), false,
+    "mutation telemetry contains no file contents");
+});
+
+test("storage diagnostics expose stale VFS content-cache byte accounting", t => {
+  snapshotVfs(t);
+  const a = metadata("/memory/a.txt", "a-content");
+  const b = metadata("/memory/b.txt", "larger-content");
+  VFS.files = new Map([[a.path, a], [b.path, b]]);
+  VFS._totalSize = a.size + b.size;
+  VFS._cacheQueue = [a.path, b.path];
+  VFS._cacheSize = a.size + 1;
+
+  const report = VFS.getStorageDiagnostics();
+
+  assert.equal(report.contentCache.queuedPathCount, 2);
+  assert.equal(report.contentCache.residentFileCount, 2);
+  assert.equal(report.contentCache.trackedBytes, a.size + 1);
+  assert.equal(report.contentCache.residentMetadataBytes, a.size + b.size);
+  assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, false,
+    "diagnostics should expose, not hide, cache-accounting drift");
+});
+
+test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
+  snapshotVfs(t);
+  const content = "tool-visible diagnostic source";
+  VFS.files = new Map([[
+    "/memory/long_term.txt",
+    metadata("/memory/long_term.txt", content)
+  ]]);
+  VFS._totalSize = content.length;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  const handlers = new Map();
+  registerLogicTools({
+    _nat(name, handler) {
+      handlers.set(name, handler);
+    }
+  });
+
+  const handler = handlers.get("vfs_storage_diagnostics");
+  assert.equal(typeof handler, "function");
+  const encoded = handler();
+  assert.equal(typeof encoded, "string");
+  const report = JSON.parse(encoded);
+  assert.equal(report.fileCount, 1);
+  assert.equal(report.classes[0].storageClass, "long_term_journal");
+  assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.ok(report.contentCache);
+  assert.ok(report.historicalRecallCache);
+  assert.equal(report.historicalRecallCache.maxFiles, 128);
+});
+
+test("mutation history ring retains only the newest 512 events", t => {
+  snapshotVfs(t);
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  for (let index = 0; index < 600; index++) {
+    VFS._recordMutation(
+      "append",
+      "/memory/long_term.txt",
+      index,
+      index + 1,
+      true,
+    );
+  }
+  assert.equal(VFS._mutationTelemetry.length, 512);
+  assert.equal(VFS._mutationTelemetry[0].sequence, 89);
+  assert.equal(VFS._mutationTelemetry.at(-1).sequence, 600);
+
+  const report = VFS.getStorageDiagnostics();
+  assert.equal(report.recentMutations.ringCapacity, 512);
+  assert.equal(report.recentMutations.ringEntryCount, 512);
+  assert.equal(report.recentMutations.sampledEventCount, 512);
+  assert.equal(report.recentMutations.byClass[0].storageClass, "long_term_journal");
+  assert.equal(report.recentMutations.byClass[0].eventCount, 512);
+});
+
+test("storage diagnostics expose accounting mismatch instead of hiding stale totals", t => {
+  snapshotVfs(t);
+  VFS.files = new Map([
+    ["/memory/long_term.txt", metadata("/memory/long_term.txt", "123456")]
+  ]);
+  VFS._totalSize = 5;
+
+  const report = VFS.getStorageDiagnostics();
+
+  assert.equal(report.capacity.accountedSize, 5);
+  assert.equal(report.capacity.metadataSizeTotal, 6);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, false);
+  assert.equal(report.capacity.remainingSize, report.capacity.maxSize - 5);
+});
