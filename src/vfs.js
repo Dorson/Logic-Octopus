@@ -59,7 +59,7 @@ function classifyVfsStoragePath(path) {
 
 function vfsDailyLogWeekKey(path) {
   const match = typeof path === "string"
-    ? path.match(/^\\/memory\\/logs_(\\d{4}-\\d{2}-\\d{2})\\.txt$/)
+    ? path.match(/^\/memory\/logs_(\d{4}-\d{2}-\d{2})\.txt$/)
     : null;
   if (!match) return null;
   const sourceDate = new Date(match[1]);
@@ -194,7 +194,7 @@ export const VFS = {
         }
       } else if (storageClass === "episodic_weekly") {
         weeklyFiles++;
-        const weeklyMatch = path.match(/^\\/memory\\/week_(\\d{4}-W\\d+)\\.txt$/);
+        const weeklyMatch = path.match(/^\/memory\/week_(\d{4}-W\d+)\.txt$/);
         if (weeklyMatch) weeklyArchiveKeys.add(weeklyMatch[1]);
       }
 
