@@ -85,31 +85,34 @@ export class MemoryRecallIndex {
       return false;
     }
 
-    const snapshot = [];
+    this._remove(path);
+    if (chunks.length > this.maxChunks) {
+      return false;
+    }
+
+    // Validate and estimate before copying typed arrays, so an oversized archive
+    // cannot cause a second large allocation merely to be rejected by the cache.
     let estimatedBytes = 96;
     for (const chunk of chunks) {
       if (!chunk || typeof chunk.text !== "string" || !(chunk.bits instanceof Uint32Array) || chunk.bits.length !== SDR_WORD_COUNT) {
         return false;
       }
-      const copied = {
-        text: chunk.text,
-        bits: new Uint32Array(chunk.bits)
-      };
-      estimatedBytes += estimateChunkBytes(copied);
-      snapshot.push(Object.freeze(copied));
-    }
-
-    this._remove(path);
-    if (snapshot.length > this.maxChunks || estimatedBytes > this.maxBytes) {
-      return false;
+      estimatedBytes += chunk.text.length * 2 + chunk.bits.byteLength + 64;
+      if (estimatedBytes > this.maxBytes) {
+        return false;
+      }
     }
 
     while (this.files.size >= this.maxFiles ||
-           this.chunkCount + snapshot.length > this.maxChunks ||
+           this.chunkCount + chunks.length > this.maxChunks ||
            this.estimatedBytes + estimatedBytes > this.maxBytes) {
       if (!this._evictLeastRecentlyUsed(path)) return false;
     }
 
+    const snapshot = chunks.map(chunk => Object.freeze({
+      text: chunk.text,
+      bits: new Uint32Array(chunk.bits)
+    }));
     this.files.set(path, {
       version,
       chunks: Object.freeze(snapshot),
