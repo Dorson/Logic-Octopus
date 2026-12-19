@@ -1621,7 +1621,7 @@ export class CognitionManager {
     }
 
     return Number.isFinite(bestSimilarity) ? bestSimilarity : null;
-  },
+  }
 
   _identifyLogicalGaps() {
     const a = this.agent;
