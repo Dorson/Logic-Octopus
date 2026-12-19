@@ -147,6 +147,11 @@ test("bounded mutation telemetry records actual write, append, conditional repla
     "stale replacement",
   );
   assert.equal(stale, false, "stale conditional replacement is counted as rejected");
+  assert.equal(
+    VFS.files.get("/memory/scratchpad.txt").content,
+    afterAppend.content,
+    "the rejected stale replacement leaves the current file content unchanged",
+  );
 
   const expected = {
     modified: afterAppend.modified,
@@ -188,8 +193,6 @@ test("bounded mutation telemetry records actual write, append, conditional repla
   assert.equal(events[1].storageClass, "working_memory");
   assert.equal(events[2].success, false);
   assert.equal(events[2].newSize, "stale replacement".length);
-  assert.equal(VFS.files.get("/memory/scratchpad.txt").content, "updated",
-    "failed stale replacement leaves the current VFS file untouched");
   assert.equal(events[4].deltaSize < 0, true);
   assert.equal(events[5].newSize, 0);
 
