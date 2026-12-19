@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VFS } from "../src/vfs.js";
+import { bus } from "../src/bus.js";
 import { MemoryCondenser } from "../src/cognition/MemoryCondenser.js";
 
 const DAILY_PATHS = [
@@ -15,6 +16,7 @@ function makeDailyContent(index) {
 }
 
 function installHarness(t, { commit } = {}) {
+  bus.emit("SYS_METRICS", { ent: 0.5 });
   const originals = {
     files: VFS.files,
     list: VFS.list,
