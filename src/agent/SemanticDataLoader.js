@@ -2,10 +2,17 @@ import { SDR } from "../core/structs.js";
 import { Sys, Profiler, Bitwise } from "../core/utils.js";
 import { BitIntel } from "../BitIntel.js";
 import { VM } from "../core/VM.js";
+import { SemanticLexicalIndex } from "./SemanticLexicalIndex.js";
+import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
+
+const LEXICAL_INDEX_CACHE_PATH = "/memory/semantic_lexical_index.json";
 
 export class SemanticDataLoader {
   constructor(agent) {
     this.agent = agent;
+    this.lexicalIndex = new SemanticLexicalIndex();
+    this.lexicalIndexManifestKey = null;
     this.isLoading = false;
     this.progress = 0;
     this.chunkSize = 15; // Process 15 synonym clusters per micro-batch
@@ -17,6 +24,8 @@ export class SemanticDataLoader {
   }
 
   resetState() {
+    this.lexicalIndex = new SemanticLexicalIndex();
+    this.lexicalIndexManifestKey = null;
     if (typeof window !== "undefined" && window.localStorage) {
       try {
         window.localStorage.removeItem("semantic_data_files_state");
@@ -39,6 +48,40 @@ export class SemanticDataLoader {
     this.isLoading = false;
     return await this.loadAll(onProgress, true);
   }
+
+  /**
+   * Exact word/sense lookup over the loaded synonym-cluster corpus.
+   * One term may return multiple candidate clusters across domains.
+   */
+  lookupWord(query, options = {}) {
+    return this.lexicalIndex.lookup(query, options);
+  }
+
+  getLexicalIndexStats() {
+    return this.lexicalIndex.getStats();
+  }
+
+  _buildLexicalManifestKey(filesToLoad) {
+    if (!Array.isArray(filesToLoad) || filesToLoad.length === 0) return null;
+    const entries = [];
+    for (const item of filesToLoad) {
+      if (!item || typeof item !== "object" || typeof item.name !== "string" ||
+          !Number.isFinite(item.linesCount) ||
+          !Number.isFinite(item.sizeBytes) ||
+          !Number.isFinite(item.mtimeMs)) {
+        return null;
+      }
+      entries.push([
+        item.name,
+        item.linesCount,
+        item.sizeBytes,
+        item.mtimeMs
+      ]);
+    }
+    entries.sort((left, right) => left[0].localeCompare(right[0]));
+    return JSON.stringify(entries);
+  }
+
 
   getLoadedState() {
     let state = {};
@@ -384,6 +427,36 @@ export class SemanticDataLoader {
     console.log(`SemanticDataLoader: Checking multi-file semantic data (forceReload=${forceReload})...`);
     Profiler.start("SemanticDataLoader.loadAll", "Checking & ingesting multi-dictionary semantic data", true);
     const filesToLoad = await this.fetchManifest();
+    const lexicalManifestKey = this._buildLexicalManifestKey(filesToLoad);
+    let lexicalIndexReady = false;
+
+    if (!forceReload && lexicalManifestKey) {
+      if (this.lexicalIndexManifestKey === lexicalManifestKey && this.lexicalIndex.clusterCount > 0) {
+        lexicalIndexReady = true;
+      } else {
+        // Manifest changes invalidate the whole cached corpus. Do not mix stale
+        // source clusters with a partially rebuilt newer dictionary.
+        this.lexicalIndex = new SemanticLexicalIndex();
+        this.lexicalIndexManifestKey = null;
+        try {
+          const cachedIndex = await VFS.read(LEXICAL_INDEX_CACHE_PATH);
+          if (typeof cachedIndex === "string" &&
+              this.lexicalIndex.loadSerialized(cachedIndex, lexicalManifestKey)) {
+            lexicalIndexReady = true;
+            this.lexicalIndexManifestKey = lexicalManifestKey;
+            console.log("SemanticDataLoader: Restored versioned lexical index from VFS cache.");
+          }
+        } catch (cacheError) {
+          console.warn("SemanticDataLoader: Could not restore lexical index cache; rebuilding from source dictionaries.", cacheError);
+        }
+      }
+    } else if (!lexicalManifestKey) {
+      // A fallback file list has no trustworthy source version; avoid reusing
+      // an unverifiable cache across sessions.
+      this.lexicalIndex = new SemanticLexicalIndex();
+      this.lexicalIndexManifestKey = null;
+    }
+
     const loadedState = forceReload ? {} : this.getLoadedState();
     let totalLoadedSynonyms = 0;
     let anyFileUpdated = false;
@@ -397,8 +470,16 @@ export class SemanticDataLoader {
       if (!forceReload && prevState && typeof fileItem === "object" && fileItem !== null) {
         const metaLines = fileItem.linesCount;
         const metaBytes = fileItem.sizeBytes;
-        if (metaLines !== undefined && metaBytes !== undefined &&
-            prevState.linesCount === metaLines && prevState.sizeBytes === metaBytes) {
+        const metaMtime = fileItem.mtimeMs;
+        const sameContentVersion =
+          metaLines !== undefined &&
+          metaBytes !== undefined &&
+          prevState.linesCount === metaLines &&
+          prevState.sizeBytes === metaBytes &&
+          (metaMtime === undefined || prevState.mtimeMs === metaMtime);
+        // Graph state may already be persisted, but the lexical Map is RAM-only.
+        // Never skip an unchanged source until this loader instance has indexed it.
+        if (sameContentVersion && this.lexicalIndex.hasSource(fileName)) {
           return { fileItem, fileName, content: null, isSkipped: true, fIdx };
         }
       }
@@ -424,25 +505,46 @@ export class SemanticDataLoader {
       }
 
       const prevState = forceReload ? null : loadedState[fileName];
-      const lines = content.split(/\r?\n/).filter(l => l.trim() && !l.startsWith("#"));
+      const lines = content.split(/\r?\n/)
+        .map((text, index) => ({ text, lineNumber: index + 1 }))
+        .filter(line => line.text.trim() && !line.text.startsWith("#"));
       const totalLines = lines.length;
       const sizeBytes = content.length;
+      const sourceMtime = typeof fileItem === "object" && fileItem !== null && Number.isFinite(fileItem.mtimeMs)
+        ? fileItem.mtimeMs
+        : null;
 
-      // Check if file is new or modified/expanded
       const isNew = forceReload || !prevState;
-      const isExpanded = !forceReload && prevState && (totalLines > prevState.linesCount || sizeBytes !== prevState.sizeBytes);
+      const shapeChanged = Boolean(prevState) &&
+        (totalLines !== prevState.linesCount || sizeBytes !== prevState.sizeBytes);
+      const manifestVersionChanged = Boolean(
+        prevState &&
+        sourceMtime !== null &&
+        prevState.mtimeMs !== undefined &&
+        prevState.mtimeMs !== sourceMtime
+      );
+      const shouldUpdateGraph = isNew || shapeChanged || manifestVersionChanged;
+      const indexNeedsBuild = !this.lexicalIndex.hasSource(fileName);
 
-      if (!forceReload && !isNew && !isExpanded) {
+      // A fresh loader must reconstruct its RAM-only lexical index even when
+      // persistent graph state says that synonym ingestion already completed.
+      if (!shouldUpdateGraph && !indexNeedsBuild) {
         continue;
       }
 
-      anyFileUpdated = true;
-      let startLine = 0;
-      if (!forceReload && isExpanded && prevState && prevState.linesCount < totalLines) {
-        startLine = prevState.linesCount; // Load only newly appended clusters incrementally
-      }
-
-      const linesToProcess = lines.slice(startLine);
+      anyFileUpdated = anyFileUpdated || shouldUpdateGraph;
+      const isAppendOnlyExpansion = Boolean(
+        !forceReload &&
+        prevState &&
+        totalLines > prevState.linesCount &&
+        sizeBytes >= prevState.sizeBytes
+      );
+      const graphStartLine = isAppendOnlyExpansion ? prevState.linesCount : 0;
+      // Rebuild this source's lexical postings from the complete file version.
+      // Graph ingestion can still process only the appended suffix; the Map
+      // rebuild is a source-update operation, never part of exact lookup.
+      if (!lexicalIndexReady) this.lexicalIndex.clearSource(fileName);
+      const linesToProcess = lines;
       const subTotal = linesToProcess.length;
       let lastYieldTime = performance.now();
 
@@ -480,14 +582,25 @@ export class SemanticDataLoader {
         "recreant", "gutless", "fainthearted", "cringing", "timorous", "skittish"
       ]);
       for (let i = 0; i < subTotal; i++) {
-        const line = linesToProcess[i];
+        const lineEntry = linesToProcess[i];
+        const line = lineEntry.text;
         const words = line
           .split(",")
           .map(w => w.trim().toLowerCase())
           .filter(w => !offDomainSynonymStop.has(w) && !w.split(/[\s_-]+/).some(part => offDomainSynonymStop.has(part)) && Sys.isNaturalLanguageToken(w));
         if (words.length > 1) {
+          if (!lexicalIndexReady) {
+            this.lexicalIndex.addCluster({
+              sourceFile: fileName,
+              domain: fileName.replace(/^dictionary_/, "").replace(/\.txt$/i, ""),
+              lineNumber: lineEntry.lineNumber,
+              terms: words
+            });
+          }
           totalLoadedSynonyms += words.length;
-          this.processCluster(words);
+          if (shouldUpdateGraph && i >= graphStartLine) {
+            this.processCluster(words);
+          }
         }
 
         // Cooperative time slicing: yield every ~10ms to maintain 60fps UI responsiveness without freezing
@@ -505,13 +618,40 @@ export class SemanticDataLoader {
       // Record updated state for this file
       loadedState[fileName] = {
         linesCount: totalLines,
-        sizeBytes: sizeBytes,
+        sizeBytes,
+        mtimeMs: sourceMtime,
         lastLoadedAt: Date.now()
       };
       this.saveLoadedState(loadedState);
     }
 
-    if (this.agent && this.agent.graph && typeof this.agent.graph.incrementalUpdate === "function") {
+    if (lexicalManifestKey && !lexicalIndexReady) {
+      try {
+        requireVfsMutationSucceeded(
+          await VFS.write(
+            LEXICAL_INDEX_CACHE_PATH,
+            this.lexicalIndex.serialize(lexicalManifestKey),
+            { origin: "self", isScratchpad: false, generatedBySelf: true }
+          ),
+          "write",
+          LEXICAL_INDEX_CACHE_PATH
+        );
+        if (typeof VFS.save === "function") {
+          await VFS.save();
+          if (VFS._dirtySet?.has(LEXICAL_INDEX_CACHE_PATH)) {
+            throw new Error("Lexical index cache persistence remains pending.");
+          }
+        }
+        console.log("SemanticDataLoader: Persisted one versioned lexical index cache to VFS.");
+      } catch (cacheError) {
+        console.warn("SemanticDataLoader: Lexical index is ready in memory but could not be cached in VFS.", cacheError);
+      }
+      // Keep using the valid in-memory index for this session even if storage
+      // rejected the cache write; the next session may rebuild it from sources.
+      this.lexicalIndexManifestKey = lexicalManifestKey;
+    }
+
+    if (anyFileUpdated && this.agent && this.agent.graph && typeof this.agent.graph.incrementalUpdate === "function") {
       // Allow GraphManager to handle insertion incrementally in the background
       VM.schedule(() => this.agent.graph.incrementalUpdate(), "SemanticData.LSH_Incremental");
     }

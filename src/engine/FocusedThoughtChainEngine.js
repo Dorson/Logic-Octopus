@@ -198,6 +198,7 @@ export class FocusedThoughtChainEngine {
       const wordLow = String(word || "").toLowerCase();
       let foundDefinition = null;
       let source = "none";
+      let lexicalCandidates = [];
 
       // 1. Check Virtual File System (VFS) first
       for (const { filePath, content } of vfsContents) {
@@ -224,13 +225,24 @@ export class FocusedThoughtChainEngine {
         }
       }
 
-      // 3. Check internal Graph neighbor context (O(1) active/hash lookup first, then bounded scan)
+      // 3. Use the prebuilt lexical index to retrieve exact synonym-cluster candidates.
+      // These are associations, not definitions or independent evidence.
+      if (!foundDefinition && typeof this.agent?.semanticDataLoader?.lookupWord === "function") {
+        lexicalCandidates = this.agent.semanticDataLoader.lookupWord(wordLow, {
+          context: contextText,
+          limit: 3
+        });
+      }
+
+      // 4. Check internal Graph neighbor context. When the lexical index already
+      // supplies exact candidates, avoid the old 512-node substring scan; keep
+      // the direct hash lookup as the fast exact graph path.
       if (!foundDefinition && this.agent?.graph?.nodes) {
         const directNode = this.agent.graph.nodes.get(Sys.hash(wordLow));
         if (directNode && directNode.lbl) {
           foundDefinition = `Associated with ${directNode.lbl} in semantic network`;
           source = "graph_neighbors";
-        } else {
+        } else if (lexicalCandidates.length === 0) {
           let scanned = 0;
           for (const node of this.agent.graph.nodes.values()) {
             if (node.lbl && node.lbl.toLowerCase().includes(wordLow)) {
@@ -288,6 +300,7 @@ export class FocusedThoughtChainEngine {
           resolved: true,
           source,
           definition: foundDefinition,
+          lexicalCandidates,
           node
         });
       } else {
@@ -303,8 +316,9 @@ export class FocusedThoughtChainEngine {
         resolved.push({
           word,
           resolved: false,
-          source: "unresolved",
-          definition: `Frontier concept [${word}] queued for empirical learning`
+          source: lexicalCandidates.length > 0 ? "lexical_dictionary_candidates" : "unresolved",
+          definition: `Frontier concept [${word}] queued for empirical learning`,
+          lexicalCandidates
         });
       }
     }
@@ -343,6 +357,11 @@ export class FocusedThoughtChainEngine {
 
     // Stage 2: Intermediate Deductions & Foraged Groundings
     for (const f of foraged) {
+      const lexicalHint = Array.isArray(f.lexicalCandidates) && f.lexicalCandidates.length > 0
+        ? ` Lexical candidates (synonym clusters, not definitions): ${f.lexicalCandidates
+            .map(candidate => `${candidate.headword} [${candidate.domain}]`)
+            .join("; ")}.`
+        : "";
       chainSteps.push({
         concept: f.word,
         node: f.node || null,
@@ -351,7 +370,7 @@ export class FocusedThoughtChainEngine {
         difficulty: 0.5,
         premise: f.resolved
           ? `${f.word} is grounded via ${f.source}: ${f.definition.slice(0, 80)}`
-          : `${f.word} remains a frontier concept requiring exploration`,
+          : `${f.word} remains a frontier concept requiring exploration.${lexicalHint}`,
         tag: f.resolved ? "[MAYBE]" : "[UNCERTAIN]",
         polarity: f.resolved ? "[POSITIVE]" : "[NEGATIVE]",
         entailment: f.resolved ? 0.6 : 0.3,
