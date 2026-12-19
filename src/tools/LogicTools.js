@@ -27,6 +27,25 @@ bus.on("VFS_FILE_WRITTEN", ({ path }) => {
 
 export function registerLogicTools(forge) {
   forge._nat(
+    "vfs_storage_diagnostics",
+    () => {
+      if (typeof VFS.getStorageDiagnostics !== "function") {
+        return "VFS storage diagnostics are unavailable.";
+      }
+      const report = VFS.getStorageDiagnostics();
+      report.historicalRecallCache = typeof memoryRecallIndex?.getStats === "function"
+        ? memoryRecallIndex.getStats()
+        : null;
+      return JSON.stringify(report, null, 2);
+    },
+    "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog and bounded recent mutation rates. It reads VFS metadata only and does not read file contents, write files or delete memories. Size units follow the VFS accounting model, not browser quota usage.",
+    [],
+    null,
+    null,
+    "LOGIC",
+  );
+
+  forge._nat(
     "fuzzy_logic_verifier",
     (args) => {
       let concept = args.trim().toLowerCase();

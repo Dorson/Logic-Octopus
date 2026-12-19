@@ -54,10 +54,12 @@ check("error path is bounded before being propagated to logs", () => {
   );
 });
 
-const [fsTools, condenser, helper] = await Promise.all([
+const [fsTools, condenser, helper, vfs, logicTools] = await Promise.all([
   readFile(path.join(ROOT, "src/tools/FSTools.js"), "utf8"),
   readFile(path.join(ROOT, "src/cognition/MemoryCondenser.js"), "utf8"),
-  readFile(path.join(ROOT, "src/tools/VfsMutationContract.js"), "utf8")
+  readFile(path.join(ROOT, "src/tools/VfsMutationContract.js"), "utf8"),
+  readFile(path.join(ROOT, "src/vfs.js"), "utf8"),
+  readFile(path.join(ROOT, "src/tools/LogicTools.js"), "utf8")
 ]);
 
 check("filesystem write tool checks the VFS write result before success output", () => {
@@ -104,6 +106,37 @@ check("scratchpad compaction verifies the source, long-term copy and replacement
     "a concurrent scratchpad update must prevent stale conditional replacement");
   assert.ok(condenser.includes("The original scratchpad was restored and durably verified"),
     "failed replacement commits must attempt an exact-snapshot durable rollback");
+});
+check("VFS storage diagnostics only reads metadata and has an explicit bounded report", () => {
+  const start = vfs.indexOf("getStorageDiagnostics(");
+  const end = vfs.indexOf("_detectType(", start);
+  const reportMethod = start >= 0 && end > start ? vfs.slice(start, end) : "";
+  assert.ok(reportMethod.length > 0, "read-only diagnostic method must exist");
+  assert.doesNotMatch(reportMethod, /\b(?:this\.)?(?:read|write|append|delete|commitPathsToIndexedDB)\s*\(/,
+    "diagnostics must not read file content or invoke mutating VFS methods");
+  assert.ok(vfs.includes("const VFS_MUTATION_HISTORY_LIMIT = 512"));
+  assert.ok(vfs.includes("this._mutationTelemetry.splice(0, this._mutationTelemetry.length - VFS_MUTATION_HISTORY_LIMIT)"),
+    "mutation telemetry must retain a fixed maximum number of events");
+  assert.ok(vfs.includes("trackedBytesMatchResidentMetadata"),
+    "diagnostics must report tracked versus metadata-derived VFS content-cache bytes");
+  assert.ok(vfs.includes("dailyLogWeeks"),
+    "diagnostics must show daily archive backlog grouped by condensation week");
+  assert.ok(vfs.includes("this._recordMutation(\"write\"") &&
+    vfs.includes("this._recordMutation(\"append\"") &&
+    vfs.includes("this._recordMutation(\"conditional_replace\"") &&
+    vfs.includes("this._recordMutation(\"conditional_delete\"") &&
+    vfs.includes("this._recordMutation(\"delete\""),
+    "all persistent VFS mutation paths must feed the bounded sample");
+});
+check("storage diagnostic tool is exposed through LogicTools", () => {
+  assert.ok(logicTools.includes('"vfs_storage_diagnostics"'));
+  const start = logicTools.indexOf('"vfs_storage_diagnostics"');
+  const end = logicTools.indexOf('"fuzzy_logic_verifier"', start);
+  const registration = logicTools.slice(start, end);
+  assert.ok(registration.includes("VFS.getStorageDiagnostics()"));
+  assert.ok(registration.includes("memoryRecallIndex.getStats()"),
+    "the report includes bounded historical recall cache occupancy");
+  assert.ok(registration.includes("JSON.stringify"));
 });
 check("mutation helper is strict and reports a stable failure code", () => {
   assert.ok(helper.includes("if (result !== true)"));
