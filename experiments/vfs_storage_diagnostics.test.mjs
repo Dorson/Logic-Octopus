@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VFS } from "../src/vfs.js";
+import { registerLogicTools } from "../src/tools/LogicTools.js";
 
 const RESTORE_KEYS = [
   "files",
@@ -16,7 +17,14 @@ const RESTORE_KEYS = [
   "scheduleSave",
   "_cleanSemanticIndex",
   "_scheduleSemanticIndex",
-  "read"
+  "read",
+  "write",
+  "append",
+  "delete",
+  "writeIfUnchanged",
+  "deleteManyIfUnchanged",
+  "commitPathsToIndexedDB",
+  "save"
 ];
 
 function snapshotVfs(t) {
@@ -62,10 +70,15 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
   let writes = 0;
   let appends = 0;
   let deletes = 0;
+  let strictCommits = 0;
   VFS.read = async () => { reads++; throw new Error("diagnostics must not read file content"); };
   VFS.write = async () => { writes++; throw new Error("diagnostics must not write"); };
   VFS.append = async () => { appends++; throw new Error("diagnostics must not append"); };
   VFS.delete = async () => { deletes++; throw new Error("diagnostics must not delete"); };
+  VFS.writeIfUnchanged = async () => { writes++; throw new Error("diagnostics must not replace"); };
+  VFS.deleteManyIfUnchanged = async () => { deletes++; throw new Error("diagnostics must not conditionally delete"); };
+  VFS.commitPathsToIndexedDB = async () => { strictCommits++; throw new Error("diagnostics must not commit"); };
+  VFS.save = async () => { strictCommits++; throw new Error("diagnostics must not save"); };
 
   const beforeFiles = VFS.files;
   const beforeSize = VFS._totalSize;
@@ -96,7 +109,7 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
   assert.ok(report.largestFiles[0].accountedSize >= report.largestFiles[1].accountedSize);
   assert.equal(report.recentMutations.sampledEventCount, 0);
 
-  assert.equal(reads + writes + appends + deletes, 0);
+  assert.equal(reads + writes + appends + deletes + strictCommits, 0);
   assert.equal(VFS.files, beforeFiles);
   assert.equal(VFS._totalSize, beforeSize);
   assert.equal(VFS._mutationTelemetry, beforeHistory,
@@ -189,6 +202,34 @@ test("bounded mutation telemetry records actual write, append, conditional repla
   assert.equal(recent.get("working_memory").operations.conditional_replace, 2);
   assert.equal(recent.get("working_memory").rejectedOrStale, 1);
   assert.equal(recent.get("working_memory").operations.delete, 1);
+});
+
+test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
+  snapshotVfs(t);
+  const content = "tool-visible diagnostic source";
+  VFS.files = new Map([[
+    "/memory/long_term.txt",
+    metadata("/memory/long_term.txt", content)
+  ]]);
+  VFS._totalSize = content.length;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  const handlers = new Map();
+  registerLogicTools({
+    _nat(name, handler) {
+      handlers.set(name, handler);
+    }
+  });
+
+  const handler = handlers.get("vfs_storage_diagnostics");
+  assert.equal(typeof handler, "function");
+  const encoded = handler();
+  assert.equal(typeof encoded, "string");
+  const report = JSON.parse(encoded);
+  assert.equal(report.fileCount, 1);
+  assert.equal(report.classes[0].storageClass, "long_term_journal");
+  assert.equal(report.recentMutations.sampledEventCount, 0);
 });
 
 test("mutation history ring retains only the newest 512 events", t => {
