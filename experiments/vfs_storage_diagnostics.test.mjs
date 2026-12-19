@@ -113,7 +113,8 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
   assert.equal(report.episodicBacklog.dailyLogWeeks[0].belowThreeDailyFiles, true);
   assert.equal(report.episodicBacklog.weeksBelowThreeDailyFiles, 1);
   assert.equal(report.episodicBacklog.weeksWithWeeklyArchiveAndRemainingDailyFiles, 1);
-  assert.equal(report.fileAge.oldestModified, report.fileAge.newestModified);
+  assert.deepEqual(report.fileAge.oldestModified, report.fileAge.newestModified,
+    "one-file metadata snapshot is both the oldest and newest file");
   assert.equal(report.largestFiles.length, 3);
   assert.ok(report.largestFiles[0].accountedSize >= report.largestFiles[1].accountedSize);
   assert.equal(report.recentMutations.sampledEventCount, 0);
