@@ -542,6 +542,7 @@ export const VFS = {
       const newSize = content?.byteLength ?? content?.length ?? 0;
 
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("write", path, oldSize, newSize, false);
         if (typeof bus !== "undefined")
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -606,6 +607,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("write", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -635,16 +637,25 @@ export const VFS = {
     const release = await this._acquireLock(path);
     try {
       const oldFile = this.files.get(path);
+      const attemptedSize = content?.byteLength ?? content?.length ?? 0;
       if (!oldFile ||
           oldFile.modified !== expected.modified ||
           oldFile.size !== expected.size ||
           !sameVfsContent(oldFile.content, expected.content)) {
+        this._recordMutation(
+          "conditional_replace",
+          path,
+          Number.isFinite(oldFile?.size) ? oldFile.size : 0,
+          attemptedSize,
+          false,
+        );
         return false;
       }
 
       const oldSize = oldFile.size;
-      const newSize = content?.byteLength ?? content?.length ?? 0;
+      const newSize = attemptedSize;
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("conditional_replace", path, oldSize, newSize, false);
         if (typeof bus !== "undefined") {
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -702,6 +713,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("conditional_replace", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -928,6 +940,7 @@ export const VFS = {
       const newSize = newContent?.byteLength ?? newContent?.length ?? 0;
 
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
+        this._recordMutation("append", path, oldSize, newSize, false);
         if (typeof bus !== "undefined")
           bus.emit("SYS_LOG", {
             type: "WARN",
@@ -970,6 +983,7 @@ export const VFS = {
           generatedBySelf: fileData.generatedBySelf,
         });
       }
+      this._recordMutation("append", path, oldSize, newSize, true);
       return true;
     } finally {
       release();
@@ -1041,6 +1055,16 @@ export const VFS = {
         }
       }
       if (retained.length > 0) {
+        for (const snapshot of snapshots) {
+          const file = this.files.get(snapshot.path);
+          this._recordMutation(
+            "conditional_delete",
+            snapshot.path,
+            Number.isFinite(file?.size) ? file.size : snapshot.size,
+            0,
+            false,
+          );
+        }
         return { deleted: [], retained };
       }
 
@@ -1061,6 +1085,7 @@ export const VFS = {
         }
         this._cleanSemanticIndex(path);
         this._dirtySet.add(path);
+        this._recordMutation("conditional_delete", path, file.size, 0, true);
         deleted.push(path);
       }
 
@@ -1096,6 +1121,7 @@ export const VFS = {
             }
             this._cleanSemanticIndex(item.key);
             this._dirtySet.add(item.key);
+            this._recordMutation("delete", item.key, item.size, 0, true);
             deletedAny = true;
           }
         } finally {
@@ -1120,6 +1146,7 @@ export const VFS = {
             }
             this._cleanSemanticIndex(path);
             this._dirtySet.add(path);
+            this._recordMutation("delete", path, size, 0, true);
           }
         }
       } finally {
