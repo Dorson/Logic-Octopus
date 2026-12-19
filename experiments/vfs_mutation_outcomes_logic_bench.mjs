@@ -86,24 +86,23 @@ check("weekly condensation verifies the durable summary before atomic source ret
 });
 check("scratchpad compaction verifies the source, long-term copy and replacement before success", () => {
   const compactStart = condenser.indexOf("async compactScratchpad()");
-  const originalCommit = condenser.indexOf("await durableCommit(path)", compactStart);
-  const markerDelta = condenser.indexOf("sourceDeltaForScratchpad(", originalCommit);
-  const append = condenser.indexOf('await VFS.append(longTermPath, entry)', markerDelta);
+  const markerDelta = condenser.indexOf("sourceDeltaForScratchpad(", compactStart);
+  const originalCommit = condenser.indexOf("await durableCommit(path)", markerDelta);
+  const append = condenser.indexOf('await VFS.append(longTermPath, entry)', originalCommit);
   const longTermCommit = condenser.indexOf("await durableCommit(longTermPath)", append);
   const conditionalReplace = condenser.indexOf("await VFS.writeIfUnchanged(", longTermCommit);
   const replacementCommit = condenser.indexOf("await durableCommit(path)", conditionalReplace);
   const success = condenser.indexOf("Compacted scratchpad. Long-term summary", replacementCommit);
-  assert.ok(compactStart >= 0 && originalCommit > compactStart &&
-    markerDelta > originalCommit && append > markerDelta &&
+  assert.ok(compactStart >= 0 && markerDelta > compactStart &&
+    originalCommit > markerDelta && append > originalCommit &&
     longTermCommit > append && conditionalReplace > longTermCommit &&
     replacementCommit > conditionalReplace && success > replacementCommit,
-    "scratchpad replacement requires a verified source and long-term commit");
+    "scratchpad replacement requires verified source and long-term commits");
   assert.ok(condenser.includes("[ACTIVE CONTEXT BACKUP]"),
     "the complete source snapshot must remain recoverable after ambiguous replacement commits");
   assert.ok(condenser.includes("VFS.writeIfUnchanged("),
     "a concurrent scratchpad update must prevent stale conditional replacement");
-  assert.ok(condenser.includes("await durableCommit(path)") &&
-    condenser.includes("The original scratchpad was restored and durably verified"),
+  assert.ok(condenser.includes("The original scratchpad was restored and durably verified"),
     "failed replacement commits must attempt an exact-snapshot durable rollback");
 });
 check("mutation helper is strict and reports a stable failure code", () => {
