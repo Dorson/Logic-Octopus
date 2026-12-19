@@ -112,7 +112,7 @@ check("VFS storage diagnostics only reads metadata and has an explicit bounded r
   const end = vfs.indexOf("_detectType(", start);
   const reportMethod = start >= 0 && end > start ? vfs.slice(start, end) : "";
   assert.ok(reportMethod.length > 0, "read-only diagnostic method must exist");
-  assert.doesNotMatch(reportMethod, /\\b(?:this\\.)?(?:read|write|append|delete|commitPathsToIndexedDB)\\s*\\(/,
+  assert.doesNotMatch(reportMethod, /\b(?:this\.)?(?:read|write|append|delete|commitPathsToIndexedDB)\s*\(/,
     "diagnostics must not read file content or invoke mutating VFS methods");
   assert.ok(vfs.includes("const VFS_MUTATION_HISTORY_LIMIT = 512"));
   assert.ok(vfs.includes("this._mutationTelemetry.splice(0, this._mutationTelemetry.length - VFS_MUTATION_HISTORY_LIMIT)"),
