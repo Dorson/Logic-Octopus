@@ -156,7 +156,7 @@ export class MemoryRecallIndex {
 /** Iterate the existing blank-line chunks without materializing a second array. */
 export function* iterateMemoryRecallChunks(content) {
   if (typeof content !== "string") return;
-  const separator = /\\n\\s*\\n/g;
+  const separator = /\n\s*\n/g;
   let start = 0;
   let match;
   while ((match = separator.exec(content)) !== null) {
