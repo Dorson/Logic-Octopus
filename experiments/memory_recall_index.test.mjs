@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { MemoryRecallIndex, buildMemoryRecallChunks, loadMemoryRecallFileChunks } from "../src/memory/MemoryRecallIndex.js";
+import { MemoryRecallIndex, buildMemoryRecallChunks, visitMemoryRecallFileChunks } from "../src/memory/MemoryRecallIndex.js";
 
 function makeBits(value) {
   const bits = new Uint32Array(8);
@@ -37,8 +37,10 @@ test("unchanged VFS file versions reuse encoded chunks without reading or encodi
   };
   const encode = () => { encodes++; return makeBits(encodes); };
 
-  const first = await loadMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode);
-  const second = await loadMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode);
+  const first = [];
+  const second = [];
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode, chunk => first.push(chunk));
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode, chunk => second.push(chunk));
 
   assert.equal(reads, 1);
   assert.equal(encodes, 1);
@@ -55,9 +57,11 @@ test("same-size updates with a new VFS modified timestamp rebuild the cache", as
   const vfs = { files, async read() { reads++; return "A historical weekly memory entry for stable exact-version cache validation."; } };
   const encode = () => { encodes++; return makeBits(encodes); };
 
-  const first = await loadMemoryRecallFileChunks(index, vfs, "/memory/week_2026-W51.txt", encode);
+  const first = [];
+  const second = [];
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/week_2026-W51.txt", encode, chunk => first.push(chunk));
   files.set("/memory/week_2026-W51.txt", { modified: 101, size: 80 });
-  const second = await loadMemoryRecallFileChunks(index, vfs, "/memory/week_2026-W51.txt", encode);
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/week_2026-W51.txt", encode, chunk => second.push(chunk));
 
   assert.equal(first[0].bits[0], 1);
   assert.equal(second[0].bits[0], 2);
@@ -73,9 +77,9 @@ test("cache invalidation forces a fresh read even when the metadata version is u
   const vfs = { files, async read() { reads++; return "A compact durable memory record for invalidation testing."; } };
   const encode = () => { encodes++; return makeBits(encodes); };
 
-  await loadMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode);
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode, () => {});
   assert.equal(index.invalidate("/memory/long_term.txt"), true);
-  await loadMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode);
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode, () => {});
 
   assert.equal(reads, 2);
   assert.equal(encodes, 2);
@@ -88,8 +92,8 @@ test("missing VFS version metadata falls back to source reads and is never cache
   const vfs = { files: new Map(), async read() { reads++; return "This archived memory must be read when metadata is unavailable."; } };
   const encode = () => { encodes++; return makeBits(encodes); };
 
-  await loadMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode);
-  await loadMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode);
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode, () => {});
+  await visitMemoryRecallFileChunks(index, vfs, "/memory/logs_2026-12-19.txt", encode, () => {});
 
   assert.equal(reads, 2);
   assert.equal(encodes, 2);
@@ -109,9 +113,11 @@ test("oversized files remain fully queryable but are not truncated into the boun
   };
   const encode = text => makeBits(text.length);
 
-  const result = await loadMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode);
+  const result = [];
+  const total = await visitMemoryRecallFileChunks(index, vfs, "/memory/long_term.txt", encode, chunk => result.push(chunk));
 
-  assert.equal(result.length, 2, "cache limits must not truncate recall candidates");
+  assert.equal(total, 2, "cache limits must not truncate recall candidates");
+  assert.equal(result.length, 2);
   assert.equal(index.getStats().fileCount, 0);
   assert.equal(reads, 1);
 });
@@ -153,8 +159,10 @@ test("a concurrent VFS update prevents caching a stale in-flight read", async ()
       return "This memory was read across a concurrent version change."; 
     }
   };
-  const result = await loadMemoryRecallFileChunks(index, vfs, path, () => makeBits(7));
+  const result = [];
+  const total = await visitMemoryRecallFileChunks(index, vfs, path, () => makeBits(7), chunk => result.push(chunk));
 
+  assert.equal(total, 1);
   assert.equal(result.length, 1);
   assert.equal(index.get(path, "1:70"), null);
   assert.equal(index.getStats().fileCount, 0);
