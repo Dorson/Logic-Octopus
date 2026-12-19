@@ -84,14 +84,27 @@ check("weekly condensation verifies the durable summary before atomic source ret
   assert.ok(condenser.includes("sourceDeltaForWeeklyArchive"),
     "retry must identify already archived source versions and appended tails");
 });
-check("scratchpad compaction is idempotent on retry after a partial commit", () => {
+check("scratchpad compaction verifies the source, long-term copy and replacement before success", () => {
   const compactStart = condenser.indexOf("async compactScratchpad()");
-  const readExisting = condenser.indexOf("const existingLongTerm = await VFS.read(longTermPath)", compactStart);
-  const append = condenser.indexOf("requireVfsMutationSucceeded(", readExisting);
-  const rewrite = condenser.indexOf("requireVfsMutationSucceeded(", append + 1);
-  assert.ok(compactStart >= 0 && readExisting > compactStart && append > readExisting && rewrite > append);
-  assert.ok(condenser.includes("!existingLongTerm.includes(entry)"),
-    "the exact appended entry must be checked before retrying an append");
+  const originalCommit = condenser.indexOf("await durableCommit(path)", compactStart);
+  const markerDelta = condenser.indexOf("sourceDeltaForScratchpad(", originalCommit);
+  const append = condenser.indexOf('await VFS.append(longTermPath, entry)', markerDelta);
+  const longTermCommit = condenser.indexOf("await durableCommit(longTermPath)", append);
+  const conditionalReplace = condenser.indexOf("await VFS.writeIfUnchanged(", longTermCommit);
+  const replacementCommit = condenser.indexOf("await durableCommit(path)", conditionalReplace);
+  const success = condenser.indexOf("Compacted scratchpad. Long-term summary", replacementCommit);
+  assert.ok(compactStart >= 0 && originalCommit > compactStart &&
+    markerDelta > originalCommit && append > markerDelta &&
+    longTermCommit > append && conditionalReplace > longTermCommit &&
+    replacementCommit > conditionalReplace && success > replacementCommit,
+    "scratchpad replacement requires a verified source and long-term commit");
+  assert.ok(condenser.includes("[ACTIVE CONTEXT BACKUP]"),
+    "the complete source snapshot must remain recoverable after ambiguous replacement commits");
+  assert.ok(condenser.includes("VFS.writeIfUnchanged("),
+    "a concurrent scratchpad update must prevent stale conditional replacement");
+  assert.ok(condenser.includes("await durableCommit(path)") &&
+    condenser.includes("The original scratchpad was restored and durably verified"),
+    "failed replacement commits must attempt an exact-snapshot durable rollback");
 });
 check("mutation helper is strict and reports a stable failure code", () => {
   assert.ok(helper.includes("if (result !== true)"));
