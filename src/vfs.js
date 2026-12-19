@@ -273,8 +273,38 @@ export const VFS = {
       a.storageClass.localeCompare(b.storageClass)
     );
 
+    const cacheQueue = Array.isArray(this._cacheQueue) ? this._cacheQueue : [];
+    let residentCacheBytes = 0;
+    let residentCacheFileCount = 0;
+    let metadataOnlyCacheEntryCount = 0;
+    let missingCachePathCount = 0;
+    for (const path of cacheQueue) {
+      const file = this.files.get(path);
+      if (!file) {
+        missingCachePathCount++;
+      } else if (file.content === null || file.content === undefined) {
+        metadataOnlyCacheEntryCount++;
+      } else {
+        residentCacheFileCount++;
+        residentCacheBytes += Number.isFinite(file.size) ? Math.max(0, file.size) : 0;
+      }
+    }
+
     const total = Number.isFinite(this._totalSize) ? this._totalSize : metadataSizeTotal;
     const capacity = VFS_MAX_BYTES;
+    const contentCache = {
+      queuedPathCount: cacheQueue.length,
+      residentFileCount: residentCacheFileCount,
+      metadataOnlyEntryCount: metadataOnlyCacheEntryCount,
+      missingPathCount: missingCachePathCount,
+      trackedBytes: Number.isFinite(this._cacheSize) ? this._cacheSize : 0,
+      residentMetadataBytes: residentCacheBytes,
+      maxBytes: Number.isFinite(this.MAX_CACHE_SIZE) ? this.MAX_CACHE_SIZE : null,
+      remainingTrackedBytes: Number.isFinite(this.MAX_CACHE_SIZE)
+        ? Math.max(0, this.MAX_CACHE_SIZE - this._cacheSize)
+        : null,
+      trackedBytesMatchResidentMetadata: this._cacheSize === residentCacheBytes,
+    };
     const orderedGroups = [...groups.values()].sort((a, b) =>
       b.accountedSize - a.accountedSize ||
       a.storageClass.localeCompare(b.storageClass)
@@ -301,6 +331,7 @@ export const VFS = {
         metadataSizeMatchesTrackedSize: total === metadataSizeTotal,
       },
       fileCount: this.files.size,
+      contentCache,
       fileAge: {
         oldestModified: oldestFile,
         newestModified: newestFile,
