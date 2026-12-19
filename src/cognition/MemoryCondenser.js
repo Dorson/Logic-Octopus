@@ -46,7 +46,7 @@ function findPreviousScratchpadSourceMarker(longTermContent, path) {
   return previous;
 }
 
-function sourceDeltaForScratchpad(path, content, longTermContent) {
+function sourceDeltaForScratchpad(path, content, longTermContent, keepSentences = 5) {
   const marker = scratchpadSourceMarker(path, content);
   if (typeof longTermContent === "string" && longTermContent.includes(marker)) {
     return { marker, content: "", alreadyArchived: true, incremental: false };
@@ -55,15 +55,19 @@ function sourceDeltaForScratchpad(path, content, longTermContent) {
   const previous = findPreviousScratchpadSourceMarker(longTermContent, path);
   if (previous && content.length > previous.size &&
       hashMemoryText(content.slice(0, previous.size)) === previous.hash) {
+    const priorContent = content.slice(0, previous.size);
+    const priorSentences = priorContent.match(/[^.!?\n]+[.!?\n]+/g) || [priorContent];
+    const carryForward = priorSentences.slice(-keepSentences).join(" ");
     return {
       marker,
-      content: content.slice(previous.size),
+      content: [carryForward, content.slice(previous.size)].filter(Boolean).join(" "),
       alreadyArchived: false,
       incremental: true,
     };
   }
   return { marker, content, alreadyArchived: false, incremental: false };
 }
+
 
 
 function findPreviousDailySourceMarker(weeklyContent, path) {
