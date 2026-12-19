@@ -168,6 +168,49 @@ test("a concurrent VFS update prevents caching a stale in-flight read", async ()
   assert.equal(index.getStats().fileCount, 0);
 });
 
+test("full-archive scans do not evict a warm file to admit the next cold file", async () => {
+  const index = new MemoryRecallIndex({ maxFiles: 1, maxChunks: 10, maxBytes: 4096 });
+  const files = new Map([
+    ["/memory/recent.txt", { modified: 20, size: 90 }],
+    ["/memory/older.txt", { modified: 10, size: 90 }]
+  ]);
+  let recentReads = 0;
+  let olderReads = 0;
+  const vfs = {
+    files,
+    async read(path) {
+      if (path === "/memory/recent.txt") {
+        recentReads++;
+        return "A recent memory entry with enough words to be indexed and retrieved.";
+      }
+      olderReads++;
+      return "An older memory entry with enough words to be indexed and retrieved.";
+    }
+  };
+  const encode = () => makeBits(7);
+  const visit = (path) => visitMemoryRecallFileChunks(index, vfs, path, encode, () => {});
+
+  // Simulate production's recent-first cache admission order.
+  await visit("/memory/recent.txt");
+  await visit("/memory/older.txt");
+  await visit("/memory/recent.txt");
+  await visit("/memory/older.txt");
+
+  assert.equal(recentReads, 1, "the admitted recent working set should remain cached");
+  assert.equal(olderReads, 3, "the overflow file remains queryable without displacing the cache");
+  assert.equal(index.getStats().fileCount, 1);
+  assert.ok(index.get("/memory/recent.txt", "20:90"));
+  assert.equal(index.get("/memory/older.txt", "10:90"), null);
+});
+
+test("production recall scan prioritizes recent file cache admission but preserves source-order tie breaks", async () => {
+  const logicTools = await readFile(new URL("../src/tools/LogicTools.js", import.meta.url), "utf8");
+  assert.match(logicTools, /const cachePriorityFiles = \[\.\.\.memoryFiles\]\.sort/);
+  assert.match(logicTools, /return bTime - aTime \|\| sourceFileOrder\.get\(a\) - sourceFileOrder\.get\(b\)/);
+  assert.match(logicTools, /sourceOrder < existing\.sourceOrder/);
+  assert.match(logicTools, /index\.set\(path, version, cacheCandidate, \{ evict: false \}\)/);
+});
+
 test("bit_recall_memory includes daily logs and invalidates/prunes cache paths", async () => {
   const logicTools = await readFile(new URL("../src/tools/LogicTools.js", import.meta.url), "utf8");
   assert.match(logicTools, /VFS\.list\("\/memory\/logs_"\)/);
