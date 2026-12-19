@@ -57,6 +57,25 @@ function classifyVfsStoragePath(path) {
   return "user_or_unclassified";
 }
 
+function vfsDailyLogWeekKey(path) {
+  const match = typeof path === "string"
+    ? path.match(/^\\/memory\\/logs_(\\d{4}-\\d{2}-\\d{2})\\.txt$/)
+    : null;
+  if (!match) return null;
+  const sourceDate = new Date(match[1]);
+  if (Number.isNaN(sourceDate.getTime())) return null;
+  const groupingYear = sourceDate.getFullYear();
+  const isoDate = new Date(Date.UTC(
+    sourceDate.getFullYear(),
+    sourceDate.getMonth(),
+    sourceDate.getDate(),
+  ));
+  isoDate.setUTCDate(isoDate.getUTCDate() + 4 - (isoDate.getUTCDay() || 7));
+  const yearStart = new Date(Date.UTC(isoDate.getUTCFullYear(), 0, 1));
+  const weekNumber = Math.ceil(((isoDate - yearStart) / 86400000 + 1) / 7);
+  return groupingYear + "-W" + weekNumber;
+}
+
 export const VFS = {
   files: new Map(), // path -> { path, type, created, modified, size, content? }
   _cacheQueue: [], // paths in LRU order
@@ -115,6 +134,8 @@ export const VFS = {
     let weeklyFiles = 0;
     let oldestDaily = null;
     let newestDaily = null;
+    const dailyWeekGroups = new Map();
+    const weeklyArchiveKeys = new Set();
 
     for (const [path, file] of this.files.entries()) {
       const storageClass = classifyVfsStoragePath(path);
@@ -151,8 +172,30 @@ export const VFS = {
           if (!oldestDaily || modified < oldestDaily.modified) oldestDaily = { path, modified };
           if (!newestDaily || modified > newestDaily.modified) newestDaily = { path, modified };
         }
+        const weekKey = vfsDailyLogWeekKey(path);
+        if (weekKey) {
+          let week = dailyWeekGroups.get(weekKey);
+          if (!week) {
+            week = {
+              weekKey,
+              dailyFileCount: 0,
+              oldestModified: null,
+              newestModified: null,
+            };
+            dailyWeekGroups.set(weekKey, week);
+          }
+          week.dailyFileCount++;
+          if (modified !== null) {
+            week.oldestModified = week.oldestModified === null
+              ? modified : Math.min(week.oldestModified, modified);
+            week.newestModified = week.newestModified === null
+              ? modified : Math.max(week.newestModified, modified);
+          }
+        }
       } else if (storageClass === "episodic_weekly") {
         weeklyFiles++;
+        const weeklyMatch = path.match(/^\\/memory\\/week_(\\d{4}-W\\d+)\\.txt$/);
+        if (weeklyMatch) weeklyArchiveKeys.add(weeklyMatch[1]);
       }
 
       allFiles.push({
@@ -226,6 +269,13 @@ export const VFS = {
     const largestFiles = allFiles
       .sort((a, b) => b.accountedSize - a.accountedSize || a.path.localeCompare(b.path))
       .slice(0, topLimit);
+    const dailyLogWeeks = [...dailyWeekGroups.values()]
+      .map(week => ({
+        ...week,
+        weeklyArchiveExists: weeklyArchiveKeys.has(week.weekKey),
+        belowThreeDailyFiles: week.dailyFileCount < 3,
+      }))
+      .sort((a, b) => a.weekKey.localeCompare(b.weekKey));
 
     return {
       generatedAt: now,
@@ -251,6 +301,10 @@ export const VFS = {
         weeklyFileCount: weeklyFiles,
         oldestDaily,
         newestDaily,
+        dailyLogWeeks,
+        weeksBelowThreeDailyFiles: dailyLogWeeks.filter(week => week.belowThreeDailyFiles).length,
+        weeksWithWeeklyArchiveAndRemainingDailyFiles:
+          dailyLogWeeks.filter(week => week.weeklyArchiveExists).length,
       },
       recentMutations: {
         windowMs,
