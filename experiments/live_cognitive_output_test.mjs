@@ -777,6 +777,66 @@ try {
     counts[event.type] = (counts[event.type] || 0) + 1;
     return counts;
   }, {});
+  const policyEvents = capture.cognitivePolicy.policyEvaluations;
+  const selectedTaskCounts = capture.cognitivePolicy.selectedTasks.reduce((counts, event) => {
+    counts[event.type] = (counts[event.type] || 0) + 1;
+    return counts;
+  }, {});
+  const selectedTaskRanks = policyEvents.map(event => {
+    const ordered = [...event.candidates].filter(candidate => Number.isFinite(candidate.score))
+      .sort((a, b) => b.score - a.score);
+    const rank = ordered.findIndex(candidate => candidate.type === event.selectedType);
+    return rank < 0 ? null : rank + 1;
+  }).filter(Number.isFinite);
+  const mean = values => values.length
+    ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4))
+    : null;
+  const activeGoalCounts = policyEvents.map(event => event.activeGoals.length);
+  const noGoalPolicyEvents = policyEvents.filter(event => event.activeGoals.length === 0);
+  const goalAdmissions = capture.cognitivePolicy.goalAdmissions;
+  const admittedGoals = goalAdmissions.filter(event => event.admitted);
+  const admittedGoalSimilarities = admittedGoals.flatMap(event =>
+    event.addedGoals.map(goal => goal.contextSimilarity).filter(Number.isFinite)
+  );
+  const lowResonanceAdmissions = admittedGoals.filter(event =>
+    event.addedGoals.some(goal =>
+      Number.isFinite(goal.contextSimilarity) && goal.contextSimilarity < 0.25
+    )
+  ).length;
+  const cognitivePolicySummary = {
+    policyEvaluationCount: policyEvents.length,
+    selectedTaskCounts,
+    selectionMeanScoreRank: mean(selectedTaskRanks),
+    selectedBestScoringCandidateRate: selectedTaskRanks.length
+      ? Number((selectedTaskRanks.filter(rank => rank === 1).length / selectedTaskRanks.length).toFixed(4))
+      : null,
+    noGoalPolicyEventCount: noGoalPolicyEvents.length,
+    noGoalSelectedTaskCounts: noGoalPolicyEvents.reduce((counts, event) => {
+      counts[event.selectedType] = (counts[event.selectedType] || 0) + 1;
+      return counts;
+    }, {}),
+    meanCuriosityAtSelection: mean(policyEvents.map(event => event.state.curiosity).filter(Number.isFinite)),
+    meanBoredomAtSelection: mean(policyEvents.map(event => event.state.boredom).filter(Number.isFinite)),
+    meanGoalCountAtSelection: mean(activeGoalCounts),
+    gapScanCount: capture.cognitivePolicy.gapScans.length,
+    hypothesisGenerationCount: capture.cognitivePolicy.hypothesisGenerations.length,
+    goalAdmissionAttempts: goalAdmissions.length,
+    admittedGoalCount: admittedGoals.length,
+    rejectedGoalCount: goalAdmissions.length - admittedGoals.length,
+    admittedGoalDriveCounts: admittedGoals.reduce((counts, event) => {
+      const key = event.drive || "(none)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
+    lowResonanceAdmissions,
+    actionStreamOutcomeCount: capture.cognitivePolicy.actionStreamOutcomes.length,
+    actionStreamExecutedCount: capture.cognitivePolicy.actionStreamOutcomes.filter(event =>
+      event.result?.executed === true
+    ).length,
+    hookAvailability: capture.cognitivePolicy.hookAvailability,
+    droppedEvents: capture.cognitivePolicy.droppedEvents,
+  };
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const pendingVerification = capture.sysLog.filter(event => event.type === "VERIFY_PENDING");
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
@@ -809,6 +869,7 @@ try {
       thoughtChainCount: thoughtChains.length,
       thoughtChainSamples: thoughtChains.slice(-20),
       cognitivePolicy: capture.cognitivePolicy,
+      cognitivePolicySummary,
       verifyPendingCount: pendingVerification.length,
       internalSupportCount: supportEvents.length,
       internalRefutationCount: refutationEvents.length,
