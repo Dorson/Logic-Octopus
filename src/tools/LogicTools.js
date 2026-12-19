@@ -13,7 +13,7 @@ import { CascadingBeliefPropagator } from "../intel/CascadingBeliefPropagator.js
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
-import { MemoryRecallIndex, loadMemoryRecallFileChunks } from "../memory/MemoryRecallIndex.js";
+import { MemoryRecallIndex, visitMemoryRecallFileChunks } from "../memory/MemoryRecallIndex.js";
 
 const memoryRecallIndex = new MemoryRecallIndex();
 
@@ -2780,35 +2780,35 @@ export function registerLogicTools(forge) {
           }
         };
 
-        const chunks = [];
+        // Keep only the best three while visiting chunks; no full-archive result array.
+        const topChunks = [];
+        let totalChunkCount = 0;
         for (const file of memoryFiles) {
-          const fileChunks = await loadMemoryRecallFileChunks(
+          totalChunkCount += await visitMemoryRecallFileChunks(
             memoryRecallIndex,
             VFS,
             file,
             encodeMemoryText,
+            chunk => {
+              const overlap = Bitwise.popcount256And(chunk.bits, 0, targetSDR.b, 0);
+              if (overlap <= 5) return;
+
+              const candidate = { file, text: chunk.text, overlap };
+              // Insert only before a strictly lower score, preserving stable ties.
+              const insertAt = topChunks.findIndex(existing => overlap > existing.overlap);
+              if (insertAt >= 0) {
+                topChunks.splice(insertAt, 0, candidate);
+              } else if (topChunks.length < 3) {
+                topChunks.push(candidate);
+              }
+              if (topChunks.length > 3) topChunks.pop();
+            },
           );
-          for (const chunk of fileChunks) {
-            chunks.push({ file, text: chunk.text, bits: chunk.bits });
-          }
         }
 
-        if (chunks.length === 0) {
+        if (totalChunkCount === 0) {
           return "No memories found in storage.";
         }
-
-        // Preserve the established SDR overlap threshold and top-three ranking.
-        const scoredChunks = [];
-        for (const chunk of chunks) {
-          const overlap = Bitwise.popcount256And(chunk.bits, 0, targetSDR.b, 0);
-          if (overlap > 5) {
-            scoredChunks.push({ ...chunk, overlap });
-          }
-        }
-
-        scoredChunks.sort((a, b) => b.overlap - a.overlap);
-        const topChunks = scoredChunks.slice(0, 3);
-
         if (topChunks.length === 0) {
           return "No relevant memories found for the current context.";
         }
