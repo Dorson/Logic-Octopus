@@ -55,6 +55,14 @@ const FLAG_BLF = 1,
   FLAG_SYN_SENTENCE = 64,
   FLAG_SYN_PARA = 128;
 
+// An autonomous curiosity goal becomes actionable only when its own stored
+// semantic representation resonates with the live context or an explicit
+// user-task goal. The 0.25 floor is calibrated from the current-main browser
+// trace: all 15 admitted off-task goals scored below 0.19.
+const MIN_AUTONOMOUS_GAP_CONTEXT_SIMILARITY = 0.25;
+const MIN_CURIOSITY_FOR_RANDOM_GAP_SCAN = 0.35;
+const GAP_ALIGNMENT_LOG_INTERVAL_MS = 10_000;
+
 export class CognitionManager {
   constructor(agent) {
     this.agent = agent;
@@ -81,6 +89,7 @@ export class CognitionManager {
     this._isExecutingTask = false;
     this._lastTaskExecutionTime = 0;
     this._lastGapScanTime = -Infinity;
+    this._lastGapAlignmentLogTime = -Infinity;
     this._lastPlasticityTime = -Infinity;
     this._gapScanOffset = 0;
     this._preConflictEntropy = null;
@@ -426,8 +435,16 @@ export class CognitionManager {
 
     const now = performance.now();
 
-    // Autonomous Curiosity-Driven Goal Selection (wall-clock gated to avoid starving UI loop when curiosity > 0.9)
-    if ((now - this._lastGapScanTime) >= 1500 && (RNG.next() < 0.05 || a.curiosity > 0.9)) {
+    // Autonomous gap scans retain a bounded random probe when curiosity is
+    // healthy, and become eager only at very high curiosity. A saturated
+    // boredom value must not keep launching random gap scans after curiosity
+    // has collapsed.
+    const curiosityForagingEligible =
+      Number.isFinite(a.curiosity) &&
+      a.curiosity >= MIN_CURIOSITY_FOR_RANDOM_GAP_SCAN;
+    const curiosityGapProbeRequested = curiosityForagingEligible &&
+      (a.curiosity > 0.9 || RNG.next() < 0.05);
+    if ((now - this._lastGapScanTime) >= 1500 && curiosityGapProbeRequested) {
       this._lastGapScanTime = now;
       this._identifyLogicalGaps();
     }
@@ -1548,6 +1565,64 @@ export class CognitionManager {
     }
   }
 
+  /**
+   * Scores an autonomous gap-goal description against the live dialogue
+   * context and any active explicit user-task goal. Uses the same SDR.simHash
+   * representation that GoalManager.addGoal stores, so the threshold is
+   * directly comparable with the measured goal.contextSimilarity telemetry.
+   *
+   * @returns {number|null} Best cosine resonance, or null when no usable anchor exists.
+   */
+  _getCuriosityGapContextSimilarity(description) {
+    const a = this.agent;
+    if (typeof description !== "string" || !description.trim()) return null;
+
+    const anchors = [];
+    const seen = new Set();
+    const addAnchor = (candidate) => {
+      if (!candidate?.b || seen.has(candidate)) return;
+      if (Bitwise.popcount(candidate.b) < 8) return;
+      seen.add(candidate);
+      anchors.push(candidate);
+    };
+
+    addAnchor(a?.ctxSDR);
+    addAnchor(a?.workingMemory?.contextSDR);
+
+    const goalManager = a?.metaprocess?.goalManager || a?.goalManager;
+    const explicitTaskGoals = (goalManager?.goals || [])
+      .filter((goal) =>
+        goal &&
+        !goal.suspended &&
+        goal.isExplicitUserTask === true &&
+        goal.sdr?.b
+      )
+      .sort((left, right) => (right.priority || 0) - (left.priority || 0));
+
+    for (const goal of explicitTaskGoals.slice(0, 3)) {
+      addAnchor(goal.sdr);
+    }
+
+    if (anchors.length === 0) return null;
+
+    const candidateSDR = SDR.simHash(description);
+    if (!candidateSDR) return null;
+
+    let bestSimilarity = -Infinity;
+    try {
+      for (const anchor of anchors) {
+        const similarity = candidateSDR.cosine(anchor);
+        if (Number.isFinite(similarity) && similarity > bestSimilarity) {
+          bestSimilarity = similarity;
+        }
+      }
+    } finally {
+      SDR.release(candidateSDR);
+    }
+
+    return Number.isFinite(bestSimilarity) ? bestSimilarity : null;
+  },
+
   _identifyLogicalGaps() {
     const a = this.agent;
     if (!a.graph || a.graph.nodes.size === 0) return;
@@ -1639,23 +1714,76 @@ export class CognitionManager {
 
     if (candidateGaps.length > 0) {
       candidateGaps.sort((x, y) => y.score - x.score);
-      const topGap = candidateGaps[0].node;
-      const voidPrefix = candidateGaps[0].isBetti1Void ? "Topological Betti-1 Void Exploration: " : "";
-      const goal = `${voidPrefix}Explore logical context for [${topGap.lbl}]`;
-      if (a.metaprocess?.goalManager && !a.metaprocess.goalManager.goals.some((g) => g.desc === goal)) {
+
+      const goalManager = a.metaprocess?.goalManager || a.goalManager;
+      if (!goalManager || typeof goalManager.addGoal !== "function") return;
+
+      // A structurally interesting node is not automatically relevant to the
+      // active mind. Search a bounded top set in score order and select the
+      // highest-scoring candidate whose exact stored goal SDR resonates with
+      // the live context or an explicit user-task goal.
+      let selectedGap = null;
+      let selectedGoal = null;
+      let selectedContextSimilarity = null;
+      const candidatesToCheck = candidateGaps.slice(0, 32);
+
+      for (const candidate of candidatesToCheck) {
+        const voidPrefix = candidate.isBetti1Void
+          ? "Topological Betti-1 Void Exploration: "
+          : "";
+        const candidateGoal =
+          `${voidPrefix}Explore logical context for [${candidate.node.lbl}]`;
+        const contextSimilarity =
+          this._getCuriosityGapContextSimilarity(candidateGoal);
+
+        if (
+          Number.isFinite(contextSimilarity) &&
+          contextSimilarity >= MIN_AUTONOMOUS_GAP_CONTEXT_SIMILARITY
+        ) {
+          selectedGap = candidate;
+          selectedGoal = candidateGoal;
+          selectedContextSimilarity = contextSimilarity;
+          break;
+        }
+      }
+
+      if (!selectedGap) {
+        const now = Date.now();
+        if (now - this._lastGapAlignmentLogTime >= GAP_ALIGNMENT_LOG_INTERVAL_MS) {
+          this._lastGapAlignmentLogTime = now;
+          UI.log(
+            "OBS",
+            "Autonomous gap held as an unverified frontier: no candidate in the bounded top set resonated with the live context or an explicit user task.",
+          );
+        }
+        return;
+      }
+
+      if (!goalManager.goals.some((g) => g.desc === selectedGoal)) {
+        const priority = Math.min(1.0, (selectedGap.node.act || 0.5) + 0.25);
+
+        // Mark gap-derived goals as synthetic internal curiosity. They are
+        // actionable only after relevance admission and must not be ingested
+        // back into the knowledge graph as external user facts.
         Promise.resolve(
-          a.metaprocess.goalManager.addGoal(goal, Math.min(1.0, (topGap.act || 0.5) + 0.25))
+          goalManager.addGoal(selectedGoal, priority, {
+            drive: "internal_curiosity_gap",
+            commitment: "OPEN_MINDED",
+          }),
         ).then((admittedGoalId) => {
           if (!admittedGoalId) return;
           if (a.actionStream) {
-            const grounded = a.actionStream.groundGoalToAction(goal, topGap.sdr);
+            const grounded = a.actionStream.groundGoalToAction(
+              selectedGoal,
+              selectedGap.node.sdr,
+            );
             if (grounded && grounded.tool) {
-              a.metaprocess.goalManager.enqueueTask(goal, grounded.tool, grounded.args);
+              goalManager.enqueueTask(selectedGoal, grounded.tool, grounded.args);
             }
           }
           UI.log(
             "ACT",
-            `Curiosity-Driven Goal: ${goal} (Score: ${candidateGaps[0].score.toFixed(2)})`,
+            `Context-aligned curiosity goal: ${selectedGoal} (Gap score: ${selectedGap.score.toFixed(2)}, context resonance: ${selectedContextSimilarity.toFixed(3)}).`,
           );
           a.curiosity = Math.min(1, a.curiosity + 0.1);
         }).catch(() => {});
