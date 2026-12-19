@@ -307,9 +307,42 @@ export const MemoryCondenser = {
   async compactScratchpad() {
     if (this._isCompacting) return "Compaction already in progress.";
     this._isCompacting = true;
+    const path = "/memory/scratchpad.txt";
+    const longTermPath = "/memory/long_term.txt";
+
+    const durableCommit = async targetPath => {
+      if (typeof VFS.commitPathsToIndexedDB !== "function") {
+        throw new Error("VFS strict IndexedDB commit API is unavailable");
+      }
+      const result = await VFS.commitPathsToIndexedDB([targetPath]);
+      if (result?.status !== "COMMITTED" ||
+          result?.storage !== "INDEXEDDB" ||
+          !Array.isArray(result.paths) ||
+          !result.paths.includes(targetPath)) {
+        throw new Error("No verified IndexedDB commit acknowledgement for " + targetPath);
+      }
+      return result;
+    };
+
     try {
-      const path = "/memory/scratchpad.txt";
       const content = await VFS.read(path);
+      if (typeof content !== "string" || !content) {
+        return "Scratchpad is empty or unavailable; no compaction performed.";
+      }
+
+      const sourceFile = VFS.files?.get(path);
+      if (!sourceFile ||
+          !Number.isFinite(sourceFile.modified) ||
+          !Number.isFinite(sourceFile.size) ||
+          sourceFile.size !== content.length ||
+          sourceFile.content !== content) {
+        return "Scratchpad changed while its source snapshot was being read; retained for retry.";
+      }
+      const sourceSnapshot = {
+        modified: sourceFile.modified,
+        size: sourceFile.size,
+        content,
+      };
 
       // Step 103: Dynamic Memory Condensation Thresholds
       let minLength = 1000;
@@ -317,51 +350,80 @@ export const MemoryCondenser = {
       let keepSentences = 5;
 
       if (currentEntropy > 0.7) {
-        // High stress: compact sooner, keep less context
         minLength = 500;
         minSentences = 5;
         keepSentences = 2;
       } else if (currentEntropy < 0.3) {
-        // Low stress: wait longer, keep more context
         minLength = 2000;
         minSentences = 15;
         keepSentences = 8;
       }
 
-      if (!content || content.length < minLength)
-        return `Scratchpad too small to compact (needs ${minLength} chars).`;
+      const currentSentences = content.match(/[^.!?]+[.!?]+/g) || [content];
+      const activeContext = currentSentences.slice(-keepSentences).join(" ");
+      const existingLongTerm = await VFS.read(longTermPath);
+      if (existingLongTerm !== null && typeof existingLongTerm !== "string") {
+        return "Long-term memory is not readable text; scratchpad retained.";
+      }
 
-      const sentences = content.match(/[^.!?]+[.!?]+/g) || [content];
-      if (sentences.length < minSentences)
-        return `Scratchpad has too few sentences (needs ${minSentences}).`;
-
-      // Keep last N sentences as active context
-      const activeContext = sentences.slice(-keepSentences).join(" ");
-      const toSummarize = sentences.slice(0, -keepSentences).join(" ");
-
-      // Summarize older content
-      const sentencesToSummarize = toSummarize.match(/[^.!?]+[.!?]+/g) || [
-        toSummarize,
-      ];
-      const scored = sentencesToSummarize.map((s) => {
-        const trimmed = s.trim();
-        return { s: trimmed, score: this.scoreSentence(trimmed) };
-      });
-      const summary = this.generateSummaryFromScored(
-        scored,
-        "COMPACTED THOUGHTS",
-        sentencesToSummarize.length,
+      const delta = sourceDeltaForScratchpad(
+        path,
+        content,
+        existingLongTerm,
+        keepSentences,
       );
 
-      // Append summary to long_term.txt
-      const longTermPath = "/memory/long_term.txt";
-      const timestamp = new Date().toISOString().split("T")[0];
-      const entry = `\n\n--- ${timestamp} ---\n${summary}`;
+      let summary = "";
+      let marker = delta.marker;
+      let shouldAppendSummary = !delta.alreadyArchived;
+      if (shouldAppendSummary) {
+        if (content.length < minLength) {
+          return "Scratchpad too small to compact (needs " + minLength + " chars).";
+        }
 
-      // A retry after a successful long-term append but a failed scratchpad
-      // replacement must not append the same compaction twice.
-      const existingLongTerm = await VFS.read(longTermPath);
-      if (typeof existingLongTerm !== "string" || !existingLongTerm.includes(entry)) {
+        // For an append-only update, carry the previous active tail forward.
+        // Some of that tail may now have fallen out of the current active window;
+        // it must be summarized with the newly appended sentences rather than lost.
+        const candidateSentences = delta.content.match(/[^.!?]+[.!?]+/g) || [delta.content];
+        if (candidateSentences.length < minSentences) {
+          return "Scratchpad has too few new sentences to compact (needs " +
+            minSentences + "); original content retained.";
+        }
+
+        const sentencesToSummarize = candidateSentences
+          .slice(0, -keepSentences)
+          .map(sentence => sentence.trim())
+          .filter(Boolean);
+        if (sentencesToSummarize.length === 0) {
+          return "No older scratchpad sentences are ready to compact; original content retained.";
+        }
+
+        const scored = sentencesToSummarize.map(sentence => ({
+          s: sentence,
+          score: this.scoreSentence(sentence),
+        }));
+        summary = this.generateSummaryFromScored(
+          scored,
+          "COMPACTED THOUGHTS",
+          sentencesToSummarize.length,
+        );
+        if (typeof summary !== "string" || !summary.trim()) {
+          return "Scratchpad summary was empty; original content retained.";
+        }
+      }
+
+      // First make the exact original scratchpad snapshot durable. This provides
+      // a known-good recovery point before any summary or replacement is staged.
+      await durableCommit(path);
+
+      if (shouldAppendSummary) {
+        const timestamp = new Date().toISOString().split("T")[0];
+        // Store the active tail verbatim as well as the older-content summary.
+        // If a later replacement commit has an ambiguous outcome, the complete
+        // source snapshot remains represented in durable long-term memory.
+        const entry = "\n\n--- " + timestamp + " ---\n" +
+          marker + "\n[COMPACTED SUMMARY]\n" + summary.trim() +
+          "\n[ACTIVE CONTEXT BACKUP]\n" + activeContext + "\n";
         requireVfsMutationSucceeded(
           await VFS.append(longTermPath, entry),
           "append",
@@ -369,26 +431,91 @@ export const MemoryCondenser = {
         );
       }
 
-      // Keep the original scratchpad unless the long-term copy is stored and
-      // the compacted replacement can also be committed successfully.
-      requireVfsMutationSucceeded(
-        await VFS.write(path, `[Context Preserved]: ${activeContext}`),
-        "write",
+      // Even if a previous attempt left the marker in the in-memory VFS, this
+      // strict commit verifies that the long-term copy is really in IndexedDB
+      // before touching the scratchpad source.
+      await durableCommit(longTermPath);
+
+      const replacement = "[Context Preserved]: " + activeContext;
+      if (typeof VFS.writeIfUnchanged !== "function") {
+        throw new Error("VFS conditional snapshot replacement API is unavailable");
+      }
+      const replaced = await VFS.writeIfUnchanged(
         path,
+        sourceSnapshot,
+        replacement,
       );
+      if (replaced !== true) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "Scratchpad summary is durably stored, but the source changed before replacement; original/new content was retained.",
+        });
+        return "Summary saved durably, but scratchpad changed during compaction; source content was retained for retry.";
+      }
+
+      const replacementFile = VFS.files?.get(path);
+      if (!replacementFile ||
+          replacementFile.content !== replacement ||
+          !Number.isFinite(replacementFile.modified) ||
+          !Number.isFinite(replacementFile.size)) {
+        throw new Error("Conditional scratchpad replacement snapshot is unavailable");
+      }
+      const replacementSnapshot = {
+        modified: replacementFile.modified,
+        size: replacementFile.size,
+        content: replacement,
+      };
+
+      try {
+        await durableCommit(path);
+      } catch (commitError) {
+        // Best-effort rollback only if the staged replacement is still exactly
+        // current. A concurrent append must never be overwritten by rollback.
+        let rollbackMessage = "The compacted scratchpad replacement was not verified.";
+        try {
+          const restored = await VFS.writeIfUnchanged(
+            path,
+            replacementSnapshot,
+            content,
+          );
+          if (restored === true) {
+            await durableCommit(path);
+            rollbackMessage = "The original scratchpad was restored and durably verified.";
+          } else {
+            rollbackMessage = "A concurrent scratchpad update prevented rollback; the newer content was left untouched.";
+          }
+        } catch (rollbackError) {
+          rollbackMessage = "Rollback could not be durably verified. The complete original snapshot remains backed up in long-term memory. " +
+            String(rollbackError?.message || rollbackError).slice(0, 160);
+        }
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "Scratchpad replacement commit failed: " +
+            String(commitError?.message || commitError).slice(0, 160) +
+            " " + rollbackMessage,
+        });
+        return "Long-term summary is durably preserved, but scratchpad replacement failed. " + rollbackMessage;
+      }
 
       bus.emit("SYS_LOG", {
         type: "MEM",
-        msg: `Compacted scratchpad. Moved summary to ${longTermPath}.`,
+        msg: "Compacted scratchpad after verified long-term and source commits.",
       });
-
-      // Step 106: Swarm-Level Memory Synchronization
-      bus.emit("SWARM_BROADCAST_MEMORY", {
-        summary,
-        type: "COMPACTED_THOUGHTS",
+      if (shouldAppendSummary) {
+        bus.emit("SWARM_BROADCAST_MEMORY", {
+          summary,
+          type: "COMPACTED_THOUGHTS",
+        });
+      }
+      return "Compacted scratchpad. Long-term summary and preserved context were committed and verified in IndexedDB.";
+    } catch (error) {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: "MemoryCondenser scratchpad compaction was not completed: " +
+          String(error?.message || error).slice(0, 200),
       });
-
-      return `Compacted scratchpad. Saved summary to ${longTermPath}.`;
+      return "Scratchpad compaction was not completed; source content was retained. " +
+        String(error?.message || error).slice(0, 160);
     } finally {
       this._isCompacting = false;
     }
