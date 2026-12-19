@@ -700,38 +700,16 @@ export const VFS = {
    */
   async deleteIfUnchanged(path, expected) {
     if (typeof path !== "string" || !path ||
-        !expected || typeof expected !== "object" ||
-        !Number.isFinite(expected.modified) ||
-        !Number.isFinite(expected.size) ||
-        !Object.prototype.hasOwnProperty.call(expected, "content")) {
+        !expected || typeof expected !== "object") {
       throw new TypeError("deleteIfUnchanged requires a path and exact file snapshot");
     }
-
-    const release = await this._acquireLock(path);
-    try {
-      const file = this.files.get(path);
-      if (!file ||
-          file.modified !== expected.modified ||
-          file.size !== expected.size ||
-          !sameVfsContent(file.content, expected.content)) {
-        return false;
-      }
-
-      if (!this.files.delete(path)) return false;
-
-      this._totalSize = Math.max(0, this._totalSize - file.size);
-      const cacheIndex = this._cacheQueue.indexOf(path);
-      if (cacheIndex !== -1) {
-        this._cacheQueue.splice(cacheIndex, 1);
-        this._cacheSize = Math.max(0, this._cacheSize - file.size);
-      }
-      this._cleanSemanticIndex(path);
-      this._dirtySet.add(path);
-      this.scheduleSave();
-      return true;
-    } finally {
-      release();
-    }
+    const result = await this.deleteManyIfUnchanged([{
+      path,
+      modified: expected.modified,
+      size: expected.size,
+      content: expected.content,
+    }]);
+    return Array.isArray(result?.deleted) && result.deleted.includes(path);
   },
 
   /**
