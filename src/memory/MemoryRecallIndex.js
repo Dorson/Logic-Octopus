@@ -3,10 +3,6 @@ const DEFAULT_MAX_CHUNKS = 4096;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
 const SDR_WORD_COUNT = 8;
 
-function estimateChunkBytes(chunk) {
-  return chunk.text.length * 2 + chunk.bits.byteLength + 64;
-}
-
 function getFileVersion(metadata) {
   if (!metadata || !Number.isFinite(metadata.modified) || !Number.isFinite(metadata.size)) {
     return null;
