@@ -128,6 +128,7 @@ try {
   });
 
   const navigationStart = performance.now();
+  const harnessStartedAt = Date.now();
   const response = await page.goto(TARGET_URL, { waitUntil: "domcontentloaded", timeout: 90_000 });
   if (!response || response.status() >= 400) {
     throw new Error("Local test preview navigation failed: HTTP " + (response?.status() ?? "no response"));
