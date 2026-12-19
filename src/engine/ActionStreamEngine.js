@@ -4,6 +4,7 @@ import { ToolForge } from "../ToolForge.js";
 import { Sys, RNG, Bitwise } from "../utils.js";
 import { bus } from "../bus.js";
 import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { ThoughtLogger } from "../cognition/ThoughtLogger.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 import {
@@ -817,7 +818,11 @@ export class ActionStreamEngine {
       const outcomeSummary = `\n[${timestamp}] COMPLETED GOAL: "${goal.desc}"\nAction: [${finalTask.tool} ${finalTask.args || ""}]\nOutcome: ${resultStr.slice(0, 240)}\n---\n`;
       
       // 1. Append human-scannable summary to /memory/scratchpad.txt
-      await VFS.append("/memory/scratchpad.txt", outcomeSummary);
+      requireVfsMutationSucceeded(
+        await VFS.append("/memory/scratchpad.txt", outcomeSummary),
+        "append",
+        "/memory/scratchpad.txt",
+      );
 
       // 2. Append machine-readable structured JSON artifact to /memory/artifacts.json
       let artifacts = [];
@@ -839,7 +844,11 @@ export class ActionStreamEngine {
         outcome: resultStr.slice(0, 500)
       });
       if (artifacts.length > 50) artifacts.shift();
-      await VFS.write("/memory/artifacts.json", JSON.stringify(artifacts, null, 2));
+      requireVfsMutationSucceeded(
+        await VFS.write("/memory/artifacts.json", JSON.stringify(artifacts, null, 2)),
+        "write",
+        "/memory/artifacts.json",
+      );
 
       // 3. Log to thought logger
       await ThoughtLogger.appendThought(
