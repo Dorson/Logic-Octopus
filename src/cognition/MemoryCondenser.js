@@ -23,6 +23,49 @@ function dailySourceMarker(path, content) {
   return `<!-- LOGIC_OCTOPUS_DAILY_SOURCE|${encodeURIComponent(path)}|${content.length}|${hashMemoryText(content)} -->`;
 }
 
+
+function scratchpadSourceMarker(path, content) {
+  return "<!-- LOGIC_OCTOPUS_SCRATCHPAD_SOURCE|" +
+    encodeURIComponent(path) + "|" + content.length + "|" +
+    hashMemoryText(content) + " -->";
+}
+
+function findPreviousScratchpadSourceMarker(longTermContent, path) {
+  if (typeof longTermContent !== "string") return null;
+  const prefix = "<!-- LOGIC_OCTOPUS_SCRATCHPAD_SOURCE|" + encodeURIComponent(path) + "|";
+  let previous = null;
+  for (const part of longTermContent.split(prefix).slice(1)) {
+    const fields = part.split("|", 2);
+    const size = Number(fields[0]);
+    const hashMatch = typeof fields[1] === "string" ? fields[1].match(/^([a-f0-9]{16}) -->/) : null;
+    if (Number.isSafeInteger(size) && hashMatch &&
+        (!previous || size > previous.size)) {
+      previous = { size, hash: hashMatch[1] };
+    }
+  }
+  return previous;
+}
+
+function sourceDeltaForScratchpad(path, content, longTermContent) {
+  const marker = scratchpadSourceMarker(path, content);
+  if (typeof longTermContent === "string" && longTermContent.includes(marker)) {
+    return { marker, content: "", alreadyArchived: true, incremental: false };
+  }
+
+  const previous = findPreviousScratchpadSourceMarker(longTermContent, path);
+  if (previous && content.length > previous.size &&
+      hashMemoryText(content.slice(0, previous.size)) === previous.hash) {
+    return {
+      marker,
+      content: content.slice(previous.size),
+      alreadyArchived: false,
+      incremental: true,
+    };
+  }
+  return { marker, content, alreadyArchived: false, incremental: false };
+}
+
+
 function findPreviousDailySourceMarker(weeklyContent, path) {
   if (typeof weeklyContent !== "string") return null;
   const prefix = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" + encodeURIComponent(path) + "|";
