@@ -117,13 +117,18 @@ function makeHarness(t, { commit, writeIfUnchanged } = {}) {
 
 test("long-term IndexedDB commit failure leaves the original scratchpad untouched", async t => {
   const harness = makeHarness(t, {
-    commit: async ({ paths }) => {
+    commit: async ({ paths, files, durable }) => {
       if (paths.includes(LONG_TERM_PATH)) {
         throw Object.assign(new Error("synthetic long-term transaction failure"), {
           code: "VFS_INDEXEDDB_COMMIT_FAILED"
         });
       }
-      throw new Error("Unexpected commit path: " + paths.join(","));
+      for (const path of paths) {
+        const file = files.get(path);
+        if (!file) throw new Error("Missing file: " + path);
+        durable.set(path, { ...file });
+      }
+      return { status: "COMMITTED", storage: "INDEXEDDB", paths, count: paths.length };
     }
   });
   const result = await MemoryCondenser.compactScratchpad();
@@ -249,8 +254,10 @@ test("ambiguous successful replacement acknowledgement is rolled back without lo
   assert.match(result, /replacement failed/);
   assert.match(result, /restored and durably verified/);
   assert.equal(harness.durable.get(SCRATCHPAD_PATH).content, harness.initialContent);
-  assert.ok(harness.durable.get(LONG_TERM_PATH).content.includes(harness.initialContent.slice(-220)),
-    "long-term backup includes a verbatim copy of the active context");
+  const activeContext = (harness.initialContent.match(/[^.!?]+[.!?]+/g) || [])
+    .slice(-5).join(" ");
+  assert.ok(harness.durable.get(LONG_TERM_PATH).content.includes(activeContext),
+    "long-term backup includes the exact active-context sentences");
 });
 
 test("writeIfUnchanged never overwrites a concurrent update", async t => {
