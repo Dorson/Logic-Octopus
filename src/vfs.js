@@ -68,7 +68,7 @@ export const VFS = {
   _dirtySet: new Set(),
   // Process-local bounded telemetry only. It is intentionally not persisted.
   _mutationTelemetry: [],
-  _mutationSequence: 0, // QA-01 FIX: Track dirty files for incremental saves
+  _mutationSequence: 0, // Monotonic id for process-local mutation telemetry
   semanticIndex: new Map(), // path -> array of chunks { text, sdr, bloom }
 
   _recordMutation(operation, path, oldSize, newSize, success) {
@@ -184,12 +184,38 @@ export const VFS = {
         mutationGroups.set(event.storageClass, group);
       }
       group.eventCount++;
-      if (event.success) group.succeeded++;
-      else group.rejectedOrStale++;
-      if (event.deltaSize > 0) group.positiveDeltaSize += event.deltaSize;
-      else if (event.deltaSize < 0) group.negativeDeltaSize += Math.abs(event.deltaSize);
+      if (event.success) {
+        group.succeeded++;
+        // Only committed in-memory mutations contribute to observed growth.
+        // Rejected/stale attempts retain their attempted delta for diagnostics,
+        // but must not be mistaken for real storage growth.
+        if (event.deltaSize > 0) group.positiveDeltaSize += event.deltaSize;
+        else if (event.deltaSize < 0) group.negativeDeltaSize += Math.abs(event.deltaSize);
+      } else {
+        group.rejectedOrStale++;
+      }
       group.operations[event.operation] = (group.operations[event.operation] || 0) + 1;
     }
+
+    const observedWindowMs = recent.length
+      ? Math.max(1, Math.min(windowMs, now - Math.min(...recent.map(event => event.at))))
+      : 0;
+    const recentMutationGroups = [...mutationGroups.values()].map(group => {
+      const netDeltaSize = group.positiveDeltaSize - group.negativeDeltaSize;
+      return {
+        ...group,
+        netDeltaSize,
+        eventsPerMinute: observedWindowMs
+          ? group.eventCount * 60_000 / observedWindowMs
+          : 0,
+        netDeltaPerMinute: observedWindowMs
+          ? netDeltaSize * 60_000 / observedWindowMs
+          : 0,
+      };
+    }).sort((a, b) =>
+      b.eventCount - a.eventCount ||
+      a.storageClass.localeCompare(b.storageClass)
+    );
 
     const total = Number.isFinite(this._totalSize) ? this._totalSize : metadataSizeTotal;
     const capacity = VFS_MAX_BYTES;
@@ -214,6 +240,10 @@ export const VFS = {
         metadataSizeMatchesTrackedSize: total === metadataSizeTotal,
       },
       fileCount: this.files.size,
+      fileAge: {
+        oldestModified: oldestFile,
+        newestModified: newestFile,
+      },
       classes: orderedGroups,
       largestFiles,
       episodicBacklog: {
@@ -224,15 +254,13 @@ export const VFS = {
       },
       recentMutations: {
         windowMs,
+        observedWindowMs,
         sampledEventCount: recent.length,
         ringEntryCount: this._mutationTelemetry.length,
         ringCapacity: VFS_MUTATION_HISTORY_LIMIT,
         earliestSampleAt: this._mutationTelemetry.length
           ? this._mutationTelemetry[0].at : null,
-        byClass: [...mutationGroups.values()].sort((a, b) =>
-          b.eventCount - a.eventCount ||
-          a.storageClass.localeCompare(b.storageClass)
-        ),
+        byClass: recentMutationGroups,
       },
     };
   },
