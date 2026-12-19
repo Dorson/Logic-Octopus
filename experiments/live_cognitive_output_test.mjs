@@ -858,6 +858,12 @@ try {
         goal.contextSimilarity < 0.25
       )
     ).length,
+    meanGapGoalContextSimilarity: mean(admittedGoals.flatMap(event =>
+      event.addedGoals
+        .filter(goal => goal.drive === "internal_curiosity_gap")
+        .map(goal => goal.contextSimilarity)
+        .filter(Number.isFinite)
+    )),
     lowCuriosityGapScans: capture.cognitivePolicy.gapScans.filter(event =>
       Number.isFinite(event.curiosity) && event.curiosity < 0.35
     ).length,
