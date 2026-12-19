@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - "src/agent/AgentCore.js"
+      - "src/agent/CognitionManager.js"
       - "src/agent/EpisodicMemory.js"
       - "src/cognition/MemoryCondenser.js"
       - "src/vfs.js"
       - "src/vfs_idb.js"
+      - "experiments/curiosity_gap_context_alignment.test.mjs"
       - "experiments/dialogue_structured_synergy.test.mjs"
       - "experiments/episodic_memory_*.test.mjs"
       - "experiments/memory_condenser_durability.test.mjs"
@@ -70,7 +72,7 @@ jobs:
           }
           throw new Error("Timed out waiting for the local production preview.");
           NODE
-      - name: Exercise real dialogue UI and validate structured acknowledgements
+      - name: Exercise real dialogue UI and validate autonomy context alignment
         timeout-minutes: 14
         env:
           PAGES_URL: http://127.0.0.1:4173/
