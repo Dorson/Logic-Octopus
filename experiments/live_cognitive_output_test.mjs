@@ -754,42 +754,6 @@ try {
   const possessiveAssertionReply = repliesById["possessive-follow-up"] || "";
   const possessiveRecallReply = repliesById["possessive-fact-recall"] || "";
   const denialAssertionReply = repliesById["negative-assertion"] || "";
-  const qualityChecks = {
-    allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
-      dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
-    positiveAssertionAcknowledgementIsGrounded:
-      /^stored assertion:/i.test(assertionReply) &&
-      contains(assertionReply, "obsidian anemometer") &&
-      contains(assertionReply, "measures airflow in knots") &&
-      !contains(assertionReply, "systemic working memory"),
-    initialAssertionIsRetrievableBeforeCorrection:
-      contains(initialRecallReply, "measures airflow in knots"),
-    possessiveAssertionAcknowledgementUsesResolvedSubject:
-      /^stored assertion:/i.test(possessiveAssertionReply) &&
-      contains(possessiveAssertionReply, "obsidian anemometer") &&
-      contains(possessiveAssertionReply, "records humidity in percent"),
-    possessiveFactIsRetrievableBeforeRetraction:
-      contains(possessiveRecallReply, "records humidity in percent"),
-    negativeAssertionAcknowledgementPreservesPolarity:
-      /^stored denial:/i.test(denialAssertionReply) &&
-      contains(denialAssertionReply, "obsidian anemometer") &&
-      contains(denialAssertionReply, "does not transmit telemetry in bauds"),
-    correctionUsesNewUnit: contains(correctedReply, "meters per second") &&
-      !contains(correctedReply, "knots"),
-    pronounFollowUpUsesSameSubjectAndNewUnit: contains(pronounReply, "meters per second") &&
-      !contains(pronounReply, "knots"),
-    negativeAssertionPreserved: /does not transmit|never transmits|stored denial|no —/.test(denialReply.toLowerCase()) &&
-      !/stored assertion:.*transmits telemetry/.test(denialReply.toLowerCase()),
-    inverseSubjectResolvesEntity: contains(inverseReply, "obsidian anemometer"),
-    retractedFactNotReasserted: !contains(retractedReply, "humidity in percent") &&
-      /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
-    unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
-    autonomousGapGoalsAreContextAligned:
-      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
-    lowCuriosityDoesNotTriggerGapScans:
-      cognitivePolicySummary.lowCuriosityGapScans === 0,
-  };
-  const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
 
   const logCounts = capture.sysLog.reduce((counts, event) => {
     counts[event.type] = (counts[event.type] || 0) + 1;
@@ -874,6 +838,43 @@ try {
     hookAvailability: capture.cognitivePolicy.hookAvailability,
     droppedEvents: capture.cognitivePolicy.droppedEvents,
   };
+  const qualityChecks = {
+    allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
+      dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
+    positiveAssertionAcknowledgementIsGrounded:
+      /^stored assertion:/i.test(assertionReply) &&
+      contains(assertionReply, "obsidian anemometer") &&
+      contains(assertionReply, "measures airflow in knots") &&
+      !contains(assertionReply, "systemic working memory"),
+    initialAssertionIsRetrievableBeforeCorrection:
+      contains(initialRecallReply, "measures airflow in knots"),
+    possessiveAssertionAcknowledgementUsesResolvedSubject:
+      /^stored assertion:/i.test(possessiveAssertionReply) &&
+      contains(possessiveAssertionReply, "obsidian anemometer") &&
+      contains(possessiveAssertionReply, "records humidity in percent"),
+    possessiveFactIsRetrievableBeforeRetraction:
+      contains(possessiveRecallReply, "records humidity in percent"),
+    negativeAssertionAcknowledgementPreservesPolarity:
+      /^stored denial:/i.test(denialAssertionReply) &&
+      contains(denialAssertionReply, "obsidian anemometer") &&
+      contains(denialAssertionReply, "does not transmit telemetry in bauds"),
+    correctionUsesNewUnit: contains(correctedReply, "meters per second") &&
+      !contains(correctedReply, "knots"),
+    pronounFollowUpUsesSameSubjectAndNewUnit: contains(pronounReply, "meters per second") &&
+      !contains(pronounReply, "knots"),
+    negativeAssertionPreserved: /does not transmit|never transmits|stored denial|no —/.test(denialReply.toLowerCase()) &&
+      !/stored assertion:.*transmits telemetry/.test(denialReply.toLowerCase()),
+    inverseSubjectResolvesEntity: contains(inverseReply, "obsidian anemometer"),
+    retractedFactNotReasserted: !contains(retractedReply, "humidity in percent") &&
+      /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
+    unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
+    autonomousGapGoalsAreContextAligned:
+      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
+    lowCuriosityDoesNotTriggerGapScans:
+      cognitivePolicySummary.lowCuriosityGapScans === 0,
+  };
+  const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
+
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const pendingVerification = capture.sysLog.filter(event => event.type === "VERIFY_PENDING");
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
