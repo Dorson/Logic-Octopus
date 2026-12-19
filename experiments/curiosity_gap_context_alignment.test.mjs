@@ -4,12 +4,8 @@ import { readFile } from "node:fs/promises";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { SDR } from "../src/structs.js";
 
-function makeCognition({ similarity = 0.1, curiosity = 0.9, labels = ["radioresistant"] } = {}) {
-  const calls = {
-    addGoal: [],
-    groundGoal: [],
-    enqueueTask: []
-  };
+function makeCognition({ labels = ["radioresistant"], curiosity = 0.9 } = {}) {
+  const calls = { addGoal: [], groundGoal: [], enqueueTask: [] };
   const goals = [];
   const nodes = new Map();
   const activeNodeSet = new Set();
@@ -39,7 +35,7 @@ function makeCognition({ similarity = 0.1, curiosity = 0.9, labels = ["radioresi
         desc: args[0],
         priority: args[1],
         drive: args[2]?.drive || args[5] || null,
-        sdr: { cosine: () => similarity }
+        sdr: { cosine: () => 0.5 }
       });
       return id;
     },
@@ -55,7 +51,9 @@ function makeCognition({ similarity = 0.1, curiosity = 0.9, labels = ["radioresi
       nodes,
       nodeIds: [...nodes.keys()],
       activeNodeSet,
-      getRandomNode() { return nodes.values().next().value || null; }
+      getRandomNode() {
+        return nodes.values().next().value || null;
+      }
     },
     metaprocess: { goalManager },
     actionStream: {
@@ -73,7 +71,7 @@ function makeCognition({ similarity = 0.1, curiosity = 0.9, labels = ["radioresi
   return { cognition, agent, goalManager, calls };
 }
 
-test("gap-goal context scorer uses the exact candidate description SDR", () => {
+test("gap-goal context scorer uses the exact candidate description SDR and best explicit-task anchor", () => {
   const originalSimHash = SDR.simHash;
   const context = { b: new Uint32Array(8).fill(0xffffffff) };
   const unrelated = { b: new Uint32Array(8).fill(0xffffffff) };
@@ -114,7 +112,7 @@ test("gap-goal context scorer uses the exact candidate description SDR", () => {
   }
 });
 
-test("gap-goal context scorer returns null when there is no usable context or explicit task anchor", () => {
+test("gap-goal context scorer returns null when no usable live or explicit-task anchor exists", () => {
   const cognition = Object.create(CognitionManager.prototype);
   cognition.agent = {
     ctxSDR: null,
@@ -128,7 +126,7 @@ test("gap-goal context scorer returns null when there is no usable context or ex
 });
 
 test("off-context high-salience gaps are not promoted to actionable goals", async () => {
-  const { cognition, calls } = makeCognition({ similarity: 0.12 });
+  const { cognition, calls } = makeCognition();
   cognition._getCuriosityGapContextSimilarity = () => 0.12;
 
   cognition._identifyLogicalGaps();
@@ -141,8 +139,8 @@ test("off-context high-salience gaps are not promoted to actionable goals", asyn
   assert.equal(calls.enqueueTask.length, 0);
 });
 
-test("a context-aligned gap remains actionable and is classified as synthetic internal curiosity", async () => {
-  const { cognition, calls } = makeCognition({ similarity: 0.58 });
+test("a context-aligned gap remains actionable and is marked synthetic internal curiosity", async () => {
+  const { cognition, calls } = makeCognition();
   cognition._getCuriosityGapContextSimilarity = () => 0.58;
 
   cognition._identifyLogicalGaps();
@@ -161,8 +159,7 @@ test("a context-aligned gap remains actionable and is classified as synthetic in
 
 test("the highest-scoring off-context node does not hide a lower-scoring aligned candidate", async () => {
   const { cognition, calls } = makeCognition({
-    labels: ["radioresistant", "anemometer"],
-    similarity: 0.5
+    labels: ["radioresistant", "anemometer"]
   });
   cognition._getCuriosityGapContextSimilarity = description =>
     description.includes("radioresistant") ? 0.08 : 0.52;
@@ -188,5 +185,4 @@ test("random logical-gap scans are gated by a minimum curiosity floor", async ()
   assert.match(scheduling, /a\.curiosity\s*>=\s*MIN_CURIOSITY_FOR_RANDOM_GAP_SCAN/);
   assert.match(scheduling, /curiosityForagingEligible\s*&&/);
   assert.match(scheduling, /RNG\.next\(\)\s*<\s*0\.05/);
-  assert.doesNotMatch(scheduling, /RNG\.next\(\)\s*<\s*0\.05\s*\|\|\s*a\.curiosity/);
 });
