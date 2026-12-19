@@ -11,6 +11,7 @@ function restoreAfter(testContext, originals) {
     VFS.append = originals.append;
     VFS.read = originals.read;
     VFS.write = originals.write;
+    VFS.commitPathsToIndexedDB = originals.commitPathsToIndexedDB;
     ThoughtLogger.appendThought = originals.appendThought;
     console.error = originals.consoleError;
     console.warn = originals.consoleWarn;
@@ -22,6 +23,7 @@ function captureOriginals() {
     append: VFS.append,
     read: VFS.read,
     write: VFS.write,
+    commitPathsToIndexedDB: VFS.commitPathsToIndexedDB,
     appendThought: ThoughtLogger.appendThought,
     consoleError: console.error,
     consoleWarn: console.warn
@@ -61,10 +63,15 @@ test("episodic archive clears buffered events only after a successful append", a
   restoreAfter(t, originals);
   const memory = makeEpisodicMemory();
   let appendCalls = 0;
-  VFS.append = async () => {
+  VFS.read = async () => null;
+  VFS.append = async (path, content) => {
     appendCalls++;
+    assert.match(content, /LOGIC_OCTOPUS_ARCHIVE_BATCH/);
     return true;
   };
+  VFS.commitPathsToIndexedDB = async paths => ({
+    status: "COMMITTED", storage: "INDEXEDDB", paths, count: paths.length
+  });
 
   await memory.archive();
 

@@ -385,15 +385,35 @@ export class EpisodicMemory {
     });
   }
 
-  async archive() {
-    if (this.logs.length === 0) return;
+  archive() {
+    // Scheduler/manual overlap must share one in-flight batch. New log entries
+    // are not part of this snapshot and must survive its successful commit.
+    if (this._archivePromise) return this._archivePromise;
 
-    const date = new Date().toISOString().split("T")[0];
-    const path = `/memory/logs_${date}.txt`;
+    const operation = this._archivePendingBatch();
+    const tracked = operation.finally(() => {
+      if (this._archivePromise === tracked) this._archivePromise = null;
+    });
+    this._archivePromise = tracked;
+    return tracked;
+  }
 
-    // Convert logs to a natural language narrative
-    const newContent =
-      this.logs
+  async _archivePendingBatch() {
+    if (!this._pendingArchiveBatch) {
+      const events = this.logs.slice();
+      if (events.length === 0) return false;
+
+      const date = new Date().toISOString().split("T")[0];
+      const path = `/memory/logs_${date}.txt`;
+      this._archiveSequence = (this._archiveSequence || 0) + 1;
+      const randomId = globalThis.crypto?.randomUUID?.();
+      const batchId = randomId ||
+        `${Date.now().toString(36)}-${this._archiveSequence.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      const marker = `[LOGIC_OCTOPUS_ARCHIVE_BATCH:${batchId}]`;
+
+      // Snapshot only the entries in this batch. Entries logged during an
+      // IndexedDB commit remain in this.logs for the next archive operation.
+      const narrative = events
         .map((l) => {
           if (!l) return "";
           const ts = l.timestamp ? new Date(l.timestamp) : new Date();
@@ -408,16 +428,54 @@ export class EpisodicMemory {
         .filter(Boolean)
         .join(" ") + "\n";
 
-    try {
-      requireVfsMutationSucceeded(
-        await VFS.append(path, newContent),
-        "append",
+      if (!narrative.trim()) return false;
+      this._pendingArchiveBatch = {
+        id: batchId,
+        marker,
         path,
-      );
-      this.logs = [];
+        events,
+        content: `\n${marker}\n${narrative}`,
+      };
+    }
+
+    const batch = this._pendingArchiveBatch;
+    try {
+      // If a prior commit outcome was ambiguous (for example, the transaction
+      // committed but read-back verification failed), the marker prevents the
+      // retry from appending the same narrative a second time.
+      const current = await VFS.read(batch.path);
+      const alreadyAppended = typeof current === "string" && current.includes(batch.marker);
+      if (!alreadyAppended) {
+        requireVfsMutationSucceeded(
+          await VFS.append(batch.path, batch.content),
+          "append",
+          batch.path,
+        );
+      }
+
+      if (typeof VFS.commitPathsToIndexedDB !== "function") {
+        throw new Error("VFS strict IndexedDB commit API is unavailable");
+      }
+      const commit = await VFS.commitPathsToIndexedDB([batch.path]);
+      if (commit?.status !== "COMMITTED" ||
+          commit?.storage !== "INDEXEDDB" ||
+          !Array.isArray(commit.paths) ||
+          !commit.paths.includes(batch.path)) {
+        throw new Error("Episodic archive did not receive a verified IndexedDB commit acknowledgement");
+      }
+
+      // Remove only the exact objects in the committed snapshot. Do not clear
+      // the whole buffer: newer events may have arrived while persistence ran.
+      const committedEvents = new Set(batch.events);
+      this.logs = this.logs.filter((entry) => !committedEvents.has(entry));
+      this._pendingArchiveBatch = null;
       this.lastArchive = Date.now();
-    } catch (e) {
-      console.error("EpisodicMemory Archive Error:", e);
+      return true;
+    } catch (error) {
+      // Keep both the source entries and the pending batch descriptor. A
+      // subsequent retry can finish the same commit without duplicating append.
+      console.error("EpisodicMemory Archive Error:", error);
+      return false;
     }
   }
 }
