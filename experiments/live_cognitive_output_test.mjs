@@ -266,7 +266,7 @@ try {
         internallyConsistent: event.internallyConsistent === true,
         independentEvidence: event.independentEvidence === true,
         verified: event.verified === true,
-        similarity: Number.isFinite(event.similarity) ? round(event.similarity) : null,
+        similarity: Number.isFinite(event.similarity) ? Number(Number(event.similarity).toFixed(4)) : null,
       });
     });
 
