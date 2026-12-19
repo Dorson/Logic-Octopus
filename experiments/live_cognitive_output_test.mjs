@@ -30,9 +30,19 @@ const turns = [
     kind: "assertion",
   },
   {
+    id: "initial-value-recall",
+    prompt: "What does obsidian anemometer measure?",
+    kind: "question",
+  },
+  {
     id: "possessive-follow-up",
     prompt: "It also records humidity in percent.",
     kind: "assertion",
+  },
+  {
+    id: "possessive-fact-recall",
+    prompt: "What does it record?",
+    kind: "question",
   },
   {
     id: "correction",
@@ -479,7 +489,9 @@ try {
   const unknownReply = repliesById["unknown-claim-query"] || "";
 
   const assertionReply = repliesById["assert-measurement"] || "";
+  const initialRecallReply = repliesById["initial-value-recall"] || "";
   const possessiveAssertionReply = repliesById["possessive-follow-up"] || "";
+  const possessiveRecallReply = repliesById["possessive-fact-recall"] || "";
   const denialAssertionReply = repliesById["negative-assertion"] || "";
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
@@ -489,10 +501,14 @@ try {
       contains(assertionReply, "obsidian anemometer") &&
       contains(assertionReply, "measures airflow in knots") &&
       !contains(assertionReply, "systemic working memory"),
+    initialAssertionIsRetrievableBeforeCorrection:
+      contains(initialRecallReply, "measures airflow in knots"),
     possessiveAssertionAcknowledgementUsesResolvedSubject:
       /^stored assertion:/i.test(possessiveAssertionReply) &&
       contains(possessiveAssertionReply, "obsidian anemometer") &&
       contains(possessiveAssertionReply, "records humidity in percent"),
+    possessiveFactIsRetrievableBeforeRetraction:
+      contains(possessiveRecallReply, "records humidity in percent"),
     negativeAssertionAcknowledgementPreservesPolarity:
       /^stored denial:/i.test(denialAssertionReply) &&
       contains(denialAssertionReply, "obsidian anemometer") &&
