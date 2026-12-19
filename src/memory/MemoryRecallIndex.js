@@ -76,7 +76,7 @@ export class MemoryRecallIndex {
    * Stores one complete file snapshot. Oversized files remain queryable by
    * the caller but are deliberately not cached, so cache limits never truncate recall.
    */
-  set(path, version, chunks) {
+  set(path, version, chunks, { evict = true } = {}) {
     if (typeof path !== "string" || !path || typeof version !== "string" || !version || !Array.isArray(chunks)) {
       return false;
     }
@@ -102,7 +102,10 @@ export class MemoryRecallIndex {
     while (this.files.size >= this.maxFiles ||
            this.chunkCount + chunks.length > this.maxChunks ||
            this.estimatedBytes + estimatedBytes > this.maxBytes) {
-      if (!this._evictLeastRecentlyUsed(path)) return false;
+      // Query scans touch every archive path in sequence. Do not evict a valid
+      // cached file merely to admit the next cold file, or each recall can
+      // churn the entire cache when the corpus exceeds its budget.
+      if (!evict || !this._evictLeastRecentlyUsed(path)) return false;
     }
 
     const snapshot = chunks.map(chunk => Object.freeze({
@@ -240,7 +243,7 @@ export async function visitMemoryRecallFileChunks(index, vfs, path, encodeChunk,
   // The current recall can use its snapshot, but only a stable complete file is cached.
   const currentVersion = getFileVersion(vfs.files?.get(path));
   if (cacheable && version && currentVersion === version) {
-    index.set(path, version, cacheCandidate);
+    index.set(path, version, cacheCandidate, { evict: false });
   }
   return chunkCount;
 }
