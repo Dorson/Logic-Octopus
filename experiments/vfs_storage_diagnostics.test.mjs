@@ -105,6 +105,13 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
 
   assert.equal(report.episodicBacklog.dailyFileCount, 1);
   assert.equal(report.episodicBacklog.weeklyFileCount, 1);
+  assert.equal(report.episodicBacklog.dailyLogWeeks.length, 1);
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].weekKey, "2026-W51");
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].weeklyArchiveExists, true);
+  assert.equal(report.episodicBacklog.dailyLogWeeks[0].belowThreeDailyFiles, true);
+  assert.equal(report.episodicBacklog.weeksBelowThreeDailyFiles, 1);
+  assert.equal(report.episodicBacklog.weeksWithWeeklyArchiveAndRemainingDailyFiles, 1);
+  assert.equal(report.fileAge.oldestModified, report.fileAge.newestModified);
   assert.equal(report.largestFiles.length, 3);
   assert.ok(report.largestFiles[0].accountedSize >= report.largestFiles[1].accountedSize);
   assert.equal(report.recentMutations.sampledEventCount, 0);
