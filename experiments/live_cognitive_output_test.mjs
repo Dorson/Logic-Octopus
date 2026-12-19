@@ -21,7 +21,7 @@ const OBSERVE_MS = Math.max(10_000, Math.min(120_000, Number(process.env.COGNITI
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
-const TURN_TIMEOUT_MS = 75_000;
+const TURN_TIMEOUT_MS = 45_000;
 
 const turns = [
   {
@@ -302,7 +302,7 @@ try {
         activeGoalCount: goals.length,
         activeGoals: goals.slice(0, 20).map(goal => ({
           description: String(goal.desc || "").slice(0, 240),
-          priority: Number.isFinite(goal.priority) ? round(goal.priority) : null,
+          priority: Number.isFinite(goal.priority) ? Number(Number(goal.priority).toFixed(4)) : null,
           drive: goal.drive || null,
         })),
         autoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : null,
@@ -393,7 +393,7 @@ try {
     }, { turn, beforeCount, received, waitError });
 
     dialogueTurns.push(turnResult);
-    snapshots.push(await snapshot("after:" + turn.id, Math.round(performance.now() - navigationStart)));
+    snapshots.push(await snapshot("after:" + turn.id, Math.max(0, Date.now() - harnessStartedAt)));
     if (!received) break;
   }
 
@@ -403,7 +403,7 @@ try {
     await page.waitForTimeout(sampleIntervalMs);
     snapshots.push(await snapshot(
       "observation",
-      Math.round(performance.now() - navigationStart),
+      Math.max(0, Date.now() - harnessStartedAt),
     ));
   }
 
@@ -454,7 +454,7 @@ try {
       dialogueMessages,
       activeGoals: (agent.metaprocess?.goalManager?.goals || []).slice(0, 30).map(goal => ({
         description: String(goal.desc || "").slice(0, 240),
-        priority: Number.isFinite(goal.priority) ? round(goal.priority) : null,
+        priority: Number.isFinite(goal.priority) ? Number(Number(goal.priority).toFixed(4)) : null,
         drive: goal.drive || null,
       })),
       actionCounters: {
