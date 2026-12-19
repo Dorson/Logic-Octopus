@@ -23,31 +23,26 @@ function dailySourceMarker(path, content) {
   return `<!-- LOGIC_OCTOPUS_DAILY_SOURCE|${encodeURIComponent(path)}|${content.length}|${hashMemoryText(content)} -->`;
 }
 
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\let currentEntropy = 0.5;
-");
-}
-
 function findPreviousDailySourceMarker(weeklyContent, path) {
   if (typeof weeklyContent !== "string") return null;
-  const encodedPath = escapeRegExp(encodeURIComponent(path));
-  const matcher = new RegExp(
-    `<!-- LOGIC_OCTOPUS_DAILY_SOURCE\\|${encodedPath}\\|(\\d+)\\|([a-f0-9]{16}) -->`,
-    "g",
-  );
+  const prefix = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" + encodeURIComponent(path) + "|";
   let previous = null;
-  let match;
-  while ((match = matcher.exec(weeklyContent)) !== null) {
-    const size = Number(match[1]);
-    if (Number.isSafeInteger(size) && (!previous || size > previous.size)) {
-      previous = { size, hash: match[2] };
+  for (const part of weeklyContent.split(prefix).slice(1)) {
+    const fields = part.split("|", 2);
+    const size = Number(fields[0]);
+    const hashMatch = typeof fields[1] === "string" ? fields[1].match(/^([a-f0-9]{16}) -->/) : null;
+    if (Number.isSafeInteger(size) && hashMatch &&
+        (!previous || size > previous.size)) {
+      previous = { size, hash: hashMatch[1] };
     }
   }
   return previous;
 }
 
 function sourceDeltaForWeeklyArchive(path, content, weeklyContent) {
-  const marker = dailySourceMarker(path, content);
+  const marker = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" +
+    encodeURIComponent(path) + "|" + content.length + "|" +
+    hashMemoryText(content) + " -->";
   if (typeof weeklyContent === "string" && weeklyContent.includes(marker)) {
     return { marker, content: "", alreadyArchived: true };
   }
@@ -79,16 +74,16 @@ export const MemoryCondenser = {
     try {
       const allFiles = VFS.list("/memory/");
       const dailyLogs = allFiles.filter((file) =>
-        file.match(/\\/memory\\/logs_\\d{4}-\\d{2}-\\d{2}\\.txt$/),
+        /^\/memory\/logs_\d{4}-\d{2}-\d{2}\.txt$/.test(file),
       );
       if (dailyLogs.length === 0) return "No daily logs to condense.";
 
       const weeks = Object.create(null);
       for (const path of dailyLogs) {
-        const match = path.match(/logs_(\\d{4}-\\d{2}-\\d{2})\\.txt$/);
+        const match = path.match(/logs_(\d{4}-\d{2}-\d{2})\.txt$/);
         if (!match) continue;
         const date = new Date(match[1]);
-        const weekKey = `${date.getFullYear()}-W${this.getWeekNumber(date)}`;
+        const weekKey = date.getFullYear() + "-W" + this.getWeekNumber(date);
         if (!weeks[weekKey]) weeks[weekKey] = [];
         weeks[weekKey].push(path);
       }
@@ -109,25 +104,25 @@ export const MemoryCondenser = {
           // archive may still be appended while the weekly replacement commits.
           const snapshots = [];
           for (const path of paths) {
-            const content = await VFS.read(path);
+            const sourceContent = await VFS.read(path);
             const metadata = VFS.files?.get(path);
-            if (typeof content !== "string" || !metadata ||
+            if (typeof sourceContent !== "string" || !metadata ||
                 !Number.isFinite(metadata.modified) || !Number.isFinite(metadata.size)) {
               continue;
             }
             snapshots.push({
               path,
-              content,
+              content: sourceContent,
               expected: {
                 modified: metadata.modified,
                 size: metadata.size,
-                content,
+                content: sourceContent,
               },
             });
           }
           if (snapshots.length < minLogs) continue;
 
-          const weekPath = `/memory/week_${weekKey}.txt`;
+          const weekPath = "/memory/week_" + weekKey + ".txt";
           const existingWeekly = await VFS.read(weekPath);
           if (existingWeekly !== null && typeof existingWeekly !== "string") {
             throw new Error("Weekly archive exists but is not readable text");
@@ -143,8 +138,7 @@ export const MemoryCondenser = {
               snapshot.content,
               existingWeekly,
             );
-            if (delta.alreadyArchived) continue;
-            if (!delta.content.trim()) continue;
+            if (delta.alreadyArchived || !delta.content.trim()) continue;
 
             const sentences = delta.content.match(/[^.!?]+[.!?]+/g) || [delta.content];
             const scoredBefore = allScored.length;
@@ -171,9 +165,9 @@ export const MemoryCondenser = {
               totalSentences,
             );
             if (typeof summary === "string" && summary.trim()) {
-              const section = `${newSourceSections.join("\\n")}\\n${summary.trim()}\\n`;
+              const section = newSourceSections.join("\n") + "\n" + summary.trim() + "\n";
               nextWeekly = typeof existingWeekly === "string" && existingWeekly.length > 0
-                ? `${existingWeekly.trimEnd()}\\n\\n${section}`
+                ? existingWeekly.trimEnd() + "\n\n" + section
                 : section;
               requireVfsMutationSucceeded(
                 await VFS.write(weekPath, nextWeekly),
@@ -188,7 +182,7 @@ export const MemoryCondenser = {
 
           // Requiring strict IndexedDB commit plus read-back is the destructive
           // operation's safety barrier. It also makes an ambiguous retry safe:
-          // the deterministic per-source markers prevent duplicate sections.
+          // deterministic per-source markers prevent duplicate sections.
           if (typeof nextWeekly !== "string" || !nextWeekly.length) continue;
           const commit = await VFS.commitPathsToIndexedDB([weekPath]);
           if (commit?.status !== "COMMITTED" ||
@@ -199,7 +193,9 @@ export const MemoryCondenser = {
           }
 
           for (const snapshot of snapshots) {
-            const marker = dailySourceMarker(snapshot.path, snapshot.content);
+            const marker = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" +
+              encodeURIComponent(snapshot.path) + "|" + snapshot.content.length + "|" +
+              hashMemoryText(snapshot.content) + " -->";
             if (!nextWeekly.includes(marker)) continue;
             const deleted = await VFS.deleteIfUnchanged(snapshot.path, snapshot.expected);
             if (deleted) deletedSourceCount++;
@@ -208,7 +204,8 @@ export const MemoryCondenser = {
 
           bus.emit("SYS_LOG", {
             type: "MEM",
-            msg: `Verified weekly archive ${weekPath}; retired ${snapshots.length - retainedChangedCount} unchanged source snapshot(s).`,
+            msg: "Verified weekly archive " + weekPath +
+              "; retired " + deletedSourceCount + " unchanged daily source file(s).",
           });
           bus.emit("SWARM_BROADCAST_MEMORY", {
             summary: nextWeekly,
@@ -227,9 +224,12 @@ export const MemoryCondenser = {
       }
 
       if (condensedCount > 0) {
-        return `Durably condensed ${condensedCount} week(s); removed ${deletedSourceCount} unchanged daily source file(s), retained ${retainedChangedCount} changed or stale source snapshot(s).`;
+        return "Durably condensed " + condensedCount + " week(s); removed " +
+          deletedSourceCount + " unchanged daily source file(s), retained " +
+          retainedChangedCount + " changed or stale source snapshot(s).";
       }
-      return `No weeks durably condensed (need ${minLogs}+ daily logs per week and a verified IndexedDB commit).`;
+      return "No weeks durably condensed (need " + minLogs +
+        "+ daily logs per week and a verified IndexedDB commit).";
     } finally {
       this._isCondensing = false;
     }
