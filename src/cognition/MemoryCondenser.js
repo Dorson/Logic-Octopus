@@ -198,6 +198,8 @@ export const MemoryCondenser = {
               hashMemoryText(snapshot.content) + " -->";
             return nextWeekly.includes(marker);
           });
+          let weekDeletedSourceCount = 0;
+          let weekRetainedChangedCount = 0;
           if (eligibleSnapshots.length > 0) {
             if (typeof VFS.deleteManyIfUnchanged !== "function") {
               throw new Error("VFS atomic snapshot-retirement API is unavailable");
@@ -212,6 +214,8 @@ export const MemoryCondenser = {
             );
             const deleted = Array.isArray(retirement?.deleted) ? retirement.deleted : [];
             const retained = Array.isArray(retirement?.retained) ? retirement.retained : [];
+            weekDeletedSourceCount = deleted.length;
+            weekRetainedChangedCount = retained.length;
             deletedSourceCount += deleted.length;
             retainedChangedCount += retained.length;
           }
@@ -219,9 +223,8 @@ export const MemoryCondenser = {
           bus.emit("SYS_LOG", {
             type: "MEM",
             msg: "Verified weekly archive " + weekPath +
-              "; retired " + eligibleSnapshots.length +
-              " source snapshot(s), retained " + (eligibleSnapshots.length -
-                (deletedSourceCount + retainedChangedCount)) + " changed or stale snapshot(s).",
+              "; retired " + weekDeletedSourceCount +
+              " source snapshot(s), retained " + weekRetainedChangedCount + " changed or stale snapshot(s).",
           });
           bus.emit("SWARM_BROADCAST_MEMORY", {
             summary: nextWeekly,
