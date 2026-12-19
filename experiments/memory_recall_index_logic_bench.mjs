@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
-import { MemoryRecallIndex, buildMemoryRecallChunks, loadMemoryRecallFileChunks } from "../src/memory/MemoryRecallIndex.js";
+import { MemoryRecallIndex, visitMemoryRecallFileChunks } from "../src/memory/MemoryRecallIndex.js";
 
 function hashText(text) {
   let hash = 2166136261;
@@ -66,8 +66,9 @@ const paths = [...source.keys()];
 const coldStart = performance.now();
 const baseline = [];
 for (const path of paths) {
-  const chunks = await loadMemoryRecallFileChunks(index, vfs, path, measuredEncode);
-  baseline.push(...chunks.map(chunk => ({ file: path, ...chunk })));
+  await visitMemoryRecallFileChunks(index, vfs, path, measuredEncode, chunk => {
+    baseline.push({ file: path, ...chunk });
+  });
 }
 const coldMs = performance.now() - coldStart;
 const coldReads = readCount;
@@ -76,8 +77,9 @@ const coldEncodes = encodeCount;
 const warmStart = performance.now();
 const warm = [];
 for (const path of paths) {
-  const chunks = await loadMemoryRecallFileChunks(index, vfs, path, measuredEncode);
-  warm.push(...chunks.map(chunk => ({ file: path, ...chunk })));
+  await visitMemoryRecallFileChunks(index, vfs, path, measuredEncode, chunk => {
+    warm.push({ file: path, ...chunk });
+  });
 }
 const warmMs = performance.now() - warmStart;
 const warmReads = readCount - coldReads;
