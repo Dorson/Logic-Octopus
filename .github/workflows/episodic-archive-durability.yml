@@ -4,15 +4,18 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - "src/agent/AgentCore.js"
       - "src/agent/EpisodicMemory.js"
       - "src/cognition/MemoryCondenser.js"
       - "src/vfs.js"
       - "src/vfs_idb.js"
+      - "experiments/dialogue_structured_synergy.test.mjs"
       - "experiments/episodic_memory_*.test.mjs"
       - "experiments/memory_condenser_durability.test.mjs"
       - "experiments/scratchpad_compaction_durability.test.mjs"
       - "experiments/vfs_indexeddb_commit_browser.html"
       - "experiments/vfs_indexeddb_commit_browser.mjs"
+      - "experiments/live_cognitive_output_test.mjs"
       - ".github/workflows/episodic-archive-durability.yml"
   workflow_dispatch:
 
@@ -26,7 +29,7 @@ concurrency:
 jobs:
   durable-archive-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -45,10 +48,42 @@ jobs:
       - name: Run real IndexedDB episodic archive and memory condensation tests
         timeout-minutes: 3
         run: npm run test:vfs-commit:browser
-      - name: Upload browser verification report
+      - name: Build current production application bundle
+        timeout-minutes: 5
+        run: npm run build
+      - name: Start isolated local production preview
+        timeout-minutes: 2
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > live-preview.log 2>&1 &
+          echo $! > live-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("The current build is serving through the isolated local Vite preview.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the local production preview.");
+          NODE
+      - name: Exercise real dialogue UI and validate structured acknowledgements
+        timeout-minutes: 14
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "60000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/live-cognitive-output-test.json
+        run: npm run test:live-cognitive-output
+      - name: Upload memory lifecycle and live cognitive output reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: durable-memory-lifecycle-browser
-          path: artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
+          name: live-cognitive-output-and-memory-lifecycle-browser
+          path: |
+            artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
+            artifacts/flywheel/live-cognitive-output-test.json
+            live-preview.log
           if-no-files-found: warn

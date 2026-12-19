@@ -27,6 +27,7 @@ const [
   { BitwiseGrammarClassifier },
   { GraphManager },
   { ReasoningEngine },
+  { AgentCore },
   { Sys }
 ] = await Promise.all([
   import("../src/cognition/DialogueManager.js"),
@@ -35,6 +36,7 @@ const [
   import("../src/cognition/BitwiseGrammarClassifier.js"),
   import("../src/memory/GraphManager.js"),
   import("../src/engine/ReasoningEngine.js"),
+  import("../src/agent/AgentCore.js"),
   import("../src/core/utils.js")
 ]);
 
@@ -218,6 +220,128 @@ test("ReasoningEngine deictic dispatch handles 'do it' and 'fix it' without Type
 
   const resFix = await reasoning._processInternal("fix it");
   assert.equal(resFix?.text, "Executed: Resolve issues and fix: calibrate resonance manifold");
+});
+
+function prepareAgentCoreHarness(harness) {
+  const { agent } = harness;
+  Object.setPrototypeOf(agent, AgentCore.prototype);
+  agent.compassion = { updateUserModel: () => {} };
+  agent.ingestedTurns = [];
+  agent.replies = [];
+  agent.reasoningCalls = [];
+  agent.actionExecutions = 0;
+  agent.ingest = (...args) => agent.ingestedTurns.push(args);
+  agent.reasoning = {
+    process: async (...args) => {
+      agent.reasoningCalls.push(args);
+      return { text: "Anemometer coherently synthesizes systemic working memory unrelated to the user's assertion." };
+    }
+  };
+  agent.reply = async message => {
+    agent.replies.push(String(message));
+  };
+  agent.executeActions = async () => {
+    agent.actionExecutions++;
+    return [];
+  };
+  agent.userTaskLedger = { finishTurn: () => {} };
+  return agent;
+}
+
+test("AgentCore acknowledges a stored positive assertion from the exact structured proposition", async () => {
+  const harness = createHarness();
+  const agent = prepareAgentCoreHarness(harness);
+  try {
+    const input = "The zephyrite gauge measures pressure in kilopascals.";
+    const reply = await agent._processUserTurn(input);
+
+    assert.equal(reply, "Stored assertion: Zephyrite gauge measures pressure in kilopascals.");
+    assert.deepEqual(agent.replies, [reply]);
+    assert.equal(agent.reasoningCalls.length, 0,
+      "a successfully stored structured assertion must not be replaced by free-form reasoning");
+    assert.equal(agent.actionExecutions, 0,
+      "a factual assertion must not dispatch actions extracted from an unrelated generated response");
+
+    const recalled = harness.knowledge.answerQuestionFromMemory(
+      "What does zephyrite gauge measure?"
+    );
+    assert.match(recalled?.text || "", /Zephyrite gauge measures pressure in kilopascals\./);
+    assert.equal(recalled?.source, "structured-memory");
+  } finally {
+    harness.dialogue.destroy();
+  }
+});
+
+test("AgentCore resolves a possessive continuation before acknowledging the stored fact", async () => {
+  const harness = createHarness();
+  const agent = prepareAgentCoreHarness(harness);
+  try {
+    const first = await agent._processUserTurn(
+      "The zephyrite gauge measures pressure in kilopascals."
+    );
+    const second = await agent._processUserTurn(
+      "It also records temperature in degrees Celsius."
+    );
+
+    assert.equal(first, "Stored assertion: Zephyrite gauge measures pressure in kilopascals.");
+    assert.equal(second, "Stored assertion: Zephyrite gauge records temperature in degrees celsius.");
+    assert.equal(agent.reasoningCalls.length, 0);
+    const recalled = harness.knowledge.answerQuestionFromMemory(
+      "What does zephyrite gauge record?"
+    );
+    assert.match(recalled?.text || "", /Zephyrite gauge records temperature in degrees celsius\./);
+  } finally {
+    harness.dialogue.destroy();
+  }
+});
+
+test("AgentCore acknowledges a stored negative assertion as a denial, without polarity loss", async () => {
+  const harness = createHarness();
+  const agent = prepareAgentCoreHarness(harness);
+  try {
+    const reply = await agent._processUserTurn(
+      "The zephyrite gauge does not transmit telemetry in bauds."
+    );
+
+    assert.equal(
+      reply,
+      "Stored denial: Zephyrite gauge does not transmit telemetry in bauds."
+    );
+    assert.deepEqual(agent.replies, [reply]);
+    assert.equal(agent.reasoningCalls.length, 0);
+    assert.equal(agent.actionExecutions, 0);
+
+    const negative = harness.knowledge.answerQuestionFromMemory(
+      "Does zephyrite gauge transmit telemetry?"
+    );
+    assert.equal(negative?.polarity, "negative");
+    assert.match(negative?.text || "", /stored denial: Zephyrite gauge does not transmit telemetry in bauds/i);
+  } finally {
+    harness.dialogue.destroy();
+  }
+});
+
+test("AgentCore does not claim storage when an unsupported past-tense assertion is rejected", async () => {
+  const harness = createHarness();
+  const agent = prepareAgentCoreHarness(harness);
+  try {
+    const reply = await agent._processUserTurn(
+      "The zephyrite gauge measured pressure in kilopascals."
+    );
+
+    assert.match(reply, /unrelated to the user's assertion/);
+    assert.equal(agent.reasoningCalls.length, 1,
+      "unsupported structured constructions retain the existing general-reasoning fallback");
+    assert.equal(agent.replies.length, 1);
+    assert.doesNotMatch(agent.replies[0], /^Stored (?:assertion|denial):/i);
+    assert.equal(
+      harness.knowledge.answerQuestionFromMemory("What did zephyrite gauge measure?"),
+      null,
+      "rejected historical input must not create a present-tense structured fact",
+    );
+  } finally {
+    harness.dialogue.destroy();
+  }
 });
 
 test("AgentCore._processUserTurn routes resolvedInput to structured memory gates", async () => {
