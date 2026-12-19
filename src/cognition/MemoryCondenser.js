@@ -192,20 +192,36 @@ export const MemoryCondenser = {
             throw new Error("Weekly archive did not receive a verified IndexedDB commit acknowledgement");
           }
 
-          for (const snapshot of snapshots) {
+          const eligibleSnapshots = snapshots.filter((snapshot) => {
             const marker = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" +
               encodeURIComponent(snapshot.path) + "|" + snapshot.content.length + "|" +
               hashMemoryText(snapshot.content) + " -->";
-            if (!nextWeekly.includes(marker)) continue;
-            const deleted = await VFS.deleteIfUnchanged(snapshot.path, snapshot.expected);
-            if (deleted) deletedSourceCount++;
-            else retainedChangedCount++;
+            return nextWeekly.includes(marker);
+          });
+          if (eligibleSnapshots.length > 0) {
+            if (typeof VFS.deleteManyIfUnchanged !== "function") {
+              throw new Error("VFS atomic snapshot-retirement API is unavailable");
+            }
+            const retirement = await VFS.deleteManyIfUnchanged(
+              eligibleSnapshots.map((snapshot) => ({
+                path: snapshot.path,
+                modified: snapshot.expected.modified,
+                size: snapshot.expected.size,
+                content: snapshot.expected.content,
+              })),
+            );
+            const deleted = Array.isArray(retirement?.deleted) ? retirement.deleted : [];
+            const retained = Array.isArray(retirement?.retained) ? retirement.retained : [];
+            deletedSourceCount += deleted.length;
+            retainedChangedCount += retained.length;
           }
 
           bus.emit("SYS_LOG", {
             type: "MEM",
             msg: "Verified weekly archive " + weekPath +
-              "; retired " + deletedSourceCount + " unchanged daily source file(s).",
+              "; retired " + eligibleSnapshots.length +
+              " source snapshot(s), retained " + (eligibleSnapshots.length -
+                (deletedSourceCount + retainedChangedCount)) + " changed or stale snapshot(s).",
           });
           bus.emit("SWARM_BROADCAST_MEMORY", {
             summary: nextWeekly,
