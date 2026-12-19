@@ -158,6 +158,7 @@ export const MemoryCondenser = {
           }
 
           let nextWeekly = existingWeekly;
+          let newSummary = null;
           if (newSourceSections.length > 0) {
             const summary = this.generateSummaryFromScored(
               allScored,
@@ -165,6 +166,7 @@ export const MemoryCondenser = {
               totalSentences,
             );
             if (typeof summary === "string" && summary.trim()) {
+              newSummary = summary;
               const section = newSourceSections.join("\n") + "\n" + summary.trim() + "\n";
               nextWeekly = typeof existingWeekly === "string" && existingWeekly.length > 0
                 ? existingWeekly.trimEnd() + "\n\n" + section
@@ -180,10 +182,17 @@ export const MemoryCondenser = {
             }
           }
 
+          const eligibleSnapshots = snapshots.filter((snapshot) => {
+            const marker = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" +
+              encodeURIComponent(snapshot.path) + "|" + snapshot.content.length + "|" +
+              hashMemoryText(snapshot.content) + " -->";
+            return typeof nextWeekly === "string" && nextWeekly.includes(marker);
+          });
+          if (eligibleSnapshots.length === 0) continue;
+
           // Requiring strict IndexedDB commit plus read-back is the destructive
           // operation's safety barrier. It also makes an ambiguous retry safe:
           // deterministic per-source markers prevent duplicate sections.
-          if (typeof nextWeekly !== "string" || !nextWeekly.length) continue;
           const commit = await VFS.commitPathsToIndexedDB([weekPath]);
           if (commit?.status !== "COMMITTED" ||
               commit?.storage !== "INDEXEDDB" ||
@@ -192,44 +201,36 @@ export const MemoryCondenser = {
             throw new Error("Weekly archive did not receive a verified IndexedDB commit acknowledgement");
           }
 
-          const eligibleSnapshots = snapshots.filter((snapshot) => {
-            const marker = "<!-- LOGIC_OCTOPUS_DAILY_SOURCE|" +
-              encodeURIComponent(snapshot.path) + "|" + snapshot.content.length + "|" +
-              hashMemoryText(snapshot.content) + " -->";
-            return nextWeekly.includes(marker);
-          });
-          let weekDeletedSourceCount = 0;
-          let weekRetainedChangedCount = 0;
-          if (eligibleSnapshots.length > 0) {
-            if (typeof VFS.deleteManyIfUnchanged !== "function") {
-              throw new Error("VFS atomic snapshot-retirement API is unavailable");
-            }
-            const retirement = await VFS.deleteManyIfUnchanged(
-              eligibleSnapshots.map((snapshot) => ({
-                path: snapshot.path,
-                modified: snapshot.expected.modified,
-                size: snapshot.expected.size,
-                content: snapshot.expected.content,
-              })),
-            );
-            const deleted = Array.isArray(retirement?.deleted) ? retirement.deleted : [];
-            const retained = Array.isArray(retirement?.retained) ? retirement.retained : [];
-            weekDeletedSourceCount = deleted.length;
-            weekRetainedChangedCount = retained.length;
-            deletedSourceCount += deleted.length;
-            retainedChangedCount += retained.length;
+          if (typeof VFS.deleteManyIfUnchanged !== "function") {
+            throw new Error("VFS atomic snapshot-retirement API is unavailable");
           }
+          const retirement = await VFS.deleteManyIfUnchanged(
+            eligibleSnapshots.map((snapshot) => ({
+              path: snapshot.path,
+              modified: snapshot.expected.modified,
+              size: snapshot.expected.size,
+              content: snapshot.expected.content,
+            })),
+          );
+          const deleted = Array.isArray(retirement?.deleted) ? retirement.deleted : [];
+          const weekDeletedSourceCount = deleted.length;
+          const weekRetainedChangedCount = eligibleSnapshots.length - deleted.length;
+          deletedSourceCount += weekDeletedSourceCount;
+          retainedChangedCount += weekRetainedChangedCount;
 
           bus.emit("SYS_LOG", {
             type: "MEM",
             msg: "Verified weekly archive " + weekPath +
               "; retired " + weekDeletedSourceCount +
-              " source snapshot(s), retained " + weekRetainedChangedCount + " changed or stale snapshot(s).",
+              " source snapshot(s), retained " + weekRetainedChangedCount + " source snapshot(s).",
           });
-          bus.emit("SWARM_BROADCAST_MEMORY", {
-            summary: nextWeekly,
-            type: "WEEKLY_SUMMARY",
-          });
+          // Do not rebroadcast an existing weekly archive on an ambiguous-ack retry.
+          if (newSummary) {
+            bus.emit("SWARM_BROADCAST_MEMORY", {
+              summary: newSummary,
+              type: "WEEKLY_SUMMARY",
+            });
+          }
           condensedCount++;
         } catch (error) {
           // Source daily logs remain intact unless the exact weekly replacement
