@@ -689,6 +689,51 @@ export const VFS = {
     }
   },
 
+  /**
+   * Delete a file only when it is still the exact snapshot the caller inspected.
+   * This prevents a concurrent append from being erased after a replacement
+   * archive was committed.
+   *
+   * @param {string} path
+   * @param {{modified:number,size:number,content:any}} expected
+   * @returns {Promise<boolean>} false when the path changed or no longer exists
+   */
+  async deleteIfUnchanged(path, expected) {
+    if (typeof path !== "string" || !path ||
+        !expected || typeof expected !== "object" ||
+        !Number.isFinite(expected.modified) ||
+        !Number.isFinite(expected.size) ||
+        !Object.prototype.hasOwnProperty.call(expected, "content")) {
+      throw new TypeError("deleteIfUnchanged requires a path and exact file snapshot");
+    }
+
+    const release = await this._acquireLock(path);
+    try {
+      const file = this.files.get(path);
+      if (!file ||
+          file.modified !== expected.modified ||
+          file.size !== expected.size ||
+          !sameVfsContent(file.content, expected.content)) {
+        return false;
+      }
+
+      if (!this.files.delete(path)) return false;
+
+      this._totalSize = Math.max(0, this._totalSize - file.size);
+      const cacheIndex = this._cacheQueue.indexOf(path);
+      if (cacheIndex !== -1) {
+        this._cacheQueue.splice(cacheIndex, 1);
+        this._cacheSize = Math.max(0, this._cacheSize - file.size);
+      }
+      this._cleanSemanticIndex(path);
+      this._dirtySet.add(path);
+      this.scheduleSave();
+      return true;
+    } finally {
+      release();
+    }
+  },
+
   async delete(path) {
     let deletedAny = false;
     if (path.endsWith("/")) {
