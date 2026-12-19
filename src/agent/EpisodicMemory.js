@@ -1,6 +1,7 @@
 import { bus } from "../bus.js";
 import { BitIntel } from "../BitIntel.js";
 import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { Sys, Bitwise } from "../utils.js";
 import { SDR } from "../structs.js";
 import { HolographicSequenceMemory } from "../memory/HolographicSequenceMemory.js";
@@ -408,7 +409,11 @@ export class EpisodicMemory {
         .join(" ") + "\n";
 
     try {
-      await VFS.append(path, newContent);
+      requireVfsMutationSucceeded(
+        await VFS.append(path, newContent),
+        "append",
+        path,
+      );
       this.logs = [];
       this.lastArchive = Date.now();
     } catch (e) {
