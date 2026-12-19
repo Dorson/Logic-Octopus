@@ -2,6 +2,7 @@ import { FileExplorer as VFSUI } from "../FileExplorer.js";
 import { SDR } from "../core/structs.js";
 import { ErrorHandler } from "../utils/ErrorHandler.js";
 import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { bus } from "../bus.js";
 import { Sys, RNG, Bitwise } from "../utils.js";
 import { BitIntel } from "../BitIntel.js";
@@ -713,11 +714,24 @@ export class GoalManager {
         }
       }
 
-      // Log to completed goals
-      await VFS.append(
-        "/goals/completed.txt",
-        `[${new Date().toISOString()}] ${g.desc}\n`,
-      );
+      // This audit write is best-effort: do not throw after completion side
+      // effects have already run, or the goal could be rewarded twice.
+      try {
+        requireVfsMutationSucceeded(
+          await VFS.append(
+            "/goals/completed.txt",
+            `[${new Date().toISOString()}] ${g.desc}\n`,
+          ),
+          "append",
+          "/goals/completed.txt",
+        );
+      } catch (error) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "GoalManager: completed-goal audit record was not persisted: " +
+            String(error?.message || error).slice(0, 200),
+        });
+      }
       try {
         ThoughtLogger.appendThought(`Goal completed: ${g.desc}`, "GOAL").catch(() => {});
         ThoughtLogger.appendScratchpad(`Goal completion milestone: ${g.desc}`).catch(() => {});

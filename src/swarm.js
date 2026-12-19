@@ -19,6 +19,7 @@ async function getPeerClass() {
   }
 }
 import { VFS } from "./vfs.js";
+import { requireVfsMutationSucceeded } from "./tools/VfsMutationContract.js";
 import { ToolForge } from "./ToolForge.js";
 import { Sys, RNG, Bitwise } from "./utils.js";
 import { BloomFilter, SDR } from "./structs.js";
@@ -1367,7 +1368,20 @@ export class PeerSwarm {
         const entry = `\n\n--- ${timestamp} (Swarm Sync: ${msg.id.slice(0, 4)}) ---\n${summary}`;
 
         if (VFS) {
-          VFS.append(longTermPath, entry);
+          try {
+            requireVfsMutationSucceeded(
+              await VFS.append(longTermPath, entry),
+              "append",
+              longTermPath,
+            );
+          } catch (error) {
+            // Persistence failure must not block independent graph ingestion.
+            UI.log(
+              "WARN",
+              "Swarm memory sync was ingested but not archived: " +
+                String(error?.message || error).slice(0, 200),
+            );
+          }
         }
 
         // Vector Federated Learning: Ingest peer's SDR into our local representations
