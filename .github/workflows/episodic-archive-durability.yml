@@ -10,6 +10,7 @@ on:
       - "src/vfs_idb.js"
       - "experiments/episodic_memory_*.test.mjs"
       - "experiments/memory_condenser_durability.test.mjs"
+      - "experiments/scratchpad_compaction_durability.test.mjs"
       - "experiments/vfs_indexeddb_commit_browser.html"
       - "experiments/vfs_indexeddb_commit_browser.mjs"
       - ".github/workflows/episodic-archive-durability.yml"
