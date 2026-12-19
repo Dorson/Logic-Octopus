@@ -2422,7 +2422,29 @@ export class AgentCore {
       } else if (!isQuestion && !isDirectiveOrMeta && speechAct === "ASSERTION") {
         this.ingest(resolvedInput, 0.8, 0, { provenance: "user_input" });
         const ingestedFact = this.knowledge?.ingestStructuredAssertion?.(resolvedInput, 0.8);
-        if (ingestedFact && ingestedFact.subject) {
+        if (ingestedFact?.stored === true) {
+          if (ingestedFact.subject) {
+            this.dialogue?.setActiveSubject?.(ingestedFact.subject);
+          }
+
+          // A structured assertion has already passed the explicit grammar,
+          // polarity and provenance gates and its graph/JTMS edge was stored.
+          // Respond from that exact stored proposition instead of asking the
+          // free-form reasoner to improvise an unrelated acknowledgement or
+          // extract executable actions from a factual statement.
+          const statement = this.knowledge.formatStructuredFactStatement?.(ingestedFact) ||
+            `${ingestedFact.subject} ${ingestedFact.verb} ${ingestedFact.object}${ingestedFact.locator ? ` in ${ingestedFact.locator}` : ""}`;
+          const normalizedStatement = statement
+            ? statement.charAt(0).toUpperCase() + statement.slice(1)
+            : "";
+          if (normalizedStatement) {
+            const message = ingestedFact.polarity === "negative"
+              ? `Stored denial: ${normalizedStatement}.`
+              : `Stored assertion: ${normalizedStatement}.`;
+            await this.reply(message);
+            return message;
+          }
+        } else if (ingestedFact?.subject) {
           this.dialogue?.setActiveSubject?.(ingestedFact.subject);
         }
       }
