@@ -205,6 +205,15 @@ test("bounded mutation telemetry records actual write, append, conditional repla
   assert.equal(recent.get("working_memory").operations.conditional_replace, 2);
   assert.equal(recent.get("working_memory").rejectedOrStale, 1);
   assert.equal(recent.get("working_memory").operations.delete, 1);
+  assert.equal(recent.get("working_memory").netDeltaSize, -6,
+    "rejected attempted deltas must not be counted as actual storage growth");
+  assert.equal(recent.get("working_memory").positiveDeltaSize, 9);
+  assert.equal(recent.get("working_memory").negativeDeltaSize, 15);
+  assert.ok(Number.isFinite(recent.get("working_memory").eventsPerMinute));
+  assert.ok(Number.isFinite(recent.get("working_memory").netDeltaPerMinute));
+  assert.ok(report.recentMutations.observedWindowMs >= 1);
+  assert.equal(JSON.stringify(events).includes("source-appended"), false,
+    "mutation telemetry contains no file contents");
 });
 
 test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
