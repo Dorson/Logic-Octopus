@@ -25,6 +25,7 @@
     "test:motivation-field": "node experiments/contextual_motivation_field_browser_ab.mjs",
     "test:motivation-field:logic": "node experiments/contextual_motivation_field_logic_bench.mjs",
     "test:vfs-commit:logic": "node experiments/vfs_indexeddb_commit_logic_bench.mjs",
+    "test:memory-recall:logic": "node experiments/memory_recall_index_logic_bench.mjs",
     "test:vfs-commit:browser": "node experiments/vfs_indexeddb_commit_browser.mjs",
     "test:user-task-provenance:logic": "node experiments/user_task_provenance_logic_bench.mjs",
     "test:user-task-provenance:browser": "node experiments/user_task_provenance_browser.mjs",
@@ -51,7 +52,7 @@
     "test:runtime-health": "node --test --test-timeout=20000 --test-force-exit experiments/runtime_health_monitor.test.mjs",
     "test:unit": "node --test --test-concurrency=1 --test-timeout=60000 --test-force-exit experiments/*.test.mjs",
     "test:dev-api-security": "node --test --test-timeout=20000 --test-force-exit experiments/local_dev_api_security.test.mjs experiments/local_dev_api_security_integration.test.mjs",
-    "test:logic-benchmarks": "npm run test:consequence-ledger:logic && npm run test:action-outcome:logic && npm run test:goal-proof:logic && npm run test:vfs-mutation:logic && npm run test:selector-provenance:logic && npm run test:motivation-field:logic && npm run test:vfs-commit:logic && npm run test:user-task-provenance:logic",
+    "test:logic-benchmarks": "npm run test:consequence-ledger:logic && npm run test:action-outcome:logic && npm run test:goal-proof:logic && npm run test:vfs-mutation:logic && npm run test:selector-provenance:logic && npm run test:motivation-field:logic && npm run test:vfs-commit:logic && npm run test:user-task-provenance:logic && npm run test:memory-recall:logic",
     "test:selftest-cascade-isolation": "node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs"
   },
   "dependencies": {
