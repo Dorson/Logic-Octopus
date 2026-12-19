@@ -137,7 +137,8 @@ test("long-term IndexedDB commit failure leaves the original scratchpad untouche
   assert.equal(harness.files.get(SCRATCHPAD_PATH).content, harness.initialContent);
   assert.equal(harness.calls.conditionalWrites, 0,
     "scratchpad replacement must not start before the long-term copy commits");
-  assert.equal(harness.durable.has(SCRATCHPAD_PATH), false);
+  assert.equal(harness.durable.get(SCRATCHPAD_PATH).content, harness.initialContent,
+    "the original scratchpad is durably established as the recovery point before long-term persistence");
   assert.equal(harness.files.has(LONG_TERM_PATH), true,
     "the failed long-term write may remain staged in VFS but is not treated as durable");
 });
