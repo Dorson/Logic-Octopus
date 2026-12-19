@@ -4,6 +4,7 @@
 <script type="module">
 import { VFS } from "/src/vfs.js";
 import { VFS_IDB } from "/src/vfs_idb.js";
+import { EpisodicMemory } from "/src/agent/EpisodicMemory.js";
 const failures=[],completed=[],pageErrors=[];let assertions=0;
 window.addEventListener("error",event=>pageErrors.push(String(event.message||"window error")));
 window.addEventListener("unhandledrejection",event=>pageErrors.push(String(event.reason?.message||event.reason||"unhandled rejection")));
@@ -14,6 +15,8 @@ function cancelScheduledSave(){if(VFS._saveTimeout){clearTimeout(VFS._saveTimeou
 const nonce=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
 const prefix="/__vfs_indexeddb_commit_test__/"+nonce+"/";
 const paths=[prefix+"primary.txt",prefix+"unavailable.txt",prefix+"transaction-failure.txt",prefix+"readback-failure.txt",prefix+"concurrent.txt",prefix+"binary.bin"];
+const archivePath="/memory/logs_"+new Date().toISOString().split("T")[0]+".txt";
+paths.push(archivePath);
 const originalDb=VFS_IDB.db;
 const originalCommit=VFS_IDB.commitManyToIndexedDB;
 const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
@@ -90,6 +93,75 @@ try{
   const persisted=await originalReadCommitted.call(VFS_IDB,paths[4]);
   equal(persisted.content,"second-value");
   equal(VFS._dirtySet.has(paths[4]),false);
+ });
+
+ await test("episodic archive retains its buffer after an ambiguous acknowledgement and retries without duplicate append",async()=>{
+  const memory=Object.create(EpisodicMemory.prototype);
+  const event={timestamp:"2026-12-19T10:00:00.000Z",type:"logic",content:"durable episodic archive retry marker must prevent duplicate event records"};
+  memory.agent=null;memory.logs=[event];memory.lastArchive=1234;memory._pendingArchiveBatch=null;memory._archivePromise=null;memory._archiveSequence=0;
+  const originalCommitPaths=VFS.commitPathsToIndexedDB,originalAppend=VFS.append,originalConsoleError=console.error;
+  let appendCalls=0,firstCommit=true;
+  VFS.append=async(...args)=>{appendCalls++;return originalAppend.apply(VFS,args);};
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   const result=await originalCommitPaths.call(VFS,selectedPaths);
+   if(firstCommit){firstCommit=false;throw new Error("synthetic acknowledgement lost after successful IndexedDB commit");}
+   return result;
+  };
+  console.error=()=>{};
+  try{
+   equal(await memory.archive(),false,"lost acknowledgement must not clear the source log buffer");
+   assert(memory.logs.length===1&&memory.logs[0]===event,"event must remain buffered until a verified acknowledgement");
+   assert(memory.lastArchive===1234,"failed acknowledgement must not advance lastArchive");
+   cancelScheduledSave();
+   const marker=memory._pendingArchiveBatch.marker;
+   const durable=await VFS_IDB.readCommittedFromIndexedDB(archivePath);
+   assert(typeof durable?.content==="string"&&durable.content.includes(marker),"first transaction really committed the batch marker");
+   equal(durable.content.split(marker).length-1,1,"the first durable archive contains one marker");
+   equal(await memory.archive(),true,"retry should verify the existing append and complete");
+   equal(appendCalls,1,"retry must not append the same batch again");
+   assert(memory.logs.length===0,"verified retry may remove the committed snapshot");
+   const finalRecord=await VFS_IDB.readCommittedFromIndexedDB(archivePath);
+   equal(finalRecord.content.split(marker).length-1,1,"retry must leave exactly one durable batch");
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommitPaths;VFS.append=originalAppend;console.error=originalConsoleError;cancelScheduledSave();
+  }
+ });
+ await test("episodic archive preserves events that arrive during an in-flight durable commit",async()=>{
+  const memory=Object.create(EpisodicMemory.prototype);
+  const firstEvent={timestamp:"2026-12-19T10:00:00.000Z",type:"logic",content:"first event is part of the current committed snapshot"};
+  const laterEvent={timestamp:"2026-12-19T10:00:01.000Z",type:"observation",content:"later event must remain buffered while the first batch commits"};
+  memory.agent=null;memory.logs=[firstEvent];memory.lastArchive=1234;memory._pendingArchiveBatch=null;memory._archivePromise=null;memory._archiveSequence=0;
+  const originalCommitPaths=VFS.commitPathsToIndexedDB,originalConsoleError=console.error;
+  let enteredResolve,releaseResolve;
+  const entered=new Promise(resolve=>{enteredResolve=resolve;});
+  const blocked=new Promise(resolve=>{releaseResolve=resolve;});
+  let firstCommit=true;
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   if(firstCommit){firstCommit=false;enteredResolve();await blocked;}
+   return originalCommitPaths.call(VFS,selectedPaths);
+  };
+  console.error=()=>{};
+  try{
+   const firstArchive=memory.archive();
+   await entered;
+   memory.logs.push(laterEvent);
+   const overlappingArchive=memory.archive();
+   assert(firstArchive===overlappingArchive,"concurrent archive calls must share one operation");
+   releaseResolve();
+   equal(await firstArchive,true);
+   assert(memory.logs.length===1&&memory.logs[0]===laterEvent,"only the committed snapshot is removed");
+   cancelScheduledSave();
+   const firstRecord=await VFS_IDB.readCommittedFromIndexedDB(archivePath);
+   assert(firstRecord.content.includes(firstEvent.content));
+   assert(!firstRecord.content.includes(laterEvent.content));
+   equal(await memory.archive(),true,"the event arriving during commit is archived in the next batch");
+   assert(memory.logs.length===0);
+   cancelScheduledSave();
+   const finalRecord=await VFS_IDB.readCommittedFromIndexedDB(archivePath);
+   assert(finalRecord.content.includes(laterEvent.content));
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommitPaths;console.error=originalConsoleError;cancelScheduledSave();
+  }
  });
 }catch(error){failures.push({name:"browser harness setup",message:error?.stack||error?.message||String(error)});}
 finally{
