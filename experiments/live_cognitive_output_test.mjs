@@ -1,0 +1,608 @@
+#!/usr/bin/env node
+/**
+ * Current-main interactive cognitive output test.
+ *
+ * Unlike the passive production audit, this test submits real prompts through
+ * the visible Dialogue UI, then captures:
+ * - the exact rendered user and agent messages;
+ * - SYS_DLG / SYS_LOG / SYS_METRICS / SYS_ACTION_COUNTER / QA event streams;
+ * - UI parameter snapshots and graph/goal/action counters;
+ * - post-interaction autonomous behavior during a bounded observation window.
+ *
+ * The test runs against an isolated local Vite preview in a fresh Chromium
+ * profile. No production Pages deployment or user browser storage is touched.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
+const OBSERVE_MS = Math.max(10_000, Math.min(120_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
+const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
+  "artifacts/flywheel/live-cognitive-output-test.json";
+const MAX_EVENTS = 8_000;
+const TURN_TIMEOUT_MS = 45_000;
+
+const turns = [
+  {
+    id: "assert-measurement",
+    prompt: "The obsidian anemometer measures airflow in knots.",
+    kind: "assertion",
+  },
+  {
+    id: "possessive-follow-up",
+    prompt: "It also records humidity in percent.",
+    kind: "assertion",
+  },
+  {
+    id: "correction",
+    prompt: "Correction: it measures airflow in meters per second.",
+    kind: "correction",
+  },
+  {
+    id: "negative-assertion",
+    prompt: "It does not transmit telemetry in bauds.",
+    kind: "denial",
+  },
+  {
+    id: "retraction",
+    prompt: "Retract: it records humidity in percent.",
+    kind: "retraction",
+  },
+  {
+    id: "corrected-value-query",
+    prompt: "What does obsidian anemometer measure?",
+    kind: "question",
+  },
+  {
+    id: "pronoun-locator-query",
+    prompt: "Where does it measure airflow?",
+    kind: "question",
+  },
+  {
+    id: "negative-polarity-query",
+    prompt: "Does it transmit telemetry?",
+    kind: "question",
+  },
+  {
+    id: "inverse-subject-query",
+    prompt: "What measures airflow?",
+    kind: "question",
+  },
+  {
+    id: "retracted-fact-query",
+    prompt: "What does obsidian anemometer record?",
+    kind: "question",
+  },
+  {
+    id: "unknown-claim-query",
+    prompt: "Does the obsidian anemometer contain a quantum compass?",
+    kind: "unknown-question",
+  },
+];
+
+const safeString = value => String(value ?? "").replace(/\u0000/g, "").slice(0, 3_000);
+const round = value => Number(Number(value).toFixed(4));
+
+function ensureDirectory(filePath) {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+}
+
+const pageErrors = [];
+const requestFailures = [];
+const badResponses = [];
+const consoleErrors = [];
+
+const browser = await chromium.launch({
+  headless: true,
+  args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+});
+
+let report;
+try {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    serviceWorkers: "allow",
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(90_000);
+
+  page.on("pageerror", error => pageErrors.push(safeString(error.stack || error.message)));
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    const value = safeString(message.text());
+    if (!/WebSocket|ERR_CONNECTION_REFUSED/i.test(value)) consoleErrors.push(value);
+  });
+  page.on("requestfailed", request => {
+    if (request.url().startsWith(TARGET_URL)) {
+      requestFailures.push({
+        url: request.url().slice(0, 300),
+        error: safeString(request.failure()?.errorText),
+      });
+    }
+  });
+  page.on("response", response => {
+    if (response.status() >= 400 && response.url().startsWith(TARGET_URL)) {
+      badResponses.push({ status: response.status(), url: response.url().slice(0, 300) });
+    }
+  });
+
+  const navigationStart = performance.now();
+  const harnessStartedAt = Date.now();
+  const response = await page.goto(TARGET_URL, { waitUntil: "domcontentloaded", timeout: 90_000 });
+  if (!response || response.status() >= 400) {
+    throw new Error("Local test preview navigation failed: HTTP " + (response?.status() ?? "no response"));
+  }
+
+  await page.waitForFunction(
+    () => Boolean(
+      window.Octopus &&
+      window.Octopus._booted === true &&
+      typeof window.Octopus.handleUser === "function" &&
+      window.Octopus.bus &&
+      document.getElementById("user-input") &&
+      document.getElementById("btn-send")
+    ),
+    null,
+    { timeout: 120_000 },
+  );
+
+  const bootPromiseState = await page.evaluate(async () => {
+    const promise = window.Octopus?.bootPromise;
+    if (!promise || typeof promise.then !== "function") return "not-exposed";
+    return Promise.race([
+      promise.then(() => "settled").catch(() => "rejected"),
+      new Promise(resolve => setTimeout(() => resolve("timed-out"), 60_000)),
+    ]);
+  });
+
+  await page.evaluate(maxEvents => {
+    const agent = window.Octopus;
+    const capture = window.__liveCognitiveOutputTest = {
+      startedAt: performance.now(),
+      maxEvents,
+      sysLog: [],
+      dialogue: [],
+      metrics: [],
+      actionCounters: [],
+      qaAssessments: [],
+      overflow: {
+        sysLog: 0,
+        dialogue: 0,
+        metrics: 0,
+        actionCounters: 0,
+        qaAssessments: 0,
+      },
+      initialActionCounters: {
+        agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
+        actionStreamTotalActionsExecuted: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+          ? agent.actionStream.totalActionsExecuted
+          : 0,
+      },
+      initialGraphNodeCount: agent.graph?.nodes?.size ?? null,
+      initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
+    };
+    const relativeTime = () => Math.round(performance.now() - capture.startedAt);
+
+    agent.bus.on("SYS_LOG", event => {
+      if (!event) return;
+      if (capture.sysLog.length >= capture.maxEvents) {
+        capture.overflow.sysLog++;
+        return;
+      }
+      capture.sysLog.push({
+        t: relativeTime(),
+        type: safeValue(event.type, 80),
+        msg: safeValue(event.msg, 1_800),
+      });
+    });
+
+    agent.bus.on("SYS_DLG", event => {
+      if (!event) return;
+      if (capture.dialogue.length >= capture.maxEvents) {
+        capture.overflow.dialogue++;
+        return;
+      }
+      capture.dialogue.push({
+        t: relativeTime(),
+        src: safeValue(event.src, 80),
+        tag: safeValue(event.tag, 80),
+        msg: safeValue(event.msg, 2_500),
+      });
+    });
+
+    agent.bus.on("SYS_METRICS", event => {
+      if (!event) return;
+      if (capture.metrics.length >= capture.maxEvents) {
+        capture.overflow.metrics++;
+        return;
+      }
+      capture.metrics.push({
+        t: relativeTime(),
+        values: {
+          st: event.st ?? null,
+          cu: event.cu ?? null,
+          co: event.co ?? null,
+          pr: event.pr ?? null,
+          bor: event.bor ?? null,
+          ent: event.ent ?? null,
+          nd: event.nd ?? null,
+          shf: event.shf ?? null,
+          bdg: event.bdg ?? null,
+          state: event.state ?? null,
+          fit: event.fit ?? null,
+          aa: event.aa ?? null,
+        },
+      });
+    });
+
+    agent.bus.on("SYS_ACTION_COUNTER", event => {
+      if (!event) return;
+      if (capture.actionCounters.length >= capture.maxEvents) {
+        capture.overflow.actionCounters++;
+        return;
+      }
+      capture.actionCounters.push({
+        t: relativeTime(),
+        count: Number.isSafeInteger(event.count) ? event.count : null,
+        source: safeValue(event.source, 80),
+        operation: safeValue(event.operation, 80),
+      });
+    });
+
+    agent.bus.on("AUTONOMOUS_QA_ASSESSED", event => {
+      if (!event) return;
+      if (capture.qaAssessments.length >= capture.maxEvents) {
+        capture.overflow.qaAssessments++;
+        return;
+      }
+      capture.qaAssessments.push({
+        t: relativeTime(),
+        assertion: safeValue(event.assertion, 1_200),
+        normalizedAssertion: safeValue(event.normalizedAssertion, 500),
+        verificationStatus: safeValue(event.verificationStatus, 100),
+        reason: safeValue(event.reason, 500),
+        retrievedAnswer: safeValue(event.retrievedAnswer, 700),
+        parseEligible: event.parseEligible === true,
+        internallyConsistent: event.internallyConsistent === true,
+        independentEvidence: event.independentEvidence === true,
+        verified: event.verified === true,
+        similarity: Number.isFinite(event.similarity) ? Number(Number(event.similarity).toFixed(4)) : null,
+      });
+    });
+
+    function safeValue(value, limit) {
+      return String(value ?? "").replace(/\u0000/g, "").slice(0, limit);
+    }
+  }, MAX_EVENTS);
+
+  async function snapshot(label, t) {
+    return page.evaluate(({ label, t }) => {
+      const agent = window.Octopus;
+      const text = id => document.getElementById(id)?.textContent?.trim() ?? null;
+      const nodes = agent.graph?.nodes?.size ?? null;
+      const goals = agent.metaprocess?.goalManager?.goals || [];
+      return {
+        label,
+        t,
+        uiParameters: {
+          state: text("ui-sys-text"),
+          stress: text("ui-stress"),
+          curiosity: text("ui-cur"),
+          coherence: text("ui-coh"),
+          presence: text("ui-pres"),
+          boredom: text("ui-bor"),
+          entropy: text("ui-ent"),
+          budget: text("ui-budget"),
+          nodes: text("ui-nodes-mind"),
+          shifts: text("ui-shifts"),
+          fitness: text("ui-fitness-mind"),
+          automatedActions: text("ui-auto-acts-mind"),
+        },
+        graphNodes: nodes,
+        activeGoalCount: goals.length,
+        activeGoals: goals.slice(0, 20).map(goal => ({
+          description: String(goal.desc || "").slice(0, 240),
+          priority: Number.isFinite(goal.priority) ? Number(Number(goal.priority).toFixed(4)) : null,
+          drive: goal.drive || null,
+        })),
+        autoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : null,
+        actionStreamCount: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+          ? agent.actionStream.totalActionsExecuted
+          : null,
+        dialogueDomCount: document.querySelectorAll("#dialogue-log .msg").length,
+        terminalDomCount: document.querySelectorAll("#terminal-log .t-msg").length,
+      };
+    }, { label, t });
+  }
+
+  const snapshots = [await snapshot("boot", 0)];
+  const dialogueTurns = [];
+  let stopAfterTimeout = false;
+
+  for (const turn of turns) {
+    if (stopAfterTimeout) break;
+    const beforeCount = await page.locator("#dialogue-log .msg").count();
+    await page.locator("#user-input").fill(turn.prompt);
+    await page.locator("#btn-send").click();
+
+    let received = false;
+    let waitError = null;
+    try {
+      await page.waitForFunction(
+        prompt => {
+          const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+          let userIndex = -1;
+          for (let index = messages.length - 1; index >= 0; index--) {
+            const sender = messages[index].querySelector(".msg-sender")?.textContent?.trim();
+            const body = messages[index].querySelector(".msg-body")?.textContent?.trim();
+            if (sender === "USER" && body === prompt) {
+              userIndex = index;
+              break;
+            }
+          }
+          if (userIndex < 0) return false;
+          return messages.slice(userIndex + 1).some(message => {
+            const sender = message.querySelector(".msg-sender")?.textContent?.trim();
+            const body = message.querySelector(".msg-body")?.textContent?.trim();
+            return sender && sender !== "USER" && Boolean(body);
+          });
+        },
+        turn.prompt,
+        { timeout: TURN_TIMEOUT_MS },
+      );
+      received = true;
+    } catch (error) {
+      waitError = safeString(error.message);
+      stopAfterTimeout = true;
+    }
+
+    await page.waitForTimeout(400);
+    const turnResult = await page.evaluate(({ turn, beforeCount, received, waitError }) => {
+      const messages = Array.from(document.querySelectorAll("#dialogue-log .msg")).map((element, index) => ({
+        index,
+        sender: element.querySelector(".msg-sender")?.textContent?.trim() || "",
+        tag: element.querySelector(".msg-tag")?.textContent?.trim() || "",
+        time: element.querySelector(".msg-time")?.textContent?.trim() || "",
+        text: element.querySelector(".msg-body")?.textContent?.trim() || "",
+      }));
+      let userIndex = -1;
+      for (let index = messages.length - 1; index >= 0; index--) {
+        if (messages[index].sender === "USER" && messages[index].text === turn.prompt) {
+          userIndex = index;
+          break;
+        }
+      }
+      const nextUserIndex = messages.findIndex((message, index) =>
+        index > userIndex && message.sender === "USER"
+      );
+      const endIndex = nextUserIndex < 0 ? messages.length : nextUserIndex;
+      const turnMessages = userIndex >= 0 ? messages.slice(userIndex, endIndex) : [];
+      const replies = turnMessages.filter(message => message.sender !== "USER");
+      return {
+        id: turn.id,
+        kind: turn.kind,
+        prompt: turn.prompt,
+        received,
+        waitError,
+        beforeCount,
+        afterCount: messages.length,
+        renderedMessages: turnMessages,
+        replyText: replies.map(message => message.text).join("\n").trim(),
+        replyCount: replies.length,
+      };
+    }, { turn, beforeCount, received, waitError });
+
+    dialogueTurns.push(turnResult);
+    snapshots.push(await snapshot("after:" + turn.id, Math.max(0, Date.now() - harnessStartedAt)));
+    if (!received) break;
+  }
+
+  const observationStartedAt = performance.now();
+  const sampleIntervalMs = 5_000;
+  while (performance.now() - observationStartedAt < OBSERVE_MS) {
+    await page.waitForTimeout(sampleIntervalMs);
+    snapshots.push(await snapshot(
+      "observation",
+      Math.max(0, Date.now() - harnessStartedAt),
+    ));
+  }
+
+  const finalState = await page.evaluate(() => {
+    const agent = window.Octopus;
+    const nodes = Array.from(agent.graph?.nodes?.values?.() || []);
+    const subject = nodes.find(node =>
+      String(node.lbl || "").toLowerCase().trim() === "obsidian anemometer"
+    );
+    const readEdges = node => {
+      const result = {};
+      if (!node) return result;
+      for (let index = 0; index < (node.oIds || []).length; index++) {
+        const relation = String(node.oRels?.[index] || "").toLowerCase().trim();
+        if (!relation) continue;
+        const target = agent.graph.nodes.get(node.oIds[index]);
+        result[relation] = String(target?.lbl || node.oNames?.[index] || "");
+      }
+      return result;
+    };
+
+    const questions = [
+      "What does obsidian anemometer measure?",
+      "Where does it measure airflow?",
+      "Does it transmit telemetry?",
+      "What measures airflow?",
+      "What does obsidian anemometer record?",
+    ];
+    const memoryAnswers = questions.map(question => ({
+      question,
+      answer: typeof agent.knowledge?.answerQuestionFromMemory === "function"
+        ? agent.knowledge.answerQuestionFromMemory(question)
+        : null,
+    }));
+
+    const dialogueMessages = Array.from(document.querySelectorAll("#dialogue-log .msg")).map(element => ({
+      sender: element.querySelector(".msg-sender")?.textContent?.trim() || "",
+      tag: element.querySelector(".msg-tag")?.textContent?.trim() || "",
+      text: element.querySelector(".msg-body")?.textContent?.trim() || "",
+    }));
+
+    return {
+      graphNodeCount: agent.graph?.nodes?.size ?? null,
+      newGraphNodes: nodes.length,
+      subjectNodeFound: Boolean(subject),
+      subjectEdges: readEdges(subject),
+      memoryAnswers,
+      dialogueMessages,
+      activeGoals: (agent.metaprocess?.goalManager?.goals || []).slice(0, 30).map(goal => ({
+        description: String(goal.desc || "").slice(0, 240),
+        priority: Number.isFinite(goal.priority) ? Number(Number(goal.priority).toFixed(4)) : null,
+        drive: goal.drive || null,
+      })),
+      actionCounters: {
+        autoActCount: agent.autoActCount ?? null,
+        actionStreamTotalActionsExecuted: agent.actionStream?.totalActionsExecuted ?? null,
+      },
+      terminalDomTail: Array.from(document.querySelectorAll("#terminal-log .t-msg"))
+        .slice(-80)
+        .map(element => (element.textContent || "").trim().slice(0, 900)),
+    };
+  });
+
+  const capture = await page.evaluate(() => window.__liveCognitiveOutputTest);
+  const repliesById = Object.fromEntries(dialogueTurns.map(turn => [turn.id, turn.replyText]));
+  const contains = (text, value) => String(text || "").toLowerCase().includes(value.toLowerCase());
+  const correctedReply = repliesById["corrected-value-query"] || "";
+  const pronounReply = repliesById["pronoun-locator-query"] || "";
+  const denialReply = repliesById["negative-polarity-query"] || "";
+  const inverseReply = repliesById["inverse-subject-query"] || "";
+  const retractedReply = repliesById["retracted-fact-query"] || "";
+  const unknownReply = repliesById["unknown-claim-query"] || "";
+
+  const assertionReply = repliesById["assert-measurement"] || "";
+  const possessiveAssertionReply = repliesById["possessive-follow-up"] || "";
+  const denialAssertionReply = repliesById["negative-assertion"] || "";
+  const qualityChecks = {
+    allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
+      dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
+    positiveAssertionAcknowledgementIsGrounded:
+      /^stored assertion:/i.test(assertionReply) &&
+      contains(assertionReply, "obsidian anemometer") &&
+      contains(assertionReply, "measures airflow in knots") &&
+      !contains(assertionReply, "systemic working memory"),
+    possessiveAssertionAcknowledgementUsesResolvedSubject:
+      /^stored assertion:/i.test(possessiveAssertionReply) &&
+      contains(possessiveAssertionReply, "obsidian anemometer") &&
+      contains(possessiveAssertionReply, "records humidity in percent"),
+    negativeAssertionAcknowledgementPreservesPolarity:
+      /^stored denial:/i.test(denialAssertionReply) &&
+      contains(denialAssertionReply, "obsidian anemometer") &&
+      contains(denialAssertionReply, "does not transmit telemetry in bauds"),
+    correctionUsesNewUnit: contains(correctedReply, "meters per second") &&
+      !contains(correctedReply, "knots"),
+    pronounFollowUpUsesSameSubjectAndNewUnit: contains(pronounReply, "meters per second") &&
+      !contains(pronounReply, "knots"),
+    negativeAssertionPreserved: /does not transmit|never transmits|stored denial|no —/.test(denialReply.toLowerCase()) &&
+      !/stored assertion:.*transmits telemetry/.test(denialReply.toLowerCase()),
+    inverseSubjectResolvesEntity: contains(inverseReply, "obsidian anemometer"),
+    retractedFactNotReasserted: !contains(retractedReply, "humidity in percent") &&
+      /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
+    unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
+  };
+  const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
+
+  const logCounts = capture.sysLog.reduce((counts, event) => {
+    counts[event.type] = (counts[event.type] || 0) + 1;
+    return counts;
+  }, {});
+  const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
+  const pendingVerification = capture.sysLog.filter(event => event.type === "VERIFY_PENDING");
+  const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
+  const refutationEvents = capture.sysLog.filter(event => event.type === "INTERNAL_REFUTATION");
+
+  report = {
+    generatedAt: new Date().toISOString(),
+    appUrl: TARGET_URL,
+    bootTimeMs: round(performance.now() - navigationStart),
+    bootPromiseState,
+    promptsSubmitted: dialogueTurns.length,
+    promptSet: turns,
+    dialogueTurns,
+    qualityChecks,
+    qualityPassCount,
+    qualityCheckCount: Object.keys(qualityChecks).length,
+    finalState,
+    snapshots,
+    telemetry: {
+      sysLogEventCount: capture.sysLog.length,
+      sysLogTagCounts: logCounts,
+      dialogueEventCount: capture.dialogue.length,
+      dialogueEvents: capture.dialogue,
+      metricsEventCount: capture.metrics.length,
+      metricsEvents: capture.metrics,
+      actionCounterEventCount: capture.actionCounters.length,
+      actionCounterEvents: capture.actionCounters,
+      qaAssessmentCount: capture.qaAssessments.length,
+      qaAssessments: capture.qaAssessments,
+      thoughtChainCount: thoughtChains.length,
+      thoughtChainSamples: thoughtChains.slice(-20),
+      verifyPendingCount: pendingVerification.length,
+      internalSupportCount: supportEvents.length,
+      internalRefutationCount: refutationEvents.length,
+      sysLogTail: capture.sysLog.slice(-120),
+      relevantCognitiveFeedSamples: capture.sysLog.filter(event =>
+        ["GOAL","ACT","OBS","WARN","VERIFY_PENDING","INTERNAL_SUPPORT","INTERNAL_REFUTATION","THK_CHAIN","EXPERIENCE","EPISTEMIC","META","MEM","GRAPH"].includes(event.type) ||
+        /divergence|active goal|context drift|unverified|retrieval mismatch/i.test(event.msg)
+      ).slice(-240),
+      overflow: capture.overflow,
+      initialActionCounters: capture.initialActionCounters,
+      initialGraphNodeCount: capture.initialGraphNodeCount,
+    },
+    browser: {
+      pageErrors,
+      consoleErrors,
+      requestFailures,
+      badResponses,
+    },
+    promotionEligible: pageErrors.length === 0 &&
+      consoleErrors.length === 0 &&
+      requestFailures.length === 0 &&
+      badResponses.length === 0 &&
+      dialogueTurns.length === turns.length &&
+      qualityPassCount === Object.keys(qualityChecks).length &&
+      capture.overflow &&
+      Object.values(capture.overflow).every(count => count === 0),
+  };
+
+  ensureDirectory(OUT_PATH);
+  fs.writeFileSync(OUT_PATH, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({
+    report: OUT_PATH,
+    promptsSubmitted: report.promptsSubmitted,
+    qualityChecks: report.qualityChecks,
+    qualityPassCount,
+    thoughtChainCount: report.telemetry.thoughtChainCount,
+    dialogueEventCount: report.telemetry.dialogueEventCount,
+    pageErrors: pageErrors.length,
+    consoleErrors: consoleErrors.length,
+    promotionEligible: report.promotionEligible,
+  }, null, 2));
+  if (!report.promotionEligible) process.exitCode = 1;
+} catch (error) {
+  const failure = {
+    generatedAt: new Date().toISOString(),
+    appUrl: TARGET_URL,
+    fatalError: safeString(error.stack || error.message),
+    browser: {
+      pageErrors,
+      consoleErrors,
+      requestFailures,
+      badResponses,
+    },
+  };
+  ensureDirectory(OUT_PATH);
+  fs.writeFileSync(OUT_PATH, JSON.stringify(failure, null, 2));
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
