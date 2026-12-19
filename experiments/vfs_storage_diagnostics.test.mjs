@@ -65,6 +65,8 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
   VFS._totalSize = rows.reduce((sum, [, file]) => sum + file.size, 0);
   VFS._mutationTelemetry = [];
   VFS._mutationSequence = 0;
+  VFS._cacheQueue = ["/cache/temporary.bin"];
+  VFS._cacheSize = 3;
 
   let reads = 0;
   let writes = 0;
@@ -115,6 +117,11 @@ test("storage diagnostics are read-only and classify current VFS files by lifecy
   assert.equal(report.largestFiles.length, 3);
   assert.ok(report.largestFiles[0].accountedSize >= report.largestFiles[1].accountedSize);
   assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.equal(report.contentCache.queuedPathCount, 1);
+  assert.equal(report.contentCache.residentFileCount, 1);
+  assert.equal(report.contentCache.trackedBytes, 3);
+  assert.equal(report.contentCache.residentMetadataBytes, 3);
+  assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, true);
 
   assert.equal(reads + writes + appends + deletes + strictCommits, 0);
   assert.equal(VFS.files, beforeFiles);
@@ -223,6 +230,25 @@ test("bounded mutation telemetry records actual write, append, conditional repla
     "mutation telemetry contains no file contents");
 });
 
+test("storage diagnostics expose stale VFS content-cache byte accounting", t => {
+  snapshotVfs(t);
+  const a = metadata("/memory/a.txt", "a-content");
+  const b = metadata("/memory/b.txt", "larger-content");
+  VFS.files = new Map([[a.path, a], [b.path, b]]);
+  VFS._totalSize = a.size + b.size;
+  VFS._cacheQueue = [a.path, b.path];
+  VFS._cacheSize = a.size + 1;
+
+  const report = VFS.getStorageDiagnostics();
+
+  assert.equal(report.contentCache.queuedPathCount, 2);
+  assert.equal(report.contentCache.residentFileCount, 2);
+  assert.equal(report.contentCache.trackedBytes, a.size + 1);
+  assert.equal(report.contentCache.residentMetadataBytes, a.size + b.size);
+  assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, false,
+    "diagnostics should expose, not hide, cache-accounting drift");
+});
+
 test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   snapshotVfs(t);
   const content = "tool-visible diagnostic source";
@@ -249,6 +275,9 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   assert.equal(report.fileCount, 1);
   assert.equal(report.classes[0].storageClass, "long_term_journal");
   assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.ok(report.contentCache);
+  assert.ok(report.historicalRecallCache);
+  assert.equal(report.historicalRecallCache.maxFiles, 128);
 });
 
 test("mutation history ring retains only the newest 512 events", t => {
