@@ -1,0 +1,51 @@
+name: Durable episodic archive browser verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent/EpisodicMemory.js"
+      - "src/vfs.js"
+      - "src/vfs_idb.js"
+      - "experiments/episodic_memory_*.test.mjs"
+      - "experiments/vfs_indexeddb_commit_browser.html"
+      - "experiments/vfs_indexeddb_commit_browser.mjs"
+      - ".github/workflows/episodic-archive-durability.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: episodic-archive-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  durable-archive-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        timeout-minutes: 4
+        run: npx playwright install --with-deps chromium
+      - name: Run real IndexedDB and episodic archive durability tests
+        timeout-minutes: 3
+        run: npm run test:vfs-commit:browser
+      - name: Upload browser verification report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: durable-episodic-archive-browser
+          path: artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
+          if-no-files-found: warn
