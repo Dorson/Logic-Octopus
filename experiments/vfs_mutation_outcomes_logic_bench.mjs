@@ -117,6 +117,10 @@ check("VFS storage diagnostics only reads metadata and has an explicit bounded r
   assert.ok(vfs.includes("const VFS_MUTATION_HISTORY_LIMIT = 512"));
   assert.ok(vfs.includes("this._mutationTelemetry.splice(0, this._mutationTelemetry.length - VFS_MUTATION_HISTORY_LIMIT)"),
     "mutation telemetry must retain a fixed maximum number of events");
+  assert.ok(vfs.includes("trackedBytesMatchResidentMetadata"),
+    "diagnostics must report tracked versus metadata-derived VFS content-cache bytes");
+  assert.ok(vfs.includes("dailyLogWeeks"),
+    "diagnostics must show daily archive backlog grouped by condensation week");
   assert.ok(vfs.includes("this._recordMutation(\"write\"") &&
     vfs.includes("this._recordMutation(\"append\"") &&
     vfs.includes("this._recordMutation(\"conditional_replace\"") &&
@@ -130,6 +134,8 @@ check("storage diagnostic tool is exposed through LogicTools", () => {
   const end = logicTools.indexOf('"fuzzy_logic_verifier"', start);
   const registration = logicTools.slice(start, end);
   assert.ok(registration.includes("VFS.getStorageDiagnostics()"));
+  assert.ok(registration.includes("memoryRecallIndex.getStats()"),
+    "the report includes bounded historical recall cache occupancy");
   assert.ok(registration.includes("JSON.stringify"));
 });
 check("mutation helper is strict and reports a stable failure code", () => {
