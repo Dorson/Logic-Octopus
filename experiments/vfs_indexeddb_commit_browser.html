@@ -5,6 +5,7 @@
 import { VFS } from "/src/vfs.js";
 import { VFS_IDB } from "/src/vfs_idb.js";
 import { EpisodicMemory } from "/src/agent/EpisodicMemory.js";
+import { MemoryCondenser } from "/src/cognition/MemoryCondenser.js";
 const failures=[],completed=[],pageErrors=[];let assertions=0;
 window.addEventListener("error",event=>pageErrors.push(String(event.message||"window error")));
 window.addEventListener("unhandledrejection",event=>pageErrors.push(String(event.reason?.message||event.reason||"unhandled rejection")));
@@ -16,7 +17,11 @@ const nonce=Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
 const prefix="/__vfs_indexeddb_commit_test__/"+nonce+"/";
 const paths=[prefix+"primary.txt",prefix+"unavailable.txt",prefix+"transaction-failure.txt",prefix+"readback-failure.txt",prefix+"concurrent.txt",prefix+"binary.bin"];
 const archivePath="/memory/logs_"+new Date().toISOString().split("T")[0]+".txt";
-paths.push(archivePath);
+const condenserDates=["2099-12-01","2099-12-02","2099-12-03"];
+const condenserPaths=condenserDates.map(date=>"/memory/logs_"+date+".txt");
+const condenserWeekPath="/memory/week_2099-W"+MemoryCondenser.getWeekNumber(new Date("2099-12-01"))+".txt";
+
+paths.push(archivePath,...condenserPaths,condenserWeekPath);
 const originalDb=VFS_IDB.db;
 const originalCommit=VFS_IDB.commitManyToIndexedDB;
 const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
@@ -161,6 +166,132 @@ try{
    assert(finalRecord.content.includes(laterEvent.content));
   }finally{
    VFS.commitPathsToIndexedDB=originalCommitPaths;console.error=originalConsoleError;cancelScheduledSave();
+  }
+ });
+
+ await test("weekly condensation keeps daily logs when IndexedDB replacement commit fails",async()=>{
+  for(let i=0;i<condenserPaths.length;i++){
+   const content="Weekly source "+i+" contains a distinctive verified observation for durable condensation testing.";
+   equal(await VFS.write(condenserPaths[i],content),true);
+  }
+  cancelScheduledSave();
+  const seed=await VFS.commitPathsToIndexedDB(condenserPaths);
+  equal(seed.status,"COMMITTED");
+  const originalCommitPaths=VFS.commitPathsToIndexedDB;
+  const originalScore=MemoryCondenser.scoreSentence;
+  const originalSummary=MemoryCondenser.generateSummaryFromScored;
+  MemoryCondenser.scoreSentence=()=>1;
+  MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   if(selectedPaths.includes(condenserWeekPath))throw new Error("synthetic weekly IndexedDB failure");
+   return originalCommitPaths.call(VFS,selectedPaths);
+  };
+  try{
+   const result=await MemoryCondenser.condense();
+   assert(result.includes("No weeks durably condensed"));
+   assert(condenserPaths.every(path=>VFS.files.has(path)),"no daily source may be removed after a failed weekly commit");
+   for(const path of condenserPaths){
+    const persisted=await VFS_IDB.readCommittedFromIndexedDB(path);
+    assert(typeof persisted?.content==="string","the original daily record remains durable");
+   }
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommitPaths;
+   MemoryCondenser.scoreSentence=originalScore;
+   MemoryCondenser.generateSummaryFromScored=originalSummary;
+   cancelScheduledSave();
+   for(const path of [...condenserPaths,condenserWeekPath])await VFS.delete(path);
+   await VFS.save();cancelScheduledSave();
+  }
+ });
+ await test("weekly condensation retries an ambiguous successful commit without duplicating archive sections",async()=>{
+  for(let i=0;i<condenserPaths.length;i++){
+   equal(await VFS.write(condenserPaths[i],"Ambiguous acknowledgement source "+i+" records a durable observatory observation."),true);
+  }
+  cancelScheduledSave();await VFS.commitPathsToIndexedDB(condenserPaths);
+  const originalCommitPaths=VFS.commitPathsToIndexedDB;
+  const originalWrite=VFS.write;
+  const originalScore=MemoryCondenser.scoreSentence;
+  const originalSummary=MemoryCondenser.generateSummaryFromScored;
+  let loseAcknowledgement=true,weeklyWrites=0;
+  VFS.write=async(path,content)=>{if(path===condenserWeekPath)weeklyWrites++;return originalWrite.call(VFS,path,content);};
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   const result=await originalCommitPaths.call(VFS,selectedPaths);
+   if(selectedPaths.includes(condenserWeekPath)&&loseAcknowledgement){loseAcknowledgement=false;throw new Error("synthetic acknowledgement lost after durable weekly commit");}
+   return result;
+  };
+  MemoryCondenser.scoreSentence=()=>1;
+  MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  try{
+   const first=await MemoryCondenser.condense();
+   assert(first.includes("No weeks durably condensed"));
+   assert(condenserPaths.every(path=>VFS.files.has(path)),"sources remain after uncertain acknowledgement");
+   cancelScheduledSave();
+   const durable=await VFS_IDB.readCommittedFromIndexedDB(condenserWeekPath);
+   assert(typeof durable?.content==="string");
+   const markers=condenserPaths.map(path=>{
+    const marker=durable.content.split("\n").find(line=>line.startsWith("<!-- LOGIC_OCTOPUS_DAILY_SOURCE|"+encodeURIComponent(path)+"|"));
+    assert(marker,"durable weekly replacement includes the source marker");
+    return marker;
+   });
+   const second=await MemoryCondenser.condense();
+   assert(second.includes("Durably condensed 1 week"));
+   equal(weeklyWrites,1,"retry must not append the same weekly source sections again");
+   for(const marker of markers)equal(durable.content.split(marker).length-1,1);
+   const finalRecord=await VFS_IDB.readCommittedFromIndexedDB(condenserWeekPath);
+   for(const marker of markers)equal(finalRecord.content.split(marker).length-1,1);
+   assert(condenserPaths.every(path=>!VFS.files.has(path)),"sources are removed after retry verifies the durable replacement");
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommitPaths;
+   VFS.write=originalWrite;
+   MemoryCondenser.scoreSentence=originalScore;
+   MemoryCondenser.generateSummaryFromScored=originalSummary;
+   cancelScheduledSave();
+   for(const path of [...condenserPaths,condenserWeekPath])await VFS.delete(path);
+   await VFS.save();cancelScheduledSave();
+  }
+ });
+ await test("concurrent daily append prevents partial source deletion and retry stores only the appended tail",async()=>{
+  for(let i=0;i<condenserPaths.length;i++){
+   equal(await VFS.write(condenserPaths[i],"Concurrent source "+i+" records the original daily observation for later recall."),true);
+  }
+  cancelScheduledSave();await VFS.commitPathsToIndexedDB(condenserPaths);
+  const originalCommitPaths=VFS.commitPathsToIndexedDB;
+  const originalAppend=VFS.append;
+  const originalScore=MemoryCondenser.scoreSentence;
+  const originalSummary=MemoryCondenser.generateSummaryFromScored;
+  let injectAppend=true;const appendedSentence="A later appended event records a new independent observation for future recall.";
+  const summaryInputs=[];
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   if(selectedPaths.includes(condenserWeekPath)&&injectAppend){
+    injectAppend=false;
+    await originalAppend.call(VFS,condenserPaths[2],"\n"+appendedSentence);
+    cancelScheduledSave();
+   }
+   return originalCommitPaths.call(VFS,selectedPaths);
+  };
+  MemoryCondenser.scoreSentence=()=>1;
+  MemoryCondenser.generateSummaryFromScored=scored=>{
+   const summary=scored.map(item=>item.s).join("\n");summaryInputs.push(summary);return summary;
+  };
+  try{
+   const first=await MemoryCondenser.condense();
+   assert(first.includes("retained 3 changed or stale source snapshot"),"one changed log must retain the whole source batch");
+   assert(condenserPaths.every(path=>VFS.files.has(path)),"no partial deletion is allowed");
+   const second=await MemoryCondenser.condense();
+   assert(second.includes("Durably condensed 1 week"));
+   equal(summaryInputs.length,2);
+   assert(summaryInputs[1].includes(appendedSentence));
+   assert(!summaryInputs[1].includes("Concurrent source 2 records"),"the original prefix is not summarized twice");
+   const weekly=await VFS_IDB.readCommittedFromIndexedDB(condenserWeekPath);
+   assert(weekly.content.includes(appendedSentence),"the appended tail is committed in the weekly record");
+   assert(condenserPaths.every(path=>!VFS.files.has(path)),"the unchanged retry can retire all sources");
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommitPaths;
+   MemoryCondenser.scoreSentence=originalScore;
+   MemoryCondenser.generateSummaryFromScored=originalSummary;
+   cancelScheduledSave();
+   for(const path of [...condenserPaths,condenserWeekPath])await VFS.delete(path);
+   await VFS.save();cancelScheduledSave();
   }
  });
 }catch(error){failures.push({name:"browser harness setup",message:error?.stack||error?.message||String(error)});}
