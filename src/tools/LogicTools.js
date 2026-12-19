@@ -32,7 +32,11 @@ export function registerLogicTools(forge) {
       if (typeof VFS.getStorageDiagnostics !== "function") {
         return "VFS storage diagnostics are unavailable.";
       }
-      return JSON.stringify(VFS.getStorageDiagnostics(), null, 2);
+      const report = VFS.getStorageDiagnostics();
+      report.historicalRecallCache = typeof memoryRecallIndex?.getStats === "function"
+        ? memoryRecallIndex.getStats()
+        : null;
+      return JSON.stringify(report, null, 2);
     },
     "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog and bounded recent mutation rates. It reads VFS metadata only and does not read file contents, write files or delete memories. Size units follow the VFS accounting model, not browser quota usage.",
     [],
