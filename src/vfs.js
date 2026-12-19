@@ -126,7 +126,9 @@ export const VFS = {
       : 60 * 60 * 1000;
 
     const groups = new Map();
-    const allFiles = [];
+    // Keep only the bounded largest-file view; do not duplicate metadata for
+    // every VFS path during a diagnostic scan.
+    const largestFileCandidates = [];
     let metadataSizeTotal = 0;
     let oldestFile = null;
     let newestFile = null;
@@ -198,7 +200,7 @@ export const VFS = {
         if (weeklyMatch) weeklyArchiveKeys.add(weeklyMatch[1]);
       }
 
-      allFiles.push({
+      const candidate = {
         path: path.slice(0, 256),
         storageClass,
         accountedSize: size,
@@ -207,7 +209,18 @@ export const VFS = {
         origin: typeof file?.origin === "string" ? file.origin.slice(0, 64) : null,
         isScratchpad: file?.isScratchpad === true,
         generatedBySelf: file?.generatedBySelf === true,
-      });
+      };
+      const insertAt = largestFileCandidates.findIndex(existing =>
+        candidate.accountedSize > existing.accountedSize ||
+        (candidate.accountedSize === existing.accountedSize &&
+          candidate.path.localeCompare(existing.path) < 0)
+      );
+      if (insertAt >= 0) {
+        largestFileCandidates.splice(insertAt, 0, candidate);
+      } else if (largestFileCandidates.length < topLimit) {
+        largestFileCandidates.push(candidate);
+      }
+      if (largestFileCandidates.length > topLimit) largestFileCandidates.pop();
     }
 
     const recent = this._mutationTelemetry.filter(event => event.at >= now - windowMs);
@@ -266,9 +279,7 @@ export const VFS = {
       b.accountedSize - a.accountedSize ||
       a.storageClass.localeCompare(b.storageClass)
     );
-    const largestFiles = allFiles
-      .sort((a, b) => b.accountedSize - a.accountedSize || a.path.localeCompare(b.path))
-      .slice(0, topLimit);
+    const largestFiles = largestFileCandidates;
     const dailyLogWeeks = [...dailyWeekGroups.values()]
       .map(week => ({
         ...week,
