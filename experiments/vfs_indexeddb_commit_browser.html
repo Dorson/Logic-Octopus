@@ -22,8 +22,10 @@ const archivePath="/memory/logs_"+new Date().toISOString().split("T")[0]+".txt";
 const condenserDates=["2099-12-01","2099-12-02","2099-12-03"];
 const condenserPaths=condenserDates.map(date=>"/memory/logs_"+date+".txt");
 const condenserWeekPath="/memory/week_2099-W"+MemoryCondenser.getWeekNumber(new Date("2099-12-01"))+".txt";
+const scratchpadPath="/memory/scratchpad.txt";
+const longTermPath="/memory/long_term.txt";
 
-paths.push(archivePath,...condenserPaths,condenserWeekPath);
+paths.push(archivePath,...condenserPaths,condenserWeekPath,scratchpadPath,longTermPath);
 const originalDb=VFS_IDB.db;
 const originalCommit=VFS_IDB.commitManyToIndexedDB;
 const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
@@ -294,6 +296,115 @@ try{
    cancelScheduledSave();
    for(const path of [...condenserPaths,condenserWeekPath])await VFS.delete(path);
    await VFS.save();cancelScheduledSave();
+  }
+ });
+
+ await test("scratchpad compaction retains the source when the long-term IndexedDB commit fails",async()=>{
+  const source=Array.from({length:12},(_,i)=>"Scratchpad sentence "+i+" contains a distinctive verified observation about a simulated autonomous research system with important causal context.").join(" ");
+  equal(await VFS.write(scratchpadPath,source),true);
+  cancelScheduledSave();await VFS.commitPathsToIndexedDB([scratchpadPath]);
+  const originalCommit=VFS.commitPathsToIndexedDB;
+  const originalScore=MemoryCondenser.scoreSentence,originalSummary=MemoryCondenser.generateSummaryFromScored;
+  MemoryCondenser.scoreSentence=()=>1;MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   if(selectedPaths.includes(longTermPath))throw new Error("synthetic long-term IndexedDB failure");
+   return originalCommit.call(VFS,selectedPaths);
+  };
+  try{
+   const result=await MemoryCondenser.compactScratchpad();
+   assert(result.includes("not completed"));
+   equal(VFS.files.get(scratchpadPath).content,source,"the source stays unchanged until long-term persistence is verified");
+   const persisted=await VFS_IDB.readCommittedFromIndexedDB(scratchpadPath);
+   equal(persisted.content,source,"the original scratchpad remains durable");
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommit;MemoryCondenser.scoreSentence=originalScore;MemoryCondenser.generateSummaryFromScored=originalSummary;cancelScheduledSave();
+   for(const path of [scratchpadPath,longTermPath])await VFS.delete(path);await VFS.save();cancelScheduledSave();
+  }
+ });
+ await test("scratchpad compaction retries a lost long-term acknowledgement without duplicating summary markers",async()=>{
+  const source=Array.from({length:12},(_,i)=>"Retry sentence "+i+" records a distinctive confirmed observation from the autonomous reasoning process with useful context.").join(" ");
+  equal(await VFS.write(scratchpadPath,source),true);cancelScheduledSave();await VFS.commitPathsToIndexedDB([scratchpadPath]);
+  const originalCommit=VFS.commitPathsToIndexedDB,originalAppend=VFS.append;
+  const originalScore=MemoryCondenser.scoreSentence,originalSummary=MemoryCondenser.generateSummaryFromScored;
+  let loseAck=true,appends=0;
+  VFS.append=async(...args)=>{if(args[0]===longTermPath)appends++;return originalAppend.apply(VFS,args);};
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   const result=await originalCommit.call(VFS,selectedPaths);
+   if(selectedPaths.includes(longTermPath)&&loseAck){loseAck=false;throw new Error("synthetic long-term acknowledgement lost after commit");}
+   return result;
+  };
+  MemoryCondenser.scoreSentence=()=>1;MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  try{
+   const first=await MemoryCondenser.compactScratchpad();
+   assert(first.includes("not completed"));
+   equal(VFS.files.get(scratchpadPath).content,source);
+   cancelScheduledSave();
+   const firstDurable=await VFS_IDB.readCommittedFromIndexedDB(longTermPath);
+   assert(firstDurable.content.includes("[ACTIVE CONTEXT BACKUP]"));
+   const marker=firstDurable.content.split("\n").find(line=>line.startsWith("<!-- LOGIC_OCTOPUS_SCRATCHPAD_SOURCE|"));
+   assert(marker,"the durable long-term record carries a source-version marker");
+   const second=await MemoryCondenser.compactScratchpad();
+   assert(second.includes("committed and verified in IndexedDB"));
+   equal(appends,1,"the retry must reuse the durable marker instead of appending the summary again");
+   equal(VFS.files.get(scratchpadPath).content.startsWith("[Context Preserved]:"),true);
+   const longTerm=await VFS_IDB.readCommittedFromIndexedDB(longTermPath);
+   equal(longTerm.content.split(marker).length-1,1,"the marker appears only once");
+   const scratch=await VFS_IDB.readCommittedFromIndexedDB(scratchpadPath);
+   equal(scratch.content,VFS.files.get(scratchpadPath).content);
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommit;VFS.append=originalAppend;MemoryCondenser.scoreSentence=originalScore;MemoryCondenser.generateSummaryFromScored=originalSummary;cancelScheduledSave();
+   for(const path of [scratchpadPath,longTermPath])await VFS.delete(path);await VFS.save();cancelScheduledSave();
+  }
+ });
+ await test("scratchpad replacement failure rolls back the original snapshot durably",async()=>{
+  const source=Array.from({length:12},(_,i)=>"Rollback sentence "+i+" records a verified event from a long-running autonomous cognitive process with reliable contextual details.").join(" ");
+  equal(await VFS.write(scratchpadPath,source),true);cancelScheduledSave();await VFS.commitPathsToIndexedDB([scratchpadPath]);
+  const originalCommit=VFS.commitPathsToIndexedDB;
+  const originalScore=MemoryCondenser.scoreSentence,originalSummary=MemoryCondenser.generateSummaryFromScored;
+  let scratchCommits=0;
+  VFS.commitPathsToIndexedDB=async selectedPaths=>{
+   if(selectedPaths.includes(scratchpadPath)){
+    scratchCommits++;
+    if(scratchCommits===2)throw new Error("synthetic replacement commit failure before transaction");
+   }
+   return originalCommit.call(VFS,selectedPaths);
+  };
+  MemoryCondenser.scoreSentence=()=>1;MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  try{
+   const result=await MemoryCondenser.compactScratchpad();
+   assert(result.includes("replacement failed"));
+   assert(result.includes("restored and durably verified"));
+   const current=await VFS_IDB.readCommittedFromIndexedDB(scratchpadPath);
+   equal(current.content,source,"the original durable scratchpad is restored after replacement failure");
+   const longTerm=await VFS_IDB.readCommittedFromIndexedDB(longTermPath);
+   assert(longTerm.content.includes("[ACTIVE CONTEXT BACKUP]"),"the complete original source remains represented in long-term memory");
+  }finally{
+   VFS.commitPathsToIndexedDB=originalCommit;MemoryCondenser.scoreSentence=originalScore;MemoryCondenser.generateSummaryFromScored=originalSummary;cancelScheduledSave();
+   for(const path of [scratchpadPath,longTermPath])await VFS.delete(path);await VFS.save();cancelScheduledSave();
+  }
+ });
+ await test("scratchpad concurrent input is not overwritten by conditional replacement",async()=>{
+  const source=Array.from({length:12},(_,i)=>"Concurrent sentence "+i+" documents an observed event from the current cognitive session with sufficient context for recall.").join(" ");
+  const later="A new cognitive observation arrives during the compaction and must remain in the scratchpad.";
+  equal(await VFS.write(scratchpadPath,source),true);cancelScheduledSave();await VFS.commitPathsToIndexedDB([scratchpadPath]);
+  const originalConditional=VFS.writeIfUnchanged,originalAppend=VFS.append;
+  const originalScore=MemoryCondenser.scoreSentence,originalSummary=MemoryCondenser.generateSummaryFromScored;
+  let injected=false;
+  VFS.writeIfUnchanged=async(path,expected,nextContent)=>{
+   if(path===scratchpadPath&&!injected){injected=true;await originalAppend.call(VFS,path,"\n"+later);}
+   return originalConditional.call(VFS,path,expected,nextContent);
+  };
+  MemoryCondenser.scoreSentence=()=>1;MemoryCondenser.generateSummaryFromScored=scored=>scored.map(item=>item.s).join("\n");
+  try{
+   const result=await MemoryCondenser.compactScratchpad();
+   assert(result.includes("changed during compaction"));
+   assert(VFS.files.get(scratchpadPath).content.includes(later),"the concurrent event remains in the current scratchpad");
+   cancelScheduledSave();await VFS.commitPathsToIndexedDB([scratchpadPath]);
+   const persisted=await VFS_IDB.readCommittedFromIndexedDB(scratchpadPath);
+   assert(persisted.content.includes(later),"the concurrent event can be durably preserved");
+  }finally{
+   VFS.writeIfUnchanged=originalConditional;VFS.append=originalAppend;MemoryCondenser.scoreSentence=originalScore;MemoryCondenser.generateSummaryFromScored=originalSummary;cancelScheduledSave();
+   for(const path of [scratchpadPath,longTermPath])await VFS.delete(path);await VFS.save();cancelScheduledSave();
   }
  });
 }catch(error){failures.push({name:"browser harness setup",message:error?.stack||error?.message||String(error)});}
