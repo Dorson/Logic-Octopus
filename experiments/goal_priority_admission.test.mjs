@@ -70,11 +70,14 @@ test("curiosity work is enqueued and logged only after asynchronous goal admissi
     new URL("../src/agent/CognitionManager.js", import.meta.url),
     "utf8"
   );
-  const start = source.indexOf("Promise.resolve(", source.indexOf("Curiosity-Driven Goal"));
+  const admissionLog = source.indexOf("Context-aligned curiosity goal");
+  const start = source.lastIndexOf("Promise.resolve(", admissionLog);
   const end = source.indexOf("a.curiosity = Math.min(1, a.curiosity + 0.1)", start);
   const block = source.slice(start, end);
-  assert.match(block, /addGoal\(goal,/);
+  assert.match(block, /addGoal\(selectedGoal,\s*priority,\s*\{/);
+  assert.match(block, /drive:\s*"internal_curiosity_gap"/);
   assert.match(block, /then\(\(admittedGoalId\)/);
   assert.match(block, /if \(!admittedGoalId\) return/);
+  assert.ok(block.indexOf("groundGoalToAction") > block.indexOf("if (!admittedGoalId) return"));
   assert.ok(block.indexOf("enqueueTask") > block.indexOf("if (!admittedGoalId) return"));
 });
