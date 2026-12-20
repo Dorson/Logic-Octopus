@@ -22,26 +22,6 @@ const DIRECTIONAL_RELS = new Set([
 
 const GRAPH_ECC_FORMAT_VERSION = 2;
 
-function sameArrayContents(left, right) {
-  if (left === right) return true;
-  if (!Array.isArray(left) || !Array.isArray(right)) {
-    return (!left || left.length === 0) && (!right || right.length === 0);
-  }
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index++) {
-    if (left[index] !== right[index]) return false;
-  }
-  return true;
-}
-
-function relationShapeChanged(previous, next) {
-  if (!previous || !next) return previous !== next;
-  return previous.lbl !== next.lbl ||
-    !sameArrayContents(previous.oIds, next.oIds) ||
-    !sameArrayContents(previous.oNames, next.oNames) ||
-    !sameArrayContents(previous.oRels, next.oRels);
-}
-
 export class GraphManager {
   constructor(bitIntel) {
     this.bitIntel = bitIntel;
@@ -292,10 +272,11 @@ export class GraphManager {
   }
 
   setNode(id, node) {
-    const previousNode = this.nodes.get(id) || null;
-    const isNew = !previousNode;
-    const relationChanged = isNew || relationShapeChanged(previousNode, node);
-    if (relationChanged) this.relationVersion++;
+    const isNew = !this.nodes.has(id);
+    // setNode is an explicit node-replacement boundary. Bump conservatively even
+    // when the same object is passed, because callers may have mutated its
+    // outgoing arrays in place before handing it back to GraphManager.
+    this.relationVersion++;
     if (isNew) {
       this.nodeIdToIndex.set(id, this.nodeIds.length);
       this.nodeIds.push(id);
