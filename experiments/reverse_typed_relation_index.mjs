@@ -42,7 +42,9 @@ function resolveNegativeObject(relation, targetLabel, normalize) {
     const scope = targetLabel.slice(payloadPrefix.length);
     const separator = scope.indexOf("|");
     const object = separator >= 0 ? scope.slice(0, separator) : scope;
-    return normalize(object) || null;
+    // parseNodeNegativeRelations returns this scope substring verbatim after
+    // normalizing the complete target label; do not strip articles a second time.
+    return object || null;
   }
   return null;
 }
