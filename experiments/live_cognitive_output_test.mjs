@@ -932,7 +932,14 @@ try {
     ));
     observationSampleCount++;
     if (observationSampleCount % 3 === 0) {
-      console.log(`[selector A/A] ${RUN_LABEL} sample ${observationSampleCount}; selectorDecisions=${capture.cognitivePolicy.selectorDecisions.length}; currentGoalSnapshots=${capture.cognitivePolicy.currentGoalSelections.length}`);
+      const counts = await page.evaluate(() => {
+        const capture = window.__liveCognitiveOutputTest;
+        return {
+          selectorDecisions: capture?.cognitivePolicy?.selectorDecisions?.length ?? 0,
+          currentGoalSnapshots: capture?.cognitivePolicy?.currentGoalSelections?.length ?? 0,
+        };
+      });
+      console.log(`[selector A/A] ${RUN_LABEL} sample ${observationSampleCount}; selectorDecisions=${counts.selectorDecisions}; currentGoalSnapshots=${counts.currentGoalSnapshots}`);
     }
   }
   console.log(`[selector A/A] ${RUN_LABEL} observation complete; samples=${observationSampleCount}`);
