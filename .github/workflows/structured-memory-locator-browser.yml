@@ -5,11 +5,14 @@ on:
     branches: [main]
     paths:
       - "src/agent/KnowledgeManager.js"
+      - "src/memory/ReverseSubjectIndex.js"
+      - "src/memory/GraphManager.js"
       - "src/cognition/BitwiseGrammarClassifier.js"
       - "src/cognition/StructuredQualifier.js"
       - "experiments/structured_qualifier_type.test.mjs"
       - "experiments/structured_memory_typed_locator_integration.test.mjs"
       - "experiments/structured_memory_locator_browser.mjs"
+      - "experiments/reverse_subject_index_cache.test.mjs"
       - ".github/workflows/structured-memory-locator-browser.yml"
   workflow_dispatch:
 
