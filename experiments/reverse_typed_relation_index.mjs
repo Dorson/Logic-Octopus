@@ -1,9 +1,9 @@
 export const REVERSE_INDEX_NEGATIVE_STYLES = Object.freeze([
-  "do",
-  "never",
-  "copula",
-  "modal",
   "modal_copula",
+  "copula",
+  "never",
+  "modal",
+  "do",
 ]);
 
 /**
