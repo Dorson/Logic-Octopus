@@ -133,8 +133,8 @@ test("the production thought-chain QA callsite uses the typed selector, never th
     new URL("../src/engine/FocusedThoughtChainEngine.js", import.meta.url),
     "utf8",
   );
-  assert.match(source, /selectStructuredThoughtChainQACandidate\(revisedSteps, conclusionObj\.conclusionText\)/);
-  assert.match(source, /qaEngine\.autonomousVerifyAssertion\(qaCandidateSelection\.candidate\.assertion\)/);
+  assert.match(source, /selectStructuredThoughtChainQACandidate\(revisedSteps,\s*conclusionObj\.conclusionText\)/);
+  assert.match(source, /qaEngine\.autonomousVerifyAssertion\(\s*qaCandidateSelection\.candidate\.assertion\s*\)/);
   assert.doesNotMatch(source, /autonomousVerifyAssertion\(conclusionObj\.conclusionText\)/);
   assert.match(source, /AUTONOMOUS_QA_SKIPPED/);
   assert.match(source, /SKIPPED_NON_PROPOSITIONAL_SUMMARY/);
