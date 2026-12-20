@@ -546,8 +546,18 @@ try {
               circularityPenalty: Number.isFinite(candidate?.circularityPenalty) ? Number(candidate.circularityPenalty.toFixed(4)) : null,
               orthogonalOverlapPenalty: Number.isFinite(candidate?.orthogonalOverlapPenalty) ? Number(candidate.orthogonalOverlapPenalty.toFixed(4)) : null,
               superficialPenaltyScale: Number.isFinite(candidate?.superficialPenaltyScale) ? Number(candidate.superficialPenaltyScale.toFixed(4)) : null,
+              circularityScore: Number.isFinite(candidate?.circularityScore) ? Number(candidate.circularityScore.toFixed(4)) : null,
               gapTension: Number.isFinite(candidate?.gapTension) ? Number(candidate.gapTension.toFixed(4)) : null,
+              isMerelyInterestingAssociation: candidate?.isMerelyInterestingAssociation === true,
+              associationQualityNote: safeValue(candidate?.associationQualityNote, 160),
               mdlEfe: Number.isFinite(candidate?.mdlEval?.efe) ? Number(candidate.mdlEval.efe.toFixed(4)) : null,
+              mdlCompressionRatioPct: Number.isFinite(candidate?.mdlEval?.compressionRatioPct)
+                ? Number(candidate.mdlEval.compressionRatioPct.toFixed(4))
+                : null,
+              mdlPolicyId: safeValue(candidate?.mdlEval?.policyId, 80),
+              mdlSemanticFidelityPct: Number.isFinite(candidate?.mdlEval?.semanticFidelityPct)
+                ? Number(candidate.mdlEval.semanticFidelityPct.toFixed(4))
+                : null,
             };
           });
         }
