@@ -123,8 +123,30 @@ async function runBuild(label, url) {
       return page.evaluate(() => {
         const agent = window.Octopus;
         const goalManager = agent?.metaprocess?.goalManager || agent?.goalManager;
+        const subject = Array.from(agent?.graph?.nodes?.values?.() || []).find(node =>
+          String(node.lbl || "").toLowerCase().trim() === "obsidian anemometer"
+        );
+        const structuredEdges = [];
+        if (subject) {
+          for (let index = 0; index < (subject.oIds || []).length; index++) {
+            const relation = String(subject.oRels?.[index] || "").toLowerCase();
+            if (
+              relation === "measures" ||
+              relation.startsWith("measures_unit:") ||
+              relation.startsWith("measures_location:") ||
+              relation.startsWith("measures_in:") ||
+              relation.startsWith("not_")
+            ) {
+              const target = agent.graph.nodes.get(subject.oIds[index]);
+              structuredEdges.push({
+                relation,
+                label: String(target?.lbl || subject.oNames?.[index] || "").toLowerCase(),
+              });
+            }
+          }
+        }
         return {
-          graphNodes: agent?.graph?.nodes?.size ?? null,
+          structuredEdges,
           activeGoals: Array.isArray(goalManager?.goals) ? goalManager.goals.length : null,
           autoActCount: Number.isSafeInteger(agent?.autoActCount) ? agent.autoActCount : null,
           actionExecutions: Number.isSafeInteger(agent?.actionStream?.totalActionsExecuted)
@@ -138,14 +160,14 @@ async function runBuild(label, url) {
     const beforeWhere = await snapshot();
     const unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
     const afterWhere = await snapshot();
+    const resolvedPronoun = await page.evaluate(() =>
+      String(window.Octopus?.dialogue?.slots?.get("topic") ||
+        window.Octopus?.dialogue?.slots?.get("subject") || "")
+    );
     const unitRecall = await sendTurn(turns[2], "unit-recall");
 
     const locationAcknowledgement = await sendTurn(turns[3], "location-assertion");
     const positiveLocation = await sendTurn(turns[4], "positive-location-where");
-
-    const resolvedPronoun = await page.evaluate(() =>
-      window.Octopus?.dialogue?.getComprehensiveGoal?.("Where does it measure airflow?") || ""
-    );
 
     return {
       label,
