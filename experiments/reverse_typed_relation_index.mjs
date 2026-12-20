@@ -76,12 +76,15 @@ export function buildReverseTypedRelationIndex(graph, {
 } = {}) {
   const nodes = graph?.nodes;
   if (!(nodes instanceof Map)) {
+    const usesRelationVersion = Number.isSafeInteger(graph?.relationVersion);
     return {
       byRelation: new Map(),
       sourceNodeCount: 0,
       edgeCount: 0,
       indexedEntries: 0,
-      graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
+      generationKind: usesRelationVersion ? "relationVersion" : "graphVersion",
+      relationVersion: usesRelationVersion ? graph.relationVersion : null,
+      graphVersion: usesRelationVersion ? null : (Number.isSafeInteger(graph?.version) ? graph.version : null),
       negativeStyles: REVERSE_INDEX_NEGATIVE_STYLES.slice(),
       normalize,
       sourceOrder: new Map(),
@@ -133,12 +136,15 @@ export function buildReverseTypedRelationIndex(graph, {
     }
   }
 
+  const usesRelationVersion = Number.isSafeInteger(graph?.relationVersion);
   return {
     byRelation,
     sourceNodeCount,
     edgeCount,
     indexedEntries,
-    graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
+    generationKind: usesRelationVersion ? "relationVersion" : "graphVersion",
+    relationVersion: usesRelationVersion ? graph.relationVersion : null,
+    graphVersion: usesRelationVersion ? null : (Number.isSafeInteger(graph?.version) ? graph.version : null),
     negativeStyles: allowedStyles,
     normalize,
     sourceOrder,
@@ -146,6 +152,11 @@ export function buildReverseTypedRelationIndex(graph, {
 }
 
 export function isReverseTypedRelationIndexCurrent(index, graph) {
+  if (index?.generationKind === "relationVersion") {
+    return Number.isSafeInteger(index.relationVersion) &&
+      Number.isSafeInteger(graph?.relationVersion) &&
+      index.relationVersion === graph.relationVersion;
+  }
   return Number.isSafeInteger(index?.graphVersion) &&
     Number.isSafeInteger(graph?.version) &&
     index.graphVersion === graph.version;
