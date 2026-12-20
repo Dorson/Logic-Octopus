@@ -20,7 +20,7 @@ concurrency:
 jobs:
   selector-aa-baseline:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Checkout diagnostic harness
         uses: actions/checkout@v7.0.1
@@ -90,7 +90,7 @@ jobs:
 
       - name: Run A — five-minute current-main observation
         working-directory: current-main
-        timeout-minutes: 15
+        timeout-minutes: 20
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
@@ -107,7 +107,7 @@ jobs:
 
       - name: Run B — five-minute current-main observation (sequential after A)
         working-directory: current-main
-        timeout-minutes: 15
+        timeout-minutes: 20
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
