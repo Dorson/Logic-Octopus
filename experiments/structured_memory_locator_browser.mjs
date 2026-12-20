@@ -115,10 +115,10 @@ async function runBuild(label, url) {
           afterCount: messages.length,
           replyText: replies.map(item => item.text).join("\n").trim(),
           replyCount: replies.length,
-          elapsedMs: Date.now() - startedAt,
         };
       }, { prompt, id, beforeCount });
 
+      turn.elapsedMs = Date.now() - startedAt;
       if (!turn.replyCount) throw new Error(`No rendered reply for turn ${id}: ${prompt}`);
       dialogueTurns.push(turn);
       return turn.replyText;
