@@ -3,6 +3,10 @@ import fs from "node:fs/promises";
 import test from "node:test";
 import { GraphManager } from "../src/memory/GraphManager.js";
 import { vocabularyManager } from "../src/cognition/VocabularyManager.js";
+import {
+  buildReverseTypedRelationIndex,
+  isReverseTypedRelationIndexCurrent,
+} from "./reverse_typed_relation_index.mjs";
 
 function createAdjacencySpy() {
   const calls = [];
@@ -251,4 +255,42 @@ test("GraphManager placeholder fallback contains no direct label assignment", as
   const source = await fs.readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8");
   assert.equal(source.includes("node.lbl = res.resolvedWord"), false);
   assert.equal(source.includes("this.updateNodeLabel(node, res.resolvedWord)"), true);
+});
+
+
+test("GraphManager.clearNodes invalidates a previously built reverse-relation snapshot", () => {
+  const graph = new GraphManager();
+  const source = createNode("source");
+  const target = createNode("target");
+  graph.nodes.set(source.id, source);
+  graph.nodes.set(target.id, target);
+  assert.equal(graph.addNeighbor(source, target.id, target.lbl, "measures"), true);
+
+  const snapshot = buildReverseTypedRelationIndex(graph);
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), true);
+  const versionBefore = graph.version;
+  const relationVersionBefore = graph.relationVersion;
+
+  assert.equal(graph.clearNodes(), true);
+  assert.equal(graph.nodes.size, 0);
+  assert.equal(graph.version, versionBefore + 1);
+  assert.equal(graph.relationVersion, relationVersionBefore + 1);
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), false);
+
+  assert.equal(graph.clearNodes(), false,
+    "clearing an already-empty node map is an idempotent no-op");
+  assert.equal(graph.relationVersion, relationVersionBefore + 1);
+});
+
+test("all main-graph restore and reset paths invalidate relation snapshots through clearNodes", async () => {
+  const persistence = await fs.readFile(new URL("../src/agent/PersistenceManager.js", import.meta.url), "utf8");
+  const backupView = await fs.readFile(new URL("../src/ui/BackupView.js", import.meta.url), "utf8");
+
+  assert.equal(persistence.includes("a.graph.nodes.clear()"), false);
+  assert.equal((persistence.match(/a\.graph\.clearNodes\(\)/g) || []).length, 2,
+    "binary state import and full state wipe must both use GraphManager.clearNodes");
+
+  assert.equal(backupView.includes("Octopus.graph.nodes.clear()"), false);
+  assert.equal(backupView.includes("Octopus.graph.clearNodes()"), true,
+    "backup restore must use the same graph invalidation API");
 });

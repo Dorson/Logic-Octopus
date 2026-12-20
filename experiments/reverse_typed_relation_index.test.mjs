@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { GraphManager } from "../src/memory/GraphManager.js";
 import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
 import {
   buildReverseTypedRelationIndex,
@@ -409,6 +410,31 @@ test("candidate ordering follows source graph order even when object-candidate o
     new Set(["pressure", "airflow"]),
   ));
   assert.deepEqual(candidates, ["first", "second"]);
+});
+
+test("GraphManager reverse snapshot freshness follows relationVersion, not scalar graph version", () => {
+  const graph = new GraphManager();
+  const source = makeNode("source", "Zephyrite Sensor");
+  const target = makeNode("target", "airflow");
+  graph.nodes.set(source.id, source);
+  graph.nodes.set(target.id, target);
+  graph.addNeighbor(source, target.id, target.lbl, "measures");
+
+  const snapshot = buildReverseTypedRelationIndex(graph);
+  assert.equal(snapshot.generationKind, "relationVersion");
+  assert.equal(snapshot.relationVersion, graph.relationVersion);
+  assert.equal(snapshot.graphVersion, null);
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), true);
+
+  const relationGeneration = graph.relationVersion;
+  graph.version++;
+  assert.equal(graph.relationVersion, relationGeneration);
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), true,
+    "unrelated scalar/general graph version changes must not invalidate relation snapshots");
+
+  graph.relationVersion++;
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), false,
+    "a relation-only mutation must invalidate the reverse snapshot");
 });
 
 test("rebuilding after persistence-style hydration restores the same index parity", () => {

@@ -23,7 +23,7 @@ export const BackupView = {
       if (!Octopus) return;
       const nodesArr = await DB.importFromFile();
       if (nodesArr && nodesArr.length > 0) {
-        Octopus.graph.nodes.clear();
+        Octopus.graph.clearNodes();
         BitIntel.clear();
         nodesArr.forEach((n) => {
           Octopus.graph.setNode(n.id, n);

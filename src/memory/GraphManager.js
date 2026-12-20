@@ -577,6 +577,14 @@ export class GraphManager {
     return true;
   }
 
+  clearNodes() {
+    if (this.nodes.size === 0) return false;
+    this.nodes.clear();
+    this.version++;
+    this.relationVersion++;
+    return true;
+  }
+
   updateNodeLabel(nodeOrId, nextLabel) {
     const nodeId = nodeOrId && typeof nodeOrId === "object"
       ? nodeOrId.id

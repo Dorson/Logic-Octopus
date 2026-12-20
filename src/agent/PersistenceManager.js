@@ -144,7 +144,7 @@ export class PersistenceManager {
         a.fitness = unpacker.readFloat64();
         
         const numNodes = unpacker.readUint32();
-        a.graph.nodes.clear();
+        a.graph.clearNodes();
         
         const yieldToEventLoop = () => {
           if (typeof window !== "undefined" && window.scheduler && typeof window.scheduler.yield === "function") {
@@ -298,7 +298,7 @@ export class PersistenceManager {
 
   async clearState() {
     const a = this.agent;
-    a.graph.nodes.clear();
+    a.graph.clearNodes();
     a.graph.dirtySet.clear();
     if (a.graph.persistenceDirtySet) a.graph.persistenceDirtySet.clear();
     if (a.graph.persistenceDeleteSet) a.graph.persistenceDeleteSet.clear();
