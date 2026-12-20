@@ -35,6 +35,7 @@ function graphWithNodes(...nodes) {
 
 test("relationVersion tracks node insertion, replacement and in-place changes followed by setNode", () => {
   const graph = new GraphManager();
+  graph.chunkManager = null;
   const first = createNode("sensor");
   assert.equal(graph.relationVersion, 0);
 
@@ -172,7 +173,7 @@ test("removeNeighbor advances relationVersion and supports owned, directed and u
   assert.equal(matrix.calls.at(-1)[0], "removeEdge");
 });
 
-test("removeNode advances the relation generation for deletion and incoming-edge cleanup", () => {
+test("removeNode advances the relation generation for node deletion", () => {
   const graph = new GraphManager();
   const source = createNode("source");
   const target = createNode("target");
