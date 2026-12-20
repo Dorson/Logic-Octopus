@@ -318,6 +318,17 @@ const assertions = {
     (
       candidate.reverseIndex.afterRebuild?.heapDeltaBytes === null ||
       Number.isFinite(candidate.reverseIndex.afterRebuild?.heapDeltaBytes)
+    ) &&
+    ["unavailable", "no-net-change-observed", "sampled-net-delta"].includes(
+      candidate.reverseIndex.afterRebuild?.heapMeasurementStatus
+    ) &&
+    (
+      candidate.reverseIndex.afterRebuild?.heapMeasurementStatus !== "no-net-change-observed" ||
+      (
+        candidate.reverseIndex.afterRebuild?.heapUsedBeforeBytes ===
+          candidate.reverseIndex.afterRebuild?.heapUsedAfterBytes &&
+        candidate.reverseIndex.afterRebuild?.heapDeltaBytes === 0
+      )
     ),
   baselineAndCandidateNewSubjectAnswerMatch:
     baseline.results.subjectLocationRecall === candidate.results.subjectLocationRecall &&
