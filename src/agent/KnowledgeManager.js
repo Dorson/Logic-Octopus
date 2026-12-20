@@ -93,7 +93,19 @@ export class KnowledgeManager {
 
   _getReverseSubjectCandidateIds(candidateVerbs, objectCandidates) {
     const graph = this.agent?.graph;
-    const metrics = this._reverseSubjectIndexMetrics;
+    const metrics = this._reverseSubjectIndexMetrics || (this._reverseSubjectIndexMetrics = {
+      queryCount: 0,
+      rebuildCount: 0,
+      cacheHitCount: 0,
+      fallbackCount: 0,
+      lastMode: "uninitialized",
+      lastBuildDurationMs: 0,
+      lastQueryDurationMs: 0,
+      lastSourceNodeCount: 0,
+      lastScannedEdgeCount: 0,
+      lastIndexedEntryCount: 0,
+      lastCandidateSubjectCount: 0,
+    });
     const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
     metrics.queryCount++;
 
