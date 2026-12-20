@@ -112,8 +112,16 @@ try {
       metricsEvents: [],
       actionCounterEvents: [],
       qaAssessments: [],
+      qaSkippedSummaries: [],
       overflow: 0,
-      channelOverflow: { SYS_LOG: 0, SYS_DLG: 0, SYS_METRICS: 0, SYS_ACTION_COUNTER: 0, AUTONOMOUS_QA_ASSESSED: 0 },
+      channelOverflow: {
+        SYS_LOG: 0,
+        SYS_DLG: 0,
+        SYS_METRICS: 0,
+        SYS_ACTION_COUNTER: 0,
+        AUTONOMOUS_QA_ASSESSED: 0,
+        AUTONOMOUS_QA_SKIPPED: 0,
+      },
       samples: [],
       startedAt: performance.now(),
       eventLimit,
@@ -220,6 +228,28 @@ try {
         verified: event.verified === true,
         similarity: Number.isFinite(event.similarity) ? event.similarity : null,
         latencyMs: Number.isFinite(event.latencyMs) ? event.latencyMs : null,
+      });
+    });
+
+    agent.bus.on("AUTONOMOUS_QA_SKIPPED", (event) => {
+      if (!event) return;
+      const audit = window.__productionCognitiveAudit;
+      if (audit.qaSkippedSummaries.length >= audit.eventLimit) {
+        audit.channelOverflow.AUTONOMOUS_QA_SKIPPED++;
+        return;
+      }
+      audit.qaSkippedSummaries.push({
+        t: Math.round(performance.now() - audit.startedAt),
+        source: String(event.source || "").slice(0, 100),
+        status: String(event.status || "").slice(0, 100),
+        candidateType: String(event.candidateType || "").slice(0, 100),
+        reason: String(event.reason || "").slice(0, 120),
+        invalidCandidateCount: Number.isSafeInteger(event.invalidCandidateCount)
+          ? event.invalidCandidateCount
+          : null,
+        thoughtChainId: Number.isSafeInteger(event.thoughtChainId)
+          ? event.thoughtChainId
+          : null,
       });
     });
 
@@ -419,6 +449,7 @@ try {
     const dialogues = audit.dialogues || [];
     const metricsEvents = audit.metricsEvents || [];
     const qaAssessments = audit.qaAssessments || [];
+    const qaSkippedSummaries = audit.qaSkippedSummaries || [];
     const messages = events.map((event) => event.msg);
     const tags = {};
     for (const event of events) tags[event.type] = (tags[event.type] || 0) + 1;
@@ -578,6 +609,10 @@ try {
       actionCounterEvents: audit.actionCounterEvents,
       initialActionCounters: audit.initialActionCounters,
       qaAssessmentCount: qaAssessments.length,
+      qaSkippedSummaryCount: qaSkippedSummaries.length,
+      qaSkippedSummaries,
+      qaCandidateDispositionCount: qaAssessments.length + qaSkippedSummaries.length,
+      thoughtChainCount: thoughtChains.length,
       qaAssessmentStats: {
         eligible: qaAssessments.filter((event) => event.parseEligible).length,
         ineligible: qaAssessments.filter((event) => !event.parseEligible).length,
@@ -689,6 +724,17 @@ try {
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
     ),
+    thoughtChainQaDispositionComplete:
+      liveFeed.qaCandidateDispositionCount === liveFeed.thoughtChainCount,
+    skippedNarrativeQaEventsAreWellFormed:
+      liveFeed.qaSkippedSummaries.every((event) =>
+        event.status === "SKIPPED_NON_PROPOSITIONAL_SUMMARY" &&
+        event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY"
+      ),
+    narrativeSummariesNeverReachTheSvoVerifier:
+      liveFeed.qaAssessments.every((event) =>
+        !/^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\\b/i.test(event.assertion)
+      ),
     adjacencyAccessorsAvailable: liveFeed.scalarSeries.length > 0 &&
       liveFeed.scalarSeries.every((sample) =>
         sample.adjacencyDiagnostics?.hasMatrix === true &&
@@ -767,6 +813,9 @@ try {
     wisdomDelta: report.deltas.wisdom,
     logicCycles: liveFeed.logicCycles,
     thoughtChains: liveFeed.thoughtChains.statusCounts,
+    qaAssessmentCount: liveFeed.qaAssessmentCount,
+    qaSkippedSummaryCount: liveFeed.qaSkippedSummaryCount,
+    qaCandidateDispositionCount: liveFeed.qaCandidateDispositionCount,
     toolCounts: liveFeed.toolCounts,
     gates,
   }, null, 2));
