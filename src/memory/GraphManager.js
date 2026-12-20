@@ -37,8 +37,9 @@ export class GraphManager {
     this._isRebuildingLSH = false;
     this.activeNodeSet = new Set();
     this.version = 0;
-    // Dedicated generation for labels and outgoing relation topology. A future
-    // derived reverse index can use this separately from scalar-state changes.
+    // Dedicated generation for labels and outgoing relation topology.
+    // KnowledgeManager uses it to invalidate its cached reverse SUBJECT index
+    // without rebuilding for unrelated scalar activation/belief changes.
     this.relationVersion = 0;
     this.lshBuckets = (bitIntel && bitIntel.lsh) ? bitIntel.lsh : new LSHIndex(8, 8);
     this.edgeBloom = new Uint32Array(2048);
