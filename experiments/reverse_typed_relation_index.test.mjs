@@ -136,7 +136,7 @@ function collectSubjectMatches(graph, sourceIds, candidateVerbs, objectCandidate
           positiveEdges.length === 1,
         );
         if (!positiveMatches.some(match =>
-          match.sourceId === sourceId && match.verb === verb && match.object === edge.label
+          match.subject === subject && match.verb === verb && match.object === edge.label
         )) {
           positiveMatches.push({
             sourceId,
@@ -151,7 +151,7 @@ function collectSubjectMatches(graph, sourceIds, candidateVerbs, objectCandidate
       for (const negative of parseNegativeMatches(graph, node, verb)) {
         if (!objectCandidates.has(negative.object)) continue;
         if (!negativeMatches.some(match =>
-          match.sourceId === sourceId && match.verb === verb && match.object === negative.object
+          match.subject === subject && match.verb === verb && match.object === negative.object
         )) {
           negativeMatches.push({
             sourceId,
@@ -281,6 +281,48 @@ test("insertion-order permutations preserve the same reverse subject match set",
     const index = buildReverseTypedRelationIndex(graph);
     assert.deepEqual(indexedScan(graph, index, verbs, objects), expected, `seed ${seed}`);
   }
+});
+
+test("candidate iteration preserves full-scan first-match order for duplicate subject labels", () => {
+  const graph = { nodes: new Map(), version: 1 };
+  const first = addNode(graph, "duplicate-first", "Zephyrite Sensor");
+  const second = addNode(graph, "duplicate-second", "zephyrite sensor");
+  addEdge(graph, first.id, "duplicate-pressure-a", "pressure", "measures");
+  addEdge(graph, first.id, "duplicate-unit-a", "fact_locator:pressure|kilopascals", "measures_unit:pressure");
+  addEdge(graph, second.id, "duplicate-pressure-b", "pressure", "measures");
+  addEdge(graph, second.id, "duplicate-unit-b", "fact_locator:pressure|psi", "measures_unit:pressure");
+
+  const objects = new Set(["pressure"]);
+  const verbs = ["measures"];
+  const index = buildReverseTypedRelationIndex(graph);
+  const candidates = Array.from(getReverseSubjectCandidateIds(index, verbs, objects));
+
+  assert.deepEqual(candidates.slice(0, 2), ["duplicate-first", "duplicate-second"]);
+  const expected = fullScan(graph, verbs, objects);
+  const actual = indexedScan(graph, index, verbs, objects);
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.positiveMatches.length, 1,
+    "the production scan deduplicates by normalized subject label, verb and object");
+  assert.equal(actual.positiveMatches[0].sourceId, "duplicate-first");
+  assert.deepEqual(actual.positiveMatches[0].qualifiers, [
+    { label: "kilopascals", type: "MEASUREMENT_UNIT" },
+  ]);
+});
+
+test("candidate ordering follows source graph order even when object-candidate order differs", () => {
+  const graph = { nodes: new Map(), version: 1 };
+  const first = addNode(graph, "first", "First Device");
+  const second = addNode(graph, "second", "Second Device");
+  addEdge(graph, first.id, "first-airflow", "airflow", "measures");
+  addEdge(graph, second.id, "second-pressure", "pressure", "measures");
+
+  const index = buildReverseTypedRelationIndex(graph);
+  const candidates = Array.from(getReverseSubjectCandidateIds(
+    index,
+    ["measures"],
+    new Set(["pressure", "airflow"]),
+  ));
+  assert.deepEqual(candidates, ["first", "second"]);
 });
 
 test("rebuilding after persistence-style hydration restores the same index parity", () => {
