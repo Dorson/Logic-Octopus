@@ -250,6 +250,16 @@ test("read-only reverse index exactly matches the current full scan for positive
     match.object === "pump" &&
     match.style === "never"
   ));
+  assert.ok(indexedScan(graph, index, verbs, objects).negativeMatches.some(match =>
+    match.subject === "hydraulic pump" &&
+    match.object === "operational" &&
+    match.style === "copula"
+  ));
+  assert.ok(indexedScan(graph, index, verbs, objects).negativeMatches.some(match =>
+    match.subject === "hydraulic pump" &&
+    match.object === "configured" &&
+    match.style === "modal_copula"
+  ));
   assert.equal(isReverseTypedRelationIndexCurrent(index, graph), true);
 });
 
