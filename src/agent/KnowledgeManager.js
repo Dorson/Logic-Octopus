@@ -738,7 +738,11 @@ export class KnowledgeManager {
     const ensureVerb = (verb) => {
       let bucket = verbs.get(verb);
       if (!bucket) {
-        bucket = { posObjects: new Map(), negClaims: [] };
+        bucket = {
+          posObjects: new Map(),
+          posQualifierTypes: new Map(),
+          negClaims: [],
+        };
         verbs.set(verb, bucket);
       }
       return bucket;
@@ -778,18 +782,29 @@ export class KnowledgeManager {
         if (matched) continue;
       }
 
-      // Locator bundle: <verb>_in:<object> -> fact_locator:<object>|<locator>
-      const inColonIdx = rawRel.indexOf("_in:");
-      if (inColonIdx > 0) {
-        const verb = rawRel.slice(0, inColonIdx);
-        const obj = this._normalizeStructLabel(rawRel.slice(inColonIdx + 4));
+      // Typed qualifier bundles; _in remains the backward-compatible unknown/legacy relation.
+      const qualifierRelation = rawRel.match(/^([a-z][a-z0-9_-]*)_(unit|location|in):(.+)$/);
+      if (qualifierRelation) {
+        const [, verb, qualifierKind, obj] = qualifierRelation;
         const locPrefix = `fact_locator:${obj}|`;
         if (verb && obj && targetLabel.startsWith(locPrefix)) {
-          const loc = this._normalizeStructLabel(targetLabel.slice(locPrefix.length));
-          if (loc) {
+          const value = this._normalizeStructLabel(targetLabel.slice(locPrefix.length));
+          if (value) {
             const bucket = ensureVerb(verb);
             if (!bucket.posObjects.has(obj)) bucket.posObjects.set(obj, new Set());
-            bucket.posObjects.get(obj).add(loc);
+            bucket.posObjects.get(obj).add(value);
+
+            const qualifierType = qualifierKind === "unit"
+              ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+              : qualifierKind === "location"
+                ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+                : classifyStructuredQualifier(value, "in").type;
+            if (!bucket.posQualifierTypes.has(obj)) {
+              bucket.posQualifierTypes.set(obj, new Map());
+            }
+            const byType = bucket.posQualifierTypes.get(obj);
+            if (!byType.has(qualifierType)) byType.set(qualifierType, new Set());
+            byType.get(qualifierType).add(value);
           }
           continue;
         }
@@ -824,10 +839,18 @@ export class KnowledgeManager {
     return { subject, verbs };
   }
 
-  _buildVerbClaimSignature(posObjects, negClaims) {
+  _buildVerbClaimSignature(posObjects, negClaims, posQualifierTypes = new Map()) {
     const posParts = Array.from(posObjects.entries())
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([obj, locs]) => `${obj}@${Array.from(locs).sort().join(",")}`);
+      .map(([obj, values]) => {
+        const typeMap = posQualifierTypes.get(obj);
+        const typedParts = typeMap
+          ? Array.from(typeMap.entries())
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([type, locs]) => `${type}:${Array.from(locs).sort().join(",")}`)
+          : [`LEGACY:${Array.from(values).sort().join(",")}`];
+        return `${obj}@${typedParts.join("|")}`;
+      });
     const negParts = (negClaims || [])
       .map((n) => `${n.style}:${n.object}@${n.locator || ""}`)
       .sort();
@@ -861,9 +884,9 @@ export class KnowledgeManager {
     let locatorConflicts = 0;
 
     for (const [verb, bucket] of verbs.entries()) {
-      const { posObjects, negClaims } = bucket;
+      const { posObjects, posQualifierTypes, negClaims } = bucket;
       const scoped = this._getScopedResolution(subjectNode, subject, verb);
-      const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims);
+      const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims, posQualifierTypes);
 
       // Context partitioning is metadata, not proof that a factual conflict vanished.
       // Keep it globally unresolved and annotate it until claim-level evidence resolves it.
@@ -916,14 +939,23 @@ export class KnowledgeManager {
         });
       }
 
-      // 3. Competing locators/units on same (S, V, O)
+      // 3. Competing qualifiers on the same (S, V, O), checked per semantic type.
+      // One measurement unit and one physical location are complementary dimensions,
+      // not a conflict. Multiple distinct values within one type remain a conflict.
       for (const [obj, locs] of posObjects.entries()) {
-        if (locs.size > 1) {
+        const typeMap = posQualifierTypes?.get(obj);
+        const conflictGroups = typeMap
+          ? Array.from(typeMap.entries()).filter(([, values]) => values.size > 1)
+          : (locs.size > 1
+              ? [[STRUCTURED_QUALIFIER_TYPE.UNKNOWN, locs]]
+              : []);
+        for (const [qualifierType, values] of conflictGroups) {
           locatorConflicts++;
-          const sortedLocs = Array.from(locs).sort();
+          const sortedLocs = Array.from(values).sort();
           conflicts.push({
-            key: `${subject}::${verb}::locator::${obj}`,
+            key: `${subject}::${verb}::locator::${qualifierType}::${obj}`,
             kind: "locator",
+            qualifierType,
             subject,
             verb,
             object: obj,
@@ -1122,7 +1154,11 @@ export class KnowledgeManager {
         .map((c) => c.key)
     );
 
-    const claimSignature = this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims);
+    const claimSignature = this._buildVerbClaimSignature(
+      bucket.posObjects,
+      bucket.negClaims,
+      bucket.posQualifierTypes
+    );
     const thesisStmt = `${normSubj} ${normVerb} ${normObjA || Array.from(bucket.posObjects.keys())[0] || "state"}`;
     const antithesisStmt = bucket.negClaims.length > 0 && normObjA === normObjB
       ? `${normSubj} ${this._formatDenialPhrase(normVerb, bucket.negClaims[0].style)} ${normObjB}`
@@ -1745,7 +1781,11 @@ export class KnowledgeManager {
       if (scoped) {
         const { verbs } = this._collectVerbClaimsForNode(subjectNode, graph);
         const bucket = verbs.get(verb);
-        if (bucket && this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims) === scoped.claimSignature) {
+        if (bucket && this._buildVerbClaimSignature(
+          bucket.posObjects,
+          bucket.negClaims,
+          bucket.posQualifierTypes
+        ) === scoped.claimSignature) {
           return {
             text: `Reconciled context-scoped assertions for ${subjectText} ${verb}: ${scoped.thesisObject} [${scoped.thesisContext}]; ${scoped.antithesisObject} [${scoped.antithesisContext}].`,
             subject,
