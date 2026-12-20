@@ -577,6 +577,22 @@ export class GraphManager {
     return true;
   }
 
+  updateNodeLabel(nodeOrId, nextLabel) {
+    const nodeId = nodeOrId && typeof nodeOrId === "object"
+      ? nodeOrId.id
+      : nodeOrId;
+    const node = this.nodes.get(nodeId);
+    if (!node || typeof nextLabel !== "string" || !nextLabel.trim()) return false;
+    if (node.lbl === nextLabel) return false;
+
+    node.lbl = nextLabel;
+    this.markDirty(nodeId);
+    this.markConflictDirty(nodeId);
+    this.version++;
+    this.relationVersion++;
+    return true;
+  }
+
   removeNeighbor(node, targetId, options = {}) {
     if (!node || !targetId || !node.oIds) return false;
     const idx = node.oIds.indexOf(targetId);
