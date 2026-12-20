@@ -59,7 +59,7 @@ function reflectionMetrics(report) {
     meanSimulatedPostShiftSimilarity: summary.meanSimulatedWorkingMemoryCosineAfter ?? null,
     meanSelfConditioningLift: summary.meanSelfConditioningLift ?? null,
     belowThresholdCandidateCount: weak.length,
-    gateDecisionCount: gateEvents.length,
+    gateDecisionCount: cleanCount(summary.gateDecisionCount ?? gateEvents.length),
     admittedCandidateCount: cleanCount(summary.admittedCandidateCount),
     heldCandidateCount: cleanCount(summary.heldCandidateCount),
     heldWithoutContextMutationCount: cleanCount(summary.heldWithoutContextMutationCount),
@@ -68,8 +68,12 @@ function reflectionMetrics(report) {
     admissionReasons: summary.admissionReasons || {},
     weakCandidatesWereNotAdmitted: weakAccepted.length === 0,
     everyHeldCandidateAvoidedContextMutation:
-      held.length > 0 && held.every(event => event.contextShiftApplied === false),
-    gateDecisionTelemetryComplete: gateEvents.length === samples.length && gateEvents.length > 0,
+      cleanCount(summary.heldCandidateCount) > 0 &&
+      cleanCount(summary.heldWithoutContextMutationCount) === cleanCount(summary.heldCandidateCount),
+    gateDecisionTelemetryComplete:
+      gateEvents.length === samples.length &&
+      gateEvents.length > 0 &&
+      cleanCount(summary.gateDecisionCount) === cleanCount(summary.candidateCount),
   };
 }
 
@@ -123,12 +127,16 @@ assert.deepEqual(failedSharedChecks, [],
 
 const baselineReflection = reflectionMetrics(baseline);
 const candidateReflection = reflectionMetrics(candidate);
+assert.ok(baselineReflection.belowThresholdCandidateCount > 0,
+  "baseline run must reproduce at least one below-threshold reflection candidate");
 assert.ok(candidate.expectedReflectionGate === true,
   "candidate report must explicitly declare that the reflection gate is expected");
 assert.ok(candidateReflection.gateDecisionTelemetryComplete,
   "candidate must record a decision for every measured reflection candidate");
 assert.ok(candidateReflection.heldCandidateCount > 0,
   "candidate run must exercise at least one held reflection candidate");
+assert.ok(candidateReflection.belowThresholdCandidateCount > 0,
+  "candidate run must exercise at least one below-threshold reflection candidate");
 assert.ok(candidateReflection.everyHeldCandidateAvoidedContextMutation,
   "every held reflection must leave working memory unchanged");
 assert.ok(candidateReflection.weakCandidatesWereNotAdmitted,
