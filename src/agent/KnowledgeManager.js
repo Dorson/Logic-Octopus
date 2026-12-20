@@ -1796,63 +1796,114 @@ export class KnowledgeManager {
     if (objectMatches.length === 0) return null;
     const objectMatch = objectMatches[0];
 
-    // New memories bind the locator to the specific object using a fact bundle.
-    // Older persisted memories used a generic subject -> unit edge, which is
-    // still readable when it is unambiguous and belongs to a single object.
-    const bundleRelation = `${verb}_in:${objectMatch.label}`;
-    const bundleMatches = findRelations(bundleRelation);
-    const parseBundleLocator = match => {
-      const prefix = `fact_locator:${objectMatch.label}|`;
-      return match.label.startsWith(prefix)
-        ? match.label.slice(prefix.length)
-        : match.label;
-    };
+    const qualifierMatches = findQualifierMatches(
+      subjectNode,
+      verb,
+      objectMatch.label,
+      allObjectMatches.length === 1
+    );
 
-    let locatorMatches = bundleMatches.map(match => ({
-      ...match,
-      label: parseBundleLocator(match)
-    }));
-
-    if (locatorMatches.length === 0 && allObjectMatches.length === 1) {
-      // Legacy generic locator edges are only safe to read when the predicate
-      // has a single object claim. With multiple objects, an unpaired legacy
-      // edge could belong to a different object, so do not cross-assign it.
-      locatorMatches = findRelations(`${verb}_in`);
+    if (query.targetRole === "LOCATOR") {
+      const physicalLocations = qualifierMatches.filter(match =>
+        match.type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      if (physicalLocations.length > 1) {
+        const values = physicalLocations.map(match => match.label).slice(0, 5);
+        return {
+          text: `I have conflicting stored physical locations for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
+          subject,
+          verb,
+          object: objectMatch.label,
+          locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+          candidates: values,
+          source: "structured-memory-location-conflict",
+          conflict: true
+        };
+      }
+      if (physicalLocations.length === 0) {
+        return {
+          text: `No physical location is recorded for the assertion: ${subjectText} ${verb} ${objectMatch.label}.`,
+          subject,
+          verb,
+          object: objectMatch.label,
+          locator: "",
+          locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+          source: "structured-memory-missing-physical-location",
+          missingPhysicalLocation: true
+        };
+      }
+      const physicalLocation = physicalLocations[0];
+      return {
+        text: `Stored memory says: ${subjectText} ${verb} ${objectMatch.label} in ${physicalLocation.label}.`,
+        subject,
+        verb,
+        object: objectMatch.label,
+        locator: physicalLocation.label,
+        locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+        polarity: "positive",
+        source: "structured-memory-physical-location"
+      };
     }
 
-    if (locatorMatches.length > 1) {
-      const values = locatorMatches.map(match => match.label).slice(0, 5);
+    const qualifierGroups = new Map();
+    for (const match of qualifierMatches) {
+      if (!qualifierGroups.has(match.type)) qualifierGroups.set(match.type, []);
+      if (!qualifierGroups.get(match.type).some(item => item.label === match.label)) {
+        qualifierGroups.get(match.type).push(match);
+      }
+    }
+
+    const conflictingGroups = Array.from(qualifierGroups.entries())
+      .filter(([, values]) => values.length > 1);
+    if (conflictingGroups.length > 0) {
+      const [conflictingType, conflictingValues] = conflictingGroups[0];
+      const categoryLabel = conflictingType === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+        ? "measurement units"
+        : conflictingType === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+          ? "physical locations"
+          : "untyped qualifiers";
+      const values = conflictingValues.map(match => match.label).slice(0, 5);
       return {
-        text: `I have conflicting stored units or locations for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
+        text: `I have conflicting stored ${categoryLabel} for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
         subject,
         verb,
         object: objectMatch.label,
         candidates: values,
-        source: "structured-memory-conflict",
+        qualifierType: conflictingType,
+        source: "structured-memory-qualifier-conflict",
         conflict: true
       };
     }
 
-    const locatorMatch = locatorMatches[0] || null;
-    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
-    if (query.targetRole === "LOCATOR" && !locatorMatch) {
-      return {
-        text: `No recorded unit or location is stored for the assertion: ${subjectText} ${verb} ${objectMatch.label}.`,
-        subject,
-        verb,
-        object: objectMatch.label,
-        locator: "",
-        source: "structured-memory-missing-locator",
-        missingLocator: true
-      };
+    const unitMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT)?.[0] || null;
+    const locationMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION)?.[0] || null;
+    const unknownMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.UNKNOWN)?.[0] || null;
+    const qualifierValues = [];
+    if (unitMatch) qualifierValues.push(`measurement unit: ${unitMatch.label}`);
+    if (locationMatch) qualifierValues.push(`physical location: ${locationMatch.label}`);
+    if (unknownMatch) qualifierValues.push(`untyped qualifier: ${unknownMatch.label}`);
+
+    let qualifierText = "";
+    if (qualifierValues.length === 1) {
+      const singleMatch = unitMatch || locationMatch || unknownMatch;
+      qualifierText = ` in ${singleMatch.label}`;
+    } else if (qualifierValues.length > 1) {
+      qualifierText = ` (${qualifierValues.join("; ")})`;
     }
 
     return {
-      text: `Stored assertion: ${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
+      text: `Stored memory says: ${subjectText} ${verb} ${objectMatch.label}${qualifierText}.`,
       subject,
       verb,
       object: objectMatch.label,
-      locator: locatorMatch?.label || "",
+      locator: qualifierValues.length === 1
+        ? (unitMatch || locationMatch || unknownMatch)?.label || ""
+        : "",
+      locatorType: qualifierValues.length === 1
+        ? (unitMatch || locationMatch || unknownMatch)?.type || STRUCTURED_QUALIFIER_TYPE.UNKNOWN
+        : "",
+      measurementUnit: unitMatch?.label || "",
+      physicalLocation: locationMatch?.label || "",
       polarity: "positive",
       source: "structured-memory"
     };
