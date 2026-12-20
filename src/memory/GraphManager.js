@@ -439,6 +439,19 @@ export class GraphManager {
     return this.addNeighbor(uNode, vNode.id, vNode.lbl, relation);
   }
 
+  _applyNeighborAdjacency(sourceId, targetId, mode) {
+    const matrix = this.bitIntel?.adjMatrix;
+    if (!matrix || !mode || mode === "none") return;
+    if (mode === "bidirectional-directed") {
+      matrix.addDirectedEdge(sourceId, targetId, true);
+      matrix.addDirectedEdge(targetId, sourceId, true);
+    } else if (mode === "directed") {
+      matrix.addDirectedEdge(sourceId, targetId, true);
+    } else if (mode === "undirected") {
+      matrix.addEdge(sourceId, targetId);
+    }
+  }
+
   addNeighbor(node, targetId, targetLbl, relation = "assoc", options = {}) {
     if (!node || !targetId || node.id === targetId) return false;
     if (!node.oIds) node.oIds = [];
@@ -455,9 +468,13 @@ export class GraphManager {
         this.markConflictDirty(node.id);
         this.version++;
         this.relationVersion++;
-        return true;
       }
-      return false;
+      // Explicit modes let callers ensure pre-existing adjacency links too.
+      // This preserves HierarchicalBinder's idempotent directed-link behavior.
+      if (options?.adjacencyMode) {
+        this._applyNeighborAdjacency(node.id, targetId, options.adjacencyMode);
+      }
+      return isFormalUpgrade;
     }
 
     const allowCapacityBypass = options?.allowCapacityBypass === true;
@@ -470,19 +487,9 @@ export class GraphManager {
     this._bloomSet(node.id, targetId);
     this.version++;
     this.relationVersion++;
-    if (this.bitIntel && this.bitIntel.adjMatrix) {
-      const adjacencyMode = options?.adjacencyMode ||
-        (DIRECTIONAL_RELS.has(relation) ? "directed" : "undirected");
-      if (adjacencyMode === "bidirectional-directed") {
-        this.bitIntel.adjMatrix.addDirectedEdge(node.id, targetId, true);
-        this.bitIntel.adjMatrix.addDirectedEdge(targetId, node.id, true);
-      } else if (adjacencyMode === "directed") {
-        this.bitIntel.adjMatrix.addDirectedEdge(node.id, targetId, true);
-      } else if (adjacencyMode === "undirected") {
-        this.bitIntel.adjMatrix.addEdge(node.id, targetId);
-      }
-      // "none" is used only when a caller owns a separate adjacency matrix.
-    }
+    const adjacencyMode = options?.adjacencyMode ||
+      (DIRECTIONAL_RELS.has(relation) ? "directed" : "undirected");
+    this._applyNeighborAdjacency(node.id, targetId, adjacencyMode);
     this.updateTopKMask(node);
     return true;
   }
