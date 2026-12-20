@@ -142,8 +142,8 @@ test("live Chromium diagnostic wraps one selector call path and returns original
 test("A/A workflow uses the exact base SHA and runs A then B sequentially for five minutes", async () => {
   const workflow = await readFile(new URL("../.github/workflows/autonomous-selector-relevance-baseline.yml", import.meta.url), "utf8");
   assert.match(workflow, /COGNITIVE_OUTPUT_AUDIT_MS: "300000"/);
-  assert.match(workflow, /COGNITIVE_OUTPUT_RUN_LABEL:\\s*A/);
-  assert.match(workflow, /COGNITIVE_OUTPUT_RUN_LABEL:\\s*B/);
+  assert.match(workflow, /COGNITIVE_OUTPUT_RUN_LABEL:\s*A/);
+  assert.match(workflow, /COGNITIVE_OUTPUT_RUN_LABEL:\s*B/);
   assert.match(workflow, /COGNITIVE_OUTPUT_BUILD_SHA/);
   assert.match(workflow, /BASE_SHA/);
   assert.match(workflow, /compare_autonomous_selector_baseline_runs\.mjs/);
