@@ -561,14 +561,19 @@ export class GraphManager {
       return false;
     }
     const index = source.oIds.indexOf(targetId);
-    if (index < 0 || source.oRels[index] === relation) return false;
+    if (index < 0) return false;
+    if (source.oRels[index] === relation) {
+      // Preserve the legacy DeductionEngine fallback: an existing edge is a
+      // successful deduction and the source node is still marked dirty.
+      this.markDirty(source.id);
+      return true;
+    }
     source.oRels[index] = relation;
     this.markDirty(source.id);
     this.markConflictDirty(source.id);
     this.version++;
     this.relationVersion++;
-    // Preserve the existing DeductionEngine upgrade behavior: changing the
-    // semantic label does not alter the already-established matrix topology.
+    // Changing the semantic label does not alter the established matrix topology.
     return true;
   }
 
