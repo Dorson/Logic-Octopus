@@ -11,6 +11,10 @@ import { BitwiseAttention } from "../memory/BitwiseAttention.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
 import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
 import {
+  classifyStructuredQualifier,
+  STRUCTURED_QUALIFIER_TYPE,
+} from "../cognition/StructuredQualifier.js";
+import {
   INGEST_PROVENANCE,
   isTelemetryPayload,
   extractWorldFactsFromToolResult,
@@ -364,6 +368,10 @@ export class KnowledgeManager {
     const verb = normalize(parsed.verb);
     const object = normalize(parsed.object);
     const locator = normalize(parsed.locator);
+    const locatorPreposition = normalize(parsed.locatorPreposition);
+    const locatorType = locator
+      ? classifyStructuredQualifier(locator, locatorPreposition).type
+      : STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
     const polarity = negated ? "negative" : "positive";
     const relation = negated ? `not_${negated.style}_${verb}` : verb;
     const genericLabels = new Set([
@@ -422,7 +430,11 @@ export class KnowledgeManager {
       const locatorBundleLabel = `fact_locator:${object}|${locator}`;
       const locatorNode = graph.add(locatorBundleLabel, blf);
       if (locatorNode && locatorNode.id !== subjectNode.id) {
-        const locatorRelation = `${verb}_in:${object}`;
+        const locatorRelation = locatorType === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+          ? `${verb}_unit:${object}`
+          : locatorType === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+            ? `${verb}_location:${object}`
+            : `${verb}_in:${object}`;
         graph.addNeighbor(subjectNode, locatorNode.id, locatorNode.lbl, locatorRelation);
         relationStored = relationStored && hasEdge(subjectNode, locatorNode.id, locatorRelation);
       }
@@ -433,7 +445,7 @@ export class KnowledgeManager {
         const claimId = `fact:${subject}:${verb}:${polarity}:${object}${locator ? `@${locator}` : ""}`;
         try {
           this.agent.truthMaintenanceEngine.addAssumption(claimId, blf, null, {
-            subject, verb, object, locator, polarity, source: "structured"
+            subject, verb, object, locator, locatorType, locatorPreposition, polarity, source: "structured"
           });
         } catch (_) {}
       }
@@ -448,6 +460,8 @@ export class KnowledgeManager {
           verb,
           object,
           locator,
+          locatorType,
+          locatorPreposition,
           polarity,
           negationStyle: negated?.style || "",
           stored: true
@@ -490,6 +504,11 @@ export class KnowledgeManager {
       verb: normalize(parsed.verb),
       object: normalize(parsed.object),
       locator: normalize(parsed.locator),
+      locatorPreposition: normalize(parsed.locatorPreposition),
+      locatorType: classifyStructuredQualifier(
+        normalize(parsed.locator),
+        normalize(parsed.locatorPreposition)
+      ).type,
       polarity: negated ? "negative" : "positive",
       negationStyle: negated?.style || ""
     };
@@ -533,6 +552,8 @@ export class KnowledgeManager {
           relation === fact.verb ||
           relation === `${fact.verb}_in` ||
           relation.startsWith(`${fact.verb}_in:`) ||
+          relation.startsWith(`${fact.verb}_unit:`) ||
+          relation.startsWith(`${fact.verb}_location:`) ||
           negativeRelations.has(relation)
         ) {
           idsToRemove.push(subjectNode.oIds[index]);
@@ -613,12 +634,22 @@ export class KnowledgeManager {
       if (relation === fact.verb && label === fact.object) {
         matchingObjectIds.push(targetId);
       }
+      const locatorBundlePrefix = normalize(`fact_locator:${fact.object}|`);
+      const locatorBundleValue = normalize(`fact_locator:${fact.object}|${fact.locator}`);
+      const typedQualifierRelation =
+        relation === `${fact.verb}_unit:${fact.object}` ||
+        relation === `${fact.verb}_location:${fact.object}` ||
+        relation === `${fact.verb}_in:${fact.object}`;
       if (
-        relation === `${fact.verb}_in:${fact.object}` &&
-        label === `fact_locator:${fact.object}|${fact.locator}`
+        typedQualifierRelation &&
+        label.startsWith(locatorBundlePrefix) &&
+        (!fact.locator || label === locatorBundleValue)
       ) {
         matchingLocatorIds.push(targetId);
-      } else if (relation === `${fact.verb}_in` && label === fact.locator) {
+      } else if (
+        relation === `${fact.verb}_in` &&
+        (!fact.locator || label === fact.locator)
+      ) {
         // Backward compatibility for facts saved before object-specific bundles.
         matchingLocatorIds.push(targetId);
       }
