@@ -9,6 +9,10 @@ import { KnowledgeAbstraction } from "./KnowledgeAbstraction.js";
 import { bus } from "../bus.js";
 import { BitwiseAttention } from "../memory/BitwiseAttention.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
+import {
+  buildReverseSubjectIndex,
+  getReverseSubjectCandidates,
+} from "../memory/ReverseSubjectIndex.js";
 import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
 import {
   classifyStructuredQualifier,
@@ -67,6 +71,10 @@ export class KnowledgeManager {
     };
     this._scopedResolutions = new Map();
     this._handledConflictKeys = new Set();
+    this._reverseSubjectIndexCache = null;
+    this._reverseSubjectIndexBuildCount = 0;
+    this._reverseSubjectIndexCacheHitCount = 0;
+    this._reverseSubjectIndexLastBuildError = null;
   }
 
   clusterKnowledge() {
@@ -1330,6 +1338,101 @@ export class KnowledgeManager {
       claimSignature,
       totalConflicts: summary.totalConflicts,
       synthesis
+    };
+  }
+
+  _getReverseSubjectIndex(graph, normalize) {
+    const nodes = graph?.nodes;
+    const relationVersion = graph?.relationVersion;
+    if (!(nodes instanceof Map) || !Number.isSafeInteger(relationVersion)) return null;
+
+    const cached = this._reverseSubjectIndexCache;
+    if (
+      cached &&
+      cached.graph === graph &&
+      cached.nodes === nodes &&
+      cached.relationVersion === relationVersion
+    ) {
+      this._reverseSubjectIndexCacheHitCount =
+        (this._reverseSubjectIndexCacheHitCount || 0) + 1;
+      return cached;
+    }
+
+    const now = () => typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now();
+    const heapUsed = () => {
+      const memory = typeof performance !== "undefined" ? performance.memory : null;
+      return Number.isFinite(memory?.usedJSHeapSize) ? memory.usedJSHeapSize : null;
+    };
+
+    const startedAt = now();
+    const heapBefore = heapUsed();
+    try {
+      const index = buildReverseSubjectIndex(graph, normalize, NEGATIVE_STYLES);
+      // A graph replacement or relation mutation during construction must not
+      // publish a snapshot that is already stale.
+      if (graph.nodes !== nodes || graph.relationVersion !== relationVersion) return null;
+
+      const heapAfter = heapUsed();
+      const entry = {
+        graph,
+        nodes,
+        relationVersion,
+        index,
+        buildDurationMs: Math.max(0, now() - startedAt),
+        heapDeltaBytes: heapBefore !== null && heapAfter !== null
+          ? heapAfter - heapBefore
+          : null,
+        lastQueryCandidateCount: 0,
+        lastQueryGraphNodeCount: nodes.size,
+        lastQueryDurationMs: 0,
+      };
+      this._reverseSubjectIndexCache = entry;
+      this._reverseSubjectIndexBuildCount =
+        (this._reverseSubjectIndexBuildCount || 0) + 1;
+      this._reverseSubjectIndexLastBuildError = null;
+      return entry;
+    } catch (error) {
+      this._reverseSubjectIndexCache = null;
+      this._reverseSubjectIndexLastBuildError = String(error?.message || error);
+      return null;
+    }
+  }
+
+  getReverseSubjectIndexDiagnostics() {
+    const graph = this.agent?.graph;
+    const cache = this._reverseSubjectIndexCache;
+    const current = Boolean(
+      cache &&
+      graph &&
+      cache.graph === graph &&
+      cache.nodes === graph.nodes &&
+      cache.relationVersion === graph.relationVersion
+    );
+    return {
+      enabled: true,
+      available: Boolean(cache),
+      current,
+      buildCount: this._reverseSubjectIndexBuildCount || 0,
+      cacheHitCount: this._reverseSubjectIndexCacheHitCount || 0,
+      graphNodeCount: graph?.nodes?.size ?? 0,
+      relationVersion: Number.isSafeInteger(graph?.relationVersion) ? graph.relationVersion : null,
+      indexedRelationVersion: cache?.relationVersion ?? null,
+      sourceNodeCount: cache?.index?.sourceNodeCount ?? 0,
+      edgeCount: cache?.index?.edgeCount ?? 0,
+      indexedEntryCount: cache?.index?.indexedEntryCount ?? 0,
+      relationBucketCount: cache?.index?.relationBucketCount ?? 0,
+      objectBucketCount: cache?.index?.objectBucketCount ?? 0,
+      buildDurationMs: cache?.buildDurationMs ?? null,
+      heapDeltaBytes: cache?.heapDeltaBytes ?? null,
+      lastQueryCandidateCount: cache?.lastQueryCandidateCount ?? 0,
+      lastQueryGraphNodeCount: cache?.lastQueryGraphNodeCount ?? 0,
+      lastQueryCandidateRatio: cache?.lastQueryGraphNodeCount > 0
+        ? cache.lastQueryCandidateCount / cache.lastQueryGraphNodeCount
+        : null,
+      lastQueryDurationMs: cache?.lastQueryDurationMs ?? 0,
+      lastBuildError: this._reverseSubjectIndexLastBuildError || null,
     };
   }
 
