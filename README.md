@@ -81,6 +81,10 @@ npm run start
 ```
 
 
+## Contributing and merge quality
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [development, testing and merge quality gates](./docs/DEVELOPMENT_QUALITY_GATES.md) for the risk-tiered test matrix, pull-request checklist, A/B evidence rules, merge blockers, and post-merge QA process.
+
 ## Developer test and CI workflow
 
 Before proposing a change, run the focused deterministic suite and logic benchmarks:
