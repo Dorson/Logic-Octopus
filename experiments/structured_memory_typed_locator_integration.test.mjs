@@ -152,13 +152,18 @@ test("two distinct measurement units remain a same-dimension locator conflict", 
   }
 });
 
-test("correction and retraction remove typed qualifier edges without leaving old units", () => {
+test("unit corrections preserve location and typed retractions remove only the requested dimension", () => {
   const h = createHarness();
   try {
     h.knowledge.ingestStructuredAssertion(
       "The obsidian anemometer measures airflow in knots.",
       0.8,
     );
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in the engine room.",
+      0.8,
+    );
+
     const corrected = h.knowledge.correctStructuredAssertion(
       "Correction: The obsidian anemometer measures airflow in meters per second.",
       0.9,
@@ -166,23 +171,34 @@ test("correction and retraction remove typed qualifier edges without leaving old
     assert.equal(corrected?.stored, true);
     assert.equal(corrected.locatorType, STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT);
 
-    const subject = h.graph.nodes.get(h.graph.hash?.("obsidian anemometer")) ||
-      Array.from(h.graph.nodes.values()).find(node => node.lbl === "obsidian anemometer");
-    assert.ok(subject);
-    assert.ok(subject.oRels.includes("measures_unit:airflow"));
-    assert.equal(subject.oRels.includes("measures_in:airflow"), false);
-
-    const recall = h.knowledge.answerQuestionFromMemory(
+    const recallAfterCorrection = h.knowledge.answerQuestionFromMemory(
       "What does obsidian anemometer measure?",
     );
-    assert.equal(recall?.measurementUnit, "meters per second");
-    assert.doesNotMatch(recall?.text || "", /knots/i);
+    assert.equal(recallAfterCorrection?.measurementUnit, "meters per second");
+    assert.equal(recallAfterCorrection?.physicalLocation, "engine room");
+    assert.doesNotMatch(recallAfterCorrection?.text || "", /knots/i);
 
-    const retracted = h.knowledge.retractStructuredAssertion(
+    const retractedUnit = h.knowledge.retractStructuredAssertion(
       "Retract: The obsidian anemometer measures airflow in meters per second.",
     );
-    assert.equal(retracted?.retracted, true);
-    assert.equal(subject.oRels.includes("measures_unit:airflow"), false);
+    assert.equal(retractedUnit?.retracted, true);
+
+    const whereAfterUnitRetraction = h.knowledge.answerQuestionFromMemory(
+      "Where does obsidian anemometer measure airflow?",
+    );
+    assert.equal(whereAfterUnitRetraction?.source, "structured-memory-physical-location");
+    assert.equal(whereAfterUnitRetraction?.locator, "engine room");
+
+    const recallAfterUnitRetraction = h.knowledge.answerQuestionFromMemory(
+      "What does obsidian anemometer measure?",
+    );
+    assert.equal(recallAfterUnitRetraction?.measurementUnit, "");
+    assert.equal(recallAfterUnitRetraction?.physicalLocation, "engine room");
+
+    const retractedLocation = h.knowledge.retractStructuredAssertion(
+      "Retract: The obsidian anemometer measures airflow in the engine room.",
+    );
+    assert.equal(retractedLocation?.retracted, true);
     assert.equal(
       h.knowledge.answerQuestionFromMemory("What does obsidian anemometer measure?"),
       null,
