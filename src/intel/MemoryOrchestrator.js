@@ -1249,11 +1249,12 @@ export class MemoryOrchestrator {
                 peerNode.blf = Math.min(1.0, peerNode.blf + 0.02);
                 consolidated++;
               } else if (sim < 0.12 && (node.oRels && node.oRels[i] !== 'antonym')) {
-                const lastIdx = node.oIds.length - 1; if (i !== lastIdx) { node.oIds[i] = node.oIds[lastIdx]; if (node.oNames) node.oNames[i] = node.oNames[lastIdx]; if (node.oRels) node.oRels[i] = node.oRels[lastIdx]; } node.oIds.pop(); if (node.oNames) node.oNames.pop(); if (node.oRels) node.oRels.pop();
-                if (this.adjMatrix.removeDirectedEdge) {
-                  this.adjMatrix.removeDirectedEdge(node.id, peerId);
+                if (agent.graph.removeNeighbor(node, peerId, { matrixMode: "none" })) {
+                  if (this.adjMatrix.removeDirectedEdge) {
+                    this.adjMatrix.removeDirectedEdge(node.id, peerId);
+                  }
+                  pruned++;
                 }
-                pruned++;
               }
             }
           }
