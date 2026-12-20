@@ -204,6 +204,8 @@ async function runBuild(label, url) {
         relationVersion: graph?.relationVersion ?? null,
         cachedIndexAvailable: graph?._reverseTypedRelationIndexCache?.available === true,
         cachedIndexRelationVersion: graph?._reverseTypedRelationIndexCache?.relationVersion ?? null,
+        cachedIndexCurrent:
+          graph?._reverseTypedRelationIndexCache?.relationVersion === graph?.relationVersion,
       };
     });
 
@@ -260,7 +262,8 @@ const assertions = {
     candidate.results.subjectUnitRecall === baseline.results.subjectUnitRecall,
   candidateUsesTheReverseIndexForSubjectRecall:
     candidate.results.subjectRecallIndexDiagnostics.metrics?.lastMode === "reverse-index" &&
-    candidate.results.subjectRecallIndexDiagnostics.cachedIndexAvailable === true,
+    candidate.results.subjectRecallIndexDiagnostics.cachedIndexAvailable === true &&
+    candidate.results.subjectRecallIndexDiagnostics.cachedIndexCurrent === true,
   candidateIndexNarrowsTheLiveSourceScan:
     Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastCandidateSubjectCount) &&
     Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastSourceNodeCount) &&
