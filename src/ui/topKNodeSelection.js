@@ -61,7 +61,7 @@ export function selectTopKNodeSample(nodes, {
   let peakHeapSize = 0;
   let order = 0;
 
-  const entries = isMap ? nodes.entries() : nodes.entries();
+  const entries = nodes.entries();
   for (const [key, node] of entries) {
     scannedNodes++;
     const currentOrder = order++;
