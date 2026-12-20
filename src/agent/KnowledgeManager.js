@@ -686,9 +686,11 @@ export class KnowledgeManager {
       // Legacy unscoped locator edges are still supported. When retracting one
       // value, preserve other values; when retracting the whole object, all were
       // added to removedQualifierIds above.
-      return relation === `${fact.verb}_in` &&
-        label.startsWith(objectQualifierPrefix) &&
-        (!fact.locator || label !== normalize(fact.locator));
+      if (relation !== `${fact.verb}_in`) return false;
+      if (label.startsWith(objectQualifierPrefix)) {
+        return !fact.locator || label !== normalize(`fact_locator:${fact.object}|${fact.locator}`);
+      }
+      return Boolean(fact.locator) && label !== normalize(fact.locator);
     });
 
     const objectIdsToRemove = fact.polarity === "negative" || !fact.locator || !hasRemainingQualifier
