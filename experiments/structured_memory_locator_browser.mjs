@@ -60,6 +60,7 @@ async function runBuild(label, url) {
 
     const dialogueTurns = [];
     async function sendTurn(prompt, id) {
+      const startedAt = Date.now();
       const beforeCount = await page.locator("#dialogue-log .msg").count();
       await page.locator("#user-input").fill(prompt);
       await page.locator("#btn-send").click();
@@ -114,6 +115,7 @@ async function runBuild(label, url) {
           afterCount: messages.length,
           replyText: replies.map(item => item.text).join("\n").trim(),
           replyCount: replies.length,
+          elapsedMs: Date.now() - startedAt,
         };
       }, { prompt, id, beforeCount });
 
