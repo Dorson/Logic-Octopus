@@ -19,6 +19,8 @@ import { chromium } from "playwright";
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
 const EXPECT_NARRATIVE_QA_SKIP = process.env.EXPECT_NARRATIVE_QA_SKIP === "true";
+const RUN_LABEL = process.env.COGNITIVE_OUTPUT_RUN_LABEL || "UNLABELLED";
+const BUILD_SHA = process.env.COGNITIVE_OUTPUT_BUILD_SHA || process.env.GITHUB_SHA || "unknown";
 const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
@@ -1292,6 +1294,9 @@ try {
   report = {
     generatedAt: new Date().toISOString(),
     appUrl: TARGET_URL,
+    runLabel: RUN_LABEL,
+    buildSha: BUILD_SHA,
+    selectorDiagnosticsVersion: 1,
     bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
