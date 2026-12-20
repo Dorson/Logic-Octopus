@@ -655,7 +655,10 @@ export class KnowledgeManager {
       }
     }
 
-    if (matchingObjectIds.length === 0) {
+    if (
+      matchingObjectIds.length === 0 ||
+      (fact.polarity === "positive" && fact.locator && matchingLocatorIds.length === 0)
+    ) {
       return {
         retracted: false,
         subject: fact.subject,
@@ -667,7 +670,32 @@ export class KnowledgeManager {
       };
     }
 
-    for (const targetId of matchingObjectIds) graph.removeNeighbor(subjectNode, targetId);
+    const removedQualifierIds = new Set(matchingLocatorIds);
+    const objectQualifierPrefix = `fact_locator:${fact.object}|`;
+    const hasRemainingQualifier = (subjectNode.oIds || []).some((targetId, index) => {
+      if (removedQualifierIds.has(targetId)) return false;
+      const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+      const target = graph.nodes.get(targetId);
+      const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+      const typedForObject =
+        relation === `${fact.verb}_unit:${fact.object}` ||
+        relation === `${fact.verb}_location:${fact.object}` ||
+        relation === `${fact.verb}_in:${fact.object}`;
+      if (typedForObject && label.startsWith(objectQualifierPrefix)) return true;
+
+      // Legacy unscoped locator edges are still supported. When retracting one
+      // value, preserve other values; when retracting the whole object, all were
+      // added to removedQualifierIds above.
+      return relation === `${fact.verb}_in` &&
+        label.startsWith(objectQualifierPrefix) &&
+        (!fact.locator || label !== normalize(fact.locator));
+    });
+
+    const objectIdsToRemove = fact.polarity === "negative" || !fact.locator || !hasRemainingQualifier
+      ? matchingObjectIds
+      : [];
+
+    for (const targetId of objectIdsToRemove) graph.removeNeighbor(subjectNode, targetId);
     for (const targetId of matchingLocatorIds) graph.removeNeighbor(subjectNode, targetId);
 
     if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
