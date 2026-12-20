@@ -785,6 +785,54 @@ try {
       Number.isFinite(goal.contextSimilarity) && goal.contextSimilarity < 0.25
     )
   ).length;
+  const reflectionPreinjectionEvents = capture.sysLog
+    .filter(event => event.type === "REFLECTION_PREINJECTION")
+    .map(event => {
+      try { return { t: event.t, ...JSON.parse(event.msg) }; }
+      catch { return { t: event.t, parseError: true, raw: safeString(event.msg, 800) }; }
+    });
+  const reflectionPreinjectionErrors = capture.sysLog
+    .filter(event => event.type === "REFLECTION_PREINJECTION_ERROR");
+  const reflectionPreScores = reflectionPreinjectionEvents
+    .map(event => event.preInjectionBest)
+    .filter(Number.isFinite);
+  const reflectionWorkingMemoryBefore = reflectionPreinjectionEvents
+    .map(event => event.workingMemoryBeforeCosine)
+    .filter(Number.isFinite);
+  const reflectionWorkingMemoryAfter = reflectionPreinjectionEvents
+    .map(event => event.simulatedWorkingMemoryAfterCosine)
+    .filter(Number.isFinite);
+  const reflectionPreinjectionSummary = {
+    candidateCount: reflectionPreinjectionEvents.length,
+    instrumentationErrorCount: reflectionPreinjectionErrors.length,
+    noPreInjectionAnchorCount: reflectionPreinjectionEvents.filter(event =>
+      !Number.isFinite(event.preInjectionBest)
+    ).length,
+    meanLiveContextCosine: mean(reflectionPreinjectionEvents
+      .map(event => event.liveContextCosine).filter(Number.isFinite)),
+    meanBestPreInjectionCosine: mean(reflectionPreScores),
+    meanWorkingMemoryCosineBefore: mean(reflectionWorkingMemoryBefore),
+    meanSimulatedWorkingMemoryCosineAfter: mean(reflectionWorkingMemoryAfter),
+    meanSelfConditioningLift: reflectionPreinjectionEvents
+      .map(event =>
+        Number.isFinite(event.simulatedWorkingMemoryAfterCosine) &&
+        Number.isFinite(event.workingMemoryBeforeCosine)
+          ? event.simulatedWorkingMemoryAfterCosine - event.workingMemoryBeforeCosine
+          : null
+      )
+      .filter(Number.isFinite)
+      .length
+      ? mean(reflectionPreinjectionEvents
+          .map(event =>
+            Number.isFinite(event.simulatedWorkingMemoryAfterCosine) &&
+            Number.isFinite(event.workingMemoryBeforeCosine)
+              ? event.simulatedWorkingMemoryAfterCosine - event.workingMemoryBeforeCosine
+              : null
+          )
+          .filter(Number.isFinite))
+      : null,
+    samples: reflectionPreinjectionEvents.slice(0, 100),
+  };
   const cognitivePolicySummary = {
     policyEvaluationCount: policyEvents.length,
     selectedTaskCounts,
@@ -872,6 +920,9 @@ try {
       cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
     lowCuriosityDoesNotTriggerGapScans:
       cognitivePolicySummary.lowCuriosityGapScans === 0,
+    reflectionPreinjectionDiagnosticsCaptured:
+      reflectionPreinjectionSummary.candidateCount > 0 &&
+      reflectionPreinjectionSummary.instrumentationErrorCount === 0,
   };
   const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
 
@@ -908,6 +959,7 @@ try {
       thoughtChainSamples: thoughtChains.slice(-20),
       cognitivePolicy: capture.cognitivePolicy,
       cognitivePolicySummary,
+      reflectionPreinjection: reflectionPreinjectionSummary,
       verifyPendingCount: pendingVerification.length,
       internalSupportCount: supportEvents.length,
       internalRefutationCount: refutationEvents.length,
