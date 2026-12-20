@@ -141,7 +141,7 @@ test("the production thought-chain QA callsite uses the typed selector, never th
 });
 
 
-test("the browser A/B harness requires legacy baseline QA and typed candidate skips", async () => {
+test("the browser A/B harness requires typed narrative QA skips on both current-main and candidate builds", async () => {
   const [testSource, workflowSource, comparatorSource] = await Promise.all([
     readFile(new URL("./live_cognitive_output_test.mjs", import.meta.url), "utf8"),
     readFile(new URL("../.github/workflows/episodic-archive-durability.yml", import.meta.url), "utf8"),
@@ -151,9 +151,11 @@ test("the browser A/B harness requires legacy baseline QA and typed candidate sk
   assert.match(testSource, /EXPECT_NARRATIVE_QA_SKIP/);
   assert.match(testSource, /baselineRetainsOneNarrativeQaAssessmentPerThoughtChain/);
   assert.match(testSource, /allCurrentThoughtChainsAreSkippedOutsideSvoQa/);
-  assert.match(workflowSource, /EXPECT_NARRATIVE_QA_SKIP: "false"/);
-  assert.match(workflowSource, /EXPECT_NARRATIVE_QA_SKIP: "true"/);
-  assert.match(comparatorSource, /baselineDialogue\.qaAssessmentCount, baselineDialogue\.thoughtChainCount/);
+  assert.equal((workflowSource.match(/EXPECT_NARRATIVE_QA_SKIP: "true"/g) || []).length, 2,
+    "both exact-main and candidate runs must enforce the current typed-QA contract");
+  assert.doesNotMatch(workflowSource, /EXPECT_NARRATIVE_QA_SKIP: "false"/);
+  assert.match(comparatorSource, /baselineDialogue\.qaAssessmentCount, 0/);
+  assert.match(comparatorSource, /baselineDialogue\.qaSkippedSummaryCount, baselineDialogue\.thoughtChainCount/);
   assert.match(comparatorSource, /candidateDialogue\.qaAssessmentCount, 0/);
   assert.match(comparatorSource, /candidateDialogue\.qaSkippedSummaryCount, candidateDialogue\.thoughtChainCount/);
   assert.match(comparatorSource, /qaBoundaryValidated/);
