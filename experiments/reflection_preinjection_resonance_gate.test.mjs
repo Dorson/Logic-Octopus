@@ -162,12 +162,14 @@ test("production reflection admission runs before any live context shift or goal
   const decisionIndex = source.indexOf(
     "const reflectionAdmission = assessInternalReflectionCandidate("
   );
-  const liveShiftMatch = /Bitwise\\.bitwiseContextShift\\(\\s*agent\\.workingMemory\\.contextSDR\\.b,\\s*insightSDR\\.b,\\s*shiftBuf/.exec(
-    source.slice(decisionIndex)
+  const firstContextShiftIndex = source.indexOf(
+    "Bitwise.bitwiseContextShift(",
+    decisionIndex
   );
-  const liveShiftIndex = liveShiftMatch
-    ? decisionIndex + liveShiftMatch.index
-    : -1;
+  const liveShiftIndex = source.indexOf(
+    "Bitwise.bitwiseContextShift(",
+    firstContextShiftIndex + 1
+  );
   const goalInsertIndex = source.indexOf(
     "goalManager.addGoal(",
     decisionIndex
