@@ -149,7 +149,7 @@ assert.equal(baselineDialogue.qaSkippedSummaryCount, 0,
   "baseline must not emit the candidate-only skipped-summary event");
 assert.equal(
   (baseline.telemetry?.qaAssessments || []).every(item =>
-    /^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\\b/i.test(item.assertion)
+    /^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\b/i.test(item.assertion)
   ),
   true,
   "baseline QA assessments must be the legacy narrative summaries"
