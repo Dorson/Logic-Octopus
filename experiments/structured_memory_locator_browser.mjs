@@ -194,6 +194,18 @@ async function runBuild(label, url) {
 
     const unitRecall = await sendTurn(turns[2], "unit-recall");
     const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+    const subjectRecallIndexDiagnostics = await page.evaluate(() => {
+      const agent = window.Octopus;
+      const metrics = agent?.knowledge?._reverseSubjectIndexMetrics;
+      const graph = agent?.graph;
+      return {
+        metrics: metrics ? { ...metrics } : null,
+        graphNodeCount: graph?.nodes?.size ?? null,
+        relationVersion: graph?.relationVersion ?? null,
+        cachedIndexAvailable: graph?._reverseTypedRelationIndexCache?.available === true,
+        cachedIndexRelationVersion: graph?._reverseTypedRelationIndexCache?.relationVersion ?? null,
+      };
+    });
 
     const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
     const positiveLocation = await sendTurn(turns[5], "positive-location-where");
@@ -211,6 +223,7 @@ async function runBuild(label, url) {
         unitOnlyWhere,
         unitRecall,
         subjectUnitRecall,
+        subjectRecallIndexDiagnostics,
         locationAcknowledgement,
         positiveLocation,
         resolvedPronoun,
@@ -243,6 +256,16 @@ const assertions = {
   candidateFiltersSubjectRecallByTheRequestedTypedUnit:
     /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
     /knots/i.test(candidate.results.subjectUnitRecall),
+  indexedSubjectRecallMatchesTheBaselineReply:
+    candidate.results.subjectUnitRecall === baseline.results.subjectUnitRecall,
+  candidateUsesTheReverseIndexForSubjectRecall:
+    candidate.results.subjectRecallIndexDiagnostics.metrics?.lastMode === "reverse-index" &&
+    candidate.results.subjectRecallIndexDiagnostics.cachedIndexAvailable === true,
+  candidateIndexNarrowsTheLiveSourceScan:
+    Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastCandidateSubjectCount) &&
+    Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastSourceNodeCount) &&
+    candidate.results.subjectRecallIndexDiagnostics.metrics.lastCandidateSubjectCount <
+      candidate.results.subjectRecallIndexDiagnostics.metrics.lastSourceNodeCount,
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
   candidateResolvesPronounToTheOriginalSubject:
