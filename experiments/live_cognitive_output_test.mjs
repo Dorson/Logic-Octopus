@@ -981,12 +981,17 @@ try {
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
     everyThoughtChainHasOneQaDisposition:
+      thoughtChains.length > 0 &&
       qaCandidateDispositionCount === thoughtChains.length,
+    allCurrentThoughtChainsAreSkippedOutsideSvoQa:
+      capture.qaSkippedSummaries.length === thoughtChains.length &&
+      capture.qaAssessments.length === 0,
     narrativeSummariesAreSkippedSeparately:
-      capture.qaSkippedSummaries.length > 0 &&
+      capture.qaSkippedSummaries.length === thoughtChains.length &&
       capture.qaSkippedSummaries.every(event =>
         event.status === "SKIPPED_NON_PROPOSITIONAL_SUMMARY" &&
-        event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY"
+        event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY" &&
+        event.reason === "NO_STRUCTURED_SVO_PROPOSITION"
       ),
     narrativeSummariesNeverReachTheSvoVerifier:
       capture.qaAssessments.every(event =>
