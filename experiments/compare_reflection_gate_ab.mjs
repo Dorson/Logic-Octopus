@@ -217,6 +217,15 @@ const baselineInternalReflectionGoals = cleanCount(
 const candidateInternalReflectionGoals = cleanCount(
   candidate.telemetry?.cognitivePolicySummary?.admittedGoalDriveCounts?.internal_reflection
 );
+const qaBoundaryValidated =
+  baselineDialogue.qaAssessmentCount === baselineDialogue.thoughtChainCount &&
+  baselineDialogue.qaSkippedSummaryCount === 0 &&
+  candidateDialogue.qaAssessmentCount === 0 &&
+  candidateDialogue.qaSkippedSummaryCount === candidateDialogue.thoughtChainCount &&
+  candidateDialogue.qaCandidateDispositionCount === candidateDialogue.thoughtChainCount &&
+  candidateDialogue.qaVerifiedCount === 0 &&
+  candidateDialogue.qaIndependentEvidenceCount === 0 &&
+  candidateDialogue.turnsWithRenderedReply === baselineDialogue.turnsWithRenderedReply;
 
 const report = {
   generatedAt: new Date().toISOString(),
@@ -284,6 +293,7 @@ const report = {
     candidateNoEvidenceInflation:
       candidateDialogue.qaVerifiedCount === 0 &&
       candidateDialogue.qaIndependentEvidenceCount === 0,
+    qaBoundaryValidated,
     candidateDecisionsComplete: candidateReflection.gateDecisionTelemetryComplete,
     atLeastOneCandidateHeld: candidateReflection.heldCandidateCount > 0,
     heldCandidatesDidNotMutateWorkingMemory:
@@ -291,10 +301,11 @@ const report = {
     noWeakCandidateAdmitted: candidateReflection.weakCandidatesWereNotAdmitted,
   },
   promotionReview: {
-    status: candidateReflection.positiveAdmissionEffectObserved
-      ? "review-positive-and-negative-paths"
-      : "not-ready-no-observed-positive-effect",
-    note: "A positive live admission counts only when the real run records a working-memory change and a goal insertion attempt. Deterministic production-effect positive controls must also pass."
+    status: qaBoundaryValidated
+      ? "qa-boundary-pass-for-human-review"
+      : "not-ready-qa-boundary-not-established",
+    qaBoundaryValidated,
+    note: "A passing result means narrative-only thought summaries no longer enter the SVO verifier; each is separately counted as skipped. It does not claim improved factual knowledge, verification yield, motivation or task relevance. The retained reflection-admission metrics are independent regression context."
   }
 };
 
