@@ -75,6 +75,7 @@ export function buildReverseTypedRelationIndex(graph, {
       graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
       negativeStyles: REVERSE_INDEX_NEGATIVE_STYLES.slice(),
       normalize,
+      sourceOrder: new Map(),
     };
   }
 
@@ -82,11 +83,14 @@ export function buildReverseTypedRelationIndex(graph, {
     ? negativeStyles.slice()
     : REVERSE_INDEX_NEGATIVE_STYLES.slice();
   const byRelation = new Map();
+  const sourceOrder = new Map();
+  let sourceOrderCounter = 0;
   let sourceNodeCount = 0;
   let edgeCount = 0;
   let indexedEntries = 0;
 
   for (const [sourceId, node] of nodes.entries()) {
+    sourceOrder.set(sourceId, sourceOrderCounter++);
     if (!node || !node.lbl) continue;
     sourceNodeCount++;
 
@@ -128,6 +132,7 @@ export function buildReverseTypedRelationIndex(graph, {
     graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
     negativeStyles: allowedStyles,
     normalize,
+    sourceOrder,
   };
 }
 
@@ -166,5 +171,14 @@ export function getReverseSubjectCandidateIds(index, verbs, objectCandidates) {
     }
   }
 
+  const sourceOrder = index.sourceOrder;
+  if (sourceOrder instanceof Map) {
+    const orderedIds = Array.from(result);
+    orderedIds.sort((left, right) =>
+      (sourceOrder.get(left) ?? Number.MAX_SAFE_INTEGER) -
+      (sourceOrder.get(right) ?? Number.MAX_SAFE_INTEGER)
+    );
+    return new Set(orderedIds);
+  }
   return result;
 }
