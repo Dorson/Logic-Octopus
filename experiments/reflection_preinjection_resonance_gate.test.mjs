@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   assessInternalReflectionCandidate,
   MIN_INTERNAL_REFLECTION_CONTEXT_SIMILARITY,
@@ -145,4 +146,46 @@ test("an exact threshold match is admissible", () => {
   const result = assess({ contextScore: 0.25, target: "temperature rise" });
   assert.equal(result.admitted, true);
   assert.equal(result.preInjectionBest, 0.25);
+});
+
+
+test("production reflection admission runs before any live context shift or goal insertion", async () => {
+  const source = await readFile(
+    new URL("../src/intel/MemoryOrchestrator.js", import.meta.url),
+    "utf8"
+  );
+  const helper = await readFile(
+    new URL("../src/intel/reflectionAdmission.js", import.meta.url),
+    "utf8"
+  );
+
+  const decisionIndex = source.indexOf(
+    "const reflectionAdmission = assessInternalReflectionCandidate("
+  );
+  const liveShiftIndex = source.indexOf(
+    "Bitwise.bitwiseContextShift(\n                                    agent.workingMemory.contextSDR.b",
+    decisionIndex
+  );
+  const goalInsertIndex = source.indexOf(
+    'goalManager.addGoal(\n                                      goalDesc',
+    decisionIndex
+  );
+  const shiftGateIndex = source.indexOf(
+    "if (reflectionAdmission.admitted) {",
+    decisionIndex
+  );
+  const goalGateIndex = source.indexOf(
+    "if (reflectionAdmission.admitted && goalManager)",
+    decisionIndex
+  );
+
+  assert.ok(decisionIndex >= 0, "the real reflection path must call the admission helper");
+  assert.ok(shiftGateIndex > decisionIndex && shiftGateIndex < liveShiftIndex,
+    "the admission decision must guard the live working-memory mutation");
+  assert.ok(goalGateIndex > decisionIndex && goalGateIndex < goalInsertIndex,
+    "the same admission decision must guard actionable goal creation");
+  assert.ok(!/addAnchor\(agent\?\.workingMemory\?\.contextSDR/.test(helper),
+    "mutable working memory must never be used as a pre-injection relevance anchor");
+  assert.match(source, /__OCTOPUS_REFLECTION_DIAGNOSTICS__ === true/,
+    "expensive before/after diagnostics must remain opt-in");
 });
