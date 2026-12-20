@@ -272,6 +272,14 @@ export class GraphManager {
     return true;
   }
 
+  invalidateRelationSnapshots() {
+    // Explicit escape hatch for bulk structural replacements such as restoring
+    // an empty persisted graph, where no subsequent setNode() call may occur.
+    this.version++;
+    this.relationVersion++;
+    return this.relationVersion;
+  }
+
   setNode(id, node) {
     const isNew = !this.nodes.has(id);
     // setNode is an explicit node-replacement boundary. Bump conservatively even
