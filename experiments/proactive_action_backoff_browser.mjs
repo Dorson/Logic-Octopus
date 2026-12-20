@@ -65,7 +65,8 @@ async function runBuild(label, url) {
         dequeueTask: goalManager.dequeueTask,
         executeActionStream: stream.executeActionStream,
         groundGoalToAction: stream.groundGoalToAction,
-        goals: goalManager.goals,
+        goalArray: goalManager.goals,
+        goalsSnapshot: Array.isArray(goalManager.goals) ? goalManager.goals.slice() : null,
         actionStats: new Map(stream.actionStats || []),
         backoff: stream._proactiveProposalBackoff instanceof Map
           ? new Map(stream._proactiveProposalBackoff)
@@ -120,8 +121,13 @@ async function runBuild(label, url) {
         goalManager.getCurrentGoal = () => null;
         goalManager.hasTasks = () => false;
         goalManager.dequeueTask = () => null;
-        stream.executeActionStream = async () => {
-          throw new Error("A rejected proposal must never execute.");
+        const rejectedExecutions = [];
+        stream.executeActionStream = async (action, goal) => {
+          rejectedExecutions.push({
+            tool: action?.tool || null,
+            desc: action?.desc || null,
+            goalId: goal?.id || null,
+          });
         };
         resetSelector();
 
@@ -152,7 +158,8 @@ async function runBuild(label, url) {
           maxSameProposalAttempts: Math.max(0, ...frequency.values()),
           proposalDescriptions: rejectedAdmissions,
           deferredReasons: rejectionCycles.map(result => result?.reason || null),
-          toolExecutions: 0,
+          toolExecutions: rejectedExecutions.length,
+          unexpectedExecutions: rejectedExecutions,
           backoffEntryCount: stream._proactiveProposalBackoff instanceof Map
             ? stream._proactiveProposalBackoff.size
             : 0,
@@ -303,7 +310,14 @@ async function runBuild(label, url) {
         goalManager.dequeueTask = originalMethods.dequeueTask;
         stream.executeActionStream = originalMethods.executeActionStream;
         stream.groundGoalToAction = originalMethods.groundGoalToAction;
-        goalManager.goals = originalMethods.goals;
+        if (Array.isArray(originalMethods.goalArray)) {
+          originalMethods.goalArray.splice(
+            0,
+            originalMethods.goalArray.length,
+            ...(originalMethods.goalsSnapshot || [])
+          );
+          goalManager.goals = originalMethods.goalArray;
+        }
         restoreMap(stream.actionStats, originalMethods.actionStats);
         if (originalMethods.backoff) {
           if (!(stream._proactiveProposalBackoff instanceof Map)) {
