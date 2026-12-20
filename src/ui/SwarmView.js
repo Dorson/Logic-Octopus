@@ -5,7 +5,15 @@
  * for peers, messages, synergy syncs, consensus, and learned knowledge.
  */
 
-import { Sys } from "../utils.js";
+const getOctopus = () => (typeof window !== "undefined" ? window.Octopus : null);
+
+function writeCounter(id, value) {
+  const element = document.getElementById(id);
+  if (!element) return;
+  element.textContent = Number.isFinite(value) && value >= 0
+    ? String(Math.trunc(value))
+    : "Unavailable";
+}
 
 export const SwarmView = {
   consensusCount: 0,
@@ -41,26 +49,14 @@ export const SwarmView = {
       consensusEl.textContent = this.consensusCount;
     }
 
-    // Update peer & message counts if available globally
-    if (typeof window !== "undefined" && window.agent && window.agent.swarm) {
-      const swarm = window.agent.swarm;
-      const peerCountEl = document.getElementById("swarm-peer-count");
-      const msgCountEl = document.getElementById("swarm-msg-count");
-      const syncsEl = document.getElementById("s-syncs");
-      const learnedEl = document.getElementById("s-learned");
+    // The deployed app publishes its single runtime as window.Octopus.
+    // Keep authoritative transport counters separate from UI-rendered gossip rows.
+    const swarm = getOctopus()?.swarm;
+    const peerCount = swarm?.peers instanceof Map ? swarm.peers.size : null;
 
-      if (peerCountEl && swarm.peers) {
-        peerCountEl.textContent = swarm.peers.size || 0;
-      }
-      if (msgCountEl && swarm.messageCount) {
-        msgCountEl.textContent = swarm.messageCount || 0;
-      }
-      if (syncsEl && swarm.syncCount) {
-        syncsEl.textContent = swarm.syncCount || 0;
-      }
-      if (learnedEl && swarm.learnedCount) {
-        learnedEl.textContent = swarm.learnedCount || 0;
-      }
-    }
+    writeCounter("swarm-peer-count", peerCount);
+    writeCounter("s-transport-msg-count", swarm?.msgCount);
+    writeCounter("s-syncs", swarm?.syncCount);
+    writeCounter("s-learned", swarm?.learnCount);
   },
 };
