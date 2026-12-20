@@ -247,7 +247,7 @@ test("Swarm and Process Monitor views contain no stale window.agent reads", asyn
   const swarmView = await fs.readFile(new URL("../src/ui/SwarmView.js", import.meta.url), "utf8");
   const terminalView = await fs.readFile(new URL("../src/ui/TerminalView.js", import.meta.url), "utf8");
   const stallTracer = await fs.readFile(new URL("../src/core/StallTracer.js", import.meta.url), "utf8");
-  assert.doesNotMatch(swarmView, /window\\.agent/);
-  assert.doesNotMatch(terminalView, /window\\.agent/);
-  assert.doesNotMatch(stallTracer, /window\\.agent/);
+  assert.equal(swarmView.includes("window.agent"), false);
+  assert.equal(terminalView.includes("window.agent"), false);
+  assert.equal(stallTracer.includes("window.agent"), false);
 });
