@@ -839,8 +839,20 @@ try {
     gateDecisionCount: reflectionPreinjectionEvents.filter(event => typeof event.admitted === "boolean").length,
     admittedCandidateCount: reflectionPreinjectionEvents.filter(event => event.admitted === true).length,
     heldCandidateCount: reflectionPreinjectionEvents.filter(event => event.admitted === false).length,
+    workingMemorySnapshotCount: reflectionPreinjectionEvents.filter(event =>
+      event.workingMemorySnapshotAvailable === true &&
+      typeof event.workingMemoryUnchanged === "boolean"
+    ).length,
     heldWithoutContextMutationCount: reflectionPreinjectionEvents.filter(event =>
-      event.admitted === false && event.contextShiftApplied === false
+      event.admitted === false &&
+      event.workingMemorySnapshotAvailable === true &&
+      event.workingMemoryUnchanged === true &&
+      event.contextMutationObserved === false
+    ).length,
+    admittedWithObservedMutationCount: reflectionPreinjectionEvents.filter(event =>
+      event.admitted === true &&
+      event.workingMemorySnapshotAvailable === true &&
+      event.contextMutationObserved === true
     ).length,
     admissionReasons: reflectionPreinjectionEvents.reduce((counts, event) => {
       if (event.decisionReason) counts[event.decisionReason] = (counts[event.decisionReason] || 0) + 1;
@@ -950,7 +962,11 @@ try {
         ),
       rejectedReflectionsDoNotShiftWorkingMemory:
         heldReflectionEvents.length > 0 &&
-        heldReflectionEvents.every(event => event.contextShiftApplied === false),
+        heldReflectionEvents.every(event =>
+          event.workingMemorySnapshotAvailable === true &&
+          event.workingMemoryUnchanged === true &&
+          event.contextMutationObserved === false
+        ),
       admittedReflectionsMeetPreInjectionThreshold:
         reflectionGateEvents
           .filter(event => event.admitted === true)

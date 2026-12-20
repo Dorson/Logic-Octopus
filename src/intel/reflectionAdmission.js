@@ -156,3 +156,64 @@ export function assessInternalReflectionCandidate({
     explicitGoalSimilarities,
   };
 }
+
+
+/**
+ * Apply an already-computed reflection admission decision.
+ *
+ * The production MemoryOrchestrator and controlled regression tests use this
+ * same effect path. A rejected candidate cannot mutate working memory or add
+ * an actionable goal. An admitted candidate may shift the supplied context
+ * and request a goal only after the admission decision has passed.
+ */
+export function applyInternalReflectionAdmission({
+  decision,
+  contextSDR = null,
+  insightSDR = null,
+  shiftContext = null,
+  goalManager = null,
+  goalDescription = "",
+  goalPriority = 0.55,
+  goalDrive = "internal_reflection",
+} = {}) {
+  const result = {
+    admitted: decision?.admitted === true,
+    contextShiftAttempted: false,
+    goalInsertionAttempted: false,
+    duplicateGoal: false,
+  };
+  if (!result.admitted) return result;
+
+  if (
+    contextSDR?.b &&
+    insightSDR?.b &&
+    typeof shiftContext === "function"
+  ) {
+    shiftContext(contextSDR, insightSDR);
+    result.contextShiftAttempted = true;
+  }
+
+  if (
+    goalManager &&
+    typeof goalManager.addGoal === "function" &&
+    typeof goalDescription === "string" &&
+    goalDescription.trim()
+  ) {
+    const goals = Array.isArray(goalManager.goals) ? goalManager.goals : [];
+    if (goals.some(goal => goal?.desc === goalDescription)) {
+      result.duplicateGoal = true;
+    } else {
+      goalManager.addGoal(
+        goalDescription,
+        goalPriority,
+        null,
+        null,
+        null,
+        goalDrive
+      );
+      result.goalInsertionAttempted = true;
+    }
+  }
+
+  return result;
+}

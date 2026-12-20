@@ -52,11 +52,15 @@ function reflectionMetrics(report) {
   const gateEvents = samples.filter(event => typeof event.admitted === "boolean");
   const held = gateEvents.filter(event => event.admitted === false);
   const weakAccepted = weak.filter(event => event.admitted === true);
-  const heldWithoutMutation = held.filter(event => event.contextShiftApplied === false);
+  const heldWithoutMutation = held.filter(event =>
+    event.workingMemorySnapshotAvailable === true &&
+    event.workingMemoryUnchanged === true &&
+    event.contextMutationObserved === false
+  );
   return {
     candidateCount: cleanCount(summary.candidateCount),
     meanPreInjectionSimilarity: summary.meanBestPreInjectionCosine ?? null,
-    meanSimulatedPostShiftSimilarity: summary.meanSimulatedWorkingMemoryCosineAfter ?? null,
+    meanSimulatedPostShiftSimilarity: summary.meanSimulatedWorkingMemoryAfterCosine ?? null,
     meanSelfConditioningLift: summary.meanSelfConditioningLift ?? null,
     belowThresholdCandidateCount: weak.length,
     gateDecisionCount: cleanCount(summary.gateDecisionCount ?? gateEvents.length),
@@ -64,6 +68,12 @@ function reflectionMetrics(report) {
     heldCandidateCount: cleanCount(summary.heldCandidateCount),
     heldWithoutContextMutationCount: cleanCount(summary.heldWithoutContextMutationCount),
     weakAcceptedCandidateCount: weakAccepted.length,
+    admittedCandidateCount: gateEvents.filter(event => event.admitted === true).length,
+    positiveAdmissionObserved: gateEvents.some(event => event.admitted === true),
+    workingMemorySnapshotCount: samples.filter(event =>
+      event.workingMemorySnapshotAvailable === true &&
+      typeof event.workingMemoryUnchanged === "boolean"
+    ).length,
     heldWithoutMutationObservedCount: heldWithoutMutation.length,
     admissionReasons: summary.admissionReasons || {},
     weakCandidatesWereNotAdmitted: weakAccepted.length === 0,
@@ -191,6 +201,7 @@ const report = {
   },
   acceptance: {
     samePrompts: true,
+    positiveAdmissionObservedInCandidateRun: candidateReflection.positiveAdmissionObserved,
     bothFiveMinuteRunsCompleted: true,
     bothBrowserRunsClean: true,
     commonDialogueChecksPassed: true,
@@ -200,6 +211,12 @@ const report = {
       candidateReflection.everyHeldCandidateAvoidedContextMutation,
     noWeakCandidateAdmitted: candidateReflection.weakCandidatesWereNotAdmitted,
   },
+  promotionReview: {
+    status: candidateReflection.positiveAdmissionObserved
+      ? "review-positive-and-negative-paths"
+      : "not-ready-no-positive-live-admission",
+    note: "A passing negative-path A/B is not sufficient if no relevant candidate was admitted. Deterministic production-effect positive controls must also pass."
+  }
 };
 
 fs.mkdirSync("artifacts/flywheel", { recursive: true });

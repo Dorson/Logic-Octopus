@@ -151,7 +151,7 @@ import { BitwiseProgramSynthesis } from "./BitwiseProgramSynthesis.js";
 import { BitwiseProximalCausal } from "./BitwiseProximalCausal.js";
 import { OctetPathSphereCondenser } from "./OctetPathSphereCondenser.js";
 import { BitwiseHebbianWeightRefinement } from "./BitwiseHebbianWeightRefinement.js";
-import { assessInternalReflectionCandidate } from "./reflectionAdmission.js";
+import { assessInternalReflectionCandidate, applyInternalReflectionAdmission } from "./reflectionAdmission.js";
 
 export class MemoryOrchestrator {
   constructor() {
@@ -1349,35 +1349,35 @@ export class MemoryOrchestrator {
                               popcount: bits => Bitwise.popcount(bits)
                           });
                           const goalManager = agent.metaprocess?.goalManager || agent.goalManager;
-                          const contextShiftApplied = Boolean(
-                              reflectionAdmission.admitted &&
-                              agent.workingMemory &&
-                              agent.workingMemory.contextSDR
-                          );
+                          const goalDesc = "Analyze conceptual analogy: " + insight;
+                          const diagnosticsEnabled =
+                              globalThis.__OCTOPUS_REFLECTION_DIAGNOSTICS__ === true;
+                          let workingMemoryBeforeBits = null;
+                          let diagnosticPayload = null;
 
-                          // Optional diagnostics are intentionally separate from
-                          // admission. Normal production cycles pay only for the
-                          // one pre-injection score needed by the relevance gate.
-                          if (globalThis.__OCTOPUS_REFLECTION_DIAGNOSTICS__ === true) {
+                          // Expensive snapshots and simulated similarity are test-only.
+                          // Normal runtime pays only for the pre-injection admission score.
+                          if (diagnosticsEnabled) {
                             try {
+                              const workingMemoryBefore = agent.workingMemory?.contextSDR || null;
+                              if (workingMemoryBefore?.b) {
+                                workingMemoryBeforeBits = new Uint32Array(workingMemoryBefore.b);
+                              }
                               const workingMemoryBeforeCosine =
-                                agent.workingMemory?.contextSDR?.b &&
-                                typeof insightSDR.cosine === "function"
-                                  ? insightSDR.cosine(agent.workingMemory.contextSDR)
+                                workingMemoryBefore?.b && typeof insightSDR.cosine === "function"
+                                  ? insightSDR.cosine(workingMemoryBefore)
                                   : null;
                               let simulatedWorkingMemoryAfterCosine = null;
                               if (
-                                agent.workingMemory?.contextSDR?.b &&
+                                workingMemoryBefore?.b &&
                                 typeof Bitwise.bitwiseContextShift === "function"
                               ) {
                                 const simulated = SDR.acquire();
                                 try {
-                                  const simulatedShift = new Uint32Array(
-                                    agent.workingMemory.contextSDR.b.length
-                                  );
-                                  simulated.b.set(agent.workingMemory.contextSDR.b);
-                                  if (agent.workingMemory.contextSDR.i && simulated.i) {
-                                    simulated.i.set(agent.workingMemory.contextSDR.i);
+                                  const simulatedShift = new Uint32Array(workingMemoryBefore.b.length);
+                                  simulated.b.set(workingMemoryBefore.b);
+                                  if (workingMemoryBefore.i && simulated.i) {
+                                    simulated.i.set(workingMemoryBefore.i);
                                   }
                                   Bitwise.bitwiseContextShift(
                                     simulated.b,
@@ -1394,37 +1394,112 @@ export class MemoryOrchestrator {
                                 }
                               }
 
+                              diagnosticPayload = {
+                                insight: String(insight).slice(0, 400),
+                                sourceLabel: String(node.lbl || "").slice(0, 120),
+                                targetLabel: String(distantNode.lbl || "").slice(0, 120),
+                                mappingRelation: String(mappingRel || "").slice(0, 80),
+                                admitted: reflectionAdmission.admitted,
+                                decisionReason: reflectionAdmission.reason,
+                                minimumSimilarity: reflectionAdmission.minimumSimilarity,
+                                anchorCount: reflectionAdmission.anchorCount,
+                                liveContextCosine: Number.isFinite(reflectionAdmission.liveContextSimilarity)
+                                  ? Number(reflectionAdmission.liveContextSimilarity.toFixed(4))
+                                  : null,
+                                explicitGoalCosines: reflectionAdmission.explicitGoalSimilarities.map(goal => ({
+                                  description: goal.description,
+                                  cosine: Number.isFinite(goal.similarity)
+                                    ? Number(goal.similarity.toFixed(4))
+                                    : null
+                                })),
+                                preInjectionBest: Number.isFinite(reflectionAdmission.preInjectionBest)
+                                  ? Number(reflectionAdmission.preInjectionBest.toFixed(4))
+                                  : null,
+                                workingMemoryBeforeCosine: Number.isFinite(workingMemoryBeforeCosine)
+                                  ? Number(workingMemoryBeforeCosine.toFixed(4))
+                                  : null,
+                                simulatedWorkingMemoryAfterCosine:
+                                  Number.isFinite(simulatedWorkingMemoryAfterCosine)
+                                    ? Number(simulatedWorkingMemoryAfterCosine.toFixed(4))
+                                    : null
+                              };
+                            } catch (instrumentationError) {
+                              bus.emit("SYS_LOG", {
+                                type: "REFLECTION_PREINJECTION_ERROR",
+                                msg: String(
+                                  instrumentationError?.message || instrumentationError
+                                ).slice(0, 240)
+                              });
+                            }
+                          }
+
+                          const reflectionApplication = applyInternalReflectionAdmission({
+                            decision: reflectionAdmission,
+                            contextSDR: agent.workingMemory?.contextSDR || null,
+                            insightSDR,
+                            shiftContext: (contextSDR, candidateSDR) => {
+                              const shiftBuf = this._scratch1;
+                              Bitwise.bitwiseContextShift(
+                                contextSDR.b,
+                                candidateSDR.b,
+                                shiftBuf
+                              );
+                              contextSDR.b.set(shiftBuf);
+                            },
+                            goalManager,
+                            goalDescription: goalDesc,
+                            goalPriority: 0.55,
+                            goalDrive: "internal_reflection"
+                          });
+
+                          if (!reflectionAdmission.admitted) {
+                            const scoreText = Number.isFinite(reflectionAdmission.preInjectionBest)
+                              ? "pre-injection resonance " + reflectionAdmission.preInjectionBest.toFixed(3)
+                              : "no usable pre-injection anchor";
+                            bus.emit("SYS_LOG", {
+                              type: "BIT",
+                              msg: "Reflection held as an unverified, non-actionable observation (" +
+                                reflectionAdmission.reason + "; " + scoreText + "): " +
+                                String(insight).slice(0, 240)
+                            });
+                          }
+
+                          // Report the actual post-decision memory state, not a prediction
+                          // derived from the admission flag. This snapshot is opt-in only.
+                          if (diagnosticsEnabled && diagnosticPayload) {
+                            try {
+                              const workingMemoryAfterBits = agent.workingMemory?.contextSDR?.b || null;
+                              let workingMemoryUnchanged = null;
+                              if (workingMemoryBeforeBits && workingMemoryAfterBits) {
+                                workingMemoryUnchanged =
+                                  workingMemoryBeforeBits.length === workingMemoryAfterBits.length;
+                                if (workingMemoryUnchanged) {
+                                  for (let i = 0; i < workingMemoryBeforeBits.length; i++) {
+                                    if (workingMemoryBeforeBits[i] !== workingMemoryAfterBits[i]) {
+                                      workingMemoryUnchanged = false;
+                                      break;
+                                    }
+                                  }
+                                }
+                              }
+                              const contextMutationObserved = workingMemoryUnchanged === null
+                                ? null
+                                : !workingMemoryUnchanged;
                               bus.emit("SYS_LOG", {
                                 type: "REFLECTION_PREINJECTION",
                                 msg: JSON.stringify({
-                                  insight: String(insight).slice(0, 400),
-                                  sourceLabel: String(node.lbl || "").slice(0, 120),
-                                  targetLabel: String(distantNode.lbl || "").slice(0, 120),
-                                  mappingRelation: String(mappingRel || "").slice(0, 80),
-                                  admitted: reflectionAdmission.admitted,
-                                  decisionReason: reflectionAdmission.reason,
-                                  minimumSimilarity: reflectionAdmission.minimumSimilarity,
-                                  anchorCount: reflectionAdmission.anchorCount,
-                                  liveContextCosine: Number.isFinite(reflectionAdmission.liveContextSimilarity)
-                                    ? Number(reflectionAdmission.liveContextSimilarity.toFixed(4))
-                                    : null,
-                                  explicitGoalCosines: reflectionAdmission.explicitGoalSimilarities.map(goal => ({
-                                    description: goal.description,
-                                    cosine: Number.isFinite(goal.similarity)
-                                      ? Number(goal.similarity.toFixed(4))
-                                      : null
-                                  })),
-                                  preInjectionBest: Number.isFinite(reflectionAdmission.preInjectionBest)
-                                    ? Number(reflectionAdmission.preInjectionBest.toFixed(4))
-                                    : null,
-                                  workingMemoryBeforeCosine: Number.isFinite(workingMemoryBeforeCosine)
-                                    ? Number(workingMemoryBeforeCosine.toFixed(4))
-                                    : null,
-                                  simulatedWorkingMemoryAfterCosine:
-                                    Number.isFinite(simulatedWorkingMemoryAfterCosine)
-                                      ? Number(simulatedWorkingMemoryAfterCosine.toFixed(4))
-                                      : null,
-                                  contextShiftApplied
+                                  ...diagnosticPayload,
+                                  contextShiftAttempted: reflectionApplication.contextShiftAttempted,
+                                  goalInsertionAttempted: reflectionApplication.goalInsertionAttempted,
+                                  duplicateGoal: reflectionApplication.duplicateGoal,
+                                  workingMemorySnapshotAvailable: Boolean(
+                                    workingMemoryBeforeBits && workingMemoryAfterBits
+                                  ),
+                                  workingMemoryUnchanged,
+                                  contextMutationObserved,
+                                  // Kept for older report consumers, now grounded in
+                                  // an observed before/after byte comparison.
+                                  contextShiftApplied: contextMutationObserved
                                 })
                               });
                             } catch (instrumentationError) {
@@ -1436,41 +1511,7 @@ export class MemoryOrchestrator {
                               });
                             }
                           }
-
-                          if (reflectionAdmission.admitted) {
-                              if (agent.workingMemory && agent.workingMemory.contextSDR) {
-                                  const shiftBuf = this._scratch1;
-                                  Bitwise.bitwiseContextShift(
-                                    agent.workingMemory.contextSDR.b,
-                                    insightSDR.b,
-                                    shiftBuf
-                                  );
-                                  agent.workingMemory.contextSDR.b.set(shiftBuf);
-                              }
-                          } else {
-                              const scoreText = Number.isFinite(reflectionAdmission.preInjectionBest)
-                                ? `pre-injection resonance ${reflectionAdmission.preInjectionBest.toFixed(3)}`
-                                : "no usable pre-injection anchor";
-                              bus.emit("SYS_LOG", {
-                                  type: "BIT",
-                                  msg: `Reflection held as an unverified, non-actionable observation (${reflectionAdmission.reason}; ${scoreText}): ${String(insight).slice(0, 240)}`
-                              });
-                          }
                           SDR.release(insightSDR);
-
-                          if (reflectionAdmission.admitted && goalManager) {
-                              const goalDesc = `Analyze conceptual analogy: ${insight}`;
-                              if (!goalManager.goals.some(g => g.desc === goalDesc)) {
-                                  goalManager.addGoal(
-                                      goalDesc,
-                                      0.55,
-                                      null,
-                                      null,
-                                      null,
-                                      "internal_reflection"
-                                  );
-                              }
-                          }
                       }
                    }
                 }

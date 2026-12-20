@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import {
   assessInternalReflectionCandidate,
+  applyInternalReflectionAdmission,
   MIN_INTERNAL_REFLECTION_CONTEXT_SIMILARITY,
 } from "../src/intel/reflectionAdmission.js";
 
@@ -163,32 +164,18 @@ test("production reflection admission runs before any live context shift or goal
   const decisionIndex = source.indexOf(
     "const reflectionAdmission = assessInternalReflectionCandidate("
   );
-  const firstContextShiftIndex = source.indexOf(
-    "Bitwise.bitwiseContextShift(",
-    decisionIndex
-  );
-  const liveShiftIndex = source.indexOf(
-    "Bitwise.bitwiseContextShift(",
-    firstContextShiftIndex + 1
-  );
-  const goalInsertIndex = source.indexOf(
-    "goalManager.addGoal(",
-    decisionIndex
-  );
-  const shiftGateIndex = source.indexOf(
-    "if (reflectionAdmission.admitted) {",
-    decisionIndex
-  );
-  const goalGateIndex = source.indexOf(
-    "if (reflectionAdmission.admitted && goalManager)",
+  const applyIndex = source.indexOf(
+    "const reflectionApplication = applyInternalReflectionAdmission(",
     decisionIndex
   );
 
-  assert.ok(decisionIndex >= 0, "the real reflection path must call the admission helper");
-  assert.ok(shiftGateIndex > decisionIndex && shiftGateIndex < liveShiftIndex,
-    "the admission decision must guard the live working-memory mutation");
-  assert.ok(goalGateIndex > decisionIndex && goalGateIndex < goalInsertIndex,
-    "the same admission decision must guard actionable goal creation");
+  assert.ok(decisionIndex >= 0, "the real reflection path must compute an admission decision");
+  assert.ok(applyIndex > decisionIndex,
+    "the production reflection path must use the shared effect helper after admission");
+  assert.match(helper, /export function applyInternalReflectionAdmission/,
+    "the shared effect helper must be available to deterministic positive/negative controls");
+  assert.match(source, /workingMemoryUnchanged/,
+    "the live path must record actual post-decision working-memory integrity");
   assert.ok(!/addAnchor\(agent\?\.workingMemory\?\.contextSDR/.test(helper),
     "mutable working memory must never be used as a pre-injection relevance anchor");
   assert.match(source, /__OCTOPUS_REFLECTION_DIAGNOSTICS__ === true/,
@@ -222,4 +209,91 @@ test("reflection admission can use the exact production nominal-concept validato
   });
   assert.equal(result.admitted, true);
   assert.equal(result.preInjectionBest, 0.62);
+});
+
+
+test("a rejected reflection cannot mutate working memory or request an actionable goal through the production effect helper", () => {
+  const contextSDR = { b: new Uint32Array([0x00000001, 0x00000002]) };
+  const insightSDR = { b: new Uint32Array([0x00000010, 0x00000020]) };
+  const before = Array.from(contextSDR.b);
+  const goalManager = {
+    goals: [],
+    addGoal() {
+      throw new Error("rejected reflection must not request goal insertion");
+    },
+  };
+  const decision = {
+    admitted: false,
+    reason: "below_minimum_context_similarity",
+    preInjectionBest: 0.10,
+  };
+  let shifts = 0;
+
+  const result = applyInternalReflectionAdmission({
+    decision,
+    contextSDR,
+    insightSDR,
+    shiftContext(context, candidate) {
+      shifts++;
+      context.b[0] ^= candidate.b[0];
+      context.b[1] ^= candidate.b[1];
+    },
+    goalManager,
+    goalDescription: "Analyze conceptual analogy: heat resembles trees",
+  });
+
+  assert.equal(result.admitted, false);
+  assert.equal(result.contextShiftAttempted, false);
+  assert.equal(result.goalInsertionAttempted, false);
+  assert.equal(shifts, 0);
+  assert.deepEqual(Array.from(contextSDR.b), before);
+  assert.equal(goalManager.goals.length, 0);
+});
+
+test("a relevant production-validated positive control shifts context and requests an internal-reflection goal", () => {
+  const contextSDR = { name: "context", b: new Uint32Array([0x00000001, 0x00000002]) };
+  const insightSDR = makeSdr("insight", { context: 0.62 });
+  const goalManager = {
+    goals: [],
+    addGoal(description, priority, parent, delegator, request, drive) {
+      this.goals.push({ desc: description, priority, drive });
+      return Promise.resolve("positive-control-goal");
+    },
+  };
+  const decision = assessInternalReflectionCandidate({
+    insight: "heat resembles trees",
+    sourceLabel: "heat",
+    targetLabel: "trees",
+    insightSDR,
+    agent: {
+      ctxSDR: contextSDR,
+      metaprocess: { goalManager },
+    },
+    isValidNominalConcept: value =>
+      NaturalLanguageSynthesizer._isValidNominalConcept(value),
+  });
+  const before = Array.from(contextSDR.b);
+
+  const result = applyInternalReflectionAdmission({
+    decision,
+    contextSDR,
+    insightSDR,
+    shiftContext(context, candidate) {
+      for (let i = 0; i < context.b.length; i++) {
+        context.b[i] = (context.b[i] ^ candidate.b[i]) >>> 0;
+      }
+    },
+    goalManager,
+    goalDescription: "Analyze conceptual analogy: heat resembles trees",
+    goalPriority: 0.55,
+    goalDrive: "internal_reflection",
+  });
+
+  assert.equal(decision.admitted, true);
+  assert.equal(result.admitted, true);
+  assert.equal(result.contextShiftAttempted, true);
+  assert.equal(result.goalInsertionAttempted, true);
+  assert.notDeepEqual(Array.from(contextSDR.b), before);
+  assert.equal(goalManager.goals.length, 1);
+  assert.equal(goalManager.goals[0].drive, "internal_reflection");
 });
