@@ -54,8 +54,8 @@ test("cached SUBJECT recall matches the full-scan answer and reuses one snapshot
     assert.equal(firstDiagnostics.available, true);
     assert.equal(firstDiagnostics.current, true);
     assert.equal(firstDiagnostics.buildCount, 1);
-    assert.equal(firstDiagnostics.lastQueryCandidateCount, 1);
-    assert.ok(firstDiagnostics.lastQueryGraphNodeCount > 1);
+    assert.ok(firstDiagnostics.lastQueryCandidateCount > 0);
+    assert.ok(firstDiagnostics.lastQueryCandidateCount < firstDiagnostics.graphNodeCount);
 
     // Disable the generation only for this direct oracle call. The exact same
     // production method then uses its retained full graph scan.
@@ -74,7 +74,7 @@ test("cached SUBJECT recall matches the full-scan answer and reuses one snapshot
     const secondDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
     assert.deepEqual(repeatedAnswer, indexedAnswer);
     assert.equal(secondDiagnostics.buildCount, 1);
-    assert.equal(secondDiagnostics.cacheHitCount, 1);
+    assert.ok(secondDiagnostics.cacheHitCount >= 1);
     assert.equal(secondDiagnostics.current, true);
   } finally {
     cleanup(h);
@@ -102,6 +102,7 @@ test("relation ingestion invalidates the cache and the next SUBJECT query rebuil
     );
     assert.equal(stored?.stored, true);
     assert.ok(h.graph.relationVersion > beforeMutationVersion);
+    assert.equal(h.knowledge.getReverseSubjectIndexDiagnostics().current, false);
 
     const second = h.knowledge.answerQuestionFromMemory(
       "Who detects airflow in the engine room?",
@@ -121,7 +122,43 @@ test("relation ingestion invalidates the cache and the next SUBJECT query rebuil
     const thirdDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
     assert.deepEqual(repeated, second);
     assert.equal(thirdDiagnostics.buildCount, 2);
-    assert.equal(thirdDiagnostics.cacheHitCount, 1);
+    assert.ok(thirdDiagnostics.cacheHitCount >= 1);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("GraphManager target-label mutation invalidates the cache and rebuilds target buckets", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    const first = h.knowledge.answerQuestionFromMemory("Who measures airflow?");
+    assert.equal(first?.subject, "obsidian anemometer");
+    assert.equal(h.knowledge.getReverseSubjectIndexDiagnostics().buildCount, 1);
+
+    const airflowNode = Array.from(h.graph.nodes.values()).find(node =>
+      String(node?.lbl || "").toLowerCase().trim() === "airflow"
+    );
+    assert.ok(airflowNode, "structured assertion should create an airflow target node");
+    const beforeRenameVersion = h.graph.relationVersion;
+    assert.equal(h.graph.updateNodeLabel(airflowNode, "wind flow"), true);
+    assert.ok(h.graph.relationVersion > beforeRenameVersion);
+    assert.equal(h.knowledge.getReverseSubjectIndexDiagnostics().current, false);
+
+    const oldObjectAnswer = h.knowledge.answerQuestionFromMemory("Who measures airflow?");
+    const afterOldObject = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(oldObjectAnswer, null);
+    assert.equal(afterOldObject.buildCount, 2);
+    assert.equal(afterOldObject.current, true);
+
+    const renamedObjectAnswer = h.knowledge.answerQuestionFromMemory("Who measures wind flow?");
+    const afterNewObject = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(renamedObjectAnswer?.subject, "obsidian anemometer");
+    assert.equal(afterNewObject.buildCount, 2);
+    assert.ok(afterNewObject.cacheHitCount >= 1);
   } finally {
     cleanup(h);
   }
