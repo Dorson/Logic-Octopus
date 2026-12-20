@@ -282,9 +282,15 @@ test("GraphManager.clearNodes invalidates a previously built reverse-relation sn
   assert.equal(graph.relationVersion, relationVersionBefore + 1);
 });
 
-test("PersistenceManager import and wipe invalidate graph snapshots through clearNodes", async () => {
-  const source = await fs.readFile(new URL("../src/agent/PersistenceManager.js", import.meta.url), "utf8");
-  assert.equal(source.includes("a.graph.nodes.clear()"), false);
-  assert.equal((source.match(/a\.graph\.clearNodes\(\)/g) || []).length, 2,
+test("all main-graph restore and reset paths invalidate relation snapshots through clearNodes", async () => {
+  const persistence = await fs.readFile(new URL("../src/agent/PersistenceManager.js", import.meta.url), "utf8");
+  const backupView = await fs.readFile(new URL("../src/ui/BackupView.js", import.meta.url), "utf8");
+
+  assert.equal(persistence.includes("a.graph.nodes.clear()"), false);
+  assert.equal((persistence.match(/a\.graph\.clearNodes\(\)/g) || []).length, 2,
     "binary state import and full state wipe must both use GraphManager.clearNodes");
+
+  assert.equal(backupView.includes("Octopus.graph.nodes.clear()"), false);
+  assert.equal(backupView.includes("Octopus.graph.clearNodes()"), true,
+    "backup restore must use the same graph invalidation API");
 });
