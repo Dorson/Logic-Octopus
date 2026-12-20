@@ -1256,11 +1256,14 @@ export class KnowledgeManager {
       // has exactly one object, matching the prior memory-compatibility rule.
       if (matches.length === 0 && allowLegacyGeneric) {
         for (const match of findNodeRelations(node, `${targetVerb}_in`)) {
-          const type = classifyStructuredQualifier(match.label, "in").type;
-          const key = `${type}\\u001f${match.label}`;
-          if (!match.label || seen.has(key)) continue;
+          const value = match.label.startsWith(prefix)
+            ? match.label.slice(prefix.length)
+            : match.label;
+          const type = classifyStructuredQualifier(value, "in").type;
+          const key = `${type}\\u001f${value}`;
+          if (!value || seen.has(key)) continue;
           seen.add(key);
-          matches.push({ label: match.label, type, node: match.node });
+          matches.push({ label: value, type, node: match.node });
         }
       }
       return matches;
