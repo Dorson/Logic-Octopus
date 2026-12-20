@@ -539,29 +539,101 @@ export class KnowledgeManager {
     const subjectId = Sys.hash(fact.subject);
     const subjectNode = graph.nodes.get(subjectId);
     const prevEntry = this._subjectConflicts.get(subjectId);
-    const prevKeys = new Set((prevEntry?.conflicts || []).map((c) => c.key));
+    const prevKeys = new Set((prevEntry?.conflicts || []).map((conflict) => conflict.key));
 
     if (subjectNode) {
-      const negativeRelations = new Set(
-        NEGATIVE_STYLES.map(style => `not_${style}_${fact.verb}`)
+      const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const objectLabel = normalize(fact.object);
+      const bundlePrefix = normalize(`fact_locator:${fact.object}|`);
+      const negativeRelationPrefixes = new Map(
+        NEGATIVE_STYLES.map(style => [
+          `not_${style}_${fact.verb}`,
+          normalize(`fact_negation:${style}:${fact.verb}:${fact.object}|`),
+        ])
       );
-      const idsToRemove = [];
+
+      const matchingObjectIds = [];
+      const qualifierIdsToRemove = [];
+      const preservedQualifierIds = [];
+      const idsToRemove = new Set();
+
+      const positiveObjectLabels = new Set();
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
-        const relation = String(subjectNode.oRels?.[index] || "assoc");
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        const target = graph.nodes.get(subjectNode.oIds[index]);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+        if (relation === fact.verb && label) positiveObjectLabels.add(label);
+      }
+      const allowLegacyUnscopedLocator = positiveObjectLabels.size === 1 &&
+        positiveObjectLabels.has(objectLabel);
+
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const targetId = subjectNode.oIds[index];
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        const target = graph.nodes.get(targetId);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+
+        if (relation === fact.verb && label === objectLabel) {
+          matchingObjectIds.push(targetId);
+          continue;
+        }
+
+        const negativePrefix = negativeRelationPrefixes.get(relation);
+        if (negativePrefix && label.startsWith(negativePrefix)) {
+          idsToRemove.add(targetId);
+          continue;
+        }
+
+        let qualifierValue = "";
+        let qualifierType = STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
+        const typedUnitRelation = relation === `${fact.verb}_unit:${objectLabel}`;
+        const typedLocationRelation = relation === `${fact.verb}_location:${objectLabel}`;
+        const genericScopedRelation = relation === `${fact.verb}_in:${objectLabel}`;
+        const genericUnscopedRelation =
+          relation === `${fact.verb}_in` && allowLegacyUnscopedLocator;
+
         if (
-          relation === fact.verb ||
-          relation === `${fact.verb}_in` ||
-          relation.startsWith(`${fact.verb}_in:`) ||
-          relation.startsWith(`${fact.verb}_unit:`) ||
-          relation.startsWith(`${fact.verb}_location:`) ||
-          negativeRelations.has(relation)
+          (typedUnitRelation || typedLocationRelation || genericScopedRelation) &&
+          label.startsWith(bundlePrefix)
         ) {
-          idsToRemove.push(subjectNode.oIds[index]);
+          qualifierValue = label.slice(bundlePrefix.length);
+          qualifierType = typedUnitRelation
+            ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+            : typedLocationRelation
+              ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+              : classifyStructuredQualifier(qualifierValue, "in").type;
+        } else if (genericUnscopedRelation && label) {
+          qualifierValue = label.startsWith(bundlePrefix)
+            ? label.slice(bundlePrefix.length)
+            : label;
+          qualifierType = classifyStructuredQualifier(qualifierValue, "in").type;
+        }
+
+        if (!qualifierValue) continue;
+
+        // A correction replaces only the semantic dimension represented by its
+        // new qualifier. A unit correction must preserve a stored physical place,
+        // and a location correction must preserve a stored measurement unit.
+        const shouldReplaceQualifier = !fact.locator || qualifierType === fact.locatorType;
+        if (shouldReplaceQualifier) {
+          qualifierIdsToRemove.push(targetId);
+          idsToRemove.add(targetId);
+        } else {
+          preservedQualifierIds.push(targetId);
         }
       }
-      for (const targetId of idsToRemove) {
-        graph.removeNeighbor(subjectNode, targetId);
+
+      // A negative correction removes the positive S-V-O edge only when no
+      // complementary positive qualifier remains to support that object claim.
+      if (
+        fact.polarity === "negative" &&
+        preservedQualifierIds.length === 0
+      ) {
+        for (const targetId of matchingObjectIds) idsToRemove.add(targetId);
       }
+
+      for (const targetId of idsToRemove) graph.removeNeighbor(subjectNode, targetId);
+
       if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
         delete subjectNode.scopedResolutions[fact.verb];
       }
@@ -569,19 +641,18 @@ export class KnowledgeManager {
       this._reconcileSubjectKeysInJTMS(prevKeys, subjectNode, fact.verb);
     }
 
-    let res = null;
+    let result = null;
     this._suppressMutationSync = true;
     try {
-      res = this.ingestStructuredAssertion(fact.source, blf);
+      result = this.ingestStructuredAssertion(fact.source, blf);
     } finally {
       this._suppressMutationSync = false;
     }
     if (subjectNode) {
       this._syncSubjectAfterMutation(subjectNode, prevKeys);
     }
-    return res;
+    return result;
   }
-
   /**
    * Removes one explicitly named positive or negative assertion.
    * @param {string} txt A Retract: or Withdraw: utterance
