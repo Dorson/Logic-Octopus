@@ -331,6 +331,30 @@ test("snapshot version detects GraphManager-style edge additions and removals", 
   assert.ok(!indexedScan(graph, afterRemove, verbs, objects).positiveMatches.some(m => m.subject === "new air sensor"));
 });
 
+test("direct outgoing-array edits can bypass graph-version invalidation", () => {
+  const graph = createStructuredGraph();
+  const verbs = ["measures"];
+  const objects = new Set(["temperature"]);
+  const snapshot = buildReverseTypedRelationIndex(graph);
+
+  const subject = graph.nodes.get("subj-valve");
+  const target = addNode(graph, "untracked-temperature-target", "temperature");
+  subject.oIds.push(target.id);
+  subject.oNames.push(target.lbl);
+  subject.oRels.push("measures");
+  // Deliberately do not increment graph.version: this mimics direct array
+  // writes in HierarchicalBinder and MemoryOrchestrator.
+  assert.equal(isReverseTypedRelationIndexCurrent(snapshot, graph), true);
+
+  const full = fullScan(graph, verbs, objects);
+  const indexed = indexedScan(graph, snapshot, verbs, objects);
+  assert.notDeepEqual(indexed, full,
+    "version-only invalidation must be considered insufficient for raw edge writers");
+
+  const rebuilt = buildReverseTypedRelationIndex(graph);
+  assert.deepEqual(indexedScan(graph, rebuilt, verbs, objects), full);
+});
+
 test("large repeated-query experiment matches the oracle while reducing per-query candidates", () => {
   const graph = { nodes: new Map(), version: 1 };
   const sourceCount = 30_000;
