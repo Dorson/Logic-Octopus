@@ -116,6 +116,9 @@ try {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(90_000);
+  await page.addInitScript(() => {
+    window.__OCTOPUS_REFLECTION_DIAGNOSTICS__ = true;
+  });
 
   page.on("pageerror", error => pageErrors.push(safeString(error.stack || error.message)));
   page.on("console", message => {
