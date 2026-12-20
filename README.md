@@ -85,6 +85,8 @@ npm run start
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [development, testing and merge quality gates](./docs/DEVELOPMENT_QUALITY_GATES.md) for the risk-tiered test matrix, pull-request checklist, A/B evidence rules, merge blockers, and post-merge QA process.
 
+For real Dialogue UI validation, use the [13-turn Q&A regression and validation matrix](./docs/QA_VALIDATION_MATRIX.md), which defines expected behavior, scoring, edge-case expansion, and evidence reporting.
+
 ## Developer test and CI workflow
 
 Before proposing a change, run the focused deterministic suite and logic benchmarks:
