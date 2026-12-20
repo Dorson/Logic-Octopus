@@ -28,6 +28,15 @@ function mapSet(map, key) {
   return value;
 }
 
+function relationBucket(index, relation) {
+  let bucket = index.get(relation);
+  if (!bucket) {
+    bucket = new Map();
+    index.set(relation, bucket);
+  }
+  return bucket;
+}
+
 function resolveNegativeObject(relation, targetLabel, normalize) {
   for (const style of REVERSE_INDEX_NEGATIVE_STYLES) {
     const relationPrefix = `not_${style}_`;
@@ -119,7 +128,7 @@ export function buildReverseTypedRelationIndex(graph, {
         if (!isSupportedStyle) continue;
       }
 
-      mapSet(mapSet(byRelation, relation), lookupLabel).add(sourceId);
+      mapSet(relationBucket(byRelation, relation), lookupLabel).add(sourceId);
       indexedEntries++;
     }
   }
