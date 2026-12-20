@@ -3,7 +3,7 @@ import test from "node:test";
 import { selectTopKNodeSample } from "../src/ui/topKNodeSelection.js";
 
 function rankedReference(entries, limit) {
-  return entries
+  return Array.from(entries)
     .map(([key, node], order) => ({
       key,
       node,
