@@ -1,0 +1,141 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { selectStructuredThoughtChainQACandidate } from "../src/engine/ThoughtChainQACandidate.js";
+
+function structuredClaim(overrides = {}) {
+  return {
+    schema: "structured-svo/v1",
+    subject: "the engine",
+    predicate: "reduces",
+    object: "entropy",
+    assertion: "The engine reduces entropy.",
+    polarity: "positive",
+    provenance: {
+      kind: "structured-memory-claim",
+      id: "claim-001",
+    },
+    ...overrides,
+  };
+}
+
+test("narrative-only thought-chain steps are not SVO QA candidates", () => {
+  const result = selectStructuredThoughtChainQACandidate([
+    {
+      concept: "entropy",
+      premise: "Entropy relates to uncertainty through verified empirical dynamics.",
+      tag: "[PROVEN]",
+    },
+  ], "Internally supported hypothesis: Entropy relates to uncertainty.");
+
+  assert.equal(result.candidate, null);
+  assert.equal(result.reason, "NO_STRUCTURED_SVO_PROPOSITION");
+  assert.equal(result.invalidCandidateCount, 0);
+});
+
+test("an explicit structured-memory SVO claim is selected without reconstructing it from prose", () => {
+  const claim = structuredClaim();
+  const result = selectStructuredThoughtChainQACandidate([
+    {
+      concept: "entropy",
+      premise: "A free-form step premise that must not be used.",
+      structuredProposition: claim,
+    },
+  ], "Internally supported hypothesis: Entropy relates to uncertainty.");
+
+  assert.equal(result.reason, null);
+  assert.equal(result.candidate.assertion, "The engine reduces entropy.");
+  assert.equal(result.candidate.subject, "the engine");
+  assert.equal(result.candidate.predicate, "reduces");
+  assert.equal(result.candidate.object, "entropy");
+  assert.equal(result.candidate.provenance.id, "claim-001");
+  assert.equal(Object.isFrozen(result.candidate), true);
+  assert.equal(Object.isFrozen(result.candidate.provenance), true);
+});
+
+test("negative structured-memory propositions retain explicit polarity", () => {
+  const result = selectStructuredThoughtChainQACandidate([
+    {
+      structuredProposition: structuredClaim({
+        assertion: "The engine does not reduce entropy.",
+        polarity: "negative",
+      }),
+    },
+  ]);
+
+  assert.equal(result.candidate?.polarity, "negative");
+  assert.equal(result.candidate?.assertion, "The engine does not reduce entropy.");
+});
+
+test("a missing provenance record or incomplete SVO shape is rejected", () => {
+  const result = selectStructuredThoughtChainQACandidate([
+    {
+      structuredProposition: structuredClaim({
+        provenance: { kind: "structured-memory-claim", id: "" },
+      }),
+    },
+    {
+      structuredProposition: structuredClaim({ object: " ".repeat(2) }),
+    },
+  ]);
+
+  assert.equal(result.candidate, null);
+  assert.equal(result.reason, "INVALID_STRUCTURED_SVO_PROPOSITION");
+  assert.equal(result.invalidCandidateCount, 2);
+});
+
+test("narrative thought-chain conclusion strings cannot be relabelled as structured claims", () => {
+  const result = selectStructuredThoughtChainQACandidate([
+    {
+      structuredProposition: structuredClaim({
+        assertion: "Internally supported hypothesis: The engine reduces entropy.",
+      }),
+    },
+    {
+      structuredProposition: structuredClaim({
+        assertion: "The engine reduces entropy. Decision reached via LOGIC_CORE_DEDUCTION: ACCEPTED_BRANCH_ALPHA.",
+      }),
+    },
+  ]);
+
+  assert.equal(result.candidate, null);
+  assert.equal(result.reason, "INVALID_STRUCTURED_SVO_PROPOSITION");
+  assert.equal(result.invalidCandidateCount, 2);
+});
+
+test("the narrative summary itself is never passed through as the proposition", () => {
+  const narrative = "Frontier exploration generated preliminary semantic constraints for entropy.";
+  const result = selectStructuredThoughtChainQACandidate([
+    { structuredProposition: structuredClaim({ assertion: narrative }) },
+  ], narrative);
+
+  assert.equal(result.candidate, null);
+  assert.equal(result.reason, "INVALID_STRUCTURED_SVO_PROPOSITION");
+});
+
+test("the selector chooses the first valid structured claim and does not mutate source steps", () => {
+  const invalid = structuredClaim({ subject: "" });
+  const valid = structuredClaim({ assertion: "The sensor measures pressure." });
+  const steps = [
+    { structuredProposition: invalid },
+    { premise: "Narrative-only text.", structuredProposition: valid },
+  ];
+  const result = selectStructuredThoughtChainQACandidate(steps);
+
+  assert.equal(result.candidate?.assertion, "The sensor measures pressure.");
+  assert.equal(result.invalidCandidateCount, 1);
+  assert.equal(steps[0].structuredProposition.subject, "");
+  assert.equal(steps[1].structuredProposition.assertion, "The sensor measures pressure.");
+});
+
+test("the production thought-chain QA callsite uses the typed selector, never the narrative conclusion", async () => {
+  const source = await readFile(
+    new URL("../src/engine/FocusedThoughtChainEngine.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /selectStructuredThoughtChainQACandidate\(revisedSteps, conclusionObj\.conclusionText\)/);
+  assert.match(source, /qaEngine\.autonomousVerifyAssertion\(qaCandidateSelection\.candidate\.assertion\)/);
+  assert.doesNotMatch(source, /autonomousVerifyAssertion\(conclusionObj\.conclusionText\)/);
+  assert.match(source, /AUTONOMOUS_QA_SKIPPED/);
+  assert.match(source, /SKIPPED_NON_PROPOSITIONAL_SUMMARY/);
+});
