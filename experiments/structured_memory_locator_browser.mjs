@@ -18,6 +18,7 @@ const turns = [
   "The obsidian anemometer measures airflow in knots.",
   "Where does it measure airflow?",
   "What does it measure?",
+  "Who measures airflow in knots?",
   "The ventilation monitor detects airflow in the engine room.",
   "Where does ventilation monitor detect airflow?",
 ];
@@ -192,9 +193,10 @@ async function runBuild(label, url) {
     }
 
     const unitRecall = await sendTurn(turns[2], "unit-recall");
+    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
 
-    const locationAcknowledgement = await sendTurn(turns[3], "location-assertion");
-    const positiveLocation = await sendTurn(turns[4], "positive-location-where");
+    const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
+    const positiveLocation = await sendTurn(turns[5], "positive-location-where");
 
     return {
       label,
@@ -208,6 +210,7 @@ async function runBuild(label, url) {
         storedAcknowledgement,
         unitOnlyWhere,
         unitRecall,
+        subjectUnitRecall,
         locationAcknowledgement,
         positiveLocation,
         resolvedPronoun,
@@ -227,7 +230,7 @@ const baseline = await runBuild("baseline", baselineUrl);
 const candidate = await runBuild("candidate", candidateUrl);
 
 const assertions = {
-  bothBuildsRenderedAllFiveTurns:
+  bothBuildsRenderedAllSixTurns:
     baseline.turns.length === turns.length &&
     candidate.turns.length === turns.length &&
     baseline.turns.every(turn => turn.replyCount > 0) &&
@@ -237,6 +240,9 @@ const assertions = {
     !/knots/i.test(candidate.results.unitOnlyWhere),
   candidateStillRecallsTheMeasurementUnit:
     /knots/i.test(candidate.results.unitRecall),
+  candidateFiltersSubjectRecallByTheRequestedTypedUnit:
+    /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
+    /knots/i.test(candidate.results.subjectUnitRecall),
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
   candidateResolvesPronounToTheOriginalSubject:
@@ -276,4 +282,4 @@ console.log(JSON.stringify({
   outputPath,
 }, null, 2));
 
-assert.equal(report.passed, true, "Structured-memory typed-locator browser assertions failed.");
+assert.equal(report.passed, true, "Structured-memory typed-locator and subject-recall browser assertions failed.");
