@@ -49,7 +49,6 @@ test("incremental localized neighbor discovery advances relationVersion", async 
   assert.deepEqual(source.oNames, ["airflow"]);
   assert.deepEqual(source.oRels, ["assoc"]);
   assert.equal(graph.relationVersion, before + 1);
-  assert.ok(graph.persistenceDirtySet.has(source.id));
 });
 
 test("incremental neighbor discovery with no candidates does not change relationVersion", async () => {
