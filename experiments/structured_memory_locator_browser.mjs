@@ -19,8 +19,10 @@ const turns = [
   "Where does it measure airflow?",
   "What does it measure?",
   "Who measures airflow in knots?",
+  "Who measures airflow in knots?",
   "The ventilation monitor detects airflow in the engine room.",
   "Where does ventilation monitor detect airflow?",
+  "Who detects airflow in the engine room?",
 ];
 
 async function runBuild(label, url) {
@@ -58,6 +60,7 @@ async function runBuild(label, url) {
 
     const dialogueTurns = [];
     async function sendTurn(prompt, id) {
+      const startedAt = Date.now();
       const beforeCount = await page.locator("#dialogue-log .msg").count();
       await page.locator("#user-input").fill(prompt);
       await page.locator("#btn-send").click();
@@ -115,6 +118,7 @@ async function runBuild(label, url) {
         };
       }, { prompt, id, beforeCount });
 
+      turn.elapsedMs = Date.now() - startedAt;
       if (!turn.replyCount) throw new Error(`No rendered reply for turn ${id}: ${prompt}`);
       dialogueTurns.push(turn);
       return turn.replyText;
@@ -157,11 +161,8 @@ async function runBuild(label, url) {
       });
     }
 
-    const storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
-
-    // Pause only the autonomous action scheduler during the measured question.
-    // Wait for any already-started action to finish first, so a background tool
-    // execution cannot be misattributed to the user's read-only recall turn.
+    // Freeze only autonomous scheduling for this controlled dialogue run.
+    // User turns and the real KnowledgeManager answer path remain active.
     await page.waitForFunction(
       () => window.Octopus?.actionStream?._isExecutingStream === false,
       null,
@@ -173,11 +174,23 @@ async function runBuild(label, url) {
     }));
     await page.evaluate(() => { window.isPaused = true; });
 
+    let storedAcknowledgement;
     let beforeWhere;
     let unitOnlyWhere;
     let afterWhere;
     let resolvedPronoun;
+    let unitRecall;
+    let subjectUnitRecall;
+    let reverseIndexAfterFirstSubjectQuery;
+    let repeatedSubjectUnitRecall;
+    let reverseIndexAfterCacheHit;
+    let locationAcknowledgement;
+    let reverseIndexAfterRelationMutation;
+    let positiveLocation;
+    let subjectLocationRecall;
+    let reverseIndexAfterRebuild;
     try {
+      storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
       beforeWhere = await snapshot();
       unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
       afterWhere = await snapshot();
@@ -185,18 +198,33 @@ async function runBuild(label, url) {
         String(window.Octopus?.dialogue?.slots?.get("topic") ||
           window.Octopus?.dialogue?.slots?.get("subject") || "")
       );
+
+      unitRecall = await sendTurn(turns[2], "unit-recall");
+      subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+      reverseIndexAfterFirstSubjectQuery = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+
+      repeatedSubjectUnitRecall = await sendTurn(turns[4], "subject-unit-recall-repeat");
+      reverseIndexAfterCacheHit = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+
+      locationAcknowledgement = await sendTurn(turns[5], "location-assertion");
+      reverseIndexAfterRelationMutation = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+      positiveLocation = await sendTurn(turns[6], "positive-location-where");
+      subjectLocationRecall = await sendTurn(turns[7], "subject-location-recall");
+      reverseIndexAfterRebuild = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
     } finally {
       await page.evaluate(state => {
         if (state.hadOwnValue) window.isPaused = state.value;
         else delete window.isPaused;
       }, pauseState);
     }
-
-    const unitRecall = await sendTurn(turns[2], "unit-recall");
-    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
-
-    const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
-    const positiveLocation = await sendTurn(turns[5], "positive-location-where");
 
     return {
       label,
@@ -211,9 +239,17 @@ async function runBuild(label, url) {
         unitOnlyWhere,
         unitRecall,
         subjectUnitRecall,
+        repeatedSubjectUnitRecall,
         locationAcknowledgement,
         positiveLocation,
+        subjectLocationRecall,
         resolvedPronoun,
+      },
+      reverseIndex: {
+        afterFirstSubjectQuery: reverseIndexAfterFirstSubjectQuery,
+        afterCacheHit: reverseIndexAfterCacheHit,
+        afterRelationMutation: reverseIndexAfterRelationMutation,
+        afterRebuild: reverseIndexAfterRebuild,
       },
       questionSideEffects: {
         beforeWhere,
@@ -230,7 +266,7 @@ const baseline = await runBuild("baseline", baselineUrl);
 const candidate = await runBuild("candidate", candidateUrl);
 
 const assertions = {
-  bothBuildsRenderedAllSixTurns:
+  bothBuildsRenderedAllEightTurns:
     baseline.turns.length === turns.length &&
     candidate.turns.length === turns.length &&
     baseline.turns.every(turn => turn.replyCount > 0) &&
@@ -243,10 +279,61 @@ const assertions = {
   candidateFiltersSubjectRecallByTheRequestedTypedUnit:
     /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
     /knots/i.test(candidate.results.subjectUnitRecall),
+  baselineAndCandidateSubjectUnitAnswersMatch:
+    baseline.results.subjectUnitRecall === candidate.results.subjectUnitRecall &&
+    candidate.results.subjectUnitRecall === candidate.results.repeatedSubjectUnitRecall,
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
+  candidateSubjectRecallSeesTheNewPhysicalLocationAssertion:
+    /ventilation monitor/i.test(candidate.results.subjectLocationRecall) &&
+    /engine room/i.test(candidate.results.subjectLocationRecall),
   candidateResolvesPronounToTheOriginalSubject:
     /obsidian anemometer/i.test(candidate.results.resolvedPronoun),
+  reverseSubjectIndexBuildsLazilyOnFirstSubjectRecall:
+    candidate.reverseIndex.afterFirstSubjectQuery?.buildCount === 1 &&
+    candidate.reverseIndex.afterFirstSubjectQuery?.current === true &&
+    candidate.reverseIndex.afterFirstSubjectQuery?.lastQueryCandidateCount > 0,
+  repeatedSubjectRecallReusesTheExistingIndex:
+    candidate.reverseIndex.afterCacheHit?.buildCount === 1 &&
+    candidate.reverseIndex.afterCacheHit?.cacheHitCount >= 1,
+  relationMutationMarksTheOldSnapshotStale:
+    candidate.reverseIndex.afterRelationMutation?.current === false &&
+    candidate.reverseIndex.afterRelationMutation?.relationVersion >
+      candidate.reverseIndex.afterRelationMutation?.indexedRelationVersion,
+  theNextSubjectRecallRebuildsAndUsesTheFreshSnapshot:
+    candidate.reverseIndex.afterRebuild?.buildCount === 2 &&
+    candidate.reverseIndex.afterRebuild?.lastQueryUsedCurrentIndex === true &&
+    candidate.reverseIndex.afterRebuild?.lastQueryIndexVersion ===
+      candidate.reverseIndex.afterRebuild?.indexedRelationVersion &&
+    candidate.reverseIndex.afterRebuild?.indexedRelationVersion >
+      candidate.reverseIndex.afterRelationMutation?.indexedRelationVersion &&
+    candidate.reverseIndex.afterRebuild?.relationVersion >=
+      candidate.reverseIndex.afterRebuild?.indexedRelationVersion,
+  reverseIndexNarrowsCandidatesAndMeasuresItsBuild:
+    Number.isFinite(candidate.reverseIndex.afterRebuild?.buildDurationMs) &&
+    candidate.reverseIndex.afterRebuild?.lastQueryGraphNodeCount > 0 &&
+    candidate.reverseIndex.afterRebuild?.lastQueryCandidateCount <
+      candidate.reverseIndex.afterRebuild?.lastQueryGraphNodeCount &&
+    candidate.reverseIndex.afterRebuild?.lastQueryCandidateRatio < 0.25 &&
+    (
+      candidate.reverseIndex.afterRebuild?.heapDeltaBytes === null ||
+      Number.isFinite(candidate.reverseIndex.afterRebuild?.heapDeltaBytes)
+    ) &&
+    ["unavailable", "no-net-change-observed", "sampled-net-delta"].includes(
+      candidate.reverseIndex.afterRebuild?.heapMeasurementStatus
+    ) &&
+    (
+      candidate.reverseIndex.afterRebuild?.heapMeasurementStatus !== "no-net-change-observed" ||
+      (
+        candidate.reverseIndex.afterRebuild?.heapUsedBeforeBytes ===
+          candidate.reverseIndex.afterRebuild?.heapUsedAfterBytes &&
+        candidate.reverseIndex.afterRebuild?.heapDeltaBytes === 0
+      )
+    ),
+  baselineAndCandidateNewSubjectAnswerMatch:
+    baseline.results.subjectLocationRecall === candidate.results.subjectLocationRecall &&
+    baseline.results.subjectUnitRecall === candidate.results.subjectUnitRecall &&
+    baseline.results.repeatedSubjectUnitRecall === candidate.results.repeatedSubjectUnitRecall,
   whereQuestionDoesNotMutateCognitiveState:
     candidate.questionSideEffects.unchanged === true,
   noToolExecutionDuringQuestion:
@@ -282,4 +369,4 @@ console.log(JSON.stringify({
   outputPath,
 }, null, 2));
 
-assert.equal(report.passed, true, "Structured-memory typed-locator and subject-recall browser assertions failed.");
+assert.equal(report.passed, true, "Structured-memory typed-locator, subject-recall and reverse-index lifecycle browser assertions failed.");
