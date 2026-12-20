@@ -1757,7 +1757,33 @@ export class KnowledgeManager {
       const positiveMatches = [];
       const negativeMatches = [];
 
-      for (const node of graph.nodes.values()) {
+      // The reverse index only narrows candidate subjects. The exact existing
+      // outgoing-edge, qualifier, negation, conflict and answer-formatting
+      // logic below remains authoritative for every candidate.
+      const reverseIndexCache = this._getReverseSubjectIndex(graph, normalize);
+      let subjectCandidates = graph.nodes.values();
+      if (reverseIndexCache) {
+        const queryStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+        const candidateIds = getReverseSubjectCandidates(
+          reverseIndexCache.index,
+          candidateVerbs,
+          objectCandidates,
+          normalize
+        );
+        subjectCandidates = candidateIds
+          .map(id => graph.nodes.get(id))
+          .filter(Boolean);
+        const queryEndedAt = typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+        reverseIndexCache.lastQueryCandidateCount = candidateIds.length;
+        reverseIndexCache.lastQueryGraphNodeCount = graph.nodes.size;
+        reverseIndexCache.lastQueryDurationMs = Math.max(0, queryEndedAt - queryStartedAt);
+      }
+
+      for (const node of subjectCandidates) {
         if (!node || !node.lbl) continue;
         const subj = normalize(node.lbl);
         if (
