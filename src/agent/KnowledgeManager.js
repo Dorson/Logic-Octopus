@@ -1564,12 +1564,12 @@ export class KnowledgeManager {
           const posEdges = findNodeRelations(node, candVerb);
           for (const edge of posEdges) {
             if (!objectCandidates.has(edge.label)) continue;
-            const locators = findQualifierMatches(
+            const qualifiers = findQualifierMatches(
               node,
               candVerb,
               edge.label,
               posEdges.length === 1
-            ).map(match => match.label);
+            );
             if (targetLocator && edge.label === targetObject && !locators.includes(targetLocator)) {
               continue;
             }
@@ -1579,7 +1579,8 @@ export class KnowledgeManager {
                 subjectText: subjText,
                 verb: candVerb,
                 object: edge.label,
-                locator: locators.length === 1 ? locators[0] : ""
+                qualifiers,
+                locator: qualifiers.length === 1 ? qualifiers[0].label : ""
               });
             }
           }
@@ -1620,13 +1621,24 @@ export class KnowledgeManager {
 
       if (positiveMatches.length === 1) {
         const match = positiveMatches[0];
-        const locText = match.locator ? ` in ${match.locator}` : "";
+        const qualifiers = match.qualifiers || [];
+        const unit = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT);
+        const location = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION);
+        const unknown = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.UNKNOWN);
+        const qualifierText = qualifiers.length > 1
+          ? ` (${qualifiers.map(item => `${item.type.toLowerCase().replace(/_/g, " ")}: ${item.label}`).join("; ")})`
+          : qualifiers.length === 1
+            ? ` in ${qualifiers[0].label}`
+            : "";
         return {
-          text: `Stored assertion: ${match.subjectText} ${match.verb} ${match.object}${locText}.`,
+          text: `Stored memory says: ${match.subjectText} ${match.verb} ${match.object}${qualifierText}.`,
           subject: match.subject,
           verb: match.verb,
           object: match.object,
-          locator: match.locator,
+          locator: qualifiers.length === 1 ? qualifiers[0].label : "",
+          measurementUnit: unit?.label || "",
+          physicalLocation: location?.label || "",
+          untypedQualifier: unknown?.label || "",
           polarity: "positive",
           source: "structured-memory-subject"
         };
