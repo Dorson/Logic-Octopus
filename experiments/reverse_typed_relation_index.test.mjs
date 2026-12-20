@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
 import {
   buildReverseTypedRelationIndex,
   getReverseSubjectCandidateIds,
@@ -262,6 +263,72 @@ test("read-only reverse index exactly matches the current full scan for positive
     match.style === "modal_copula"
   ));
   assert.equal(isReverseTypedRelationIndexCurrent(index, graph), true);
+});
+
+test("indexed candidates preserve actual KnowledgeManager answer output against the full graph", () => {
+  const graph = createStructuredGraph();
+  const questionSpec = {
+    targetRole: "SUBJECT",
+    anchors: { verb: "measures", object: "airflow" },
+  };
+
+  const answerWithNodesView = candidateIds => {
+    const nodes = candidateIds
+      ? {
+          get: id => graph.nodes.get(id),
+          values: () => Array.from(candidateIds, id => graph.nodes.get(id)).filter(Boolean).values(),
+        }
+      : graph.nodes;
+    const manager = Object.create(KnowledgeManager.prototype);
+    manager.agent = {
+      graph: { nodes },
+      qaEngine: { decomposeQuestion: () => questionSpec },
+    };
+    return manager.answerQuestionFromMemory("Who measures airflow?");
+  };
+
+  const verbs = ["measures"];
+  const objects = new Set(["airflow"]);
+  const index = buildReverseTypedRelationIndex(graph);
+  const candidates = getReverseSubjectCandidateIds(index, verbs, objects);
+  assert.deepEqual(answerWithNodesView(candidates), answerWithNodesView(null));
+
+  const sensor = graph.nodes.get("subj-sensor");
+  addEdge(graph, sensor.id, "positive-humidity", "humidity", "measures");
+  const conflictSpec = {
+    targetRole: "SUBJECT",
+    anchors: { verb: "measures", object: "humidity" },
+  };
+  const fullManager = Object.create(KnowledgeManager.prototype);
+  fullManager.agent = {
+    graph: { nodes: graph.nodes },
+    qaEngine: { decomposeQuestion: () => conflictSpec },
+  };
+  const freshIndex = buildReverseTypedRelationIndex(graph);
+  const conflictCandidates = getReverseSubjectCandidateIds(
+    freshIndex,
+    ["measures"],
+    new Set(["humidity"]),
+  );
+  const indexedManager = Object.create(KnowledgeManager.prototype);
+  indexedManager.agent = {
+    graph: {
+      nodes: {
+        get: id => graph.nodes.get(id),
+        values: () => Array.from(conflictCandidates, id => graph.nodes.get(id)).filter(Boolean).values(),
+      },
+    },
+    qaEngine: { decomposeQuestion: () => conflictSpec },
+  };
+  assert.deepEqual(
+    indexedManager.answerQuestionFromMemory("Who measures humidity?"),
+    fullManager.answerQuestionFromMemory("Who measures humidity?"),
+  );
+  assert.equal(
+    indexedManager.answerQuestionFromMemory("Who measures humidity?")?.conflict,
+    true,
+    "positive/negative conflict result must survive candidate narrowing",
+  );
 });
 
 test("insertion-order permutations preserve the same reverse subject match set", () => {
