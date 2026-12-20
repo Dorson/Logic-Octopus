@@ -117,6 +117,7 @@ export const TerminalView = {
       running: false,
     };
     const vmStress = typeof VM !== "undefined" ? VM.stress : 0;
+    const oct = getOctopus();
 
     // Update Status Badge globally
     if (badgeEl) {
@@ -166,17 +167,36 @@ export const TerminalView = {
     }
 
     if (workerEl) {
-      const isWorker = typeof window !== "undefined" && window.agent?.workerBridge?.isWorkerActive;
-      workerEl.textContent = isWorker ? "Worker: Blob Active" : "Worker: Standby";
-      workerEl.className = isWorker ? "text-teal font-bold" : "text-fg3";
+      const workerBridge = oct?.workerBridge;
+      if (!workerBridge) {
+        workerEl.textContent = "Worker: Unavailable";
+        workerEl.className = "text-fg3";
+      } else {
+        const isWorker = Boolean(workerBridge.isWorkerActive);
+        workerEl.textContent = isWorker ? "Worker: Blob Active" : "Worker: Standby";
+        workerEl.className = isWorker ? "text-teal font-bold" : "text-fg3";
+      }
     }
 
     if (sparsityEl) {
-      const sparsity = typeof window !== "undefined" && window.agent?.graph?.getTopKMaskSparsity?.();
-      if (sparsity && sparsity.totalEdges > 0) {
+      let sparsity = null;
+      try {
+        sparsity = oct?.graph?.getTopKMaskSparsity?.() || null;
+      } catch {
+        sparsity = null;
+      }
+      if (
+        sparsity &&
+        Number.isFinite(sparsity.totalEdges) &&
+        sparsity.totalEdges > 0 &&
+        Number.isFinite(sparsity.sparsityPercent) &&
+        Number.isFinite(sparsity.activeEdges)
+      ) {
         sparsityEl.textContent = `Sparsity: ${sparsity.sparsityPercent.toFixed(0)}% Pruned (${sparsity.activeEdges}/${sparsity.totalEdges})`;
+      } else if (sparsity && Number.isFinite(sparsity.totalEdges) && sparsity.totalEdges === 0) {
+        sparsityEl.textContent = "Sparsity: No graph edges";
       } else {
-        sparsityEl.textContent = "Sparsity: 80% Top-K";
+        sparsityEl.textContent = "Sparsity: Unavailable";
       }
     }
 

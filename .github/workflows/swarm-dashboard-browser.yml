@@ -1,0 +1,89 @@
+name: Swarm dashboard wiring browser verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/ui/SwarmView.js"
+      - "src/ui/TerminalView.js"
+      - "src/core/StallTracer.js"
+      - "src/UI.js"
+      - "index.html"
+      - "experiments/swarm_dashboard_wiring.test.mjs"
+      - "experiments/swarm_dashboard_browser.mjs"
+      - ".github/workflows/swarm-dashboard-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swarm-dashboard-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout candidate
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Build and audit production bundle
+        timeout-minutes: 5
+        run: npm run build
+
+      - name: Start isolated production preview
+        timeout-minutes: 2
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > swarm-preview.log 2>&1 &
+          echo $! > swarm-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("The production dashboard preview is serving.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the production preview.");
+          NODE
+
+      - name: Exercise Swarm and Process Monitor views in real Chromium
+        timeout-minutes: 5
+        env:
+          SWARM_DASHBOARD_URL: http://127.0.0.1:4173/
+          SWARM_DASHBOARD_REPORT: artifacts/swarm-dashboard-browser.json
+        run: node experiments/swarm_dashboard_browser.mjs
+
+      - name: Upload Swarm dashboard browser report and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: swarm-dashboard-wiring-browser
+          path: |
+            artifacts/swarm-dashboard-browser.json
+            swarm-preview.log
+          if-no-files-found: warn

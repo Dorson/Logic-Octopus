@@ -64,11 +64,13 @@ export class StallTracerEngine {
 
     try {
       if (typeof window !== "undefined") {
-        if (window.agent?.goalManager?.getCurrentGoal) {
-          activeGoal = window.agent.goalManager.getCurrentGoal()?.desc || "None";
+        const oct = window.Octopus || null;
+        const goalManager = oct?.metaprocess?.goalManager || oct?.goalManager || null;
+        if (typeof goalManager?.getCurrentGoal === "function") {
+          activeGoal = goalManager.getCurrentGoal()?.desc || "None";
         }
-        if (window.agent?.graph?.nodes) {
-          activeNodes = window.agent.graph.nodes.size;
+        if (oct?.graph?.nodes) {
+          activeNodes = oct.graph.nodes.size;
         }
         if (window.VM) {
           vmStress = Number(((window.VM.stress || 0) * 100).toFixed(1));
