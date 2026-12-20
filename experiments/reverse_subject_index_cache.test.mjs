@@ -263,6 +263,55 @@ test("PersistenceManager invalidates relation snapshots immediately after cleari
   assert.match(source, /a\.graph\.nodes\.clear\(\);\s*a\.graph\.invalidateRelationSnapshots\?\.\(\);/);
 });
 
+test("negative-only and positive/negative-conflict SUBJECT answers match the full-scan oracle", () => {
+  const negativeOnly = createHarness();
+  try {
+    const stored = negativeOnly.knowledge.ingestStructuredAssertion(
+      "The zephyrite sensor does not measure humidity.",
+      0.8,
+    );
+    assert.equal(stored?.stored, true);
+
+    const indexed = negativeOnly.knowledge.answerQuestionFromMemory("Who measures humidity?");
+    assert.equal(indexed?.source, "structured-memory-negative");
+    assert.equal(indexed?.polarity, "negative");
+    assert.equal(indexed?.negationStyle, "do");
+    assert.match(indexed?.text || "", /zephyrite sensor does not measure humidity/i);
+
+    const relationVersion = negativeOnly.graph.relationVersion;
+    negativeOnly.graph.relationVersion = undefined;
+    const fullScan = negativeOnly.knowledge.answerQuestionFromMemory("Who measures humidity?");
+    negativeOnly.graph.relationVersion = relationVersion;
+    assert.deepEqual(indexed, fullScan);
+  } finally {
+    cleanup(negativeOnly);
+  }
+
+  const conflict = createHarness();
+  try {
+    assert.equal(conflict.knowledge.ingestStructuredAssertion(
+      "The zephyrite sensor measures humidity.",
+      0.8,
+    )?.stored, true);
+    assert.equal(conflict.knowledge.ingestStructuredAssertion(
+      "The zephyrite sensor does not measure humidity.",
+      0.8,
+    )?.stored, true);
+
+    const indexedConflict = conflict.knowledge.answerQuestionFromMemory("Who measures humidity?");
+    assert.equal(indexedConflict?.source, "structured-memory-polarity-conflict");
+    assert.equal(indexedConflict?.conflict, true);
+
+    const relationVersion = conflict.graph.relationVersion;
+    conflict.graph.relationVersion = undefined;
+    const fullScanConflict = conflict.knowledge.answerQuestionFromMemory("Who measures humidity?");
+    conflict.graph.relationVersion = relationVersion;
+    assert.deepEqual(indexedConflict, fullScanConflict);
+  } finally {
+    cleanup(conflict);
+  }
+});
+
 test("graphs without a trustworthy relationVersion safely retain full-scan SUBJECT recall", () => {
   const h = createHarness();
   try {
