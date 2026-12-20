@@ -157,13 +157,40 @@ async function runBuild(label, url) {
     }
 
     const storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
-    const beforeWhere = await snapshot();
-    const unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
-    const afterWhere = await snapshot();
-    const resolvedPronoun = await page.evaluate(() =>
-      String(window.Octopus?.dialogue?.slots?.get("topic") ||
-        window.Octopus?.dialogue?.slots?.get("subject") || "")
+
+    // Pause only the autonomous action scheduler during the measured question.
+    // Wait for any already-started action to finish first, so a background tool
+    // execution cannot be misattributed to the user's read-only recall turn.
+    await page.waitForFunction(
+      () => window.Octopus?.actionStream?._isExecutingStream === false,
+      null,
+      { timeout: 30_000 },
     );
+    const pauseState = await page.evaluate(() => ({
+      hadOwnValue: Object.prototype.hasOwnProperty.call(window, "isPaused"),
+      value: window.isPaused,
+    }));
+    await page.evaluate(() => { window.isPaused = true; });
+
+    let beforeWhere;
+    let unitOnlyWhere;
+    let afterWhere;
+    let resolvedPronoun;
+    try {
+      beforeWhere = await snapshot();
+      unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
+      afterWhere = await snapshot();
+      resolvedPronoun = await page.evaluate(() =>
+        String(window.Octopus?.dialogue?.slots?.get("topic") ||
+          window.Octopus?.dialogue?.slots?.get("subject") || "")
+      );
+    } finally {
+      await page.evaluate(state => {
+        if (state.hadOwnValue) window.isPaused = state.value;
+        else delete window.isPaused;
+      }, pauseState);
+    }
+
     const unitRecall = await sendTurn(turns[2], "unit-recall");
 
     const locationAcknowledgement = await sendTurn(turns[3], "location-assertion");
