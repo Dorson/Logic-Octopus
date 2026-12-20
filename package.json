@@ -55,7 +55,8 @@
     "test:dev-api-security": "node --test --test-timeout=20000 --test-force-exit experiments/local_dev_api_security.test.mjs experiments/local_dev_api_security_integration.test.mjs",
     "test:logic-benchmarks": "npm run test:consequence-ledger:logic && npm run test:action-outcome:logic && npm run test:goal-proof:logic && npm run test:vfs-mutation:logic && npm run test:selector-provenance:logic && npm run test:motivation-field:logic && npm run test:vfs-commit:logic && npm run test:user-task-provenance:logic && npm run test:memory-recall:logic && npm run test:lexical-index:logic",
     "test:selftest-cascade-isolation": "node --test --test-timeout=20000 --test-force-exit experiments/selftest_cascade_isolation.test.mjs",
-    "test:live-cognitive-output": "node experiments/live_cognitive_output_test.mjs"
+    "test:live-cognitive-output": "node experiments/live_cognitive_output_test.mjs",
+    "test:reflection-admission": "node --test --test-timeout=20000 --test-force-exit experiments/reflection_preinjection_resonance_gate.test.mjs"
   },
   "dependencies": {
     "@google/genai": "^2.16.0",

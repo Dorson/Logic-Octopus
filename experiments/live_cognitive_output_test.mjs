@@ -17,7 +17,8 @@ import path from "node:path";
 import { chromium } from "playwright";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
-const OBSERVE_MS = Math.max(10_000, Math.min(120_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
+const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
+const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
@@ -835,6 +836,28 @@ try {
           .filter(Number.isFinite))
       : null,
     samples: reflectionPreinjectionEvents.slice(0, 100),
+    gateDecisionCount: reflectionPreinjectionEvents.filter(event => typeof event.admitted === "boolean").length,
+    admittedCandidateCount: reflectionPreinjectionEvents.filter(event => event.admitted === true).length,
+    heldCandidateCount: reflectionPreinjectionEvents.filter(event => event.admitted === false).length,
+    workingMemorySnapshotCount: reflectionPreinjectionEvents.filter(event =>
+      event.workingMemorySnapshotAvailable === true &&
+      typeof event.workingMemoryUnchanged === "boolean"
+    ).length,
+    heldWithoutContextMutationCount: reflectionPreinjectionEvents.filter(event =>
+      event.admitted === false &&
+      event.workingMemorySnapshotAvailable === true &&
+      event.workingMemoryUnchanged === true &&
+      event.contextMutationObserved === false
+    ).length,
+    admittedWithObservedMutationCount: reflectionPreinjectionEvents.filter(event =>
+      event.admitted === true &&
+      event.workingMemorySnapshotAvailable === true &&
+      event.contextMutationObserved === true
+    ).length,
+    admissionReasons: reflectionPreinjectionEvents.reduce((counts, event) => {
+      if (event.decisionReason) counts[event.decisionReason] = (counts[event.decisionReason] || 0) + 1;
+      return counts;
+    }, {}),
   };
   const cognitivePolicySummary = {
     policyEvaluationCount: policyEvents.length,
@@ -889,6 +912,10 @@ try {
     hookAvailability: capture.cognitivePolicy.hookAvailability,
     droppedEvents: capture.cognitivePolicy.droppedEvents,
   };
+  const reflectionGateEvents = reflectionPreinjectionEvents.filter(
+    event => typeof event.admitted === "boolean"
+  );
+  const heldReflectionEvents = reflectionGateEvents.filter(event => event.admitted === false);
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
       dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
@@ -926,6 +953,28 @@ try {
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
+    ...(EXPECT_REFLECTION_GATE ? {
+      everyReflectionCandidateHasAnAdmissionDecision:
+        reflectionGateEvents.length === reflectionPreinjectionEvents.length &&
+        reflectionGateEvents.length > 0 &&
+        reflectionGateEvents.every(event =>
+          event.admitted === (event.decisionReason === null)
+        ),
+      rejectedReflectionsDoNotShiftWorkingMemory:
+        heldReflectionEvents.length > 0 &&
+        heldReflectionEvents.every(event =>
+          event.workingMemorySnapshotAvailable === true &&
+          event.workingMemoryUnchanged === true &&
+          event.contextMutationObserved === false
+        ),
+      admittedReflectionsMeetPreInjectionThreshold:
+        reflectionGateEvents
+          .filter(event => event.admitted === true)
+          .every(event =>
+            Number.isFinite(event.preInjectionBest) &&
+            event.preInjectionBest >= event.minimumSimilarity
+          ),
+    } : {}),
   };
   const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
 
@@ -939,6 +988,8 @@ try {
     appUrl: TARGET_URL,
     bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
+    expectedReflectionGate: EXPECT_REFLECTION_GATE,
+    observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
     promptSet: turns,
     dialogueTurns,
