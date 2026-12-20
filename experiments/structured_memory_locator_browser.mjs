@@ -193,21 +193,42 @@ async function runBuild(label, url) {
     }
 
     const unitRecall = await sendTurn(turns[2], "unit-recall");
-    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
-    const subjectRecallIndexDiagnostics = await page.evaluate(() => {
-      const agent = window.Octopus;
-      const metrics = agent?.knowledge?._reverseSubjectIndexMetrics;
-      const graph = agent?.graph;
-      return {
-        metrics: metrics ? { ...metrics } : null,
-        graphNodeCount: graph?.nodes?.size ?? null,
-        relationVersion: graph?.relationVersion ?? null,
-        cachedIndexAvailable: graph?._reverseTypedRelationIndexCache?.available === true,
-        cachedIndexRelationVersion: graph?._reverseTypedRelationIndexCache?.relationVersion ?? null,
-        cachedIndexCurrent:
-          graph?._reverseTypedRelationIndexCache?.relationVersion === graph?.relationVersion,
-      };
-    });
+
+    await page.waitForFunction(
+      () => window.Octopus?.actionStream?._isExecutingStream === false,
+      null,
+      { timeout: 30_000 },
+    );
+    const subjectPauseState = await page.evaluate(() => ({
+      hadOwnValue: Object.prototype.hasOwnProperty.call(window, "isPaused"),
+      value: window.isPaused,
+    }));
+    await page.evaluate(() => { window.isPaused = true; });
+
+    let subjectUnitRecall;
+    let subjectRecallIndexDiagnostics;
+    try {
+      subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+      subjectRecallIndexDiagnostics = await page.evaluate(() => {
+        const agent = window.Octopus;
+        const metrics = agent?.knowledge?._reverseSubjectIndexMetrics;
+        const graph = agent?.graph;
+        return {
+          metrics: metrics ? { ...metrics } : null,
+          graphNodeCount: graph?.nodes?.size ?? null,
+          relationVersion: graph?.relationVersion ?? null,
+          cachedIndexAvailable: graph?._reverseTypedRelationIndexCache?.available === true,
+          cachedIndexRelationVersion: graph?._reverseTypedRelationIndexCache?.relationVersion ?? null,
+          cachedIndexCurrent:
+            graph?._reverseTypedRelationIndexCache?.relationVersion === graph?.relationVersion,
+        };
+      });
+    } finally {
+      await page.evaluate(state => {
+        if (state.hadOwnValue) window.isPaused = state.value;
+        else delete window.isPaused;
+      }, subjectPauseState);
+    }
 
     const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
     const positiveLocation = await sendTurn(turns[5], "positive-location-where");
