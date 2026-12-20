@@ -20,7 +20,7 @@ concurrency:
 jobs:
   selector-aa-baseline:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - name: Checkout diagnostic harness
         uses: actions/checkout@v7.0.1
@@ -88,28 +88,41 @@ jobs:
           cp diagnostics/experiments/live_cognitive_output_test.mjs current-main/experiments/
           cp diagnostics/experiments/compare_autonomous_selector_baseline_runs.mjs current-main/experiments/
 
-      - name: Run two sequential five-minute current-main A-A observations
+      - name: Run A — five-minute current-main observation
         working-directory: current-main
-        timeout-minutes: 24
+        timeout-minutes: 15
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_RUN_LABEL: A
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-A.json
           EXPECT_REFLECTION_GATE: "false"
           EXPECT_NARRATIVE_QA_SKIP: "true"
           COGNITIVE_OUTPUT_BUILD_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           mkdir -p artifacts/selector-relevance
           echo "Starting fresh Chromium run A on exact current main."
-          COGNITIVE_OUTPUT_RUN_LABEL=A \
-          COGNITIVE_OUTPUT_AUDIT_OUT=artifacts/selector-relevance/selector-relevance-run-A.json \
           node experiments/live_cognitive_output_test.mjs
 
+      - name: Run B — five-minute current-main observation (sequential after A)
+        working-directory: current-main
+        timeout-minutes: 15
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_RUN_LABEL: B
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-B.json
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_BUILD_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
           echo "Run A completed. Starting fresh Chromium run B sequentially."
-          COGNITIVE_OUTPUT_RUN_LABEL=B \
-          COGNITIVE_OUTPUT_AUDIT_OUT=artifacts/selector-relevance/selector-relevance-run-B.json \
           node experiments/live_cognitive_output_test.mjs
 
-          echo "Comparing same-build A/A selector distributions."
+      - name: Compare same-main A/A selector distributions
+        working-directory: current-main
+        timeout-minutes: 3
+        run: |
           node experiments/compare_autonomous_selector_baseline_runs.mjs \
             artifacts/selector-relevance/selector-relevance-run-A.json \
             artifacts/selector-relevance/selector-relevance-run-B.json \
