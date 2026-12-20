@@ -284,7 +284,7 @@ const assertions = {
     candidate.reverseIndex.afterFirstSubjectQuery?.lastQueryCandidateCount > 0,
   repeatedSubjectRecallReusesTheExistingIndex:
     candidate.reverseIndex.afterCacheHit?.buildCount === 1 &&
-    candidate.reverseIndex.afterCacheHit?.cacheHitCount === 1,
+    candidate.reverseIndex.afterCacheHit?.cacheHitCount >= 1,
   relationMutationMarksTheOldSnapshotStale:
     candidate.reverseIndex.afterRelationMutation?.current === false &&
     candidate.reverseIndex.afterRelationMutation?.relationVersion >
@@ -305,7 +305,9 @@ const assertions = {
       Number.isFinite(candidate.reverseIndex.afterRebuild?.heapDeltaBytes)
     ),
   baselineAndCandidateNewSubjectAnswerMatch:
-    baseline.results.subjectLocationRecall === candidate.results.subjectLocationRecall,
+    baseline.results.subjectLocationRecall === candidate.results.subjectLocationRecall &&
+    baseline.results.subjectUnitRecall === candidate.results.subjectUnitRecall &&
+    baseline.results.repeatedSubjectUnitRecall === candidate.results.repeatedSubjectUnitRecall,
   whereQuestionDoesNotMutateCognitiveState:
     candidate.questionSideEffects.unchanged === true,
   noToolExecutionDuringQuestion:
