@@ -435,7 +435,7 @@ try {
             goal: policy.latestCurrentGoal,
             activeSubject: activeSubject(),
             activeGoals: (this.goals || []).length,
-          }, 500);
+          }, 2_000);
         }
         return result;
       };
