@@ -1337,6 +1337,107 @@ export class MemoryOrchestrator {
                           });
 
                           const insightSDR = SDR.simHash(insight);
+
+                          // Test-only behavioral instrumentation: record the
+                          // candidate's true pre-injection resonance against
+                          // the live context and explicit user-task anchors,
+                          // then compare it with a simulated working-memory
+                          // context shift. No live state is modified here.
+                          try {
+                            const cosineIfValid = (candidate) =>
+                              candidate?.b && typeof insightSDR.cosine === "function"
+                                ? insightSDR.cosine(candidate)
+                                : null;
+                            const liveContextCosine = cosineIfValid(agent.ctxSDR);
+                            const explicitGoalCosines = (
+                              agent.metaprocess?.goalManager?.goals || []
+                            )
+                              .filter((goal) =>
+                                goal &&
+                                !goal.suspended &&
+                                goal.isExplicitUserTask === true &&
+                                goal.sdr?.b
+                              )
+                              .slice(0, 5)
+                              .map((goal) => ({
+                                description: String(goal.desc || "").slice(0, 220),
+                                cosine: cosineIfValid(goal.sdr),
+                              }));
+                            const preInjectionAnchorScores = [
+                              liveContextCosine,
+                              ...explicitGoalCosines.map((goal) => goal.cosine),
+                            ].filter(Number.isFinite);
+                            const preInjectionBest = preInjectionAnchorScores.length
+                              ? Math.max(...preInjectionAnchorScores)
+                              : null;
+
+                            const workingMemoryBeforeCosine = cosineIfValid(
+                              agent.workingMemory?.contextSDR,
+                            );
+                            let simulatedWorkingMemoryAfterCosine = null;
+                            if (
+                              agent.workingMemory?.contextSDR?.b &&
+                              typeof Bitwise.bitwiseContextShift === "function"
+                            ) {
+                              const simulated = SDR.acquire();
+                              const simulatedShift = new Uint32Array(
+                                agent.workingMemory.contextSDR.b.length,
+                              );
+                              simulated.b.set(agent.workingMemory.contextSDR.b);
+                              if (
+                                agent.workingMemory.contextSDR.i &&
+                                simulated.i
+                              ) {
+                                simulated.i.set(agent.workingMemory.contextSDR.i);
+                              }
+                              Bitwise.bitwiseContextShift(
+                                simulated.b,
+                                insightSDR.b,
+                                simulatedShift,
+                              );
+                              simulated.b.set(simulatedShift);
+                              simulatedWorkingMemoryAfterCosine =
+                                cosineIfValid(simulated);
+                              SDR.release(simulated);
+                            }
+
+                            bus.emit("SYS_LOG", {
+                              type: "REFLECTION_PREINJECTION",
+                              msg: JSON.stringify({
+                                insight: String(insight).slice(0, 400),
+                                sourceLabel: String(node.lbl || "").slice(0, 120),
+                                targetLabel: String(distantNode.lbl || "").slice(0, 120),
+                                mappingRelation: String(mappingRel || "").slice(0, 80),
+                                liveContextCosine: Number.isFinite(liveContextCosine)
+                                  ? Number(liveContextCosine.toFixed(4))
+                                  : null,
+                                explicitGoalCosines: explicitGoalCosines.map((goal) => ({
+                                  description: goal.description,
+                                  cosine: Number.isFinite(goal.cosine)
+                                    ? Number(goal.cosine.toFixed(4))
+                                    : null,
+                                })),
+                                preInjectionBest: Number.isFinite(preInjectionBest)
+                                  ? Number(preInjectionBest.toFixed(4))
+                                  : null,
+                                workingMemoryBeforeCosine: Number.isFinite(workingMemoryBeforeCosine)
+                                  ? Number(workingMemoryBeforeCosine.toFixed(4))
+                                  : null,
+                                simulatedWorkingMemoryAfterCosine:
+                                  Number.isFinite(simulatedWorkingMemoryAfterCosine)
+                                    ? Number(simulatedWorkingMemoryAfterCosine.toFixed(4))
+                                    : null,
+                              }),
+                            });
+                          } catch (instrumentationError) {
+                            bus.emit("SYS_LOG", {
+                              type: "REFLECTION_PREINJECTION_ERROR",
+                              msg: String(
+                                instrumentationError?.message || instrumentationError,
+                              ).slice(0, 240),
+                            });
+                          }
+
                           if (agent.workingMemory && agent.workingMemory.contextSDR) {
                               const shiftBuf = this._scratch1;
                               Bitwise.bitwiseContextShift(agent.workingMemory.contextSDR.b, insightSDR.b, shiftBuf);
