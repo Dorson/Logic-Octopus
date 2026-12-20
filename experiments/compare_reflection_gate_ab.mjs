@@ -60,16 +60,24 @@ function reflectionMetrics(report) {
   return {
     candidateCount: cleanCount(summary.candidateCount),
     meanPreInjectionSimilarity: summary.meanBestPreInjectionCosine ?? null,
-    meanSimulatedPostShiftSimilarity: summary.meanSimulatedWorkingMemoryAfterCosine ?? null,
+    meanSimulatedPostShiftSimilarity: summary.meanSimulatedWorkingMemoryCosineAfter ?? null,
     meanSelfConditioningLift: summary.meanSelfConditioningLift ?? null,
     belowThresholdCandidateCount: weak.length,
     gateDecisionCount: cleanCount(summary.gateDecisionCount ?? gateEvents.length),
-    admittedCandidateCount: cleanCount(summary.admittedCandidateCount),
+    summaryAdmittedCandidateCount: cleanCount(summary.admittedCandidateCount),
     heldCandidateCount: cleanCount(summary.heldCandidateCount),
     heldWithoutContextMutationCount: cleanCount(summary.heldWithoutContextMutationCount),
     weakAcceptedCandidateCount: weakAccepted.length,
     admittedCandidateCount: gateEvents.filter(event => event.admitted === true).length,
     positiveAdmissionObserved: gateEvents.some(event => event.admitted === true),
+    positiveAdmissionEffectObserved: gateEvents.some(event =>
+      event.admitted === true &&
+      event.contextShiftAttempted === true &&
+      event.goalInsertionAttempted === true &&
+      event.workingMemorySnapshotAvailable === true &&
+      event.workingMemoryUnchanged === false &&
+      event.contextMutationObserved === true
+    ),
     workingMemorySnapshotCount: samples.filter(event =>
       event.workingMemorySnapshotAvailable === true &&
       typeof event.workingMemoryUnchanged === "boolean"
@@ -202,6 +210,7 @@ const report = {
   acceptance: {
     samePrompts: true,
     positiveAdmissionObservedInCandidateRun: candidateReflection.positiveAdmissionObserved,
+    positiveAdmissionEffectObservedInCandidateRun: candidateReflection.positiveAdmissionEffectObserved,
     bothFiveMinuteRunsCompleted: true,
     bothBrowserRunsClean: true,
     commonDialogueChecksPassed: true,
@@ -212,10 +221,10 @@ const report = {
     noWeakCandidateAdmitted: candidateReflection.weakCandidatesWereNotAdmitted,
   },
   promotionReview: {
-    status: candidateReflection.positiveAdmissionObserved
+    status: candidateReflection.positiveAdmissionEffectObserved
       ? "review-positive-and-negative-paths"
-      : "not-ready-no-positive-live-admission",
-    note: "A passing negative-path A/B is not sufficient if no relevant candidate was admitted. Deterministic production-effect positive controls must also pass."
+      : "not-ready-no-observed-positive-effect",
+    note: "A positive live admission counts only when the real run records a working-memory change and a goal insertion attempt. Deterministic production-effect positive controls must also pass."
   }
 };
 
