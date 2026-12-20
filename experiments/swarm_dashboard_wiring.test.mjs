@@ -213,6 +213,7 @@ test("Process Monitor displays standby, zero-edge and unavailable states honestl
 
 test("StallTracer captures active goal and graph size from the canonical Octopus runtime", () => {
   const previousSnapshots = StallTracer.snapshots;
+  const previousSnapshotContents = previousSnapshots.slice();
   const restoreWindow = replaceGlobal("window", {
     Octopus: {
       metaprocess: {
@@ -236,7 +237,7 @@ test("StallTracer captures active goal and graph size from the canonical Octopus
     assert.equal(snapshot.systemState.activeNodes, 3);
     assert.equal(snapshot.systemState.vmStress, "24%");
   } finally {
-    StallTracer.snapshots = previousSnapshots;
+    StallTracer.snapshots = previousSnapshotContents;
     restoreWindow();
   }
 });
