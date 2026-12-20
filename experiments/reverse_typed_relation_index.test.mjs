@@ -8,7 +8,8 @@ import {
   REVERSE_INDEX_NEGATIVE_STYLES,
 } from "./reverse_typed_relation_index.mjs";
 
-const NEGATIVE_STYLES = REVERSE_INDEX_NEGATIVE_STYLES;
+// Keep KnowledgeManager's original first-match denial order for the oracle.
+const NEGATIVE_STYLES = ["do", "never", "copula", "modal", "modal_copula"];
 const normalize = normalizeReverseIndexLabel;
 const GENERIC_LABELS = new Set([
   "entity", "context", "it", "its", "they", "them", "their",
@@ -281,6 +282,24 @@ test("insertion-order permutations preserve the same reverse subject match set",
     const index = buildReverseTypedRelationIndex(graph);
     assert.deepEqual(indexedScan(graph, index, verbs, objects), expected, `seed ${seed}`);
   }
+});
+
+test("negative-style first-match precedence remains identical to KnowledgeManager", () => {
+  const graph = { nodes: new Map(), version: 1 };
+  const subject = addNode(graph, "one-subject", "Zephyrite Sensor");
+  addEdge(graph, subject.id, "negative-do", "fact_negation:do:measures:humidity|knots", "not_do_measures");
+  addEdge(graph, subject.id, "negative-modal", "fact_negation:modal:measures:humidity|knots", "not_modal_measures");
+
+  const verbs = ["measures"];
+  const objects = new Set(["humidity"]);
+  const index = buildReverseTypedRelationIndex(graph);
+  const expected = fullScan(graph, verbs, objects);
+  const actual = indexedScan(graph, index, verbs, objects);
+
+  assert.deepEqual(actual, expected);
+  assert.equal(actual.negativeMatches.length, 1);
+  assert.equal(actual.negativeMatches[0].style, "do",
+    "the original KnowledgeManager NEGATIVE_STYLES order remains authoritative");
 });
 
 test("candidate iteration preserves full-scan first-match order for duplicate subject labels", () => {
