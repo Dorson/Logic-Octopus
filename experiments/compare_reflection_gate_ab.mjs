@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Compare the exact main build with the candidate using the same interactive
- * prompt set and five-minute Chromium workload. The candidate must preserve the
- * reflection-gate behavior while changing narrative thought-chain QA handling.
+ * prompt set and five-minute Chromium workload. Both builds must preserve the
+ * typed narrative-QA boundary; the candidate must also exercise reflection
+ * admission decisions without allowing rejected context mutations.
  */
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -133,27 +134,22 @@ assert.equal(candidate.observationWindowMs, minimumObservationMs,
   "candidate must include the complete five-minute observation window");
 assert.equal(baseline.promptsSubmitted, 13, "baseline must submit all 13 turns");
 assert.equal(candidate.promptsSubmitted, 13, "candidate must submit all 13 turns");
-assert.equal(baseline.expectedNarrativeQASkip, false,
-  "baseline harness must declare legacy narrative QA as its expected behavior");
+assert.equal(baseline.expectedNarrativeQASkip, true,
+  "current-main baseline must declare the typed narrative-QA skip contract");
 assert.equal(candidate.expectedNarrativeQASkip, true,
-  "candidate harness must declare explicit narrative QA skipping as its expected behavior");
+  "candidate must preserve the typed narrative-QA skip contract");
 
 const baselineDialogue = dialogueMetrics(baseline);
 const candidateDialogue = dialogueMetrics(candidate);
 
 assert.equal(baselineDialogue.thoughtChainCount > 0, true,
   "baseline must complete thought chains during the observation window");
-assert.equal(baselineDialogue.qaAssessmentCount, baselineDialogue.thoughtChainCount,
-  "baseline must submit one legacy narrative QA assessment per thought chain");
-assert.equal(baselineDialogue.qaSkippedSummaryCount, 0,
-  "baseline must not emit the candidate-only skipped-summary event");
-assert.equal(
-  (baseline.telemetry?.qaAssessments || []).every(item =>
-    /^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\b/i.test(item.assertion)
-  ),
-  true,
-  "baseline QA assessments must be the legacy narrative summaries"
-);
+assert.equal(baselineDialogue.qaAssessmentCount, 0,
+  "current-main baseline must not submit narrative summaries to the SVO verifier");
+assert.equal(baselineDialogue.qaSkippedSummaryCount, baselineDialogue.thoughtChainCount,
+  "current-main baseline must emit one typed skip event per thought chain");
+assert.equal(baselineDialogue.qaCandidateDispositionCount, baselineDialogue.thoughtChainCount,
+  "every baseline thought chain must have exactly one QA disposition");
 
 assert.equal(candidateDialogue.thoughtChainCount > 0, true,
   "candidate must complete thought chains during the observation window");
@@ -218,8 +214,11 @@ const candidateInternalReflectionGoals = cleanCount(
   candidate.telemetry?.cognitivePolicySummary?.admittedGoalDriveCounts?.internal_reflection
 );
 const qaBoundaryValidated =
-  baselineDialogue.qaAssessmentCount === baselineDialogue.thoughtChainCount &&
-  baselineDialogue.qaSkippedSummaryCount === 0 &&
+  baselineDialogue.qaAssessmentCount === 0 &&
+  baselineDialogue.qaSkippedSummaryCount === baselineDialogue.thoughtChainCount &&
+  baselineDialogue.qaCandidateDispositionCount === baselineDialogue.thoughtChainCount &&
+  baselineDialogue.qaVerifiedCount === 0 &&
+  baselineDialogue.qaIndependentEvidenceCount === 0 &&
   candidateDialogue.qaAssessmentCount === 0 &&
   candidateDialogue.qaSkippedSummaryCount === candidateDialogue.thoughtChainCount &&
   candidateDialogue.qaCandidateDispositionCount === candidateDialogue.thoughtChainCount &&
@@ -229,7 +228,7 @@ const qaBoundaryValidated =
 
 const report = {
   generatedAt: new Date().toISOString(),
-  comparison: "exact-main versus narrative-thought-chain-QA-boundary candidate",
+  comparison: "exact-main versus candidate with the same typed narrative-QA boundary and reflection-admission checks",
   observationWindowMs: minimumObservationMs,
   samePromptSet: true,
   baseline: {
@@ -284,9 +283,10 @@ const report = {
     bothFiveMinuteRunsCompleted: true,
     bothBrowserRunsClean: true,
     commonDialogueChecksPassed: true,
-    baselineLegacyNarrativeQARecorded:
-      baselineDialogue.qaAssessmentCount === baselineDialogue.thoughtChainCount &&
-      baselineDialogue.qaSkippedSummaryCount === 0,
+    baselineNarrativeQASkipsComplete:
+      baselineDialogue.qaAssessmentCount === 0 &&
+      baselineDialogue.qaSkippedSummaryCount === baselineDialogue.thoughtChainCount &&
+      baselineDialogue.qaCandidateDispositionCount === baselineDialogue.thoughtChainCount,
     candidateNarrativeQASkipsComplete:
       candidateDialogue.qaAssessmentCount === 0 &&
       candidateDialogue.qaSkippedSummaryCount === candidateDialogue.thoughtChainCount,

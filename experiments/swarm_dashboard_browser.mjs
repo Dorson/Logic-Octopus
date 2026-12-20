@@ -46,18 +46,11 @@ try {
       learnCount: swarm.learnCount,
     };
 
-    const expectedProcessMonitor = () => {
+    const expectedProcessMonitor = sparsity => {
       const bridge = oct?.workerBridge;
       const worker = !bridge
         ? "Worker: Unavailable"
         : bridge.isWorkerActive ? "Worker: Blob Active" : "Worker: Standby";
-
-      let sparsity = null;
-      try {
-        sparsity = oct?.graph?.getTopKMaskSparsity?.() || null;
-      } catch {
-        sparsity = null;
-      }
 
       let sparsityText = "Sparsity: Unavailable";
       if (
@@ -122,21 +115,61 @@ try {
         learningEvents: document.getElementById("s-learned")?.textContent || null,
       };
 
-      // The Terminal view is driven by the canonical runtime; compare its exact
-      // strings with the worker bridge and graph's own sparsity accessor.
+      // Capture one authoritative graph snapshot, then make the terminal view
+      // render synchronously from that exact snapshot. This isolates the UI
+      // formatter from live graph growth between two independent reads.
       clickView("terminal");
       await new Promise(resolve => setTimeout(resolve, 400));
-      const terminalExpected = expectedProcessMonitor();
-      const terminalActual = {
-        worker: document.getElementById("worker-bridge-stat")?.textContent || null,
-        sparsity: document.getElementById("synaptic-sparsity-stat")?.textContent || null,
-      };
+      const graph = oct?.graph;
+      const terminalView = ui.viewManager.views.get("terminal");
+      if (!graph || typeof graph.getTopKMaskSparsity !== "function") {
+        throw new Error("The live graph sparsity accessor is unavailable.");
+      }
+      if (!terminalView || typeof terminalView.updateActiveMonitor !== "function") {
+        throw new Error("The Terminal monitor refresh method is unavailable.");
+      }
+
+      const originalSparsityDescriptor =
+        Object.getOwnPropertyDescriptor(graph, "getTopKMaskSparsity");
+      const originalSparsityAccessor = graph.getTopKMaskSparsity;
+      const sparsitySnapshot = Object.freeze({
+        ...originalSparsityAccessor.call(graph),
+      });
+
+      let terminalExpected;
+      let terminalActual;
+      try {
+        graph.getTopKMaskSparsity = () => sparsitySnapshot;
+        terminalView.updateActiveMonitor();
+        terminalExpected = expectedProcessMonitor(sparsitySnapshot);
+        terminalActual = {
+          worker: document.getElementById("worker-bridge-stat")?.textContent || null,
+          sparsity: document.getElementById("synaptic-sparsity-stat")?.textContent || null,
+        };
+      } finally {
+        if (originalSparsityDescriptor) {
+          Object.defineProperty(graph, "getTopKMaskSparsity", originalSparsityDescriptor);
+        } else {
+          delete graph.getTopKMaskSparsity;
+        }
+      }
+
+      const sparsityPercentMatchesCapturedCounts =
+        Number.isFinite(sparsitySnapshot.totalEdges) &&
+        Number.isFinite(sparsitySnapshot.activeEdges) &&
+        Number.isFinite(sparsitySnapshot.sparsityPercent) &&
+        (sparsitySnapshot.totalEdges === 0
+          ? terminalActual.sparsity === "Sparsity: No graph edges"
+          : Number(sparsitySnapshot.sparsityPercent.toFixed(0)) ===
+            Number((100 * (1 - sparsitySnapshot.activeEdges / sparsitySnapshot.totalEdges)).toFixed(0)));
 
       return {
         populated,
         zeros,
         terminalExpected,
         terminalActual,
+        sparsitySnapshot,
+        sparsityPercentMatchesCapturedCounts,
         originalSwarmCountersRestorable: true,
       };
     } finally {
@@ -166,9 +199,10 @@ try {
       result.zeros.learningEvents === "0",
     displayedRowCountIsNotOverwrittenBySwarmRefresh:
       result.zeros.displayedGossipRows === result.populated.displayedGossipRows,
-    processMonitorMatchesLiveWorkerAndGraphTelemetry:
+    processMonitorMatchesOneConsistentWorkerAndGraphSnapshot:
       result.terminalActual.worker === result.terminalExpected.worker &&
-      result.terminalActual.sparsity === result.terminalExpected.sparsity,
+      result.terminalActual.sparsity === result.terminalExpected.sparsity &&
+      result.sparsityPercentMatchesCapturedCounts,
   };
 
   const report = {
