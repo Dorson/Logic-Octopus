@@ -157,6 +157,8 @@ const assertions = {
   candidateRetainsNoMoreThan150Candidates:
     stats?.retainedCandidates === 150 &&
     stats?.peakHeapSize <= 150,
+  twentySameTurnNotificationsCoalesceIntoOneCandidateRefresh:
+    candidate.probe.refreshCountDelta === 1,
   candidateExposesItsSamplingRuleAndCost:
     typeof candidate.probe.statusText === "string" &&
     candidate.probe.statusText.includes("Top 150/500 eligible") &&
