@@ -545,26 +545,23 @@ export class KnowledgeManager {
       const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
       const objectLabel = normalize(fact.object);
       const bundlePrefix = normalize(`fact_locator:${fact.object}|`);
-      const negativeRelationPrefixes = new Map(
-        NEGATIVE_STYLES.map(style => [
-          `not_${style}_${fact.verb}`,
-          normalize(`fact_negation:${style}:${fact.verb}:${fact.object}|`),
-        ])
-      );
-
       const matchingObjectIds = [];
-      const preservedQualifierIds = [];
-      const idsToRemove = new Set();
+      const objectIdsToRemove = new Set();
+      const qualifierIdsToRemove = new Set();
+      const preservedTargetQualifierIds = new Set();
+      const existingObjectIds = new Set();
 
-      const positiveObjectLabels = new Set();
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
         const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        if (relation !== fact.verb) continue;
         const target = graph.nodes.get(subjectNode.oIds[index]);
         const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
-        if (relation === fact.verb && label) positiveObjectLabels.add(label);
+        if (label) existingObjectIds.add(label);
+        if (label === objectLabel) matchingObjectIds.push(subjectNode.oIds[index]);
       }
-      const allowLegacyUnscopedLocator = positiveObjectLabels.size === 1 &&
-        positiveObjectLabels.has(objectLabel);
+
+      const sameObjectExists = existingObjectIds.has(objectLabel);
+      const allowLegacyUnscopedLocator = sameObjectExists && existingObjectIds.size === 1;
 
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
         const targetId = subjectNode.oIds[index];
@@ -572,36 +569,36 @@ export class KnowledgeManager {
         const target = graph.nodes.get(targetId);
         const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
 
-        if (relation === fact.verb && label === objectLabel) {
-          matchingObjectIds.push(targetId);
+        // A correction supersedes prior negative bundles for this predicate.
+        if (
+          relation.startsWith("not_") &&
+          NEGATIVE_STYLES.some(style => relation.startsWith(`not_${style}_${fact.verb}`)) &&
+          label.startsWith("fact_negation:")
+        ) {
+          objectIdsToRemove.add(targetId);
           continue;
         }
 
-        const negativePrefix = negativeRelationPrefixes.get(relation);
-        if (negativePrefix && label.startsWith(negativePrefix)) {
-          idsToRemove.add(targetId);
-          continue;
-        }
-
+        let qualifierObject = "";
         let qualifierValue = "";
         let qualifierType = STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
-        const typedUnitRelation = relation === `${fact.verb}_unit:${objectLabel}`;
-        const typedLocationRelation = relation === `${fact.verb}_location:${objectLabel}`;
-        const genericScopedRelation = relation === `${fact.verb}_in:${objectLabel}`;
-        const genericUnscopedRelation =
-          relation === `${fact.verb}_in` && allowLegacyUnscopedLocator;
+        const typedQualifier = relation.match(
+          new RegExp(`^${fact.verb}_(unit|location|in):(.+)$`)
+        );
 
-        if (
-          (typedUnitRelation || typedLocationRelation || genericScopedRelation) &&
-          label.startsWith(bundlePrefix)
-        ) {
-          qualifierValue = label.slice(bundlePrefix.length);
-          qualifierType = typedUnitRelation
-            ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
-            : typedLocationRelation
-              ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
-              : classifyStructuredQualifier(qualifierValue, "in").type;
-        } else if (genericUnscopedRelation && label) {
+        if (typedQualifier) {
+          qualifierObject = normalize(typedQualifier[2]);
+          const prefix = normalize(`fact_locator:${qualifierObject}|`);
+          if (label.startsWith(prefix)) {
+            qualifierValue = label.slice(prefix.length);
+            qualifierType = typedQualifier[1] === "unit"
+              ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+              : typedQualifier[1] === "location"
+                ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+                : classifyStructuredQualifier(qualifierValue, "in").type;
+          }
+        } else if (relation === `${fact.verb}_in` && allowLegacyUnscopedLocator && label) {
+          qualifierObject = objectLabel;
           qualifierValue = label.startsWith(bundlePrefix)
             ? label.slice(bundlePrefix.length)
             : label;
@@ -610,27 +607,39 @@ export class KnowledgeManager {
 
         if (!qualifierValue) continue;
 
-        // A correction replaces only the semantic dimension represented by its
-        // new qualifier. A unit correction must preserve a stored physical place,
-        // and a location correction must preserve a stored measurement unit.
-        const shouldReplaceQualifier = !fact.locator || qualifierType === fact.locatorType;
-        if (shouldReplaceQualifier) {
-          idsToRemove.add(targetId);
-        } else {
-          preservedQualifierIds.push(targetId);
+        // Qualifiers attached to a different object are part of the old object
+        // assertion being replaced. For the same object, only replace the
+        // matching semantic dimension; keep a unit when correcting a location,
+        // and keep a location when correcting a unit.
+        const removeQualifier = !sameObjectExists ||
+          qualifierObject !== objectLabel ||
+          !fact.locator ||
+          qualifierType === fact.locatorType;
+
+        if (removeQualifier) {
+          qualifierIdsToRemove.add(targetId);
+        } else if (qualifierObject === objectLabel) {
+          preservedTargetQualifierIds.add(targetId);
         }
       }
 
-      // A negative correction removes the positive S-V-O edge only when no
-      // complementary positive qualifier remains to support that object claim.
-      if (
-        fact.polarity === "negative" &&
-        preservedQualifierIds.length === 0
-      ) {
-        for (const targetId of matchingObjectIds) idsToRemove.add(targetId);
+      // Object corrections still replace competing object claims for this verb.
+      // Same-object negative corrections preserve the positive S-V-O edge only
+      // when a complementary positive qualifier remains after replacement.
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const targetId = subjectNode.oIds[index];
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        if (relation !== fact.verb) continue;
+        const target = graph.nodes.get(targetId);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+        const preserveForComplement = fact.polarity === "negative" &&
+          label === objectLabel &&
+          preservedTargetQualifierIds.size > 0;
+        if (!preserveForComplement) objectIdsToRemove.add(targetId);
       }
 
-      for (const targetId of idsToRemove) graph.removeNeighbor(subjectNode, targetId);
+      for (const targetId of qualifierIdsToRemove) objectIdsToRemove.add(targetId);
+      for (const targetId of objectIdsToRemove) graph.removeNeighbor(subjectNode, targetId);
 
       if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
         delete subjectNode.scopedResolutions[fact.verb];
