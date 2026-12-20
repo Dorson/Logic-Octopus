@@ -1221,6 +1221,51 @@ export class KnowledgeManager {
       return matches;
     };
 
+    const findQualifierMatches = (node, targetVerb, targetObject, allowLegacyGeneric = false) => {
+      const prefix = `fact_locator:${targetObject}|`;
+      const definitions = [
+        {
+          relation: `${targetVerb}_unit:${targetObject}`,
+          type: STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT,
+        },
+        {
+          relation: `${targetVerb}_location:${targetObject}`,
+          type: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+        },
+        {
+          relation: `${targetVerb}_in:${targetObject}`,
+          type: null,
+        },
+      ];
+      const matches = [];
+      const seen = new Set();
+      for (const definition of definitions) {
+        for (const match of findNodeRelations(node, definition.relation)) {
+          const value = match.label.startsWith(prefix)
+            ? match.label.slice(prefix.length)
+            : match.label;
+          const type = definition.type || classifyStructuredQualifier(value, "in").type;
+          const key = `${type}\\u001f${value}`;
+          if (!value || seen.has(key)) continue;
+          seen.add(key);
+          matches.push({ label: value, type, node: match.node });
+        }
+      }
+
+      // Legacy unscoped locator edges are only safe to read when the predicate
+      // has exactly one object, matching the prior memory-compatibility rule.
+      if (matches.length === 0 && allowLegacyGeneric) {
+        for (const match of findNodeRelations(node, `${targetVerb}_in`)) {
+          const type = classifyStructuredQualifier(match.label, "in").type;
+          const key = `${type}\\u001f${match.label}`;
+          if (!match.label || seen.has(key)) continue;
+          seen.add(key);
+          matches.push({ label: match.label, type, node: match.node });
+        }
+      }
+      return matches;
+    };
+
     const parseNodeNegativeRelations = (node, targetVerb) => {
       return NEGATIVE_STYLES.flatMap(style => {
         const prefix = `fact_negation:${style}:${targetVerb}:`;
@@ -1364,13 +1409,12 @@ export class KnowledgeManager {
         }
 
         if (posExact) {
-          const prefix = `fact_locator:${queriedObject}|`;
-          let locators = findNodeRelations(candidateNode, `${verifyVerb}_in:${queriedObject}`).map(m =>
-            m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
-          );
-          if (locators.length === 0 && allPos.length === 1) {
-            locators = findNodeRelations(candidateNode, `${verifyVerb}_in`).map(m => m.label);
-          }
+          const locators = findQualifierMatches(
+            candidateNode,
+            verifyVerb,
+            queriedObject,
+            allPos.length === 1
+          ).map(match => match.label);
           if (queriedLocator && locators.length > 0 && !locators.includes(queriedLocator)) {
             return {
               text: `No — stored assertion records: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
@@ -1481,13 +1525,12 @@ export class KnowledgeManager {
           const posEdges = findNodeRelations(node, candVerb);
           for (const edge of posEdges) {
             if (!objectCandidates.has(edge.label)) continue;
-            const prefix = `fact_locator:${edge.label}|`;
-            let locators = findNodeRelations(node, `${candVerb}_in:${edge.label}`).map(m =>
-              m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
-            );
-            if (locators.length === 0 && posEdges.length === 1) {
-              locators = findNodeRelations(node, `${candVerb}_in`).map(m => m.label);
-            }
+            const locators = findQualifierMatches(
+              node,
+              candVerb,
+              edge.label,
+              posEdges.length === 1
+            ).map(match => match.label);
             if (targetLocator && edge.label === targetObject && !locators.includes(targetLocator)) {
               continue;
             }
