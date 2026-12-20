@@ -145,6 +145,7 @@ export class PersistenceManager {
         
         const numNodes = unpacker.readUint32();
         a.graph.nodes.clear();
+        a.graph.invalidateRelationSnapshots?.();
         
         const yieldToEventLoop = () => {
           if (typeof window !== "undefined" && window.scheduler && typeof window.scheduler.yield === "function") {
