@@ -2184,13 +2184,9 @@ export class GraphManager {
                     node.oNames = topN.map((x) => x.lbl);
                     node.oRels = topN.map(() => "assoc");
                     // Localized neighbor discovery can run after setNode() has
-                    // already returned. Invalidate any derived relation snapshot
-                    // for these newly materialized outgoing edges.
-                    this.version++;
+                    // already returned. Invalidate only the derived relation
+                    // snapshot; preserve the existing incremental side effects.
                     this.relationVersion++;
-                    this.markDirty(node.id);
-                    this.markConflictDirty(node.id);
-                    this.updateTopKMask(node);
                     if (this.bitIntel && this.bitIntel.adjMatrix) {
                       for (let nId of node.oIds) {
                         this.bitIntel.adjMatrix.addEdge(id, nId);
