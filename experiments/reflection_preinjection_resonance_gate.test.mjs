@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import {
   assessInternalReflectionCandidate,
   MIN_INTERNAL_REFLECTION_CONTEXT_SIMILARITY,
@@ -192,4 +193,33 @@ test("production reflection admission runs before any live context shift or goal
     "mutable working memory must never be used as a pre-injection relevance anchor");
   assert.match(source, /__OCTOPUS_REFLECTION_DIAGNOSTICS__ === true/,
     "expensive before/after diagnostics must remain opt-in");
+});
+
+
+test("the production nominal-concept validator accepts ordinary concept labels and rejects fragments", () => {
+  const validConcept = value =>
+    NaturalLanguageSynthesizer._isValidNominalConcept(value);
+  assert.equal(validConcept("heat"), true);
+  assert.equal(validConcept("trees"), true);
+  assert.equal(validConcept("anemometer"), true);
+  assert.equal(validConcept("temperature"), true);
+  assert.equal(validConcept("0"), false);
+  assert.equal(validConcept("i"), false);
+});
+
+test("reflection admission can use the exact production nominal-concept validator", () => {
+  const result = assessInternalReflectionCandidate({
+    insight: "heat resembles trees",
+    sourceLabel: "heat",
+    targetLabel: "trees",
+    insightSDR: makeSdr("insight", { context: 0.62 }),
+    agent: {
+      ctxSDR: { name: "context", b: new Uint32Array([1, 1]) },
+      metaprocess: { goalManager: { goals: [] } },
+    },
+    isValidNominalConcept: value =>
+      NaturalLanguageSynthesizer._isValidNominalConcept(value),
+  });
+  assert.equal(result.admitted, true);
+  assert.equal(result.preInjectionBest, 0.62);
 });
