@@ -179,7 +179,7 @@ test("Present-tense cannot and can't assertions store, verify, resolve anaphora,
     assert.equal(corrected?.polarity, "positive");
     const afterCorrection = knowledge.answerQuestionFromMemory("Does zephyrite sensor measure pressure?");
     assert.equal(afterCorrection?.confirmed, true);
-    assert.match(afterCorrection?.text || "", /Yes — stored assertion: Zephyrite sensor measures pressure in kilopascals\./);
+    assert.match(afterCorrection?.text || "", /Yes — stored memory says: Zephyrite sensor measures pressure in kilopascals\./);
 
     // Retraction of can't negative fact
     const retracted = knowledge.retractStructuredAssertion("Retract: The zephyrite sensor can't record salinity in psu.");
