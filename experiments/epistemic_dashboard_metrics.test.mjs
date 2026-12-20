@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   MAX_QA_EVIDENCE_SAMPLES,
   appendQAAssessment,
@@ -189,4 +190,23 @@ test("normalization is conservative when status fields are missing", () => {
   assert.equal(normalized.parseEligible, null);
   assert.equal(normalized.independentEvidence, false);
   assert.equal(event.verificationStatus, undefined);
+});
+
+
+test("epistemic dashboard rendering and metric helpers remain VFS-independent", async () => {
+  const uiSource = await readFile(new URL("../src/UI.js", import.meta.url), "utf8");
+  const helperSource = await readFile(
+    new URL("../src/ui/EpistemicDashboardMetrics.js", import.meta.url),
+    "utf8",
+  );
+  const rendererStart = uiSource.indexOf("  _renderEpistemicDashboard(");
+  const rendererEnd = uiSource.indexOf("\n  _push(", rendererStart);
+  assert.ok(rendererStart >= 0 && rendererEnd > rendererStart);
+
+  const renderer = uiSource.slice(rendererStart, rendererEnd);
+  assert.doesNotMatch(uiSource, /from ["'][^"']*vfs(?:_idb)?\.js["']/i);
+  assert.doesNotMatch(renderer, /\bVFS\s*\./);
+  assert.doesNotMatch(renderer, /\b(?:write|append|delete|conditionalReplace|conditionalDelete)\s*\(/i);
+  assert.doesNotMatch(helperSource, /from ["'][^"']*(?:vfs|indexeddb|memory)\.js["']/i);
+  assert.doesNotMatch(helperSource, /\bVFS\s*\./);
 });
