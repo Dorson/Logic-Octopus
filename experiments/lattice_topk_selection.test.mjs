@@ -151,7 +151,7 @@ test("large-graph sample retains only K candidates while examining all eligible 
   for (let index = 0; index < count; index++) {
     nodes.set(index, {
       id: index,
-      act: (index % 997) / 997,
+      act: 0.2 + ((index % 997) / 997) * 0.7,
       blf: (index % 89) / 89,
       isCore: index % 10_007 === 0,
     });
