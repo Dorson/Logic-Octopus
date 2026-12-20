@@ -196,8 +196,11 @@ test("external graph relation writers route through GraphManager APIs", async ()
 
   assert.equal(binder.includes(".oIds.push("), false);
   assert.equal(binder.includes(".oRels.push("), false);
-  assert.equal(binder.includes("adjMatrix.addDirectedEdge("), false,
-    "binder relation links should be represented through GraphManager.addNeighbor");
+  assert.equal(
+    (binder.match(/graphManager\.addNeighbor\(/g) || []).length,
+    3,
+    "all three hierarchical part_of writers should use GraphManager.addNeighbor",
+  );
 
   assert.equal(deduction.includes("sNode.oRels[exIdx] = relation"), false);
   assert.equal(deduction.includes("updateNeighborRelation(sNode, pNode.id, relation)"), true);
