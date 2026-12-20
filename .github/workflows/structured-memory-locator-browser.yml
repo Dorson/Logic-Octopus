@@ -1,0 +1,115 @@
+name: Structured memory typed locator browser verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent/KnowledgeManager.js"
+      - "src/cognition/BitwiseGrammarClassifier.js"
+      - "src/cognition/StructuredQualifier.js"
+      - "experiments/structured_qualifier_type.test.mjs"
+      - "experiments/structured_memory_typed_locator_integration.test.mjs"
+      - "experiments/structured_memory_locator_browser.mjs"
+      - ".github/workflows/structured-memory-locator-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: structured-memory-locator-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pinned-production-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout exact PR base (baseline)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+
+      - name: Checkout exact PR head (candidate)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install baseline locked dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix baseline --no-audit --no-fund
+
+      - name: Install candidate locked dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Install isolated Playwright runner into candidate
+        timeout-minutes: 3
+        working-directory: candidate
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 5
+        run: npm run build --prefix baseline
+
+      - name: Build candidate production bundle
+        timeout-minutes: 5
+        run: npm run build --prefix candidate
+
+      - name: Start isolated baseline and candidate previews
+        timeout-minutes: 3
+        run: |
+          npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pid
+          npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          const urls = ["http://127.0.0.1:4173/", "http://127.0.0.1:4174/"];
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            const statuses = await Promise.all(urls.map(async url => {
+              try { return (await fetch(url)).ok; } catch { return false; }
+            }));
+            if (statuses.every(Boolean)) {
+              console.log("Both exact production builds are serving from isolated previews.");
+              process.exit(0);
+            }
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for baseline and candidate production previews.");
+          NODE
+
+      - name: Run real-dialogue pinned baseline/candidate test
+        timeout-minutes: 10
+        working-directory: candidate
+        env:
+          LOCATOR_BASELINE_URL: http://127.0.0.1:4173/
+          LOCATOR_CANDIDATE_URL: http://127.0.0.1:4174/
+          LOCATOR_BROWSER_REPORT: artifacts/structured-memory-locator-browser.json
+        run: node experiments/structured_memory_locator_browser.mjs
+
+      - name: Upload pinned-build browser report and preview logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: structured-memory-typed-locator-browser
+          path: |
+            candidate/artifacts/structured-memory-locator-browser.json
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn
