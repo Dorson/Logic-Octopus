@@ -94,6 +94,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
           COGNITIVE_OUTPUT_RUN_LABEL: A
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-A.json
           EXPECT_REFLECTION_GATE: "false"
@@ -110,6 +111,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
           COGNITIVE_OUTPUT_RUN_LABEL: B
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-B.json
           EXPECT_REFLECTION_GATE: "false"
