@@ -1,5 +1,6 @@
 import { BitIntel } from "../BitIntel.js";
 import { Sys, Bitwise } from "../utils.js";
+import { selectTopKNodeSample } from "./topKNodeSelection.js";
 
 export const LatticeView = {
   visibleNodes: [],
@@ -10,38 +11,36 @@ export const LatticeView = {
     if (!document.getElementById("view-lattice")?.classList.contains("active"))
       return;
 
-    BitIntel.batcher.push(() => {
+    const refreshLatticeView = () => {
+      if (!document.getElementById("view-lattice")?.classList.contains("active")) return;
       const tb = document.getElementById("lattice-body");
       if (!tb) return;
       const container = tb.parentElement.parentElement; // The scrollable container
 
-      // 1. Prepare all nodes safely handling both Map and Array types
-      if (nodes instanceof Map) {
-        // Optimize: Only sample active or high-belief section to prevent RAM overload
-        const temp = [];
-        const limit = 150;
-        if (typeof window !== "undefined" && window.Octopus?.graph?.activeNodeSet?.size > 0) {
-          for (const id of window.Octopus.graph.activeNodeSet) {
-            const n = nodes.get(id);
-            if (n) temp.push(n);
-            if (temp.length >= limit) break;
-          }
-        }
-        if (temp.length < limit) {
-          for (const node of nodes.values()) {
-            if (node.act > 0.1 || node.blf > 0.8 || node.isCore) {
-              temp.push(node);
-              if (temp.length >= limit) break;
-            }
-          }
-        }
-        this.visibleNodes = temp.sort((a, b) => (b.act || 0) - (a.act || 0));
-      } else if (Array.isArray(nodes)) {
-        this.visibleNodes = [...nodes].sort(
-          (a, b) => (b.act || 0) - (a.act || 0),
-        ).slice(0, 150);
-      } else {
-        this.visibleNodes = [];
+      // 1. Select the globally highest-ranked eligible nodes with O(K) retained memory.
+      const currentNodes = nodes;
+      const graph = typeof window !== "undefined" ? window.Octopus?.graph : null;
+      const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const sample = selectTopKNodeSample(currentNodes, {
+        limit: 150,
+        activeNodeIds: graph?.activeNodeSet,
+      });
+      this.refreshCount = (this.refreshCount || 0) + 1;
+      const endedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+      this.visibleNodes = sample.nodes;
+      this.selectionStats = {
+        scannedNodes: sample.scannedNodes,
+        eligibleNodes: sample.eligibleNodes,
+        selectedNodes: sample.selectedNodes,
+        retainedCandidates: sample.retainedCandidates,
+        peakHeapSize: sample.peakHeapSize,
+        limit: sample.limit,
+        durationMs: Math.max(0, endedAt - startedAt),
+      };
+      const sampleStatus = document.getElementById("lattice-sample-status");
+      if (sampleStatus) {
+        sampleStatus.textContent =
+          `Top ${sample.selectedNodes}/${sample.eligibleNodes} eligible · scanned ${sample.scannedNodes} · ${this.selectionStats.durationMs.toFixed(1)} ms`;
       }
 
       // 2. Setup container for virtualization
@@ -107,7 +106,15 @@ export const LatticeView = {
       }
 
       this._updateVirtualList();
-    });
+    };
+
+    // Multiple graph notifications may arrive in one batcher window. Coalesce
+    // them so the expensive selection runs once against the latest live Map.
+    if (typeof BitIntel.batcher?.pushKeyed === "function") {
+      BitIntel.batcher.pushKeyed("lattice-view-refresh", refreshLatticeView);
+    } else {
+      BitIntel.batcher.push(refreshLatticeView);
+    }
   },
 
   _updateVirtualList() {
