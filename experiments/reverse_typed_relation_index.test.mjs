@@ -211,6 +211,8 @@ function createStructuredGraph() {
 
   addEdge(graph, "subj-pump", "object-motor", "motor", "is");
   addEdge(graph, "subj-pump", "negative-motor", "fact_negation:modal:is:motor|", "not_modal_is");
+  addEdge(graph, "subj-pump", "negative-operational", "fact_negation:copula:is:operational|", "not_copula_is");
+  addEdge(graph, "subj-pump", "negative-configured", "fact_negation:modal_copula:is:configured|", "not_modal_copula_is");
 
   // A legacy edge with its display name stored in oNames but no target Map entry.
   const legacy = graph.nodes.get("subj-valve");
@@ -228,7 +230,7 @@ function createStructuredGraph() {
 test("read-only reverse index exactly matches the current full scan for positive, negative, and qualified claims", () => {
   const graph = createStructuredGraph();
   const verbs = ["measure", "measures", "connected_to", "is"];
-  const objects = new Set(["airflow", "pressure", "humidity", "pump", "motor"]);
+  const objects = new Set(["airflow", "pressure", "humidity", "pump", "motor", "operational", "configured"]);
   const index = buildReverseTypedRelationIndex(graph);
 
   assert.deepEqual(indexedScan(graph, index, verbs, objects), fullScan(graph, verbs, objects));
