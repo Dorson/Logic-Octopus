@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { DialogueManager } from "../src/cognition/DialogueManager.js";
+import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
+import { CompositionalQAEngine } from "../src/cognition/CompositionalQAEngine.js";
+import { BitwiseGrammarClassifier } from "../src/cognition/BitwiseGrammarClassifier.js";
+import { GraphManager } from "../src/memory/GraphManager.js";
+import { STRUCTURED_QUALIFIER_TYPE } from "../src/cognition/StructuredQualifier.js";
+
+const originalSetInterval = globalThis.setInterval;
+globalThis.setInterval = (...args) => {
+  const handle = originalSetInterval(...args);
+  handle?.unref?.();
+  return handle;
+};
+
+function createHarness() {
+  const classifier = new BitwiseGrammarClassifier();
+  const graph = new GraphManager({ grammar: { analyze: () => ({ structure: {} }) } });
+  const agent = {
+    graph,
+    grammarClassifier: classifier,
+    workingMemory: { nodes: new Map(), buffer: [] },
+  };
+  agent.qaEngine = new CompositionalQAEngine(agent, undefined, classifier);
+  agent.dialogue = new DialogueManager(agent);
+  agent.knowledge = new KnowledgeManager(agent);
+  return { agent, graph, dialogue: agent.dialogue, knowledge: agent.knowledge };
+}
+
+function cleanup(harness) {
+  harness.dialogue.destroy();
+  harness.knowledge.destroy?.();
+}
+
+test("cached SUBJECT recall matches the full-scan answer and reuses one snapshot", () => {
+  const h = createHarness();
+  try {
+    const stored = h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    assert.equal(stored?.stored, true);
+    assert.equal(stored?.locatorType, STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT);
+
+    const indexedAnswer = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    const firstDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+
+    assert.equal(indexedAnswer?.source, "structured-memory-subject");
+    assert.equal(indexedAnswer?.subject, "obsidian anemometer");
+    assert.equal(indexedAnswer?.measurementUnit, "knots");
+    assert.equal(firstDiagnostics.available, true);
+    assert.equal(firstDiagnostics.current, true);
+    assert.equal(firstDiagnostics.buildCount, 1);
+    assert.equal(firstDiagnostics.lastQueryCandidateCount, 1);
+    assert.ok(firstDiagnostics.lastQueryGraphNodeCount > 1);
+
+    // Disable the generation only for this direct oracle call. The exact same
+    // production method then uses its retained full graph scan.
+    const relationVersion = h.graph.relationVersion;
+    h.graph.relationVersion = undefined;
+    const fullScanAnswer = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    h.graph.relationVersion = relationVersion;
+
+    assert.deepEqual(indexedAnswer, fullScanAnswer);
+
+    const repeatedAnswer = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    const secondDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.deepEqual(repeatedAnswer, indexedAnswer);
+    assert.equal(secondDiagnostics.buildCount, 1);
+    assert.equal(secondDiagnostics.cacheHitCount, 1);
+    assert.equal(secondDiagnostics.current, true);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("relation ingestion invalidates the cache and the next SUBJECT query rebuilds it", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    const first = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    assert.equal(first?.subject, "obsidian anemometer");
+    const firstDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(firstDiagnostics.buildCount, 1);
+
+    const beforeMutationVersion = h.graph.relationVersion;
+    const stored = h.knowledge.ingestStructuredAssertion(
+      "The ventilation monitor detects airflow in the engine room.",
+      0.8,
+    );
+    assert.equal(stored?.stored, true);
+    assert.ok(h.graph.relationVersion > beforeMutationVersion);
+
+    const second = h.knowledge.answerQuestionFromMemory(
+      "Who detects airflow in the engine room?",
+    );
+    const secondDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+
+    assert.equal(second?.source, "structured-memory-subject");
+    assert.equal(second?.subject, "ventilation monitor");
+    assert.equal(second?.physicalLocation, "engine room");
+    assert.equal(secondDiagnostics.buildCount, 2);
+    assert.equal(secondDiagnostics.indexedRelationVersion, h.graph.relationVersion);
+    assert.equal(secondDiagnostics.current, true);
+
+    const repeated = h.knowledge.answerQuestionFromMemory(
+      "Who detects airflow in the engine room?",
+    );
+    const thirdDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.deepEqual(repeated, second);
+    assert.equal(thirdDiagnostics.buildCount, 2);
+    assert.equal(thirdDiagnostics.cacheHitCount, 1);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("replacing the graph node Map invalidates the cached snapshot even if relationVersion is unchanged", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    const initial = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    assert.equal(initial?.subject, "obsidian anemometer");
+    const before = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(before.buildCount, 1);
+
+    const relationVersion = h.graph.relationVersion;
+    h.graph.nodes = new Map(h.graph.nodes);
+    assert.equal(h.graph.relationVersion, relationVersion);
+
+    const afterMapReplacement = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    const after = h.knowledge.getReverseSubjectIndexDiagnostics();
+
+    assert.deepEqual(afterMapReplacement, initial);
+    assert.equal(after.buildCount, 2);
+    assert.equal(after.current, true);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("graphs without a trustworthy relationVersion safely retain full-scan SUBJECT recall", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    h.graph.relationVersion = undefined;
+
+    const result = h.knowledge.answerQuestionFromMemory(
+      "Who measures airflow in knots?",
+    );
+    const diagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+
+    assert.equal(result?.source, "structured-memory-subject");
+    assert.equal(result?.subject, "obsidian anemometer");
+    assert.equal(diagnostics.available, false);
+    assert.equal(diagnostics.buildCount, 0);
+    assert.equal(diagnostics.relationVersion, null);
+  } finally {
+    cleanup(h);
+  }
+});
