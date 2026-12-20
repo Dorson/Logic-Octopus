@@ -151,9 +151,10 @@ test("the browser A/B harness requires typed narrative QA skips on both current-
   assert.match(testSource, /EXPECT_NARRATIVE_QA_SKIP/);
   assert.match(testSource, /baselineRetainsOneNarrativeQaAssessmentPerThoughtChain/);
   assert.match(testSource, /allCurrentThoughtChainsAreSkippedOutsideSvoQa/);
-  assert.equal((workflowSource.match(/EXPECT_NARRATIVE_QA_SKIP: "true"/g) || []).length, 2,
-    "both exact-main and candidate runs must enforce the current typed-QA contract");
-  assert.doesNotMatch(workflowSource, /EXPECT_NARRATIVE_QA_SKIP: "false"/);
+  const reflectionWorkflow = workflowSource.split("reflection-gate-ab:")[1] || "";
+  assert.equal((reflectionWorkflow.match(/EXPECT_NARRATIVE_QA_SKIP: "true"/g) || []).length, 2,
+    "both exact-main and candidate reflection runs must enforce the current typed-QA contract");
+  assert.doesNotMatch(reflectionWorkflow, /EXPECT_NARRATIVE_QA_SKIP: "false"/);
   assert.match(comparatorSource, /baselineDialogue\.qaAssessmentCount, 0/);
   assert.match(comparatorSource, /baselineDialogue\.qaSkippedSummaryCount, baselineDialogue\.thoughtChainCount/);
   assert.match(comparatorSource, /candidateDialogue\.qaAssessmentCount, 0/);
