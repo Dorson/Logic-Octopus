@@ -1,0 +1,113 @@
+name: Proactive action admission backoff browser verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/engine/ActionStreamEngine.js"
+      - "src/cognition/GoalManager.js"
+      - "experiments/proactive_action_admission_backoff.test.mjs"
+      - "experiments/proactive_action_backoff_browser.mjs"
+      - ".github/workflows/proactive-action-backoff-browser.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proactive-action-backoff-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production-browser-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout exact PR base (baseline)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+
+      - name: Checkout PR head (candidate)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install baseline locked dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix baseline --no-audit --no-fund
+
+      - name: Install candidate locked dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        working-directory: candidate
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 5
+        run: npm run build --prefix baseline
+
+      - name: Build candidate production bundle
+        timeout-minutes: 5
+        run: npm run build --prefix candidate
+
+      - name: Start isolated baseline and candidate previews
+        timeout-minutes: 3
+        run: |
+          npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pid
+          npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          const urls = ["http://127.0.0.1:4173/", "http://127.0.0.1:4174/"];
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            const statuses = await Promise.all(urls.map(async url => {
+              try { return (await fetch(url)).ok; } catch { return false; }
+            }));
+            if (statuses.every(Boolean)) {
+              console.log("Both exact production builds are serving from isolated previews.");
+              process.exit(0);
+            }
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for baseline and candidate previews.");
+          NODE
+
+      - name: Run controlled in-browser proactive admission comparison
+        timeout-minutes: 8
+        working-directory: candidate
+        env:
+          PROACTIVE_BASELINE_URL: http://127.0.0.1:4173/
+          PROACTIVE_CANDIDATE_URL: http://127.0.0.1:4174/
+          PROACTIVE_BACKOFF_REPORT: artifacts/proactive-action-backoff-browser.json
+        run: node experiments/proactive_action_backoff_browser.mjs
+
+      - name: Upload baseline/candidate browser report and preview logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: proactive-action-admission-backoff-browser
+          path: |
+            candidate/artifacts/proactive-action-backoff-browser.json
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn

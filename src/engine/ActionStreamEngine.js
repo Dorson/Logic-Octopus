@@ -49,11 +49,93 @@ export class ActionStreamEngine {
     this.totalGoalsSatisfied = 0;
     this.totalPrerequisitesLearned = 0;
     this.actionStats = new Map(); // toolName -> { successes, failures, lastResult }
+    // Admission failures are tracked per exact proactive proposal, separately
+    // from execution statistics. A rejected proposal is not an executed action.
+    this._proactiveProposalBackoff = new Map();
+    this._maxProactiveProposalBackoffEntries = 32;
+    this._proactiveProposalBackoffTtlMs = 30 * 60_000;
     this._isExecutingStream = false;
     this._lastSelfTestAt = -Infinity;
     this._lastRuminationBreakAt = -Infinity;
     this.selfTestProactiveCooldownMs = 120_000;
     this.ruminationBreakCooldownMs = 20_000;
+  }
+
+  _getProactiveProposalKey(action = {}) {
+    return [
+      String(action.tool || ""),
+      String(action.args ?? ""),
+      normalizeTaskDescription(action.desc).toLowerCase().replace(/\s+/g, " "),
+    ].join("\u001f");
+  }
+
+  _pruneProactiveProposalBackoff(now = Date.now()) {
+    if (!(this._proactiveProposalBackoff instanceof Map)) {
+      this._proactiveProposalBackoff = new Map();
+    }
+    for (const [key, record] of this._proactiveProposalBackoff) {
+      if (!record || !Number.isFinite(record.expiresAt) || record.expiresAt <= now) {
+        this._proactiveProposalBackoff.delete(key);
+      }
+    }
+  }
+
+  _isProactiveProposalCooling(action, now = Date.now()) {
+    this._pruneProactiveProposalBackoff(now);
+    const record = this._proactiveProposalBackoff.get(
+      this._getProactiveProposalKey(action)
+    );
+    return Boolean(record && record.retryAt > now);
+  }
+
+  _recordProactiveProposalOutcome(action, outcome = {}, now = Date.now()) {
+    this._pruneProactiveProposalBackoff(now);
+    const key = this._getProactiveProposalKey(action);
+    const disposition = outcome.disposition || "unexpected_failure";
+
+    // A created goal is now governed by normal active-goal handling. An adopted
+    // goal is also left to that path; never execute the rejected proposal against it.
+    if (disposition === "created" || disposition === "existing_goal_adopted") {
+      this._proactiveProposalBackoff.delete(key);
+      return { disposition, retryAfterMs: 0 };
+    }
+
+    const previous = this._proactiveProposalBackoff.get(key);
+    const attemptCount = Math.min(8, (previous?.attemptCount || 0) + 1);
+    const baseDelayByDisposition = {
+      invalid_description: 60_000,
+      semantic_rejection: 60_000,
+      completed_proactive_cooldown: 60_000,
+      capacity_eviction: 15_000,
+      unexpected_failure: 10_000,
+    };
+    const baseDelay = baseDelayByDisposition[disposition] || 30_000;
+    const exactCooldown = disposition === "completed_proactive_cooldown" &&
+      Number.isFinite(outcome.remainingMs);
+    const retryAfterMs = exactCooldown
+      ? Math.max(1_000, outcome.remainingMs)
+      : Math.min(300_000, baseDelay * (2 ** (attemptCount - 1)));
+    const retryAt = now + retryAfterMs;
+
+    this._proactiveProposalBackoff.delete(key);
+    this._proactiveProposalBackoff.set(key, {
+      disposition,
+      reasonCode: outcome.reasonCode || "unspecified",
+      attemptCount,
+      retryAt,
+      expiresAt: Math.max(
+        now + this._proactiveProposalBackoffTtlMs,
+        retryAt + this._proactiveProposalBackoffTtlMs / 2
+      ),
+    });
+
+    while (this._proactiveProposalBackoff.size > this._maxProactiveProposalBackoffEntries) {
+      const oldestKey = this._proactiveProposalBackoff.keys().next().value;
+      if (oldestKey === undefined) break;
+      this._proactiveProposalBackoff.delete(oldestKey);
+    }
+
+    return { disposition, attemptCount, retryAfterMs, retryAt };
   }
 
   /**
@@ -951,17 +1033,107 @@ export class ActionStreamEngine {
     const proactiveAction = this.proposeNextAction(null, this.agent?.ctxSDR);
     if (proactiveAction && proactiveAction.tool) {
       const goalDesc = proactiveAction.desc;
-      const newGoalId = await gm.addGoal(goalDesc, 0.75, null, null, null, "proactive_operational_action");
-      if (!newGoalId) return { executed: false, deferred: true, reason: "proactive_goal_cooldown" };
+      const admissionOutcome = {};
+      let newGoalId = null;
 
-      // Goal admission is the gate for proactive execution. A cooldown, capacity
-      // rejection, or invalid goal must never fall back to an untracked execution.
+      try {
+        newGoalId = await gm.addGoal(
+          goalDesc,
+          0.75,
+          null,
+          null,
+          null,
+          "proactive_operational_action",
+          "OPEN_MINDED",
+          null,
+          null,
+          admissionOutcome
+        );
+      } catch (error) {
+        const outcome = {
+          disposition: "unexpected_failure",
+          reasonCode: "goal_manager_exception",
+          message: String(error?.message || error).slice(0, 180),
+        };
+        const backoff = this._recordProactiveProposalOutcome(proactiveAction, outcome);
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: `[Action Stream] Proactive goal admission failed unexpectedly; proposal deferred for ${Math.ceil(backoff.retryAfterMs / 1000)}s.`,
+        });
+        return {
+          executed: false,
+          deferred: true,
+          reason: "proactive_goal_admission_failed",
+          admissionOutcome: outcome,
+          retryAfterMs: backoff.retryAfterMs,
+        };
+      }
+
+      // Legacy GoalManager doubles may not write an outcome. Preserve the old
+      // id/null contract while treating a truthy, stored id as a new admission.
+      const outcome = admissionOutcome.disposition
+        ? admissionOutcome
+        : newGoalId
+          ? { disposition: "created", goalId: newGoalId, legacyOutcome: true }
+          : { disposition: "unexpected_failure", reasonCode: "missing_admission_outcome" };
+
+      if (outcome.disposition === "existing_goal_adopted" && newGoalId) {
+        const adoptedGoal = gm.goals.find(g => g.id === newGoalId);
+        if (adoptedGoal) {
+          this._recordProactiveProposalOutcome(proactiveAction, outcome);
+          return {
+            executed: false,
+            deferred: true,
+            reason: "existing_goal_adopted",
+            goalId: newGoalId,
+          };
+        }
+      }
+
+      if (!newGoalId || outcome.disposition !== "created") {
+        const backoff = this._recordProactiveProposalOutcome(proactiveAction, outcome);
+        bus.emit("SYS_LOG", {
+          type: "META",
+          msg: `[Action Stream] Proactive proposal rejected (${outcome.disposition}; ${outcome.reasonCode || "no reason code"}); retry in ${Math.ceil(backoff.retryAfterMs / 1000)}s.`,
+        });
+        return {
+          executed: false,
+          deferred: true,
+          reason: "proactive_goal_admission_rejected",
+          admissionOutcome: outcome,
+          retryAfterMs: backoff.retryAfterMs,
+        };
+      }
+
+      // Admission is necessary but not sufficient: the returned id must resolve
+      // to the newly stored goal before the proposed tool may execute.
       const newGoal = gm.goals.find(g => g.id === newGoalId);
-      if (!newGoal) return { executed: false, deferred: true, reason: "goal_not_stored" };
+      if (!newGoal) {
+        const missingGoalOutcome = {
+          disposition: "unexpected_failure",
+          reasonCode: "created_goal_not_stored",
+        };
+        const backoff = this._recordProactiveProposalOutcome(proactiveAction, missingGoalOutcome);
+        return {
+          executed: false,
+          deferred: true,
+          reason: "goal_not_stored",
+          admissionOutcome: missingGoalOutcome,
+          retryAfterMs: backoff.retryAfterMs,
+        };
+      }
+
+      this._recordProactiveProposalOutcome(proactiveAction, outcome);
       await this.executeActionStream(proactiveAction, newGoal);
-      return { executed: true, tool: proactiveAction.tool };
+      return { executed: true, tool: proactiveAction.tool, goalId: newGoalId };
     }
-    return { executed: false, deferred: true, reason: "no_proactive_action" };
+    return {
+      executed: false,
+      deferred: true,
+      reason: this._proactiveProposalBackoff?.size
+        ? "proactive_proposals_cooling_down"
+        : "no_proactive_action"
+    };
   }
 
   /**
@@ -997,9 +1169,13 @@ export class ActionStreamEngine {
       ? proactivePool.filter((item) => item.tool !== "self_test_run")
       : proactivePool;
     const candidatePool = filteredPool.length > 0 ? filteredPool : proactivePool;
+    const eligiblePool = candidatePool.filter(
+      (proposal) => !this._isProactiveProposalCooling(proposal, now)
+    );
+    if (eligiblePool.length === 0) return null;
 
-    // Pick least recently used proactive action
-    candidatePool.sort((a, b) => {
+    // Pick least recently executed among proposals not currently rejected/backing off.
+    eligiblePool.sort((a, b) => {
       const statA = this.actionStats.get(a.tool);
       const statB = this.actionStats.get(b.tool);
       const countA = (statA?.successes || 0) + (statA?.failures || 0);
@@ -1007,7 +1183,7 @@ export class ActionStreamEngine {
       return countA - countB;
     });
 
-    const chosen = candidatePool[0];
+    const chosen = eligiblePool[0];
     if (chosen.tool === "self_test_run") {
       this._lastSelfTestAt = now;
     }
