@@ -84,7 +84,7 @@ try {
       // Show the actual Swarm view and temporarily set the authoritative counters.
       clickView("swarm");
       swarm.peers = new Map([["probe-peer-a", {}], ["probe-peer-b", {}]]);
-      swarm.msgCount = 41;
+      swarm.msgCount = 401;
       swarm.syncCount = 5;
       swarm.learnCount = 3;
       swarmView.render();
@@ -149,7 +149,7 @@ try {
 
   const assertions = {
     receivedTransportMessagesReadFromMsgCount:
-      result.populated.transportMessages === "41",
+      result.populated.transportMessages === "401",
     peerCountReadsLiveMapSize:
       result.populated.peerCount === "2",
     syncAndLearningCountersReadActualFields:
