@@ -45,6 +45,10 @@ async function runBuild(label, url) {
 
       nav.click();
       await new Promise(resolve => setTimeout(resolve, 100));
+      await page.waitForFunction(() => {
+        const batcher = globalThis[Symbol.for("logic_octopus.bitintel_singleton")]?.batcher;
+        return !batcher || (batcher.queueDepth === 0 && batcher.isProcessing === false);
+      }, null, { timeout: 15_000 });
 
       const marker = "lattice-topk-controlled-probe";
       const nodes = new Map();
@@ -77,6 +81,7 @@ async function runBuild(label, url) {
 
       // Deliver repeated same-turn graph notifications. The candidate uses the
       // batcher's keyed queue to coalesce these before the refresh executes.
+      const refreshCountBefore = latticeView.refreshCount || 0;
       for (let index = 0; index < 20; index++) {
         latticeView.onUpdate("lattice", nodes);
       }
@@ -109,6 +114,7 @@ async function runBuild(label, url) {
         statusText,
         selectionStats: latticeView.selectionStats || null,
         refreshCount: latticeView.refreshCount ?? null,
+        refreshCountDelta: (latticeView.refreshCount || 0) - refreshCountBefore,
         renderedRows: rows.length,
         firstRenderedRow: rows[0] || null,
       };
