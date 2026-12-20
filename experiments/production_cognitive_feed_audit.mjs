@@ -725,16 +725,25 @@ try {
       event.verified !== true || event.independentEvidence === true
     ),
     thoughtChainQaDispositionComplete:
+      liveFeed.thoughtChainCount > 0 &&
       liveFeed.qaCandidateDispositionCount === liveFeed.thoughtChainCount,
+    allCurrentThoughtChainsAreSkippedOutsideSvoQa:
+      liveFeed.qaSkippedSummaryCount === liveFeed.thoughtChainCount &&
+      liveFeed.qaAssessmentCount === 0,
     skippedNarrativeQaEventsAreWellFormed:
+      liveFeed.qaSkippedSummaryCount === liveFeed.thoughtChainCount &&
       liveFeed.qaSkippedSummaries.every((event) =>
         event.status === "SKIPPED_NON_PROPOSITIONAL_SUMMARY" &&
-        event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY"
+        event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY" &&
+        event.reason === "NO_STRUCTURED_SVO_PROPOSITION"
       ),
     narrativeSummariesNeverReachTheSvoVerifier:
       liveFeed.qaAssessments.every((event) =>
         !/^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\\b/i.test(event.assertion)
       ),
+    qaTelemetryHasNoOverflow:
+      liveFeed.channelOverflow?.AUTONOMOUS_QA_SKIPPED === 0 &&
+      liveFeed.channelOverflow?.AUTONOMOUS_QA_ASSESSED === 0,
     adjacencyAccessorsAvailable: liveFeed.scalarSeries.length > 0 &&
       liveFeed.scalarSeries.every((sample) =>
         sample.adjacencyDiagnostics?.hasMatrix === true &&
