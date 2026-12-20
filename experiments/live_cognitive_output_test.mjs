@@ -22,6 +22,7 @@ const EXPECT_NARRATIVE_QA_SKIP = process.env.EXPECT_NARRATIVE_QA_SKIP === "true"
 const RUN_LABEL = process.env.COGNITIVE_OUTPUT_RUN_LABEL || "UNLABELLED";
 const BUILD_SHA = process.env.COGNITIVE_OUTPUT_BUILD_SHA || process.env.GITHUB_SHA || "unknown";
 const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
+const SAMPLE_INTERVAL_MS = Math.max(1_000, Math.min(30_000, Number(process.env.COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS || 5_000)));
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
@@ -918,7 +919,7 @@ try {
   }
 
   const observationStartedAt = performance.now();
-  const sampleIntervalMs = 5_000;
+  const sampleIntervalMs = SAMPLE_INTERVAL_MS;
   while (performance.now() - observationStartedAt < OBSERVE_MS) {
     await page.waitForTimeout(sampleIntervalMs);
     snapshots.push(await snapshot(
