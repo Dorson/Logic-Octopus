@@ -2,6 +2,10 @@
 
 This directory contains developer tests and a small set of reproducible browser experiments. It is not imported by the deployed application. Only the deployment audit helpers referenced by `package.json` are executed during a production build.
 
+## Contributor and quality guidance
+
+Follow [CONTRIBUTING.md](../CONTRIBUTING.md), the [development quality gates](../docs/DEVELOPMENT_QUALITY_GATES.md), and the [dialogue/Q&A validation matrix](../docs/QA_VALIDATION_MATRIX.md). They define the change tiers, evidence expectations, merge blockers, and real-dialogue acceptance criteria.
+
 ## Routine validation
 
 ```bash
