@@ -406,7 +406,10 @@ window.PeerJSReady = new Promise((resolve) => {
  <button id="btn-rebuild" class="btn sm">Rebuild LSH</button>
  </div>
  </div>
- <span class="text-xs text-fg3">Semantic Neighbor Network · <span id="ui-lattice-count" class="text-blue font-bold">0</span> concepts</span>
+ <div class="flex flex-col gap-1">
+ <span class="text-xs text-fg3">Semantic Neighbor Network · <span id="ui-lattice-count" class="text-blue font-bold">0</span> graph concepts</span>
+ <span id="lattice-sample-status" class="text-xs text-fg3">Top 150 eligible nodes · sample pending</span>
+ </div>
  </div>
  
  <div class="flex flex-wrap gap-md mb-md text-sm shrink-0">
