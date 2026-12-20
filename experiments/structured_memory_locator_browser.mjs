@@ -19,8 +19,10 @@ const turns = [
   "Where does it measure airflow?",
   "What does it measure?",
   "Who measures airflow in knots?",
+  "Who measures airflow in knots?",
   "The ventilation monitor detects airflow in the engine room.",
   "Where does ventilation monitor detect airflow?",
+  "Who detects airflow in the engine room?",
 ];
 
 async function runBuild(label, url) {
@@ -194,9 +196,24 @@ async function runBuild(label, url) {
 
     const unitRecall = await sendTurn(turns[2], "unit-recall");
     const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+    const reverseIndexAfterFirstSubjectQuery = await page.evaluate(() =>
+      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+    );
 
-    const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
-    const positiveLocation = await sendTurn(turns[5], "positive-location-where");
+    const repeatedSubjectUnitRecall = await sendTurn(turns[4], "subject-unit-recall-repeat");
+    const reverseIndexAfterCacheHit = await page.evaluate(() =>
+      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+    );
+
+    const locationAcknowledgement = await sendTurn(turns[5], "location-assertion");
+    const reverseIndexAfterRelationMutation = await page.evaluate(() =>
+      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+    );
+    const positiveLocation = await sendTurn(turns[6], "positive-location-where");
+    const subjectLocationRecall = await sendTurn(turns[7], "subject-location-recall");
+    const reverseIndexAfterRebuild = await page.evaluate(() =>
+      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+    );
 
     return {
       label,
@@ -211,9 +228,17 @@ async function runBuild(label, url) {
         unitOnlyWhere,
         unitRecall,
         subjectUnitRecall,
+        repeatedSubjectUnitRecall,
         locationAcknowledgement,
         positiveLocation,
+        subjectLocationRecall,
         resolvedPronoun,
+      },
+      reverseIndex: {
+        afterFirstSubjectQuery: reverseIndexAfterFirstSubjectQuery,
+        afterCacheHit: reverseIndexAfterCacheHit,
+        afterRelationMutation: reverseIndexAfterRelationMutation,
+        afterRebuild: reverseIndexAfterRebuild,
       },
       questionSideEffects: {
         beforeWhere,
@@ -230,7 +255,7 @@ const baseline = await runBuild("baseline", baselineUrl);
 const candidate = await runBuild("candidate", candidateUrl);
 
 const assertions = {
-  bothBuildsRenderedAllSixTurns:
+  bothBuildsRenderedAllEightTurns:
     baseline.turns.length === turns.length &&
     candidate.turns.length === turns.length &&
     baseline.turns.every(turn => turn.replyCount > 0) &&
@@ -243,10 +268,44 @@ const assertions = {
   candidateFiltersSubjectRecallByTheRequestedTypedUnit:
     /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
     /knots/i.test(candidate.results.subjectUnitRecall),
+  baselineAndCandidateSubjectUnitAnswersMatch:
+    baseline.results.subjectUnitRecall === candidate.results.subjectUnitRecall &&
+    candidate.results.subjectUnitRecall === candidate.results.repeatedSubjectUnitRecall,
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
+  candidateSubjectRecallSeesTheNewPhysicalLocationAssertion:
+    /ventilation monitor/i.test(candidate.results.subjectLocationRecall) &&
+    /engine room/i.test(candidate.results.subjectLocationRecall),
   candidateResolvesPronounToTheOriginalSubject:
     /obsidian anemometer/i.test(candidate.results.resolvedPronoun),
+  reverseSubjectIndexBuildsLazilyOnFirstSubjectRecall:
+    candidate.reverseIndex.afterFirstSubjectQuery?.buildCount === 1 &&
+    candidate.reverseIndex.afterFirstSubjectQuery?.current === true &&
+    candidate.reverseIndex.afterFirstSubjectQuery?.lastQueryCandidateCount > 0,
+  repeatedSubjectRecallReusesTheExistingIndex:
+    candidate.reverseIndex.afterCacheHit?.buildCount === 1 &&
+    candidate.reverseIndex.afterCacheHit?.cacheHitCount === 1,
+  relationMutationMarksTheOldSnapshotStale:
+    candidate.reverseIndex.afterRelationMutation?.current === false &&
+    candidate.reverseIndex.afterRelationMutation?.relationVersion >
+      candidate.reverseIndex.afterRelationMutation?.indexedRelationVersion,
+  theNextSubjectRecallRebuildsForTheNewRelationVersion:
+    candidate.reverseIndex.afterRebuild?.buildCount === 2 &&
+    candidate.reverseIndex.afterRebuild?.current === true &&
+    candidate.reverseIndex.afterRebuild?.relationVersion ===
+      candidate.reverseIndex.afterRebuild?.indexedRelationVersion,
+  reverseIndexNarrowsCandidatesAndMeasuresItsBuild:
+    Number.isFinite(candidate.reverseIndex.afterRebuild?.buildDurationMs) &&
+    candidate.reverseIndex.afterRebuild?.lastQueryGraphNodeCount > 0 &&
+    candidate.reverseIndex.afterRebuild?.lastQueryCandidateCount <
+      candidate.reverseIndex.afterRebuild?.lastQueryGraphNodeCount &&
+    candidate.reverseIndex.afterRebuild?.lastQueryCandidateRatio < 0.25 &&
+    (
+      candidate.reverseIndex.afterRebuild?.heapDeltaBytes === null ||
+      Number.isFinite(candidate.reverseIndex.afterRebuild?.heapDeltaBytes)
+    ),
+  baselineAndCandidateNewSubjectAnswerMatch:
+    baseline.results.subjectLocationRecall === candidate.results.subjectLocationRecall,
   whereQuestionDoesNotMutateCognitiveState:
     candidate.questionSideEffects.unchanged === true,
   noToolExecutionDuringQuestion:
@@ -282,4 +341,4 @@ console.log(JSON.stringify({
   outputPath,
 }, null, 2));
 
-assert.equal(report.passed, true, "Structured-memory typed-locator and subject-recall browser assertions failed.");
+assert.equal(report.passed, true, "Structured-memory typed-locator, subject-recall and reverse-index lifecycle browser assertions failed.");
