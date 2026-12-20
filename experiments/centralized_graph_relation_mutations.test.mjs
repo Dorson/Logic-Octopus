@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import test from "node:test";
 import { GraphManager } from "../src/memory/GraphManager.js";
+import { vocabularyManager } from "../src/cognition/VocabularyManager.js";
 
 function createAdjacencySpy() {
   const calls = [];
@@ -212,4 +213,42 @@ test("external graph relation writers route through GraphManager APIs", async ()
   assert.equal(orchestrator.includes("node.oIds.pop()"), false);
   assert.equal(orchestrator.includes("node.oRels.pop()"), false);
   assert.equal(orchestrator.includes('removeNeighbor(node, peerId, { matrixMode: "none" })'), true);
+});
+
+
+test("GraphManager placeholder fallback renames through updateNodeLabel and advances relationVersion", () => {
+  const graph = new GraphManager();
+  const node = createNode("placeholder-node", "placeholder-node");
+  node.flags = 64;
+  node.sdr = { b: new Uint32Array(8) };
+  graph.nodes.set(node.id, node);
+
+  const originalReconcile = vocabularyManager.reconcileGraphPlaceholders;
+  try {
+    // Force the legacy SemanticSpace fallback path.
+    vocabularyManager.reconcileGraphPlaceholders = null;
+    const semanticSpace = {
+      isPlaceholderHash: () => true,
+      correlatePlaceholder: () => ({
+        resolvedWord: "anemometer",
+        confidence: 0.95,
+      }),
+    };
+
+    const before = graph.relationVersion;
+    assert.equal(graph.correlatePlaceholdersWithVocabulary(semanticSpace), 1);
+    assert.equal(node.lbl, "anemometer");
+    assert.equal(node.flags & 64, 0);
+    assert.equal(graph.relationVersion, before + 1);
+    assert.ok(graph.dirtySet.has(node.id));
+    assert.ok(graph.persistenceDirtySet.has(node.id));
+  } finally {
+    vocabularyManager.reconcileGraphPlaceholders = originalReconcile;
+  }
+});
+
+test("GraphManager placeholder fallback contains no direct label assignment", async () => {
+  const source = await fs.readFile(new URL("../src/memory/GraphManager.js", import.meta.url), "utf8");
+  assert.equal(source.includes("node.lbl = res.resolvedWord"), false);
+  assert.equal(source.includes("this.updateNodeLabel(node, res.resolvedWord)"), true);
 });
