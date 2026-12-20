@@ -16,6 +16,12 @@ import { SwarmView } from "./ui/SwarmView.js";
 import { bus } from "./bus.js";
 import { decoupledUIQueue } from "./cognition/DecoupledUIQueue.js";
 import { FeedDedupeTracker } from "./ui/FeedDedupeTracker.js";
+import {
+  appendQAAssessment,
+  summarizeQAAssessments,
+  getGoalContextResonance,
+  getAuthenticatedInquirySummary,
+} from "./ui/EpistemicDashboardMetrics.js";
 
 export const UI = {
   _fitHist: [],
@@ -24,6 +30,14 @@ export const UI = {
   viewManager: null,
   init() {
     this._pendingBatches = new Map();
+    if (!Array.isArray(this._qaEvidenceWindow)) this._qaEvidenceWindow = [];
+    if (!this._qaEvidenceEventsBound) {
+      bus.on("AUTONOMOUS_QA_ASSESSED", (event) => {
+        this._qaEvidenceWindow = appendQAAssessment(this._qaEvidenceWindow, event);
+        this._scheduleEpistemicDashboardRender();
+      });
+      this._qaEvidenceEventsBound = true;
+    }
     this._feedDedupeTracker = new FeedDedupeTracker({
       windowMs: 15_000,
       maxEntries: 1_024,
@@ -73,6 +87,94 @@ export const UI = {
         this._log("WARN", `Process PID #${data.pid} [${data.name}] KILLED: ${data.reason}`);
       }
     });
+  },
+  _scheduleEpistemicDashboardRender() {
+    if (!window.requestAnimationFrame || this._epistemicDashboardFramePending) return;
+    this._epistemicDashboardFramePending = true;
+    requestAnimationFrame(() => {
+      this._epistemicDashboardFramePending = false;
+      this._renderEpistemicDashboard(getOctopus());
+    });
+  },
+  _renderEpistemicDashboard(oct = getOctopus()) {
+    const $ = (id) => document.getElementById(id);
+    const summary = summarizeQAAssessments(this._qaEvidenceWindow || []);
+    const sampleEl = $("ui-qa-sample-count");
+    const evidenceEl = $("ui-qa-evidence-backed");
+    const independentEl = $("ui-qa-independent-evidence");
+    const verifiedEl = $("ui-qa-verified-count");
+    const statusEl = $("ui-qa-status-mix");
+
+    if (!summary.hasSamples) {
+      if (sampleEl) sampleEl.textContent = "Awaiting QA assessments";
+      if (evidenceEl) evidenceEl.textContent = "Unavailable";
+      if (independentEl) independentEl.textContent = "—";
+      if (verifiedEl) verifiedEl.textContent = "—";
+      if (statusEl) statusEl.textContent = "No QA assessment samples yet.";
+    } else {
+      const rate = Math.round((summary.evidenceBackedRate || 0) * 100);
+      if (sampleEl) {
+        sampleEl.textContent = `${summary.sampleCount} / ${summary.sampleCapacity} (rolling)`;
+      }
+      if (evidenceEl) {
+        evidenceEl.textContent = `${summary.evidenceBackedCount} / ${summary.sampleCount} (${rate}%)`;
+      }
+      if (independentEl) {
+        independentEl.textContent = `${summary.independentEvidenceCount} / ${summary.sampleCount}`;
+      }
+      if (verifiedEl) {
+        verifiedEl.textContent = `${summary.verifiedCount} / ${summary.sampleCount}`;
+      }
+      if (statusEl) {
+        const counts = summary.counts;
+        statusEl.textContent = [
+          `Ineligible parse: ${counts.ineligibleParse}`,
+          `Retrieval mismatch: ${counts.retrievalMismatch}`,
+          `Internal consistency only: ${counts.internalConsistencyOnly}`,
+          `Pending: ${counts.pending}`,
+          `Other: ${counts.other}`,
+        ].join(" · ");
+      }
+    }
+
+    const inquiry = getAuthenticatedInquirySummary(
+      oct?.thoughtSelector || oct?.inquirySelector
+    );
+    const inquiryEl = $("ui-validated-inquiries");
+    if (inquiryEl) {
+      if (!inquiry) inquiryEl.textContent = "Unavailable";
+      else if (inquiry.totalAttempts === 0) inquiryEl.textContent = "No inquiry outcomes yet";
+      else {
+        inquiryEl.textContent =
+          `${inquiry.validatedOutcomes} / ${inquiry.totalAttempts} authenticated`;
+      }
+    }
+
+    const goal = this._lastDashboardGoal || null;
+    const goalContextEl = $("ui-goal-context-resonance");
+    const goalOriginEl = $("ui-goal-origin");
+    if (!goal) {
+      if (goalContextEl) goalContextEl.textContent = "No active goal";
+      if (goalOriginEl) goalOriginEl.textContent = "None";
+    } else {
+      const resonance = getGoalContextResonance(goal, oct?.ctxSDR);
+      if (goalContextEl) {
+        goalContextEl.textContent = resonance === null
+          ? "Unavailable"
+          : `${Math.round(resonance * 100)}%`;
+      }
+      if (goalOriginEl) {
+        const drive = String(goal.drive || "").toLowerCase();
+        const isAutonomous = goal.isSyntheticGoal === true ||
+          drive.startsWith("internal") ||
+          drive === "proactive_operational_action" ||
+          drive === "logic_consistency" ||
+          drive === "synthesis";
+        goalOriginEl.textContent = goal.isExplicitUserTask === true
+          ? "User-requested"
+          : isAutonomous ? "Autonomous/internal" : "Other / unspecified";
+      }
+    }
   },
   _push(id, el, limit = 100) {
     if (!this._pendingBatches) {
@@ -349,15 +451,17 @@ export const UI = {
             ? oct.mutations
             : 0;
 
+        this._lastDashboardGoal = null;
         if (
-          $("ui-current-goal") &&
           oct &&
           oct.metaprocess &&
           oct.metaprocess.goalManager
         ) {
           const cg = oct.metaprocess.goalManager.getCurrentGoal();
-          $("ui-current-goal").textContent = cg ? cg.desc : "None";
+          this._lastDashboardGoal = cg || null;
+          if ($("ui-current-goal")) $("ui-current-goal").textContent = cg ? cg.desc : "None";
         }
+        this._renderEpistemicDashboard(oct);
         if ($("ui-active-tool") && ToolForge) {
           const at = ToolForge.activeTool;
           $("ui-active-tool").textContent = at ? at : "None";
@@ -387,7 +491,7 @@ export const UI = {
           const ts = oct.thoughtSelector || oct.inquirySelector;
           if (ts) {
             if (ts.hasUsefulWork) {
-              $("ui-thought-selection-mode").textContent = "Active Inquiring (High Evidence)";
+              $("ui-thought-selection-mode").textContent = "Active Inquiry (Evidence-Seeking)";
               $("ui-thought-selection-mode").style.color = "var(--green)";
             } else {
               $("ui-thought-selection-mode").textContent = "Quiescent Consolidation (Resting)";

@@ -322,6 +322,27 @@ window.PeerJSReady = new Promise((resolve) => {
  <div class="ctx-viz-box" id="ui-ctx-viz"></div>
  </div>
 
+ <div class="card flex flex-col" id="epistemic-evidence-card">
+ <div class="card-title">Evidence &amp; Task Relevance</div>
+ <div class="text-xs text-fg3">Read-only rolling QA telemetry. Internal consistency is not external factual evidence.</div>
+ <div class="flex flex-col gap-xs text-sm mt-sm">
+ <div class="flex justify-between gap-sm"><span>QA sample window:</span><strong id="ui-qa-sample-count" class="text-cyan text-right">Awaiting QA assessments</strong></div>
+ <div class="flex justify-between gap-sm"><span>Evidence-backed verified:</span><strong id="ui-qa-evidence-backed" class="text-green text-right">Unavailable</strong></div>
+ <div class="flex justify-between gap-sm"><span>Independent evidence:</span><strong id="ui-qa-independent-evidence" class="text-teal text-right">—</strong></div>
+ <div class="flex justify-between gap-sm"><span>Verified assessments:</span><strong id="ui-qa-verified-count" class="text-blue text-right">—</strong></div>
+ </div>
+ <div class="border-t border-border2 mt-sm pt-sm">
+ <div class="text-xs text-fg3 uppercase tracking-wide mb-xs">QA status mix</div>
+ <div id="ui-qa-status-mix" class="text-xs text-fg3">No QA assessment samples yet.</div>
+ </div>
+ <div class="border-t border-border2 mt-sm pt-sm flex flex-col gap-xs text-sm">
+ <div class="flex justify-between gap-sm"><span>Authenticated inquiry outcomes:</span><strong id="ui-validated-inquiries" class="text-purple text-right">No inquiry outcomes yet</strong></div>
+ <div class="flex justify-between gap-sm"><span>Active goal / context match:</span><strong id="ui-goal-context-resonance" class="text-cyan text-right">No active goal</strong></div>
+ <div class="flex justify-between gap-sm"><span>Active goal origin:</span><strong id="ui-goal-origin" class="text-gold text-right">None</strong></div>
+ </div>
+ <div class="text-xs text-fg3 mt-sm">Goal/context match is internal similarity, not factual confidence or proof of task completion.</div>
+ </div>
+
  <div class="card flex flex-col">
  <div class="card-title">VM Stress (Metabolism)</div>
  <div class="text-xl font-black text-blue" id="ui-stress">0%</div>
@@ -335,14 +356,14 @@ window.PeerJSReady = new Promise((resolve) => {
  </div>
 
  <div class="card flex flex-col">
- <div class="card-title">Drives (Curiosity, Coherence, Preservation, Boredom, Entropy)</div>
+ <div class="card-title">Drives (Curiosity, Internal Coherence, Preservation, Boredom, Entropy)</div>
  <div class="flex flex-col gap-sm mt-xs">
  <div>
  <div class="flex justify-between text-xs mb-xs"><span class="text-purple">Curiosity</span><span id="ui-cur">0%</span></div>
  <div class="pbar"><div class="pbar-fill bg-purple" id="ui-cur-bar"></div></div>
  </div>
  <div>
- <div class="flex justify-between text-xs mb-xs"><span class="text-green">Coherence</span><span id="ui-coh">0%</span></div>
+ <div class="flex justify-between text-xs mb-xs"><span class="text-green">Internal coherence</span><span id="ui-coh">0%</span></div>
  <div class="pbar"><div class="pbar-fill bg-green" id="ui-coh-bar"></div></div>
  </div>
  <div>
