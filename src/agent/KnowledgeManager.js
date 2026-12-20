@@ -1676,7 +1676,11 @@ export class KnowledgeManager {
               edge.label,
               posEdges.length === 1
             );
-            if (targetLocator && edge.label === targetObject && !locators.includes(targetLocator)) {
+            if (
+              targetLocator &&
+              edge.label === targetObject &&
+              !qualifiers.some(qualifier => qualifier.label === targetLocator)
+            ) {
               continue;
             }
             if (!positiveMatches.some(m => m.subject === subj && m.verb === candVerb && m.object === edge.label)) {

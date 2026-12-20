@@ -18,6 +18,7 @@ const turns = [
   "The obsidian anemometer measures airflow in knots.",
   "Where does it measure airflow?",
   "What does it measure?",
+  "Who measures airflow in knots?",
   "The ventilation monitor detects airflow in the engine room.",
   "Where does ventilation monitor detect airflow?",
 ];
@@ -157,17 +158,45 @@ async function runBuild(label, url) {
     }
 
     const storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
-    const beforeWhere = await snapshot();
-    const unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
-    const afterWhere = await snapshot();
-    const resolvedPronoun = await page.evaluate(() =>
-      String(window.Octopus?.dialogue?.slots?.get("topic") ||
-        window.Octopus?.dialogue?.slots?.get("subject") || "")
-    );
-    const unitRecall = await sendTurn(turns[2], "unit-recall");
 
-    const locationAcknowledgement = await sendTurn(turns[3], "location-assertion");
-    const positiveLocation = await sendTurn(turns[4], "positive-location-where");
+    // Pause only the autonomous action scheduler during the measured question.
+    // Wait for any already-started action to finish first, so a background tool
+    // execution cannot be misattributed to the user's read-only recall turn.
+    await page.waitForFunction(
+      () => window.Octopus?.actionStream?._isExecutingStream === false,
+      null,
+      { timeout: 30_000 },
+    );
+    const pauseState = await page.evaluate(() => ({
+      hadOwnValue: Object.prototype.hasOwnProperty.call(window, "isPaused"),
+      value: window.isPaused,
+    }));
+    await page.evaluate(() => { window.isPaused = true; });
+
+    let beforeWhere;
+    let unitOnlyWhere;
+    let afterWhere;
+    let resolvedPronoun;
+    try {
+      beforeWhere = await snapshot();
+      unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
+      afterWhere = await snapshot();
+      resolvedPronoun = await page.evaluate(() =>
+        String(window.Octopus?.dialogue?.slots?.get("topic") ||
+          window.Octopus?.dialogue?.slots?.get("subject") || "")
+      );
+    } finally {
+      await page.evaluate(state => {
+        if (state.hadOwnValue) window.isPaused = state.value;
+        else delete window.isPaused;
+      }, pauseState);
+    }
+
+    const unitRecall = await sendTurn(turns[2], "unit-recall");
+    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+
+    const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
+    const positiveLocation = await sendTurn(turns[5], "positive-location-where");
 
     return {
       label,
@@ -181,6 +210,7 @@ async function runBuild(label, url) {
         storedAcknowledgement,
         unitOnlyWhere,
         unitRecall,
+        subjectUnitRecall,
         locationAcknowledgement,
         positiveLocation,
         resolvedPronoun,
@@ -200,7 +230,7 @@ const baseline = await runBuild("baseline", baselineUrl);
 const candidate = await runBuild("candidate", candidateUrl);
 
 const assertions = {
-  bothBuildsRenderedAllFiveTurns:
+  bothBuildsRenderedAllSixTurns:
     baseline.turns.length === turns.length &&
     candidate.turns.length === turns.length &&
     baseline.turns.every(turn => turn.replyCount > 0) &&
@@ -210,6 +240,9 @@ const assertions = {
     !/knots/i.test(candidate.results.unitOnlyWhere),
   candidateStillRecallsTheMeasurementUnit:
     /knots/i.test(candidate.results.unitRecall),
+  candidateFiltersSubjectRecallByTheRequestedTypedUnit:
+    /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
+    /knots/i.test(candidate.results.subjectUnitRecall),
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
   candidateResolvesPronounToTheOriginalSubject:
@@ -249,4 +282,4 @@ console.log(JSON.stringify({
   outputPath,
 }, null, 2));
 
-assert.equal(report.passed, true, "Structured-memory typed-locator browser assertions failed.");
+assert.equal(report.passed, true, "Structured-memory typed-locator and subject-recall browser assertions failed.");
