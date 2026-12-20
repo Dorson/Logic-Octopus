@@ -194,6 +194,8 @@ export function buildReverseTypedRelationIndex(graph, {
     scannedEdges,
     indexedEntries,
     buildDurationMs: Math.max(0, nowMs() - startedAt),
+    normalize,
+    negativeStyles: allowedStyles,
     ...relationGeneration(graph),
   };
 }
