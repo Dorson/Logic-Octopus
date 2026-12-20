@@ -545,7 +545,6 @@ export class KnowledgeManager {
       const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
       const objectLabel = normalize(fact.object);
       const bundlePrefix = normalize(`fact_locator:${fact.object}|`);
-      const matchingObjectIds = [];
       const objectIdsToRemove = new Set();
       const qualifierIdsToRemove = new Set();
       const preservedTargetQualifierIds = new Set();
@@ -557,7 +556,6 @@ export class KnowledgeManager {
         const target = graph.nodes.get(subjectNode.oIds[index]);
         const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
         if (label) existingObjectIds.add(label);
-        if (label === objectLabel) matchingObjectIds.push(subjectNode.oIds[index]);
       }
 
       const sameObjectExists = existingObjectIds.has(objectLabel);
