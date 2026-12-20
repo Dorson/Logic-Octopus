@@ -836,6 +836,7 @@ try {
     }, { label, t });
   }
 
+  console.log(`[selector A/A] ${RUN_LABEL} booted; build=${BUILD_SHA}; prompts=${turns.length}; observationMs=${OBSERVE_MS}; sampleIntervalMs=${SAMPLE_INTERVAL_MS}`);
   const snapshots = [await snapshot("boot", 0)];
   const dialogueTurns = [];
   let stopAfterTimeout = false;
@@ -915,18 +916,26 @@ try {
 
     dialogueTurns.push(turnResult);
     snapshots.push(await snapshot("after:" + turn.id, Math.max(0, Date.now() - harnessStartedAt)));
+    console.log(`[selector A/A] ${RUN_LABEL} dialogue turn ${dialogueTurns.length}/${turns.length}; received=${received}; replies=${turnResult.replyCount}`);
     if (!received) break;
   }
 
   const observationStartedAt = performance.now();
   const sampleIntervalMs = SAMPLE_INTERVAL_MS;
+  let observationSampleCount = 0;
+  console.log(`[selector A/A] ${RUN_LABEL} starting autonomous observation for ${OBSERVE_MS}ms`);
   while (performance.now() - observationStartedAt < OBSERVE_MS) {
     await page.waitForTimeout(sampleIntervalMs);
     snapshots.push(await snapshot(
       "observation",
       Math.max(0, Date.now() - harnessStartedAt),
     ));
+    observationSampleCount++;
+    if (observationSampleCount % 3 === 0) {
+      console.log(`[selector A/A] ${RUN_LABEL} sample ${observationSampleCount}; selectorDecisions=${capture.cognitivePolicy.selectorDecisions.length}; currentGoalSnapshots=${capture.cognitivePolicy.currentGoalSelections.length}`);
+    }
   }
+  console.log(`[selector A/A] ${RUN_LABEL} observation complete; samples=${observationSampleCount}`);
 
   const finalState = await page.evaluate(() => {
     const agent = window.Octopus;
