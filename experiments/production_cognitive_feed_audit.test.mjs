@@ -26,6 +26,8 @@ test("production cognitive feed audit is observational and cannot mutate live co
   assert.match(source, /qaSkippedSummaryCount/);
   assert.match(source, /qaCandidateDispositionCount/);
   assert.match(source, /thoughtChainQaDispositionComplete/);
+  assert.match(source, /allCurrentThoughtChainsAreSkippedOutsideSvoQa/);
+  assert.match(source, /qaTelemetryHasNoOverflow/);
   assert.match(source, /skippedNarrativeQaEventsAreWellFormed/);
   assert.match(source, /narrativeSummariesNeverReachTheSvoVerifier/);
   assert.match(source, /scalarSeries/);
