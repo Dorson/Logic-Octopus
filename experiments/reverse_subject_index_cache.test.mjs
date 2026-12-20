@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
 import test from "node:test";
 import { DialogueManager } from "../src/cognition/DialogueManager.js";
 import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
@@ -223,6 +224,43 @@ test("replacing the graph node Map invalidates the cached snapshot even if relat
   } finally {
     cleanup(h);
   }
+});
+
+test("an empty persistence restore invalidates the old source snapshot", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    const first = h.knowledge.answerQuestionFromMemory("Who measures airflow in knots?");
+    assert.equal(first?.subject, "obsidian anemometer");
+    const before = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(before.buildCount, 1);
+
+    // Mirror PersistenceManager's bulk restore boundary for a valid empty graph.
+    h.graph.nodes.clear();
+    h.graph.invalidateRelationSnapshots();
+    assert.equal(h.knowledge.getReverseSubjectIndexDiagnostics().current, false);
+
+    const afterRestore = h.knowledge.answerQuestionFromMemory("Who measures airflow in knots?");
+    const after = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(afterRestore, null);
+    assert.equal(after.buildCount, 2);
+    assert.equal(after.current, true);
+    assert.equal(after.indexedRelationVersion, h.graph.relationVersion);
+    assert.equal(after.graphNodeCount, 0);
+  } finally {
+    cleanup(h);
+  }
+});
+
+test("PersistenceManager invalidates relation snapshots immediately after clearing the graph", async () => {
+  const source = await fs.readFile(
+    new URL("../src/agent/PersistenceManager.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /a\.graph\.nodes\.clear\(\);\s*a\.graph\.invalidateRelationSnapshots\?\.\(\);/);
 });
 
 test("graphs without a trustworthy relationVersion safely retain full-scan SUBJECT recall", () => {
