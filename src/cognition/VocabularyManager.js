@@ -301,10 +301,12 @@ export class VocabularyManager {
         // If confidence is high, graduate node to true natural concept
         if (record.confidence >= this.graduateThreshold) {
           if (!node.lbl || this.isPlaceholder(node.lbl)) {
-            node.lbl = record.resolvedWord;
-            node.flags = (node.flags & ~64) >>> 0;
-            graduated++;
-            this.stats.graduatedCount++;
+            const renamed = graph.updateNodeLabel(node, record.resolvedWord);
+            if (renamed || node.lbl === record.resolvedWord) {
+              node.flags = (node.flags & ~64) >>> 0;
+              graduated++;
+              this.stats.graduatedCount++;
+            }
           }
         }
       }
