@@ -300,10 +300,14 @@ const assertions = {
     candidate.reverseIndex.afterRelationMutation?.current === false &&
     candidate.reverseIndex.afterRelationMutation?.relationVersion >
       candidate.reverseIndex.afterRelationMutation?.indexedRelationVersion,
-  theNextSubjectRecallRebuildsForTheNewRelationVersion:
+  theNextSubjectRecallRebuildsAndUsesTheFreshSnapshot:
     candidate.reverseIndex.afterRebuild?.buildCount === 2 &&
-    candidate.reverseIndex.afterRebuild?.current === true &&
-    candidate.reverseIndex.afterRebuild?.relationVersion ===
+    candidate.reverseIndex.afterRebuild?.lastQueryUsedCurrentIndex === true &&
+    candidate.reverseIndex.afterRebuild?.lastQueryIndexVersion ===
+      candidate.reverseIndex.afterRebuild?.indexedRelationVersion &&
+    candidate.reverseIndex.afterRebuild?.indexedRelationVersion >
+      candidate.reverseIndex.afterRelationMutation?.indexedRelationVersion &&
+    candidate.reverseIndex.afterRebuild?.relationVersion >=
       candidate.reverseIndex.afterRebuild?.indexedRelationVersion,
   reverseIndexNarrowsCandidatesAndMeasuresItsBuild:
     Number.isFinite(candidate.reverseIndex.afterRebuild?.buildDurationMs) &&
