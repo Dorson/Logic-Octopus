@@ -1824,7 +1824,9 @@ export class GraphManager {
         node.wordEquivalent = res.resolvedWord;
         correlatedCount++;
         if (res.confidence >= 0.7 && (!node.lbl || ss.isPlaceholderHash(node.lbl))) {
-          node.lbl = res.resolvedWord;
+          // Label changes affect reverse-relation lookup keys and therefore
+          // invalidate derived relation snapshots through the same API.
+          this.updateNodeLabel(node, res.resolvedWord);
           node.flags = (node.flags & ~64) >>> 0;
         }
       }
