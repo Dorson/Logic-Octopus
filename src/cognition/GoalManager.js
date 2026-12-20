@@ -308,8 +308,19 @@ export class GoalManager {
     commitment = "OPEN_MINDED",
     dependsOn = null,
     userTaskTicket = null,
+    outcomeSink = null,
   ) {
-    if (description === null || description === undefined) return null;
+    const setAdmissionOutcome = (disposition, details = {}) => {
+      if (!outcomeSink || typeof outcomeSink !== "object" || Array.isArray(outcomeSink)) {
+        return;
+      }
+      Object.assign(outcomeSink, { disposition, ...details });
+    };
+
+    if (description === null || description === undefined) {
+      setAdmissionOutcome("invalid_description", { reasonCode: "missing_description" });
+      return null;
+    }
     if (typeof description === "object") {
       description =
         description.desc ||
@@ -318,7 +329,10 @@ export class GoalManager {
         JSON.stringify(description);
     }
     description = String(description).trim();
-    if (!description) return null;
+    if (!description) {
+      setAdmissionOutcome("invalid_description", { reasonCode: "empty_description" });
+      return null;
+    }
 
     if (parentId && typeof parentId === "object" && !Array.isArray(parentId)) {
       const opts = parentId;
@@ -344,7 +358,22 @@ export class GoalManager {
       (!NaturalLanguageSynthesizer._isValidNominalConcept(trailingTarget) ||
         trailingTarget.split(/\s+/).some((w) => NaturalLanguageSynthesizer._OFF_DOMAIN_LEXICAL_BLOCKLIST.has(w.toLowerCase())))
     );
-    if (!description.startsWith("[") && ((wordsAll.length === 1 && (nonSubstantiveSingleton.test(cleanDescAll) || !NaturalLanguageSynthesizer._isValidNominalConcept(cleanDescAll))) || nonSubstantiveTargetPhrase.test(cleanDescAll) || offDomainGoalRegex.test(cleanDescAll) || invalidTrailingTarget)) {
+    const invalidSingleton =
+      wordsAll.length === 1 &&
+      (nonSubstantiveSingleton.test(cleanDescAll) ||
+        !NaturalLanguageSynthesizer._isValidNominalConcept(cleanDescAll));
+    const invalidTargetPhrase = nonSubstantiveTargetPhrase.test(cleanDescAll);
+    const offDomainTarget = offDomainGoalRegex.test(cleanDescAll);
+    if (!description.startsWith("[") &&
+      (invalidSingleton || invalidTargetPhrase || offDomainTarget || invalidTrailingTarget)) {
+      const reasonCode = invalidSingleton
+        ? "non_substantive_singleton"
+        : invalidTargetPhrase
+          ? "non_substantive_target_phrase"
+          : offDomainTarget
+            ? "off_domain_target"
+            : "invalid_trailing_target";
+      setAdmissionOutcome("semantic_rejection", { reasonCode });
       return null;
     }
 
@@ -376,6 +405,7 @@ export class GoalManager {
         if (this.agent.reply) {
           this.agent.reply(clarificationMsg);
         }
+        setAdmissionOutcome("semantic_rejection", { reasonCode: "semantically_void" });
         return null; // Do not add the ambiguous goal
       }
 
@@ -472,6 +502,10 @@ export class GoalManager {
             const parentGoal = this.goals.find((goal) => goal.id === parentId);
             if (parentGoal) taskLedger?.inheritGoalBindings(parentGoal, g, this.goals, this);
           }
+          setAdmissionOutcome("existing_goal_adopted", {
+            goalId: dupId,
+            existingGoalDescription: g.desc,
+          });
           SDR.release(sdr);
           return dupId;
         }
@@ -482,6 +516,16 @@ export class GoalManager {
     // completion. User-task tickets and other internal/research drives can still
     // reopen the same topic immediately when their own admission rules allow it.
     if (this._isRecentlyCompletedProactiveGoal(description, drive, userTaskTicket)) {
+      const cooldownKey = this._getProactiveGoalCooldownKey(description);
+      const cooldownRecord = this._recentlyCompletedProactiveGoals.get(cooldownKey);
+      const remainingMs = cooldownRecord
+        ? Math.max(0, GoalManager.PROACTIVE_GOAL_COOLDOWN_MS -
+            (Date.now() - cooldownRecord.completedAt))
+        : null;
+      setAdmissionOutcome("completed_proactive_cooldown", {
+        remainingMs,
+        reasonCode: "recently_completed_proactive_goal",
+      });
       SDR.release(sdr);
       return null;
     }
@@ -536,6 +580,11 @@ export class GoalManager {
           parentGoal.subGoals = parentGoal.subGoals.filter((subGoalId) => subGoalId !== id);
         }
       }
+      setAdmissionOutcome("capacity_eviction", {
+        reasonCode: "candidate_evicted_by_goal_capacity",
+        maxGoals: this.maxGoals,
+        retainedGoalCount: this.goals.length,
+      });
       return null;
     }
 
@@ -584,6 +633,10 @@ export class GoalManager {
       }
     }
 
+    setAdmissionOutcome("created", {
+      goalId: id,
+      goalDescription: createdGoal.desc,
+    });
     return id;
   }
 
