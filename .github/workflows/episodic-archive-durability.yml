@@ -24,6 +24,7 @@ on:
       - "experiments/vfs_indexeddb_commit_browser.html"
       - "experiments/vfs_indexeddb_commit_browser.mjs"
       - "experiments/live_cognitive_output_test.mjs"
+      - "src/engine/FocusedThoughtChainEngine.js"
       - ".github/workflows/episodic-archive-durability.yml"
   workflow_dispatch:
 
