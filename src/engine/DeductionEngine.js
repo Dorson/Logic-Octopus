@@ -1095,12 +1095,7 @@ export class DeductionEngine {
 
     let added = this.agent.graph.addNeighbor(sNode, pNode.id, p, relation);
     if (!added) {
-      const exIdx = sNode.oIds ? sNode.oIds.indexOf(pNode.id) : -1;
-      if (exIdx !== -1 && sNode.oRels) {
-        sNode.oRels[exIdx] = relation;
-        this.agent.graph.markDirty(sNode.id);
-        added = true;
-      }
+      added = this.agent.graph.updateNeighborRelation(sNode, pNode.id, relation);
     }
     if (!added && depth > 0) {
       // Edge already existed with equal or stronger relation; avoid redundant re-deduction loops

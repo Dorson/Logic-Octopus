@@ -938,7 +938,8 @@ try {
       contains(denialAssertionReply, "does not transmit telemetry in bauds"),
     correctionUsesNewUnit: contains(correctedReply, "meters per second") &&
       !contains(correctedReply, "knots"),
-    pronounFollowUpUsesSameSubjectAndNewUnit: contains(pronounReply, "meters per second") &&
+    pronounWhereQueryAbstainsFromMeasurementUnit: /no physical location is recorded/i.test(pronounReply) &&
+      !contains(pronounReply, "meters per second") &&
       !contains(pronounReply, "knots"),
     negativeAssertionPreserved: /does not transmit|never transmits|stored denial|no —/.test(denialReply.toLowerCase()) &&
       !/stored assertion:.*transmits telemetry/.test(denialReply.toLowerCase()),
