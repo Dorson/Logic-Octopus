@@ -176,6 +176,17 @@ try {
       metrics: [],
       actionCounters: [],
       qaAssessments: [],
+      cognitivePolicy: {
+        policyEvaluations: [],
+        selectedTasks: [],
+        goalAdmissions: [],
+        currentGoalSelections: [],
+        gapScans: [],
+        hypothesisGenerations: [],
+        actionStreamOutcomes: [],
+        hookAvailability: {},
+        droppedEvents: 0,
+      },
       overflow: {
         sysLog: 0,
         dialogue: 0,
@@ -193,6 +204,256 @@ try {
       initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
     };
     const relativeTime = () => Math.round(performance.now() - capture.startedAt);
+    const policy = capture.cognitivePolicy;
+    const cognition = agent.cognition;
+    const goalManager = agent.metaprocess?.goalManager || agent.goalManager;
+    const activeSubject = () => {
+      const dialogue = agent.dialogue || agent.dialogueManager;
+      return safeValue(
+        dialogue?.activeSubject ||
+        dialogue?.currentSubject ||
+        dialogue?.getActiveSubject?.() ||
+        "",
+        180,
+      );
+    };
+    const compactGoal = goal => {
+      if (!goal) return null;
+      let contextSimilarity = null;
+      try {
+        const anchors = [];
+        const addAnchor = candidate => {
+          if (candidate?.b && !anchors.includes(candidate)) anchors.push(candidate);
+        };
+        addAnchor(agent.ctxSDR);
+        addAnchor(agent.workingMemory?.contextSDR);
+        for (const explicitGoal of (goalManager?.goals || []).filter(item =>
+          item && !item.suspended && item.isExplicitUserTask === true && item.sdr
+        ).slice(0, 3)) {
+          addAnchor(explicitGoal.sdr);
+        }
+        if (goal.sdr && typeof goal.sdr.cosine === "function" && anchors.length) {
+          const value = Math.max(...anchors.map(anchor => goal.sdr.cosine(anchor)).filter(Number.isFinite));
+          contextSimilarity = Number.isFinite(value) ? Number(value.toFixed(4)) : null;
+        }
+      } catch {}
+      return {
+        id: safeValue(goal.id, 100),
+        description: safeValue(goal.desc, 240),
+        priority: Number.isFinite(goal.priority) ? Number(goal.priority.toFixed(4)) : null,
+        drive: safeValue(goal.drive, 100),
+        attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
+        suspended: goal.suspended === true,
+        explicitUserTask: goal.isExplicitUserTask === true,
+        contextSimilarity,
+      };
+    };
+    const currentGoalList = () => (goalManager?.goals || []).slice(0, 20).map(compactGoal);
+    const boundedPush = (list, item, limit = 1_000) => {
+      if (list.length >= limit) {
+        policy.droppedEvents++;
+        return;
+      }
+      list.push(item);
+    };
+    policy.hookAvailability = {
+      cognition: Boolean(cognition),
+      evaluatePolicy: typeof cognition?.rl?.evaluatePolicy === "function",
+      executeCognitiveTask: typeof cognition?._executeCognitiveTask === "function",
+      identifyLogicalGaps: typeof cognition?._identifyLogicalGaps === "function",
+      generateHypothesis: typeof cognition?._generateHypothesis === "function",
+      goalManager: Boolean(goalManager),
+      goalAdd: typeof goalManager?.addGoal === "function",
+      currentGoal: typeof goalManager?.getCurrentGoal === "function",
+      actionStream: typeof agent.actionStream?.stepActionStreamCycle === "function",
+    };
+
+    // Observe the actor-critic decision without changing the state or its scores.
+    if (policy.hookAvailability.evaluatePolicy) {
+      const rl = cognition.rl;
+      const originalEvaluatePolicy = rl.evaluatePolicy;
+      rl.evaluatePolicy = function(state, tasks, ...args) {
+        const selected = originalEvaluatePolicy.call(this, state, tasks, ...args);
+        boundedPush(policy.policyEvaluations, {
+          t: relativeTime(),
+          selectedType: safeValue(selected, 100),
+          state: {
+            curiosity: state?.curiosity ?? null,
+            boredom: state?.boredom ?? null,
+            coherence: state?.coherence ?? null,
+            entropy: state?.entropy ?? null,
+            stress: state?.stress ?? null,
+            energy: state?.energy ?? null,
+          },
+          activeSubject: activeSubject(),
+          activeGoals: currentGoalList(),
+          candidates: (tasks || []).map(task => ({
+            type: safeValue(task.type, 100),
+            score: Number.isFinite(task.score) ? Number(task.score.toFixed(4)) : null,
+            learnedScore: Number.isFinite(task.learnedScore) ? Number(task.learnedScore.toFixed(4)) : null,
+          })),
+        });
+        return selected;
+      };
+    }
+
+    // Record the task actually dispatched after policy evaluation.
+    if (policy.hookAvailability.executeCognitiveTask) {
+      const originalExecute = cognition._executeCognitiveTask;
+      cognition._executeCognitiveTask = function(task, ...args) {
+        boundedPush(policy.selectedTasks, {
+          t: relativeTime(),
+          type: safeValue(task?.type, 100),
+          score: Number.isFinite(task?.score) ? Number(task.score.toFixed(4)) : null,
+          learnedScore: Number.isFinite(task?.learnedScore) ? Number(task.learnedScore.toFixed(4)) : null,
+          state: {
+            curiosity: agent.curiosity ?? null,
+            boredom: agent.boredom ?? null,
+            coherence: agent.coherence ?? null,
+            entropy: agent.entropy ?? null,
+            stress: agent.stress ?? null,
+            energy: agent.energy ?? null,
+          },
+          activeSubject: activeSubject(),
+          activeGoals: currentGoalList(),
+          graphNodes: agent.graph?.nodes?.size ?? null,
+        });
+        return originalExecute.call(this, task, ...args);
+      };
+    }
+
+    // Record which gaps are scanned while preserving the original return value.
+    if (policy.hookAvailability.identifyLogicalGaps) {
+      const originalScan = cognition._identifyLogicalGaps;
+      cognition._identifyLogicalGaps = function(...args) {
+        const beforeIds = new Set((goalManager?.goals || []).map(goal => goal.id));
+        const before = {
+          t: relativeTime(),
+          activeSubject: activeSubject(),
+          curiosity: agent.curiosity ?? null,
+          boredom: agent.boredom ?? null,
+          graphNodes: agent.graph?.nodes?.size ?? null,
+          activeGoals: currentGoalList(),
+          activeNodeCount: agent.graph?.activeNodeSet?.size ?? 0,
+          contextPopcount: agent.ctxSDR?.b?.reduce?.((sum, word) => sum + (Number(word).toString(2).replace(/0/g, "").length), 0) ?? null,
+        };
+        const result = originalScan.apply(this, args);
+        const afterIds = new Set((goalManager?.goals || []).map(goal => goal.id));
+        before.immediateNewGoals = (goalManager?.goals || [])
+          .filter(goal => !beforeIds.has(goal.id))
+          .slice(0, 10)
+          .map(compactGoal);
+        boundedPush(policy.gapScans, before, 250);
+        return result;
+      };
+    }
+
+    // Hypothesis generation uses a random/active-node seed path; correlate it
+    // with the active task and record the graph/goal delta without changing it.
+    if (policy.hookAvailability.generateHypothesis) {
+      const originalGenerate = cognition._generateHypothesis;
+      cognition._generateHypothesis = function(...args) {
+        const beforeIds = new Set((goalManager?.goals || []).map(goal => goal.id));
+        const snapshot = {
+          t: relativeTime(),
+          activeSubject: activeSubject(),
+          curiosity: agent.curiosity ?? null,
+          boredom: agent.boredom ?? null,
+          activeGoals: currentGoalList(),
+          activeNodeCount: agent.graph?.activeNodeSet?.size ?? 0,
+          graphNodesBefore: agent.graph?.nodes?.size ?? null,
+        };
+        const result = originalGenerate.apply(this, args);
+        snapshot.graphNodesAfter = agent.graph?.nodes?.size ?? null;
+        snapshot.newGoals = (goalManager?.goals || [])
+          .filter(goal => !beforeIds.has(goal.id))
+          .slice(0, 10)
+          .map(compactGoal);
+        boundedPush(policy.hypothesisGenerations, snapshot, 250);
+        return result;
+      };
+    }
+
+    // Preserve actual goal-manager admission outcomes and semantic context score.
+    if (policy.hookAvailability.goalAdd) {
+      const originalAddGoal = goalManager.addGoal;
+      goalManager.addGoal = async function(...args) {
+        const description = typeof args[0] === "object"
+          ? args[0]?.desc || args[0]?.text || args[0]?.goal || JSON.stringify(args[0])
+          : args[0];
+        const beforeIds = new Set((this.goals || []).map(goal => goal.id));
+        const event = {
+          t: relativeTime(),
+          description: safeValue(description, 300),
+          priority: Number.isFinite(args[1]) ? args[1] : null,
+          drive: safeValue(
+            args[2] && typeof args[2] === "object" ? args[2].drive : args[5],
+            100,
+          ),
+          activeSubject: activeSubject(),
+          goalsBefore: currentGoalList(),
+          graphNodesBefore: agent.graph?.nodes?.size ?? null,
+        };
+        const result = await originalAddGoal.apply(this, args);
+        const added = (this.goals || []).filter(goal => !beforeIds.has(goal.id));
+        event.resultId = safeValue(result, 100);
+        event.admitted = Boolean(result) && added.some(goal => goal.id === result);
+        event.addedGoals = added.slice(0, 5).map(compactGoal);
+        event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
+        boundedPush(policy.goalAdmissions, event, 500);
+        return result;
+      };
+    }
+
+    // Observe the actual selected goal without making extra calls to it.
+    if (policy.hookAvailability.currentGoal) {
+      const originalCurrentGoal = goalManager.getCurrentGoal;
+      goalManager.getCurrentGoal = function(...args) {
+        const result = originalCurrentGoal.apply(this, args);
+        if (result) {
+          boundedPush(policy.currentGoalSelections, {
+            t: relativeTime(),
+            goal: compactGoal(result),
+            activeSubject: activeSubject(),
+            activeGoals: (this.goals || []).length,
+          }, 500);
+        }
+        return result;
+      };
+    }
+
+    // Correlate selected goal/tool execution outcomes with the policy/goal state.
+    if (policy.hookAvailability.actionStream) {
+      const stream = agent.actionStream;
+      const originalStep = stream.stepActionStreamCycle;
+      stream.stepActionStreamCycle = async function(...args) {
+        const event = {
+          t: relativeTime(),
+          activeSubject: activeSubject(),
+          activeGoals: currentGoalList(),
+          graphNodesBefore: agent.graph?.nodes?.size ?? null,
+          actionCountBefore: Number.isSafeInteger(this.totalActionsExecuted) ? this.totalActionsExecuted : null,
+        };
+        try {
+          const result = await originalStep.apply(this, args);
+          event.result = result && typeof result === "object" ? {
+            executed: result.executed ?? null,
+            deferred: result.deferred ?? null,
+            tool: safeValue(result.tool || result.toolName || result.action?.tool, 100),
+            goal: safeValue(result.goal || result.goalDesc, 240),
+            reason: safeValue(result.reason, 240),
+          } : safeValue(result, 240);
+          return result;
+        } catch (error) {
+          event.error = safeValue(error?.message || error, 300);
+          throw error;
+        } finally {
+          event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
+          event.actionCountAfter = Number.isSafeInteger(this.totalActionsExecuted) ? this.totalActionsExecuted : null;
+          boundedPush(policy.actionStreamOutcomes, event, 500);
+        }
+      };
+    }
 
     agent.bus.on("SYS_LOG", event => {
       if (!event) return;
@@ -493,6 +754,90 @@ try {
   const possessiveAssertionReply = repliesById["possessive-follow-up"] || "";
   const possessiveRecallReply = repliesById["possessive-fact-recall"] || "";
   const denialAssertionReply = repliesById["negative-assertion"] || "";
+
+  const logCounts = capture.sysLog.reduce((counts, event) => {
+    counts[event.type] = (counts[event.type] || 0) + 1;
+    return counts;
+  }, {});
+  const policyEvents = capture.cognitivePolicy.policyEvaluations;
+  const selectedTaskCounts = capture.cognitivePolicy.selectedTasks.reduce((counts, event) => {
+    counts[event.type] = (counts[event.type] || 0) + 1;
+    return counts;
+  }, {});
+  const selectedTaskRanks = policyEvents.map(event => {
+    const ordered = [...event.candidates].filter(candidate => Number.isFinite(candidate.score))
+      .sort((a, b) => b.score - a.score);
+    const rank = ordered.findIndex(candidate => candidate.type === event.selectedType);
+    return rank < 0 ? null : rank + 1;
+  }).filter(Number.isFinite);
+  const mean = values => values.length
+    ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4))
+    : null;
+  const activeGoalCounts = policyEvents.map(event => event.activeGoals.length);
+  const noGoalPolicyEvents = policyEvents.filter(event => event.activeGoals.length === 0);
+  const goalAdmissions = capture.cognitivePolicy.goalAdmissions;
+  const admittedGoals = goalAdmissions.filter(event => event.admitted);
+  const admittedGoalSimilarities = admittedGoals.flatMap(event =>
+    event.addedGoals.map(goal => goal.contextSimilarity).filter(Number.isFinite)
+  );
+  const lowResonanceAdmissions = admittedGoals.filter(event =>
+    event.addedGoals.some(goal =>
+      Number.isFinite(goal.contextSimilarity) && goal.contextSimilarity < 0.25
+    )
+  ).length;
+  const cognitivePolicySummary = {
+    policyEvaluationCount: policyEvents.length,
+    selectedTaskCounts,
+    selectionMeanScoreRank: mean(selectedTaskRanks),
+    selectedBestScoringCandidateRate: selectedTaskRanks.length
+      ? Number((selectedTaskRanks.filter(rank => rank === 1).length / selectedTaskRanks.length).toFixed(4))
+      : null,
+    noGoalPolicyEventCount: noGoalPolicyEvents.length,
+    noGoalSelectedTaskCounts: noGoalPolicyEvents.reduce((counts, event) => {
+      counts[event.selectedType] = (counts[event.selectedType] || 0) + 1;
+      return counts;
+    }, {}),
+    meanCuriosityAtSelection: mean(policyEvents.map(event => event.state.curiosity).filter(Number.isFinite)),
+    meanBoredomAtSelection: mean(policyEvents.map(event => event.state.boredom).filter(Number.isFinite)),
+    meanGoalCountAtSelection: mean(activeGoalCounts),
+    gapScanCount: capture.cognitivePolicy.gapScans.length,
+    hypothesisGenerationCount: capture.cognitivePolicy.hypothesisGenerations.length,
+    goalAdmissionAttempts: goalAdmissions.length,
+    admittedGoalCount: admittedGoals.length,
+    rejectedGoalCount: goalAdmissions.length - admittedGoals.length,
+    admittedGoalDriveCounts: admittedGoals.reduce((counts, event) => {
+      const key = event.drive || "(none)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
+    lowResonanceAdmissions,
+    gapGoalAdmissions: admittedGoals.filter(event =>
+      event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
+    ).length,
+    lowResonanceGapGoalAdmissions: admittedGoals.filter(event =>
+      event.addedGoals.some(goal =>
+        goal.drive === "internal_curiosity_gap" &&
+        Number.isFinite(goal.contextSimilarity) &&
+        goal.contextSimilarity < 0.25
+      )
+    ).length,
+    meanGapGoalContextSimilarity: mean(admittedGoals.flatMap(event =>
+      event.addedGoals
+        .filter(goal => goal.drive === "internal_curiosity_gap")
+        .map(goal => goal.contextSimilarity)
+        .filter(Number.isFinite)
+    )),
+    lowCuriosityGapScans: capture.cognitivePolicy.gapScans.filter(event =>
+      Number.isFinite(event.curiosity) && event.curiosity < 0.35
+    ).length,
+    actionStreamOutcomeCount: capture.cognitivePolicy.actionStreamOutcomes.length,
+    actionStreamExecutedCount: capture.cognitivePolicy.actionStreamOutcomes.filter(event =>
+      event.result?.executed === true
+    ).length,
+    hookAvailability: capture.cognitivePolicy.hookAvailability,
+    droppedEvents: capture.cognitivePolicy.droppedEvents,
+  };
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
       dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
@@ -523,13 +868,13 @@ try {
     retractedFactNotReasserted: !contains(retractedReply, "humidity in percent") &&
       /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
     unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
+    autonomousGapGoalsAreContextAligned:
+      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
+    lowCuriosityDoesNotTriggerGapScans:
+      cognitivePolicySummary.lowCuriosityGapScans === 0,
   };
   const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
 
-  const logCounts = capture.sysLog.reduce((counts, event) => {
-    counts[event.type] = (counts[event.type] || 0) + 1;
-    return counts;
-  }, {});
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const pendingVerification = capture.sysLog.filter(event => event.type === "VERIFY_PENDING");
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
@@ -561,6 +906,8 @@ try {
       qaAssessments: capture.qaAssessments,
       thoughtChainCount: thoughtChains.length,
       thoughtChainSamples: thoughtChains.slice(-20),
+      cognitivePolicy: capture.cognitivePolicy,
+      cognitivePolicySummary,
       verifyPendingCount: pendingVerification.length,
       internalSupportCount: supportEvents.length,
       internalRefutationCount: refutationEvents.length,
