@@ -95,3 +95,115 @@ jobs:
             artifacts/flywheel/live-cognitive-output-test.json
             live-preview.log
           if-no-files-found: warn
+
+  reflection-gate-ab:
+    needs: durable-archive-browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+    steps:
+      - name: Checkout exact PR base (baseline)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+
+      - name: Checkout PR head (candidate)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install baseline dependencies
+        run: npm ci --prefix baseline --no-audit --no-fund
+
+      - name: Install candidate dependencies
+        run: npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Install isolated Playwright runner into candidate
+        timeout-minutes: 3
+        run: npm install --prefix candidate --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        run: npm run build --prefix baseline
+
+      - name: Build candidate production bundle
+        run: npm run build --prefix candidate
+
+      - name: Start isolated baseline and candidate previews
+        run: |
+          npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pid
+          npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          const urls = ["http://127.0.0.1:4173/", "http://127.0.0.1:4174/"];
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            const statuses = await Promise.all(urls.map(async url => {
+              try { return (await fetch(url)).ok; } catch { return false; }
+            }));
+            if (statuses.every(Boolean)) {
+              console.log("Both exact production builds are serving from isolated local previews.");
+              process.exit(0);
+            }
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for baseline and candidate previews.");
+          NODE
+
+      - name: Five-minute real-browser baseline run
+        timeout-minutes: 18
+        working-directory: candidate
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          EXPECT_REFLECTION_GATE: "false"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/reflection-baseline.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Five-minute real-browser candidate run
+        timeout-minutes: 18
+        working-directory: candidate
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          EXPECT_REFLECTION_GATE: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/reflection-candidate.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Compare baseline and candidate outcomes
+        working-directory: candidate
+        env:
+          BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          REFLECTION_BASELINE_REPORT: artifacts/flywheel/reflection-baseline.json
+          REFLECTION_CANDIDATE_REPORT: artifacts/flywheel/reflection-candidate.json
+          REFLECTION_AB_REPORT: artifacts/flywheel/reflection-ab-comparison.json
+        run: node experiments/compare_reflection_gate_ab.mjs
+
+      - name: Upload both browser reports and A-B comparison
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reflection-admission-baseline-candidate-ab
+          path: |
+            candidate/artifacts/flywheel/reflection-baseline.json
+            candidate/artifacts/flywheel/reflection-candidate.json
+            candidate/artifacts/flywheel/reflection-ab-comparison.json
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn
