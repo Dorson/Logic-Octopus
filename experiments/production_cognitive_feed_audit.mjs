@@ -739,11 +739,12 @@ try {
       ),
     narrativeSummariesNeverReachTheSvoVerifier:
       liveFeed.qaAssessments.every((event) =>
-        !/^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\\b/i.test(event.assertion)
+        !/^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\b/i.test(event.assertion)
       ),
     qaTelemetryHasNoOverflow:
       liveFeed.channelOverflow?.AUTONOMOUS_QA_SKIPPED === 0 &&
-      liveFeed.channelOverflow?.AUTONOMOUS_QA_ASSESSED === 0,
+      liveFeed.channelOverflow?.AUTONOMOUS_QA_ASSESSED === 0 &&
+      liveFeed.channelOverflow?.SYS_LOG === 0,
     adjacencyAccessorsAvailable: liveFeed.scalarSeries.length > 0 &&
       liveFeed.scalarSeries.every((sample) =>
         sample.adjacencyDiagnostics?.hasMatrix === true &&
