@@ -1420,7 +1420,7 @@ export class KnowledgeManager {
           ).map(match => match.label);
           if (queriedLocator && locators.length > 0 && !locators.includes(queriedLocator)) {
             return {
-              text: `No — stored assertion records: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
+              text: `No — stored memory says: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
               subject: candidateSubject,
               verb: verifyVerb,
               object: queriedObject,
@@ -1432,7 +1432,7 @@ export class KnowledgeManager {
           }
           const locText = locators[0] ? ` in ${locators[0]}` : "";
           return {
-            text: `Yes — stored assertion: ${subjectText} ${verifyVerb} ${queriedObject}${locText}.`,
+            text: `Yes — stored memory says: ${subjectText} ${verifyVerb} ${queriedObject}${locText}.`,
             subject: candidateSubject,
             verb: verifyVerb,
             object: queriedObject,
