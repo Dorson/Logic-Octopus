@@ -158,3 +158,30 @@ test("the browser A/B harness requires legacy baseline QA and typed candidate sk
   assert.match(comparatorSource, /candidateDialogue\.qaSkippedSummaryCount, candidateDialogue\.thoughtChainCount/);
   assert.match(comparatorSource, /qaBoundaryValidated/);
 });
+
+
+test("typed SVO selection remains stable across 25,000 malformed candidate steps", () => {
+  const malformed = structuredClaim({
+    provenance: { kind: "structured-memory-claim", id: "" },
+  });
+  const steps = Array.from({ length: 25_000 }, () => ({
+    structuredProposition: malformed,
+  }));
+  steps.push({
+    structuredProposition: structuredClaim({
+      assertion: "The final sensor measures pressure.",
+      provenance: { kind: "structured-memory-claim", id: "claim-final" },
+    }),
+  });
+
+  const startedAt = Date.now();
+  const result = selectStructuredThoughtChainQACandidate(steps);
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(result.invalidCandidateCount, 25_000);
+  assert.equal(result.reason, null);
+  assert.equal(result.candidate?.assertion, "The final sensor measures pressure.");
+  assert.equal(result.candidate?.provenance.id, "claim-final");
+  assert.ok(elapsedMs < 5_000, `25,001-step selector scan took ${elapsedMs} ms`);
+  assert.equal(steps[0].structuredProposition.provenance.id, "");
+});
