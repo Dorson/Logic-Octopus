@@ -222,8 +222,11 @@ try {
     pendingOnlyWindowDoesNotRetainExpiredPositiveEvidence:
       browserReport.pendingState.sampleWindow === "100 / 100 (rolling)" &&
       browserReport.pendingState.evidenceBacked === "0 / 100 (0%)" &&
-      browserReport.pendingState.pendingOnly === undefined &&
-      browserReport.pendingState.statusMix.includes("Pending: 100"),
+      browserReport.pendingState.statusMix.includes("Ineligible parse: 0") &&
+      browserReport.pendingState.statusMix.includes("Retrieval mismatch: 0") &&
+      browserReport.pendingState.statusMix.includes("Internal consistency only: 0") &&
+      browserReport.pendingState.statusMix.includes("Pending: 100") &&
+      browserReport.pendingState.statusMix.includes("Other: 0"),
     boundedWindowHasExactlyOneHundredSamples:
       browserReport.pendingState.rollingWindowLength === 100,
     readOnlyPresentationDoesNotChangeCognitiveState:
