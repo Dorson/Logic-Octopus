@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Compare the unchanged main build with the pre-injection reflection-gate build.
- * Both JSON reports must come from the same Playwright harness and prompt set.
+ * Compare the exact main build with the candidate using the same interactive
+ * prompt set and five-minute Chromium workload. The candidate must preserve the
+ * reflection-gate behavior while changing narrative thought-chain QA handling.
  */
 import fs from "node:fs";
 import assert from "node:assert/strict";
@@ -105,8 +106,20 @@ function dialogueMetrics(report) {
     qualityPassCount: cleanCount(report.qualityPassCount),
     qualityCheckCount: cleanCount(report.qualityCheckCount),
     qaAssessmentCount: cleanCount(report.telemetry?.qaAssessmentCount),
+    qaSkippedSummaryCount: cleanCount(report.telemetry?.qaSkippedSummaryCount),
+    thoughtChainCount: cleanCount(report.telemetry?.thoughtChainCount),
+    qaCandidateDispositionCount: cleanCount(report.telemetry?.qaCandidateDispositionCount),
+    qaParseIneligibleCount: (report.telemetry?.qaAssessments || []).filter(item =>
+      item.parseEligible === false || item.verificationStatus === "INELIGIBLE_PARSE"
+    ).length,
+    qaRetrievalMismatchCount: (report.telemetry?.qaAssessments || []).filter(item =>
+      item.verificationStatus === "INTERNAL_RETRIEVAL_MISMATCH"
+    ).length,
     qaVerifiedCount: (report.telemetry?.qaAssessments || []).filter(item =>
       item.verified === true || item.verificationStatus === "VERIFIED"
+    ).length,
+    qaIndependentEvidenceCount: (report.telemetry?.qaAssessments || []).filter(item =>
+      item.independentEvidence === true
     ).length,
   };
 }
@@ -120,6 +133,44 @@ assert.equal(candidate.observationWindowMs, minimumObservationMs,
   "candidate must include the complete five-minute observation window");
 assert.equal(baseline.promptsSubmitted, 13, "baseline must submit all 13 turns");
 assert.equal(candidate.promptsSubmitted, 13, "candidate must submit all 13 turns");
+assert.equal(baseline.expectedNarrativeQASkip, false,
+  "baseline harness must declare legacy narrative QA as its expected behavior");
+assert.equal(candidate.expectedNarrativeQASkip, true,
+  "candidate harness must declare explicit narrative QA skipping as its expected behavior");
+
+const baselineDialogue = dialogueMetrics(baseline);
+const candidateDialogue = dialogueMetrics(candidate);
+
+assert.equal(baselineDialogue.thoughtChainCount > 0, true,
+  "baseline must complete thought chains during the observation window");
+assert.equal(baselineDialogue.qaAssessmentCount, baselineDialogue.thoughtChainCount,
+  "baseline must submit one legacy narrative QA assessment per thought chain");
+assert.equal(baselineDialogue.qaSkippedSummaryCount, 0,
+  "baseline must not emit the candidate-only skipped-summary event");
+assert.equal(
+  (baseline.telemetry?.qaAssessments || []).every(item =>
+    /^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\\b/i.test(item.assertion)
+  ),
+  true,
+  "baseline QA assessments must be the legacy narrative summaries"
+);
+
+assert.equal(candidateDialogue.thoughtChainCount > 0, true,
+  "candidate must complete thought chains during the observation window");
+assert.equal(candidateDialogue.qaAssessmentCount, 0,
+  "candidate must not submit narrative summaries to the SVO verifier");
+assert.equal(candidateDialogue.qaSkippedSummaryCount, candidateDialogue.thoughtChainCount,
+  "candidate must emit exactly one typed skip event per thought chain");
+assert.equal(candidateDialogue.qaCandidateDispositionCount, candidateDialogue.thoughtChainCount,
+  "every candidate thought chain must have exactly one QA disposition");
+assert.equal(candidateDialogue.qaVerifiedCount, 0,
+  "the source-type gate must not inflate verified results");
+assert.equal(candidateDialogue.qaIndependentEvidenceCount, 0,
+  "the source-type gate must not invent independent evidence");
+assert.ok(
+  candidateDialogue.qaSkippedSummaryCount > 0,
+  "candidate must demonstrate actual narrative summary skips"
+);
 assert.deepEqual(
   (baseline.promptSet || []).map(turn => [turn.id, turn.prompt, turn.kind]),
   (candidate.promptSet || []).map(turn => [turn.id, turn.prompt, turn.kind]),
@@ -169,7 +220,7 @@ const candidateInternalReflectionGoals = cleanCount(
 
 const report = {
   generatedAt: new Date().toISOString(),
-  comparison: "main-base versus pre-injection reflection-admission candidate",
+  comparison: "exact-main versus narrative-thought-chain-QA-boundary candidate",
   observationWindowMs: minimumObservationMs,
   samePromptSet: true,
   baseline: {
@@ -204,8 +255,18 @@ const report = {
     candidateHeldCandidateCount: candidateReflection.heldCandidateCount,
     candidateWeakAcceptedCandidateCount: candidateReflection.weakAcceptedCandidateCount,
     dialogueTurnDelta:
-      dialogueMetrics(candidate).turnsWithRenderedReply -
-      dialogueMetrics(baseline).turnsWithRenderedReply,
+      candidateDialogue.turnsWithRenderedReply -
+      baselineDialogue.turnsWithRenderedReply,
+    narrativeQaAssessmentDelta:
+      candidateDialogue.qaAssessmentCount - baselineDialogue.qaAssessmentCount,
+    skippedNarrativeSummaryDelta:
+      candidateDialogue.qaSkippedSummaryCount - baselineDialogue.qaSkippedSummaryCount,
+    parseIneligibleQaDelta:
+      candidateDialogue.qaParseIneligibleCount - baselineDialogue.qaParseIneligibleCount,
+    verifiedResultDelta:
+      candidateDialogue.qaVerifiedCount - baselineDialogue.qaVerifiedCount,
+    independentEvidenceDelta:
+      candidateDialogue.qaIndependentEvidenceCount - baselineDialogue.qaIndependentEvidenceCount,
   },
   acceptance: {
     samePrompts: true,
@@ -214,6 +275,15 @@ const report = {
     bothFiveMinuteRunsCompleted: true,
     bothBrowserRunsClean: true,
     commonDialogueChecksPassed: true,
+    baselineLegacyNarrativeQARecorded:
+      baselineDialogue.qaAssessmentCount === baselineDialogue.thoughtChainCount &&
+      baselineDialogue.qaSkippedSummaryCount === 0,
+    candidateNarrativeQASkipsComplete:
+      candidateDialogue.qaAssessmentCount === 0 &&
+      candidateDialogue.qaSkippedSummaryCount === candidateDialogue.thoughtChainCount,
+    candidateNoEvidenceInflation:
+      candidateDialogue.qaVerifiedCount === 0 &&
+      candidateDialogue.qaIndependentEvidenceCount === 0,
     candidateDecisionsComplete: candidateReflection.gateDecisionTelemetryComplete,
     atLeastOneCandidateHeld: candidateReflection.heldCandidateCount > 0,
     heldCandidatesDidNotMutateWorkingMemory:
