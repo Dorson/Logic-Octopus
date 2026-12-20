@@ -18,16 +18,14 @@ export const LatticeView = {
       const container = tb.parentElement.parentElement; // The scrollable container
 
       // 1. Select the globally highest-ranked eligible nodes with O(K) retained memory.
-      const currentNodes = typeof window !== "undefined" &&
-        window.Octopus?.graph?.nodes instanceof Map
-          ? window.Octopus.graph.nodes
-          : nodes;
+      const currentNodes = nodes;
       const graph = typeof window !== "undefined" ? window.Octopus?.graph : null;
       const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
       const sample = selectTopKNodeSample(currentNodes, {
         limit: 150,
         activeNodeIds: graph?.activeNodeSet,
       });
+      this.refreshCount = (this.refreshCount || 0) + 1;
       const endedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
       this.visibleNodes = sample.nodes;
       this.selectionStats = {
