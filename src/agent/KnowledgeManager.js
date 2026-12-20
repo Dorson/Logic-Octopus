@@ -553,7 +553,6 @@ export class KnowledgeManager {
       );
 
       const matchingObjectIds = [];
-      const qualifierIdsToRemove = [];
       const preservedQualifierIds = [];
       const idsToRemove = new Set();
 
@@ -616,7 +615,6 @@ export class KnowledgeManager {
         // and a location correction must preserve a stored measurement unit.
         const shouldReplaceQualifier = !fact.locator || qualifierType === fact.locatorType;
         if (shouldReplaceQualifier) {
-          qualifierIdsToRemove.push(targetId);
           idsToRemove.add(targetId);
         } else {
           preservedQualifierIds.push(targetId);
