@@ -90,7 +90,7 @@ test("GoalManager separates created goals from matching-goal adoption", async ()
 
 test("GoalManager reports completed proactive cooldown with remaining time", async (t) => {
   stubCompletionSideEffects(t);
-  const manager = new GoalManager(null);
+  const manager = new GoalManager({ coherence: 0.5, fitness: 0 });
   const description = "Catalog memory directory for active artifacts";
   try {
     await completeProactiveGoal(manager, description);
