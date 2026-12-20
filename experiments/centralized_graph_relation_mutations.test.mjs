@@ -95,7 +95,8 @@ test("updateNeighborRelation updates the label and generation without changing e
   assert.deepEqual(source.oRels, ["measures_unit:airflow", "connected_to"]);
   assert.equal(graph.relationVersion, before + 1);
 
-  assert.equal(graph.updateNeighborRelation(source, first.id, "measures_unit:airflow"), false);
+  assert.equal(graph.updateNeighborRelation(source, first.id, "measures_unit:airflow"), true,
+    "an existing edge with the requested relation remains a successful no-op");
   assert.equal(graph.relationVersion, before + 1);
   assert.equal(graph.updateNeighborRelation("missing-source", first.id, "other"), false);
 });
