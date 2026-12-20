@@ -71,12 +71,14 @@ export function buildReverseTypedRelationIndex(graph, {
       edgeCount: 0,
       indexedEntries: 0,
       graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
+      negativeStyles: REVERSE_INDEX_NEGATIVE_STYLES.slice(),
+      normalize,
     };
   }
 
   const allowedStyles = Array.isArray(negativeStyles)
-    ? negativeStyles
-    : REVERSE_INDEX_NEGATIVE_STYLES;
+    ? negativeStyles.slice()
+    : REVERSE_INDEX_NEGATIVE_STYLES.slice();
   const byRelation = new Map();
   let sourceNodeCount = 0;
   let edgeCount = 0;
@@ -89,10 +91,8 @@ export function buildReverseTypedRelationIndex(graph, {
     const ids = node.oIds || [];
     const names = node.oNames || [];
     const relations = node.oRels || [];
-    const edgeLimit = Math.min(ids.length, Math.max(names.length, relations.length));
-
-    for (let index = 0; index < edgeLimit; index++) {
-      const relation = normalize(relations[index] || "assoc");
+    for (let index = 0; index < ids.length; index++) {
+      const relation = normalize(relations[index]);
       if (!relation) continue;
 
       const target = nodes.get(ids[index]);
@@ -124,7 +124,15 @@ export function buildReverseTypedRelationIndex(graph, {
     edgeCount,
     indexedEntries,
     graphVersion: Number.isSafeInteger(graph?.version) ? graph.version : null,
+    negativeStyles: allowedStyles,
+    normalize,
   };
+}
+
+export function isReverseTypedRelationIndexCurrent(index, graph) {
+  return Number.isSafeInteger(index?.graphVersion) &&
+    Number.isSafeInteger(graph?.version) &&
+    index.graphVersion === graph.version;
 }
 
 export function getReverseSubjectCandidateIds(index, verbs, objectCandidates) {
@@ -136,17 +144,18 @@ export function getReverseSubjectCandidateIds(index, verbs, objectCandidates) {
     : new Set(objectCandidates);
 
   for (const verb of verbs) {
-    const relation = normalizeReverseIndexLabel(verb);
+    const normalize = index.normalize || normalizeReverseIndexLabel;
+    const relation = normalize(verb);
     if (!relation) continue;
 
     const positiveBuckets = index.byRelation.get(relation);
     for (const object of objects) {
-      const normalizedObject = normalizeReverseIndexLabel(object);
+      const normalizedObject = normalize(object);
       for (const id of positiveBuckets?.get(normalizedObject) || []) {
         result.add(id);
       }
 
-      for (const style of REVERSE_INDEX_NEGATIVE_STYLES) {
+      for (const style of index.negativeStyles || REVERSE_INDEX_NEGATIVE_STYLES) {
         const negativeBuckets = index.byRelation.get(`not_${style}_${relation}`);
         for (const id of negativeBuckets?.get(normalizedObject) || []) {
           result.add(id);
