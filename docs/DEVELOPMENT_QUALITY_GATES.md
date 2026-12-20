@@ -32,6 +32,8 @@ Before implementation, record:
 
 Prefer one coherent production change per PR. A test-only or diagnostic PR must say so and must not be presented as a production improvement.
 
+For the canonical stateful real-dialogue prompt pack, per-answer scoring rubric, edge-case scenario families, and step-by-step Q&A procedure, see [Dialogue and Q&A validation matrix](./QA_VALIDATION_MATRIX.md).
+
 ## 3. Quality matrix
 
 Use the rows that apply to the affected behavior. Mark non-applicable rows explicitly in the PR and explain why.
