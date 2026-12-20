@@ -639,10 +639,12 @@ try {
           origin: safeValue(event.origin, 80),
           source: safeValue(event.source, 80),
           target: safeValue(event.target, 80),
+          questionType: safeValue(event.questionType, 80),
           confidence: Number.isFinite(event.confidence) ? Number(event.confidence.toFixed(4)) : null,
           score: Number.isFinite(event.score) ? Number(event.score.toFixed(4)) : null,
           description: safeValue(event.description, 240),
           message: safeValue(event.message, 500),
+          answer: safeValue(event.answer, 500),
         }, 1_000);
       });
     }
