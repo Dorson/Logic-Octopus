@@ -22,6 +22,26 @@ const DIRECTIONAL_RELS = new Set([
 
 const GRAPH_ECC_FORMAT_VERSION = 2;
 
+function sameArrayContents(left, right) {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right)) {
+    return (!left || left.length === 0) && (!right || right.length === 0);
+  }
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function relationShapeChanged(previous, next) {
+  if (!previous || !next) return previous !== next;
+  return previous.lbl !== next.lbl ||
+    !sameArrayContents(previous.oIds, next.oIds) ||
+    !sameArrayContents(previous.oNames, next.oNames) ||
+    !sameArrayContents(previous.oRels, next.oRels);
+}
+
 export class GraphManager {
   constructor(bitIntel) {
     this.bitIntel = bitIntel;
@@ -37,6 +57,9 @@ export class GraphManager {
     this._isRebuildingLSH = false;
     this.activeNodeSet = new Set();
     this.version = 0;
+    // Dedicated generation for labels and outgoing relation topology. A future
+    // derived reverse index can use this separately from scalar-state changes.
+    this.relationVersion = 0;
     this.lshBuckets = (bitIntel && bitIntel.lsh) ? bitIntel.lsh : new LSHIndex(8, 8);
     this.edgeBloom = new Uint32Array(2048);
     this._levelStatsCache = null;
@@ -269,7 +292,10 @@ export class GraphManager {
   }
 
   setNode(id, node) {
-    const isNew = !this.nodes.has(id);
+    const previousNode = this.nodes.get(id) || null;
+    const isNew = !previousNode;
+    const relationChanged = isNew || relationShapeChanged(previousNode, node);
+    if (relationChanged) this.relationVersion++;
     if (isNew) {
       this.nodeIdToIndex.set(id, this.nodeIds.length);
       this.nodeIds.push(id);
@@ -432,7 +458,7 @@ export class GraphManager {
     return this.addNeighbor(uNode, vNode.id, vNode.lbl, relation);
   }
 
-  addNeighbor(node, targetId, targetLbl, relation = "assoc") {
+  addNeighbor(node, targetId, targetLbl, relation = "assoc", options = {}) {
     if (!node || !targetId || node.id === targetId) return false;
     if (!node.oIds) node.oIds = [];
     if (!node.oNames) node.oNames = [];
@@ -447,12 +473,14 @@ export class GraphManager {
         this.markDirty(node.id);
         this.markConflictDirty(node.id);
         this.version++;
+        this.relationVersion++;
         return true;
       }
       return false;
     }
 
-    if (node.oIds.length >= 28) return false;
+    const allowCapacityBypass = options?.allowCapacityBypass === true;
+    if (node.oIds.length >= 28 && !allowCapacityBypass) return false;
     node.oIds.push(targetId);
     node.oNames.push(targetLbl);
     node.oRels.push(relation);
@@ -460,12 +488,19 @@ export class GraphManager {
     this.markConflictDirty(node.id);
     this._bloomSet(node.id, targetId);
     this.version++;
+    this.relationVersion++;
     if (this.bitIntel && this.bitIntel.adjMatrix) {
-      if (DIRECTIONAL_RELS.has(relation)) {
-        this.bitIntel.adjMatrix.addDirectedEdge(node.id, targetId);
-      } else {
+      const adjacencyMode = options?.adjacencyMode ||
+        (DIRECTIONAL_RELS.has(relation) ? "directed" : "undirected");
+      if (adjacencyMode === "bidirectional-directed") {
+        this.bitIntel.adjMatrix.addDirectedEdge(node.id, targetId, true);
+        this.bitIntel.adjMatrix.addDirectedEdge(targetId, node.id, true);
+      } else if (adjacencyMode === "directed") {
+        this.bitIntel.adjMatrix.addDirectedEdge(node.id, targetId, true);
+      } else if (adjacencyMode === "undirected") {
         this.bitIntel.adjMatrix.addEdge(node.id, targetId);
       }
+      // "none" is used only when a caller owns a separate adjacency matrix.
     }
     this.updateTopKMask(node);
     return true;
@@ -530,7 +565,26 @@ export class GraphManager {
     return result.length > 0 ? result : node.oIds.map(id => this.nodes.get(id)).filter(Boolean);
   }
 
-  removeNeighbor(node, targetId) {
+  updateNeighborRelation(node, targetId, relation) {
+    const source = typeof node === "string" || typeof node === "number"
+      ? this.nodes.get(node)
+      : node;
+    if (!source || !targetId || !Array.isArray(source.oIds) || !Array.isArray(source.oRels)) {
+      return false;
+    }
+    const index = source.oIds.indexOf(targetId);
+    if (index < 0 || source.oRels[index] === relation) return false;
+    source.oRels[index] = relation;
+    this.markDirty(source.id);
+    this.markConflictDirty(source.id);
+    this.version++;
+    this.relationVersion++;
+    // Preserve the existing DeductionEngine upgrade behavior: changing the
+    // semantic label does not alter the already-established matrix topology.
+    return true;
+  }
+
+  removeNeighbor(node, targetId, options = {}) {
     if (!node || !targetId || !node.oIds) return false;
     const idx = node.oIds.indexOf(targetId);
     if (idx !== -1) {
@@ -547,8 +601,14 @@ export class GraphManager {
       this.markConflictDirty(node.id);
       this.updateTopKMask(node);
       this.version++;
-      if (this.bitIntel && this.bitIntel.adjMatrix && this.bitIntel.adjMatrix.removeEdge) {
-        this.bitIntel.adjMatrix.removeEdge(node.id, targetId);
+      this.relationVersion++;
+      if (this.bitIntel && this.bitIntel.adjMatrix) {
+        const matrixMode = options?.matrixMode || "undirected";
+        if (matrixMode === "directed") {
+          this.bitIntel.adjMatrix.removeDirectedEdge(node.id, targetId);
+        } else if (matrixMode === "undirected" && this.bitIntel.adjMatrix.removeEdge) {
+          this.bitIntel.adjMatrix.removeEdge(node.id, targetId);
+        }
       }
       return true;
     }
@@ -1310,6 +1370,7 @@ export class GraphManager {
   removeNode(id, suppressCacheClear = false) {
     if (!this.nodes.has(id)) return false;
     this.version++;
+    this.relationVersion++;
     const nodeToRemove = this.nodes.get(id);
     if (nodeToRemove) {
       if (nodeToRemove.flags & 32) bus.emit("SYS_AXIOM_DIRTY");
