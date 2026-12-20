@@ -1,0 +1,151 @@
+name: Autonomous selector relevance same-main A-A baseline
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "experiments/live_cognitive_output_test.mjs"
+      - "experiments/compare_autonomous_selector_baseline_runs.mjs"
+      - "experiments/selector_relevance_baseline_contract.test.mjs"
+      - ".github/workflows/autonomous-selector-relevance-baseline.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selector-relevance-aa-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selector-aa-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - name: Checkout diagnostic harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostics
+
+      - name: Checkout exact current-main build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: current-main
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install current-main locked dependencies
+        working-directory: current-main
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        working-directory: current-main
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        working-directory: current-main
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact current-main production bundle
+        working-directory: current-main
+        timeout-minutes: 5
+        run: npm run build
+
+      - name: Start isolated current-main production preview
+        working-directory: current-main
+        timeout-minutes: 2
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > selector-aa-preview.log 2>&1 &
+          echo $! > selector-aa-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("The exact current-main production preview is serving.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for current-main production preview.");
+          NODE
+
+      - name: Copy read-only diagnostic scripts into the exact main checkout
+        timeout-minutes: 1
+        run: |
+          cp diagnostics/experiments/live_cognitive_output_test.mjs current-main/experiments/
+          cp diagnostics/experiments/compare_autonomous_selector_baseline_runs.mjs current-main/experiments/
+
+      - name: Run A — five-minute current-main observation
+        working-directory: current-main
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: A
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-A.json
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_BUILD_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          mkdir -p artifacts/selector-relevance
+          echo "Starting fresh Chromium run A on exact current main."
+          node experiments/live_cognitive_output_test.mjs
+
+      - name: Run B — five-minute current-main observation (sequential after A)
+        working-directory: current-main
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: B
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-B.json
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_BUILD_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          echo "Run A completed. Starting fresh Chromium run B sequentially."
+          node experiments/live_cognitive_output_test.mjs
+
+      - name: Compare same-main A/A selector distributions
+        working-directory: current-main
+        timeout-minutes: 3
+        run: |
+          node experiments/compare_autonomous_selector_baseline_runs.mjs \
+            artifacts/selector-relevance/selector-relevance-run-A.json \
+            artifacts/selector-relevance/selector-relevance-run-B.json \
+            artifacts/selector-relevance/selector-relevance-aa-comparison.json
+
+      - name: Stop isolated preview
+        if: always()
+        working-directory: current-main
+        run: |
+          if [ -f selector-aa-preview.pid ]; then
+            kill "$(cat selector-aa-preview.pid)" 2>/dev/null || true
+          fi
+
+      - name: Upload selector relevance A-A reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: selector-relevance-current-main-aa
+          path: |
+            current-main/artifacts/selector-relevance/selector-relevance-run-A.json
+            current-main/artifacts/selector-relevance/selector-relevance-run-B.json
+            current-main/artifacts/selector-relevance/selector-relevance-aa-comparison.json
+            current-main/selector-aa-preview.log
+          if-no-files-found: warn
