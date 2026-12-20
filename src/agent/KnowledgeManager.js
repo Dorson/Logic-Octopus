@@ -1381,9 +1381,16 @@ export class KnowledgeManager {
         relationVersion,
         index,
         buildDurationMs: Math.max(0, now() - startedAt),
+        heapUsedBeforeBytes: heapBefore,
+        heapUsedAfterBytes: heapAfter,
         heapDeltaBytes: heapBefore !== null && heapAfter !== null
           ? heapAfter - heapBefore
           : null,
+        heapMeasurementStatus: heapBefore === null || heapAfter === null
+          ? "unavailable"
+          : heapAfter === heapBefore
+            ? "no-net-change-observed"
+            : "sampled-net-delta",
         lastQueryCandidateCount: 0,
         lastQueryGraphNodeCount: nodes.size,
         lastQueryIndexVersion: relationVersion,
@@ -1427,7 +1434,10 @@ export class KnowledgeManager {
       relationBucketCount: cache?.index?.relationBucketCount ?? 0,
       objectBucketCount: cache?.index?.objectBucketCount ?? 0,
       buildDurationMs: cache?.buildDurationMs ?? null,
+      heapUsedBeforeBytes: cache?.heapUsedBeforeBytes ?? null,
+      heapUsedAfterBytes: cache?.heapUsedAfterBytes ?? null,
       heapDeltaBytes: cache?.heapDeltaBytes ?? null,
+      heapMeasurementStatus: cache?.heapMeasurementStatus || "not-built",
       lastQueryCandidateCount: cache?.lastQueryCandidateCount ?? 0,
       lastQueryGraphNodeCount: cache?.lastQueryGraphNodeCount ?? 0,
       lastQueryIndexVersion: cache?.lastQueryIndexVersion ?? null,
