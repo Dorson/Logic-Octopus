@@ -14,6 +14,7 @@ import { vocabularyManager } from "../cognition/VocabularyManager.js";
 import { TopologicalRuleEngine } from "../cognition/TopologicalRuleEngine.js";
 import { semanticTensorPathEngine } from "../cognition/SemanticTensorPathEngine.js";
 import { compositionalQAEngine } from "../cognition/CompositionalQAEngine.js";
+import { selectStructuredThoughtChainQACandidate } from "./ThoughtChainQACandidate.js";
 import { dialecticAntiHallucinationEngine } from "../cognition/DialecticAntiHallucinationEngine.js";
 import { analogicalTensorFunctorEngine } from "../cognition/AnalogicalTensorFunctorEngine.js";
 import { longHorizonFlywheelEngine } from "../cognition/LongHorizonFlywheelEngine.js";
@@ -1539,19 +1540,47 @@ export class FocusedThoughtChainEngine {
       } catch (e) {}
     }
 
-    // 3c. Compositional QA: internal reconstruction assessment (not truth verification)
+    // 3c. Compositional QA: only explicit structured SVO claims are eligible.
+    // Narrative thought-chain conclusions are not propositions and must not be
+    // sent to the fail-closed SVO reconstruction verifier.
     if (this.agent?.qaEngine || compositionalQAEngine) {
       const qaEngine = this.agent?.qaEngine || compositionalQAEngine;
-      try {
-        const qaAssessment = qaEngine.autonomousVerifyAssertion(conclusionObj.conclusionText);
-        if (qaAssessment && qaAssessment.question) {
-          ThoughtLogger.log(
-            "COMPOSITION_QA",
-            `[Internal QA similarity: ${(qaAssessment.similarity * 100).toFixed(1)}%] "${qaAssessment.question}" ➔ "${qaAssessment.retrievedAnswer}" (Not independent evidence; latency: ${(qaAssessment.latencyMs * 1000).toFixed(0)} µs)`,
-            "cognition"
+      const qaCandidateSelection = selectStructuredThoughtChainQACandidate(
+        revisedSteps,
+        conclusionObj.conclusionText
+      );
+
+      if (qaCandidateSelection.candidate) {
+        try {
+          const qaAssessment = qaEngine.autonomousVerifyAssertion(
+            qaCandidateSelection.candidate.assertion
           );
-        }
-      } catch (e) {}
+          if (qaAssessment && qaAssessment.question) {
+            ThoughtLogger.log(
+              "COMPOSITION_QA",
+              `[Internal QA similarity: ${(qaAssessment.similarity * 100).toFixed(1)}%] "${qaAssessment.question}" ➔ "${qaAssessment.retrievedAnswer}" (Not independent evidence; latency: ${(qaAssessment.latencyMs * 1000).toFixed(0)} µs)`,
+              "cognition"
+            );
+          }
+        } catch (e) {}
+      } else {
+        const skipped = {
+          source: "FocusedThoughtChainEngine",
+          status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY",
+          candidateType: "NARRATIVE_THOUGHT_CHAIN_SUMMARY",
+          reason: qaCandidateSelection.reason,
+          invalidCandidateCount: qaCandidateSelection.invalidCandidateCount,
+          thoughtChainId: this.totalChainsFormulated,
+        };
+        try {
+          bus.emit("AUTONOMOUS_QA_SKIPPED", skipped);
+          bus.emit("SYS_LOG", {
+            type: "COMPOSITION_QA_SKIPPED",
+            msg: `Skipped SVO QA for narrative thought-chain summary (${skipped.reason}; no structured proposition supplied).`,
+            category: "cognition",
+          });
+        } catch (e) {}
+      }
     }
 
     // 3d. Epistemic Anti-Hallucination & Belnap Invariant Verification

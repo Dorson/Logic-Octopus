@@ -86,9 +86,17 @@ jobs:
         timeout-minutes: 14
         env:
           PAGES_URL: http://127.0.0.1:4173/
+          EXPECT_NARRATIVE_QA_SKIP: "true"
           COGNITIVE_OUTPUT_AUDIT_MS: "60000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/live-cognitive-output-test.json
         run: npm run test:live-cognitive-output
+      - name: Run read-only multi-channel audit on the candidate production build
+        timeout-minutes: 7
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_FEED_AUDIT_MS: "60000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/flywheel/production-cognitive-feed-audit.json
+        run: node experiments/production_cognitive_feed_audit.mjs
       - name: Upload memory lifecycle and live cognitive output reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
@@ -97,6 +105,7 @@ jobs:
           path: |
             artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
             artifacts/flywheel/live-cognitive-output-test.json
+            artifacts/flywheel/production-cognitive-feed-audit.json
             live-preview.log
           if-no-files-found: warn
 
@@ -175,6 +184,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "false"
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/reflection-baseline.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -185,6 +195,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4174/
           EXPECT_REFLECTION_GATE: "true"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/reflection-candidate.json
         run: node experiments/live_cognitive_output_test.mjs

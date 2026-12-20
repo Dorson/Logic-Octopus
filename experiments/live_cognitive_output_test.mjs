@@ -18,6 +18,7 @@ import { chromium } from "playwright";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
+const EXPECT_NARRATIVE_QA_SKIP = process.env.EXPECT_NARRATIVE_QA_SKIP === "true";
 const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
@@ -180,6 +181,7 @@ try {
       metrics: [],
       actionCounters: [],
       qaAssessments: [],
+      qaSkippedSummaries: [],
       cognitivePolicy: {
         policyEvaluations: [],
         selectedTasks: [],
@@ -197,6 +199,7 @@ try {
         metrics: 0,
         actionCounters: 0,
         qaAssessments: 0,
+        qaSkippedSummaries: 0,
       },
       initialActionCounters: {
         agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
@@ -543,6 +546,27 @@ try {
         independentEvidence: event.independentEvidence === true,
         verified: event.verified === true,
         similarity: Number.isFinite(event.similarity) ? Number(Number(event.similarity).toFixed(4)) : null,
+      });
+    });
+
+    agent.bus.on("AUTONOMOUS_QA_SKIPPED", event => {
+      if (!event) return;
+      if (capture.qaSkippedSummaries.length >= capture.maxEvents) {
+        capture.overflow.qaSkippedSummaries++;
+        return;
+      }
+      capture.qaSkippedSummaries.push({
+        t: relativeTime(),
+        source: safeValue(event.source, 100),
+        status: safeValue(event.status, 100),
+        candidateType: safeValue(event.candidateType, 100),
+        reason: safeValue(event.reason, 120),
+        invalidCandidateCount: Number.isSafeInteger(event.invalidCandidateCount)
+          ? event.invalidCandidateCount
+          : null,
+        thoughtChainId: Number.isSafeInteger(event.thoughtChainId)
+          ? event.thoughtChainId
+          : null,
       });
     });
 
@@ -912,6 +936,9 @@ try {
     hookAvailability: capture.cognitivePolicy.hookAvailability,
     droppedEvents: capture.cognitivePolicy.droppedEvents,
   };
+  const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
+  const qaCandidateDispositionCount =
+    capture.qaAssessments.length + capture.qaSkippedSummaries.length;
   const reflectionGateEvents = reflectionPreinjectionEvents.filter(
     event => typeof event.admitted === "boolean"
   );
@@ -954,6 +981,33 @@ try {
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
+    everyThoughtChainHasOneQaDisposition:
+      thoughtChains.length > 0 &&
+      qaCandidateDispositionCount === thoughtChains.length,
+    ...(EXPECT_NARRATIVE_QA_SKIP ? {
+      allCurrentThoughtChainsAreSkippedOutsideSvoQa:
+        capture.qaSkippedSummaries.length === thoughtChains.length &&
+        capture.qaAssessments.length === 0,
+      narrativeSummariesAreSkippedSeparately:
+        capture.qaSkippedSummaries.length === thoughtChains.length &&
+        capture.qaSkippedSummaries.every(event =>
+          event.status === "SKIPPED_NON_PROPOSITIONAL_SUMMARY" &&
+          event.candidateType === "NARRATIVE_THOUGHT_CHAIN_SUMMARY" &&
+          event.reason === "NO_STRUCTURED_SVO_PROPOSITION"
+        ),
+      narrativeSummariesNeverReachTheSvoVerifier:
+        capture.qaAssessments.every(event =>
+          !/^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\b/i.test(event.assertion)
+        ),
+    } : {
+      baselineRetainsOneNarrativeQaAssessmentPerThoughtChain:
+        capture.qaAssessments.length === thoughtChains.length &&
+        capture.qaSkippedSummaries.length === 0,
+      baselineQaInputsAreNarrativeSummaries:
+        capture.qaAssessments.every(event =>
+          /^(?:frontier exploration generated|internally supported hypothesis|candidate dialectic synthesis|internal model revision generated)\b/i.test(event.assertion)
+        ),
+    }),
     ...(EXPECT_REFLECTION_GATE ? {
       everyReflectionCandidateHasAnAdmissionDecision:
         reflectionGateEvents.length === reflectionPreinjectionEvents.length &&
@@ -979,7 +1033,6 @@ try {
   };
   const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
 
-  const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const pendingVerification = capture.sysLog.filter(event => event.type === "VERIFY_PENDING");
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
   const refutationEvents = capture.sysLog.filter(event => event.type === "INTERNAL_REFUTATION");
@@ -990,6 +1043,7 @@ try {
     bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
+    expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
     observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
     promptSet: turns,
@@ -1010,6 +1064,9 @@ try {
       actionCounterEvents: capture.actionCounters,
       qaAssessmentCount: capture.qaAssessments.length,
       qaAssessments: capture.qaAssessments,
+      qaSkippedSummaryCount: capture.qaSkippedSummaries.length,
+      qaSkippedSummaries: capture.qaSkippedSummaries,
+      qaCandidateDispositionCount,
       thoughtChainCount: thoughtChains.length,
       thoughtChainSamples: thoughtChains.slice(-20),
       cognitivePolicy: capture.cognitivePolicy,
@@ -1020,7 +1077,7 @@ try {
       internalRefutationCount: refutationEvents.length,
       sysLogTail: capture.sysLog.slice(-120),
       relevantCognitiveFeedSamples: capture.sysLog.filter(event =>
-        ["GOAL","ACT","OBS","WARN","VERIFY_PENDING","INTERNAL_SUPPORT","INTERNAL_REFUTATION","THK_CHAIN","EXPERIENCE","EPISTEMIC","META","MEM","GRAPH"].includes(event.type) ||
+        ["GOAL","ACT","OBS","WARN","VERIFY_PENDING","INTERNAL_SUPPORT","INTERNAL_REFUTATION","THK_CHAIN","COMPOSITION_QA_SKIPPED","EXPERIENCE","EPISTEMIC","META","MEM","GRAPH"].includes(event.type) ||
         /divergence|active goal|context drift|unverified|retrieval mismatch/i.test(event.msg)
       ).slice(-240),
       overflow: capture.overflow,
@@ -1050,7 +1107,10 @@ try {
     promptsSubmitted: report.promptsSubmitted,
     qualityChecks: report.qualityChecks,
     qualityPassCount,
+    expectedNarrativeQASkip: report.expectedNarrativeQASkip,
     thoughtChainCount: report.telemetry.thoughtChainCount,
+    qaAssessmentCount: report.telemetry.qaAssessmentCount,
+    qaSkippedSummaryCount: report.telemetry.qaSkippedSummaryCount,
     dialogueEventCount: report.telemetry.dialogueEventCount,
     pageErrors: pageErrors.length,
     consoleErrors: consoleErrors.length,

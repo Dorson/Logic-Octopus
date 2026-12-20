@@ -1,5 +1,11 @@
 export const MAX_QA_EVIDENCE_SAMPLES = 100;
 
+export function incrementQASkippedSummaryCount(count, event) {
+  const current = Number.isSafeInteger(count) ? Math.max(0, count) : 0;
+  if (event?.status !== "SKIPPED_NON_PROPOSITIONAL_SUMMARY") return current;
+  return current >= Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : current + 1;
+}
+
 function safeStatus(value) {
   return typeof value === "string" && value.trim()
     ? value.trim().toUpperCase()

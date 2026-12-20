@@ -5,10 +5,29 @@ import {
   MAX_QA_EVIDENCE_SAMPLES,
   appendQAAssessment,
   getAuthenticatedInquirySummary,
+  incrementQASkippedSummaryCount,
   getGoalContextResonance,
   normalizeQAAssessment,
   summarizeQAAssessments,
 } from "../src/ui/EpistemicDashboardMetrics.js";
+
+test("narrative-summary skips use a separate counter and never enter the QA sample denominator", () => {
+  const first = incrementQASkippedSummaryCount(0, {
+    status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY",
+    reason: "NO_STRUCTURED_SVO_PROPOSITION",
+  });
+  const ignored = incrementQASkippedSummaryCount(first, {
+    status: "INELIGIBLE_PARSE",
+  });
+  const bounded = incrementQASkippedSummaryCount(Number.MAX_SAFE_INTEGER, {
+    status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY",
+  });
+
+  assert.equal(first, 1);
+  assert.equal(ignored, 1);
+  assert.equal(bounded, Number.MAX_SAFE_INTEGER);
+  assert.equal(summarizeQAAssessments([]).sampleCount, 0);
+});
 
 test("missing QA telemetry remains an unavailable sample, not a zero-percent score", () => {
   const summary = summarizeQAAssessments([]);
@@ -209,4 +228,17 @@ test("epistemic dashboard rendering and metric helpers remain VFS-independent", 
   assert.doesNotMatch(renderer, /\b(?:write|append|delete|conditionalReplace|conditionalDelete)\s*\(/i);
   assert.doesNotMatch(helperSource, /from ["'][^"']*(?:vfs|indexeddb|memory)\.js["']/i);
   assert.doesNotMatch(helperSource, /\bVFS\s*\./);
+});
+
+
+test("dashboard exposes a separate skipped-narrative count without changing QA samples", async () => {
+  const [uiSource, htmlSource] = await Promise.all([
+    readFile(new URL("../src/UI.js", import.meta.url), "utf8"),
+    readFile(new URL("../index.html", import.meta.url), "utf8"),
+  ]);
+  assert.match(uiSource, /AUTONOMOUS_QA_SKIPPED/);
+  assert.match(uiSource, /incrementQASkippedSummaryCount/);
+  assert.match(uiSource, /ui-qa-skipped-count/);
+  assert.match(htmlSource, /Narrative summaries skipped \(not SVO QA\)/);
+  assert.match(htmlSource, /id="ui-qa-skipped-count"/);
 });

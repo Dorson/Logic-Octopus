@@ -27,7 +27,8 @@ try {
       window.Octopus?.bus &&
       typeof window.Octopus.bus.emit === "function" &&
       typeof window.UI?._updMetrics === "function" &&
-      window.UI?._qaEvidenceEventsBound === true
+      window.UI?._qaEvidenceEventsBound === true &&
+      window.UI?._qaSkippedSummaryEventsBound === true
     ),
     null,
     { timeout: 120_000 },
@@ -47,6 +48,7 @@ try {
     // Reset only the UI's own rolling presentation buffer, so the first state
     // exercises the no-telemetry case regardless of boot-time QA activity.
     ui._qaEvidenceWindow = [];
+    ui._qaSkippedSummaryCount = 0;
     const originalGetCurrentGoal = goalManager.getCurrentGoal;
     const originalDashboardGoal = ui._lastDashboardGoal;
     const contextGoal = {
@@ -90,6 +92,7 @@ try {
 
       const initialState = {
         sampleWindow: text("ui-qa-sample-count"),
+        skippedSummaryCount: text("ui-qa-skipped-count"),
         evidenceBacked: text("ui-qa-evidence-backed"),
         independentEvidence: text("ui-qa-independent-evidence"),
         verified: text("ui-qa-verified-count"),
@@ -98,6 +101,26 @@ try {
         goalContextResonance: text("ui-goal-context-resonance"),
         goalOrigin: text("ui-goal-origin"),
         authenticatedInquiries: text("ui-validated-inquiries"),
+      };
+
+      // Skipped narrative summaries are visible separately and must not enter
+      // the QA rolling sample denominator or evidence numerator.
+      for (let index = 0; index < 5; index++) {
+        agent.bus.emit("AUTONOMOUS_QA_SKIPPED", {
+          source: "FocusedThoughtChainEngine",
+          status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY",
+          candidateType: "NARRATIVE_THOUGHT_CHAIN_SUMMARY",
+          reason: "NO_STRUCTURED_SVO_PROPOSITION",
+          invalidCandidateCount: 0,
+          thoughtChainId: index + 1,
+        });
+      }
+      await waitForRender();
+
+      const skippedState = {
+        skippedSummaryCount: text("ui-qa-skipped-count"),
+        sampleWindow: text("ui-qa-sample-count"),
+        evidenceBacked: text("ui-qa-evidence-backed"),
       };
 
       for (let index = 0; index < 12; index++) {
@@ -125,6 +148,7 @@ try {
 
       const mixedState = {
         sampleWindow: text("ui-qa-sample-count"),
+        skippedSummaryCount: text("ui-qa-skipped-count"),
         evidenceBacked: text("ui-qa-evidence-backed"),
         independentEvidence: text("ui-qa-independent-evidence"),
         verified: text("ui-qa-verified-count"),
@@ -147,6 +171,7 @@ try {
 
       const positiveState = {
         sampleWindow: text("ui-qa-sample-count"),
+        skippedSummaryCount: text("ui-qa-skipped-count"),
         evidenceBacked: text("ui-qa-evidence-backed"),
         independentEvidence: text("ui-qa-independent-evidence"),
         verified: text("ui-qa-verified-count"),
@@ -169,6 +194,7 @@ try {
 
       const pendingState = {
         sampleWindow: text("ui-qa-sample-count"),
+        skippedSummaryCount: text("ui-qa-skipped-count"),
         evidenceBacked: text("ui-qa-evidence-backed"),
         independentEvidence: text("ui-qa-independent-evidence"),
         verified: text("ui-qa-verified-count"),
@@ -187,6 +213,7 @@ try {
 
       return {
         initialState,
+        skippedState,
         mixedState,
         positiveState,
         pendingState,
@@ -204,6 +231,16 @@ try {
     zeroSampleIsNotPresentedAsZeroPercent:
       browserReport.initialState.sampleWindow === "Awaiting QA assessments" &&
       browserReport.initialState.evidenceBacked === "Unavailable",
+    skippedSummaryCounterStartsAtZero:
+      browserReport.initialState.skippedSummaryCount === "0",
+    skippedNarrativesDisplaySeparatelyFromQASamples:
+      browserReport.skippedState.skippedSummaryCount === "5" &&
+      browserReport.skippedState.sampleWindow === "Awaiting QA assessments" &&
+      browserReport.skippedState.evidenceBacked === "Unavailable",
+    skippedCounterDoesNotChangeWhenQAEventsArrive:
+      browserReport.mixedState.skippedSummaryCount === "5" &&
+      browserReport.positiveState.skippedSummaryCount === "5" &&
+      browserReport.pendingState.skippedSummaryCount === "5",
     highCoherenceIsDisplayedSeparately:
       browserReport.mixedState.coherence === "98%" &&
       browserReport.mixedState.evidenceBacked === "0 / 15 (0%)",
@@ -253,6 +290,7 @@ try {
     passed: report.passed,
     assertions,
     initialState: browserReport.initialState,
+    skippedState: browserReport.skippedState,
     mixedState: browserReport.mixedState,
     positiveState: browserReport.positiveState,
     pendingState: browserReport.pendingState,
