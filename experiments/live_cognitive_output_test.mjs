@@ -1115,6 +1115,31 @@ try {
       return counts;
     }, {}),
     meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
+    selectorDecisionCount: capture.cognitivePolicy.selectorDecisions.length,
+    selectorBatchCount: capture.cognitivePolicy.selectorBatches.length,
+    selectorDivergenceSignalCount: capture.cognitivePolicy.divergenceSignals.length,
+    selectorProducerSelectionCounts: capture.cognitivePolicy.selectorDecisions.reduce((counts, event) => {
+      const key = event.selectedCandidate?.producer || "(no-provenance)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    selectorSourceSelectionCounts: capture.cognitivePolicy.selectorDecisions.reduce((counts, event) => {
+      const key = event.selectedCandidate?.source || "(no-provenance)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    selectorSelectionsWithoutActiveGoal: capture.cognitivePolicy.selectorDecisions.filter(event => !event.activeGoal).length,
+    selectorSelectionsWithoutTrustedTaskOwner: capture.cognitivePolicy.selectorDecisions.filter(event => !event.selectedTaskOwned).length,
+    selectorSelectionsMissingCandidateProvenance: capture.cognitivePolicy.selectorDecisions.filter(event => !event.selectedCandidate?.candidateId).length,
+    meanSelectedGoalAlignment: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.selectedCandidate?.goalAlignment).filter(Number.isFinite)),
+    meanSelectedCompositeScore: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.selectedCandidate?.compositeScore).filter(Number.isFinite)),
+    meanSelectedCuriosity: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.curiosity).filter(Number.isFinite)),
+    meanSelectedBoredom: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.boredom).filter(Number.isFinite)),
+    selectorHookAvailable: capture.cognitivePolicy.hookAvailability.selector === true,
     lowResonanceAdmissions,
     gapGoalAdmissions: admittedGoals.filter(event =>
       event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
@@ -1187,6 +1212,27 @@ try {
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
+    selectorDecisionInstrumentationCaptured:
+      capture.cognitivePolicy.hookAvailability.selector === true &&
+      capture.cognitivePolicy.hookAvailability.currentGoal === true &&
+      capture.cognitivePolicy.selectorDecisions.length > 0 &&
+      capture.cognitivePolicy.selectorBatches.length === capture.cognitivePolicy.selectorDecisions.length,
+    selectorDecisionProvenanceCaptured:
+      capture.cognitivePolicy.selectorDecisions
+        .filter(event => event.candidateCount > 0)
+        .length > 0 &&
+      capture.cognitivePolicy.selectorDecisions
+        .filter(event => event.candidateCount > 0)
+        .every(event =>
+          event.selectedCandidate?.candidateId &&
+          event.selectedCandidate?.producer &&
+          event.selectedCandidate?.source
+        ),
+    selectorInstrumentationDidNotDropEvents:
+      capture.cognitivePolicy.droppedEvents === 0 &&
+      capture.overflow.selectorBatches === 0 &&
+      capture.overflow.selectorDecisions === 0 &&
+      capture.overflow.divergenceSignals === 0,
     everyThoughtChainHasOneQaDisposition:
       thoughtChains.length > 0 &&
       qaCandidateDispositionCount === thoughtChains.length,
@@ -1315,6 +1361,12 @@ try {
     qualityPassCount,
     expectedNarrativeQASkip: report.expectedNarrativeQASkip,
     thoughtChainCount: report.telemetry.thoughtChainCount,
+    selectorDecisionCount: report.telemetry.cognitivePolicySummary.selectorDecisionCount,
+    selectorProducerSelectionCounts: report.telemetry.cognitivePolicySummary.selectorProducerSelectionCounts,
+    selectorSelectionsWithoutActiveGoal: report.telemetry.cognitivePolicySummary.selectorSelectionsWithoutActiveGoal,
+    selectorSelectionsWithoutTrustedTaskOwner: report.telemetry.cognitivePolicySummary.selectorSelectionsWithoutTrustedTaskOwner,
+    meanSelectedGoalAlignment: report.telemetry.cognitivePolicySummary.meanSelectedGoalAlignment,
+    selectorDivergenceSignalCount: report.telemetry.cognitivePolicySummary.selectorDivergenceSignalCount,
     qaAssessmentCount: report.telemetry.qaAssessmentCount,
     qaSkippedSummaryCount: report.telemetry.qaSkippedSummaryCount,
     dialogueEventCount: report.telemetry.dialogueEventCount,
