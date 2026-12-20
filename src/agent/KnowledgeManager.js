@@ -1386,6 +1386,8 @@ export class KnowledgeManager {
           : null,
         lastQueryCandidateCount: 0,
         lastQueryGraphNodeCount: nodes.size,
+        lastQueryIndexVersion: relationVersion,
+        lastQueryUsedCurrentIndex: false,
         lastQueryDurationMs: 0,
       };
       this._reverseSubjectIndexCache = entry;
@@ -1428,6 +1430,8 @@ export class KnowledgeManager {
       heapDeltaBytes: cache?.heapDeltaBytes ?? null,
       lastQueryCandidateCount: cache?.lastQueryCandidateCount ?? 0,
       lastQueryGraphNodeCount: cache?.lastQueryGraphNodeCount ?? 0,
+      lastQueryIndexVersion: cache?.lastQueryIndexVersion ?? null,
+      lastQueryUsedCurrentIndex: cache?.lastQueryUsedCurrentIndex === true,
       lastQueryCandidateRatio: cache?.lastQueryGraphNodeCount > 0
         ? cache.lastQueryCandidateCount / cache.lastQueryGraphNodeCount
         : null,
@@ -1763,6 +1767,14 @@ export class KnowledgeManager {
       const reverseIndexCache = this._getReverseSubjectIndex(graph, normalize);
       let subjectCandidates = graph.nodes.values();
       if (reverseIndexCache) {
+        // Record validity at the moment this query captures candidate IDs.
+        // Later byproduct cognition can mutate the graph after the answer has
+        // been computed; the diagnostics should distinguish that from a stale
+        // snapshot that was used to answer the query.
+        reverseIndexCache.lastQueryIndexVersion = reverseIndexCache.relationVersion;
+        reverseIndexCache.lastQueryUsedCurrentIndex =
+          graph.nodes === reverseIndexCache.nodes &&
+          graph.relationVersion === reverseIndexCache.relationVersion;
         const queryStartedAt = typeof performance !== "undefined" && typeof performance.now === "function"
           ? performance.now()
           : Date.now();
