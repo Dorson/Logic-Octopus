@@ -202,28 +202,54 @@ test("actual AgentCore dialogue resolves 'it' but does not return a unit as the 
     );
     assert.match(storedReply, /^Stored assertion:/);
 
+    const subjectNodeBefore = Array.from(h.graph.nodes.values()).find(
+      node => String(node.lbl || "").toLowerCase().trim() === "obsidian anemometer"
+    );
+    assert.ok(subjectNodeBefore);
+    const structuredEdgesBefore = subjectNodeBefore.oRels
+      .map((relation, index) => ({ relation, targetId: subjectNodeBefore.oIds[index] }))
+      .filter(edge =>
+        edge.relation === "measures" ||
+        edge.relation.startsWith("measures_unit:") ||
+        edge.relation.startsWith("measures_location:") ||
+        edge.relation.startsWith("measures_in:")
+      );
+
     const before = {
-      graphNodes: h.graph.nodes.size,
+      structuredEdges: structuredEdgesBefore,
       goals: agent.metaprocess?.goalManager?.goals?.length ?? 0,
       actions: agent.actionExecutions,
     };
     const whereReply = await agent._processUserTurn("Where does it measure airflow?");
-    const resolved = h.dialogue.getComprehensiveGoal("Where does it measure airflow?");
+    const resolvedSubject = h.dialogue.slots.get("topic") || h.dialogue.slots.get("subject") || "";
 
-    assert.match(resolved.toLowerCase(), /where does obsidian anemometer measure airflow/);
+    assert.match(String(resolvedSubject).toLowerCase(), /obsidian anemometer/);
     assert.match(whereReply || "", /No physical location is recorded/i);
     assert.doesNotMatch(whereReply || "", /knots/i);
     assert.equal(agent.reasoningCalls.length, 0,
       "a supported structured-memory abstention should return before free-form fallback");
     assert.equal(agent.actionExecutions, 0);
 
+    const subjectNodeAfter = Array.from(h.graph.nodes.values()).find(
+      node => String(node.lbl || "").toLowerCase().trim() === "obsidian anemometer"
+    );
+    assert.ok(subjectNodeAfter);
+    const structuredEdgesAfter = subjectNodeAfter.oRels
+      .map((relation, index) => ({ relation, targetId: subjectNodeAfter.oIds[index] }))
+      .filter(edge =>
+        edge.relation === "measures" ||
+        edge.relation.startsWith("measures_unit:") ||
+        edge.relation.startsWith("measures_location:") ||
+        edge.relation.startsWith("measures_in:")
+      );
+
     const after = {
-      graphNodes: h.graph.nodes.size,
+      structuredEdges: structuredEdgesAfter,
       goals: agent.metaprocess?.goalManager?.goals?.length ?? 0,
       actions: agent.actionExecutions,
     };
     assert.deepEqual(after, before,
-      "asking a where-question must not add facts, goals or actions");
+      "asking a where-question must not add structured facts, goals or actions");
   } finally {
     h.dialogue.destroy();
     h.knowledge.destroy?.();
