@@ -21,6 +21,7 @@ import {
   summarizeQAAssessments,
   getGoalContextResonance,
   getAuthenticatedInquirySummary,
+  incrementQASkippedSummaryCount,
 } from "./ui/EpistemicDashboardMetrics.js";
 
 export const UI = {
@@ -31,6 +32,16 @@ export const UI = {
   init() {
     this._pendingBatches = new Map();
     if (!Array.isArray(this._qaEvidenceWindow)) this._qaEvidenceWindow = [];
+    if (!Number.isSafeInteger(this._qaSkippedSummaryCount)) this._qaSkippedSummaryCount = 0;
+    if (!this._qaSkippedSummaryEventsBound) {
+      bus.on("AUTONOMOUS_QA_SKIPPED", (event) => {
+        const nextCount = incrementQASkippedSummaryCount(this._qaSkippedSummaryCount, event);
+        if (nextCount === this._qaSkippedSummaryCount) return;
+        this._qaSkippedSummaryCount = nextCount;
+        this._scheduleEpistemicDashboardRender();
+      });
+      this._qaSkippedSummaryEventsBound = true;
+    }
     if (!this._qaEvidenceEventsBound) {
       bus.on("AUTONOMOUS_QA_ASSESSED", (event) => {
         this._qaEvidenceWindow = appendQAAssessment(this._qaEvidenceWindow, event);
@@ -100,7 +111,9 @@ export const UI = {
     const $ = (id) => document.getElementById(id);
     const summary = summarizeQAAssessments(this._qaEvidenceWindow || []);
     const sampleEl = $("ui-qa-sample-count");
+    const skippedEl = $("ui-qa-skipped-count");
     const evidenceEl = $("ui-qa-evidence-backed");
+    if (skippedEl) skippedEl.textContent = String(this._qaSkippedSummaryCount || 0);
     const independentEl = $("ui-qa-independent-evidence");
     const verifiedEl = $("ui-qa-verified-count");
     const statusEl = $("ui-qa-status-mix");
