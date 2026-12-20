@@ -11,6 +11,10 @@ import { BitwiseAttention } from "../memory/BitwiseAttention.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
 import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
 import {
+  classifyStructuredQualifier,
+  STRUCTURED_QUALIFIER_TYPE,
+} from "../cognition/StructuredQualifier.js";
+import {
   INGEST_PROVENANCE,
   isTelemetryPayload,
   extractWorldFactsFromToolResult,
@@ -364,6 +368,10 @@ export class KnowledgeManager {
     const verb = normalize(parsed.verb);
     const object = normalize(parsed.object);
     const locator = normalize(parsed.locator);
+    const locatorPreposition = normalize(parsed.locatorPreposition);
+    const locatorType = locator
+      ? classifyStructuredQualifier(locator, locatorPreposition).type
+      : STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
     const polarity = negated ? "negative" : "positive";
     const relation = negated ? `not_${negated.style}_${verb}` : verb;
     const genericLabels = new Set([
@@ -422,7 +430,11 @@ export class KnowledgeManager {
       const locatorBundleLabel = `fact_locator:${object}|${locator}`;
       const locatorNode = graph.add(locatorBundleLabel, blf);
       if (locatorNode && locatorNode.id !== subjectNode.id) {
-        const locatorRelation = `${verb}_in:${object}`;
+        const locatorRelation = locatorType === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+          ? `${verb}_unit:${object}`
+          : locatorType === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+            ? `${verb}_location:${object}`
+            : `${verb}_in:${object}`;
         graph.addNeighbor(subjectNode, locatorNode.id, locatorNode.lbl, locatorRelation);
         relationStored = relationStored && hasEdge(subjectNode, locatorNode.id, locatorRelation);
       }
@@ -433,7 +445,7 @@ export class KnowledgeManager {
         const claimId = `fact:${subject}:${verb}:${polarity}:${object}${locator ? `@${locator}` : ""}`;
         try {
           this.agent.truthMaintenanceEngine.addAssumption(claimId, blf, null, {
-            subject, verb, object, locator, polarity, source: "structured"
+            subject, verb, object, locator, locatorType, locatorPreposition, polarity, source: "structured"
           });
         } catch (_) {}
       }
@@ -448,6 +460,8 @@ export class KnowledgeManager {
           verb,
           object,
           locator,
+          locatorType,
+          locatorPreposition,
           polarity,
           negationStyle: negated?.style || "",
           stored: true
@@ -490,6 +504,11 @@ export class KnowledgeManager {
       verb: normalize(parsed.verb),
       object: normalize(parsed.object),
       locator: normalize(parsed.locator),
+      locatorPreposition: normalize(parsed.locatorPreposition),
+      locatorType: classifyStructuredQualifier(
+        normalize(parsed.locator),
+        normalize(parsed.locatorPreposition)
+      ).type,
       polarity: negated ? "negative" : "positive",
       negationStyle: negated?.style || ""
     };
@@ -520,27 +539,106 @@ export class KnowledgeManager {
     const subjectId = Sys.hash(fact.subject);
     const subjectNode = graph.nodes.get(subjectId);
     const prevEntry = this._subjectConflicts.get(subjectId);
-    const prevKeys = new Set((prevEntry?.conflicts || []).map((c) => c.key));
+    const prevKeys = new Set((prevEntry?.conflicts || []).map((conflict) => conflict.key));
 
     if (subjectNode) {
-      const negativeRelations = new Set(
-        NEGATIVE_STYLES.map(style => `not_${style}_${fact.verb}`)
-      );
-      const idsToRemove = [];
+      const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+      const objectLabel = normalize(fact.object);
+      const bundlePrefix = normalize(`fact_locator:${fact.object}|`);
+      const objectIdsToRemove = new Set();
+      const qualifierIdsToRemove = new Set();
+      const preservedTargetQualifierIds = new Set();
+      const existingObjectIds = new Set();
+
       for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
-        const relation = String(subjectNode.oRels?.[index] || "assoc");
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        if (relation !== fact.verb) continue;
+        const target = graph.nodes.get(subjectNode.oIds[index]);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+        if (label) existingObjectIds.add(label);
+      }
+
+      const sameObjectExists = existingObjectIds.has(objectLabel);
+      const allowLegacyUnscopedLocator = sameObjectExists && existingObjectIds.size === 1;
+
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const targetId = subjectNode.oIds[index];
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        const target = graph.nodes.get(targetId);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+
+        // A correction supersedes prior negative bundles for this predicate.
         if (
-          relation === fact.verb ||
-          relation === `${fact.verb}_in` ||
-          relation.startsWith(`${fact.verb}_in:`) ||
-          negativeRelations.has(relation)
+          relation.startsWith("not_") &&
+          NEGATIVE_STYLES.some(style => relation.startsWith(`not_${style}_${fact.verb}`)) &&
+          label.startsWith("fact_negation:")
         ) {
-          idsToRemove.push(subjectNode.oIds[index]);
+          objectIdsToRemove.add(targetId);
+          continue;
+        }
+
+        let qualifierObject = "";
+        let qualifierValue = "";
+        let qualifierType = STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
+        const typedQualifier = relation.match(
+          new RegExp(`^${fact.verb}_(unit|location|in):(.+)$`)
+        );
+
+        if (typedQualifier) {
+          qualifierObject = normalize(typedQualifier[2]);
+          const prefix = normalize(`fact_locator:${qualifierObject}|`);
+          if (label.startsWith(prefix)) {
+            qualifierValue = label.slice(prefix.length);
+            qualifierType = typedQualifier[1] === "unit"
+              ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+              : typedQualifier[1] === "location"
+                ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+                : classifyStructuredQualifier(qualifierValue, "in").type;
+          }
+        } else if (relation === `${fact.verb}_in` && allowLegacyUnscopedLocator && label) {
+          qualifierObject = objectLabel;
+          qualifierValue = label.startsWith(bundlePrefix)
+            ? label.slice(bundlePrefix.length)
+            : label;
+          qualifierType = classifyStructuredQualifier(qualifierValue, "in").type;
+        }
+
+        if (!qualifierValue) continue;
+
+        // Qualifiers attached to a different object are part of the old object
+        // assertion being replaced. For the same object, only replace the
+        // matching semantic dimension; keep a unit when correcting a location,
+        // and keep a location when correcting a unit.
+        const removeQualifier = !sameObjectExists ||
+          qualifierObject !== objectLabel ||
+          !fact.locator ||
+          qualifierType === fact.locatorType;
+
+        if (removeQualifier) {
+          qualifierIdsToRemove.add(targetId);
+        } else if (qualifierObject === objectLabel) {
+          preservedTargetQualifierIds.add(targetId);
         }
       }
-      for (const targetId of idsToRemove) {
-        graph.removeNeighbor(subjectNode, targetId);
+
+      // Object corrections still replace competing object claims for this verb.
+      // Same-object negative corrections preserve the positive S-V-O edge only
+      // when a complementary positive qualifier remains after replacement.
+      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
+        const targetId = subjectNode.oIds[index];
+        const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+        if (relation !== fact.verb) continue;
+        const target = graph.nodes.get(targetId);
+        const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+        const preserveForComplement = fact.polarity === "negative" &&
+          label === objectLabel &&
+          preservedTargetQualifierIds.size > 0;
+        if (!preserveForComplement) objectIdsToRemove.add(targetId);
       }
+
+      for (const targetId of qualifierIdsToRemove) objectIdsToRemove.add(targetId);
+      for (const targetId of objectIdsToRemove) graph.removeNeighbor(subjectNode, targetId);
+
       if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
         delete subjectNode.scopedResolutions[fact.verb];
       }
@@ -548,19 +646,18 @@ export class KnowledgeManager {
       this._reconcileSubjectKeysInJTMS(prevKeys, subjectNode, fact.verb);
     }
 
-    let res = null;
+    let result = null;
     this._suppressMutationSync = true;
     try {
-      res = this.ingestStructuredAssertion(fact.source, blf);
+      result = this.ingestStructuredAssertion(fact.source, blf);
     } finally {
       this._suppressMutationSync = false;
     }
     if (subjectNode) {
       this._syncSubjectAfterMutation(subjectNode, prevKeys);
     }
-    return res;
+    return result;
   }
-
   /**
    * Removes one explicitly named positive or negative assertion.
    * @param {string} txt A Retract: or Withdraw: utterance
@@ -613,18 +710,31 @@ export class KnowledgeManager {
       if (relation === fact.verb && label === fact.object) {
         matchingObjectIds.push(targetId);
       }
+      const locatorBundlePrefix = normalize(`fact_locator:${fact.object}|`);
+      const locatorBundleValue = normalize(`fact_locator:${fact.object}|${fact.locator}`);
+      const typedQualifierRelation =
+        relation === `${fact.verb}_unit:${fact.object}` ||
+        relation === `${fact.verb}_location:${fact.object}` ||
+        relation === `${fact.verb}_in:${fact.object}`;
       if (
-        relation === `${fact.verb}_in:${fact.object}` &&
-        label === `fact_locator:${fact.object}|${fact.locator}`
+        typedQualifierRelation &&
+        label.startsWith(locatorBundlePrefix) &&
+        (!fact.locator || label === locatorBundleValue)
       ) {
         matchingLocatorIds.push(targetId);
-      } else if (relation === `${fact.verb}_in` && label === fact.locator) {
+      } else if (
+        relation === `${fact.verb}_in` &&
+        (!fact.locator || label === fact.locator)
+      ) {
         // Backward compatibility for facts saved before object-specific bundles.
         matchingLocatorIds.push(targetId);
       }
     }
 
-    if (matchingObjectIds.length === 0) {
+    if (
+      matchingObjectIds.length === 0 ||
+      (fact.polarity === "positive" && fact.locator && matchingLocatorIds.length === 0)
+    ) {
       return {
         retracted: false,
         subject: fact.subject,
@@ -636,7 +746,34 @@ export class KnowledgeManager {
       };
     }
 
-    for (const targetId of matchingObjectIds) graph.removeNeighbor(subjectNode, targetId);
+    const removedQualifierIds = new Set(matchingLocatorIds);
+    const objectQualifierPrefix = `fact_locator:${fact.object}|`;
+    const hasRemainingQualifier = (subjectNode.oIds || []).some((targetId, index) => {
+      if (removedQualifierIds.has(targetId)) return false;
+      const relation = normalize(subjectNode.oRels?.[index] || "assoc");
+      const target = graph.nodes.get(targetId);
+      const label = normalize(target?.lbl || subjectNode.oNames?.[index]);
+      const typedForObject =
+        relation === `${fact.verb}_unit:${fact.object}` ||
+        relation === `${fact.verb}_location:${fact.object}` ||
+        relation === `${fact.verb}_in:${fact.object}`;
+      if (typedForObject && label.startsWith(objectQualifierPrefix)) return true;
+
+      // Legacy unscoped locator edges are still supported. When retracting one
+      // value, preserve other values; when retracting the whole object, all were
+      // added to removedQualifierIds above.
+      if (relation !== `${fact.verb}_in`) return false;
+      if (label.startsWith(objectQualifierPrefix)) {
+        return !fact.locator || label !== normalize(`fact_locator:${fact.object}|${fact.locator}`);
+      }
+      return Boolean(fact.locator) && label !== normalize(fact.locator);
+    });
+
+    const objectIdsToRemove = fact.polarity === "negative" || !fact.locator || !hasRemainingQualifier
+      ? matchingObjectIds
+      : [];
+
+    for (const targetId of objectIdsToRemove) graph.removeNeighbor(subjectNode, targetId);
     for (const targetId of matchingLocatorIds) graph.removeNeighbor(subjectNode, targetId);
 
     if (subjectNode.scopedResolutions && subjectNode.scopedResolutions[fact.verb]) {
@@ -707,7 +844,11 @@ export class KnowledgeManager {
     const ensureVerb = (verb) => {
       let bucket = verbs.get(verb);
       if (!bucket) {
-        bucket = { posObjects: new Map(), negClaims: [] };
+        bucket = {
+          posObjects: new Map(),
+          posQualifierTypes: new Map(),
+          negClaims: [],
+        };
         verbs.set(verb, bucket);
       }
       return bucket;
@@ -747,18 +888,29 @@ export class KnowledgeManager {
         if (matched) continue;
       }
 
-      // Locator bundle: <verb>_in:<object> -> fact_locator:<object>|<locator>
-      const inColonIdx = rawRel.indexOf("_in:");
-      if (inColonIdx > 0) {
-        const verb = rawRel.slice(0, inColonIdx);
-        const obj = this._normalizeStructLabel(rawRel.slice(inColonIdx + 4));
+      // Typed qualifier bundles; _in remains the backward-compatible unknown/legacy relation.
+      const qualifierRelation = rawRel.match(/^([a-z][a-z0-9_-]*)_(unit|location|in):(.+)$/);
+      if (qualifierRelation) {
+        const [, verb, qualifierKind, obj] = qualifierRelation;
         const locPrefix = `fact_locator:${obj}|`;
         if (verb && obj && targetLabel.startsWith(locPrefix)) {
-          const loc = this._normalizeStructLabel(targetLabel.slice(locPrefix.length));
-          if (loc) {
+          const value = this._normalizeStructLabel(targetLabel.slice(locPrefix.length));
+          if (value) {
             const bucket = ensureVerb(verb);
             if (!bucket.posObjects.has(obj)) bucket.posObjects.set(obj, new Set());
-            bucket.posObjects.get(obj).add(loc);
+            bucket.posObjects.get(obj).add(value);
+
+            const qualifierType = qualifierKind === "unit"
+              ? STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+              : qualifierKind === "location"
+                ? STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+                : classifyStructuredQualifier(value, "in").type;
+            if (!bucket.posQualifierTypes.has(obj)) {
+              bucket.posQualifierTypes.set(obj, new Map());
+            }
+            const byType = bucket.posQualifierTypes.get(obj);
+            if (!byType.has(qualifierType)) byType.set(qualifierType, new Set());
+            byType.get(qualifierType).add(value);
           }
           continue;
         }
@@ -793,10 +945,18 @@ export class KnowledgeManager {
     return { subject, verbs };
   }
 
-  _buildVerbClaimSignature(posObjects, negClaims) {
+  _buildVerbClaimSignature(posObjects, negClaims, posQualifierTypes = new Map()) {
     const posParts = Array.from(posObjects.entries())
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([obj, locs]) => `${obj}@${Array.from(locs).sort().join(",")}`);
+      .map(([obj, values]) => {
+        const typeMap = posQualifierTypes.get(obj);
+        const typedParts = typeMap
+          ? Array.from(typeMap.entries())
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([type, locs]) => `${type}:${Array.from(locs).sort().join(",")}`)
+          : [`LEGACY:${Array.from(values).sort().join(",")}`];
+        return `${obj}@${typedParts.join("|")}`;
+      });
     const negParts = (negClaims || [])
       .map((n) => `${n.style}:${n.object}@${n.locator || ""}`)
       .sort();
@@ -830,9 +990,9 @@ export class KnowledgeManager {
     let locatorConflicts = 0;
 
     for (const [verb, bucket] of verbs.entries()) {
-      const { posObjects, negClaims } = bucket;
+      const { posObjects, posQualifierTypes, negClaims } = bucket;
       const scoped = this._getScopedResolution(subjectNode, subject, verb);
-      const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims);
+      const claimSignature = this._buildVerbClaimSignature(posObjects, negClaims, posQualifierTypes);
 
       // Context partitioning is metadata, not proof that a factual conflict vanished.
       // Keep it globally unresolved and annotate it until claim-level evidence resolves it.
@@ -885,14 +1045,23 @@ export class KnowledgeManager {
         });
       }
 
-      // 3. Competing locators/units on same (S, V, O)
+      // 3. Competing qualifiers on the same (S, V, O), checked per semantic type.
+      // One measurement unit and one physical location are complementary dimensions,
+      // not a conflict. Multiple distinct values within one type remain a conflict.
       for (const [obj, locs] of posObjects.entries()) {
-        if (locs.size > 1) {
+        const typeMap = posQualifierTypes?.get(obj);
+        const conflictGroups = typeMap
+          ? Array.from(typeMap.entries()).filter(([, values]) => values.size > 1)
+          : (locs.size > 1
+              ? [[STRUCTURED_QUALIFIER_TYPE.UNKNOWN, locs]]
+              : []);
+        for (const [qualifierType, values] of conflictGroups) {
           locatorConflicts++;
-          const sortedLocs = Array.from(locs).sort();
+          const sortedLocs = Array.from(values).sort();
           conflicts.push({
-            key: `${subject}::${verb}::locator::${obj}`,
+            key: `${subject}::${verb}::locator::${qualifierType}::${obj}`,
             kind: "locator",
+            qualifierType,
             subject,
             verb,
             object: obj,
@@ -1091,7 +1260,11 @@ export class KnowledgeManager {
         .map((c) => c.key)
     );
 
-    const claimSignature = this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims);
+    const claimSignature = this._buildVerbClaimSignature(
+      bucket.posObjects,
+      bucket.negClaims,
+      bucket.posQualifierTypes
+    );
     const thesisStmt = `${normSubj} ${normVerb} ${normObjA || Array.from(bucket.posObjects.keys())[0] || "state"}`;
     const antithesisStmt = bucket.negClaims.length > 0 && normObjA === normObjB
       ? `${normSubj} ${this._formatDenialPhrase(normVerb, bucket.negClaims[0].style)} ${normObjB}`
@@ -1185,6 +1358,54 @@ export class KnowledgeManager {
         const label = normalize(target?.lbl || names[index]);
         if (label && !matches.some(match => match.label === label)) {
           matches.push({ label, node: target || null });
+        }
+      }
+      return matches;
+    };
+
+    const findQualifierMatches = (node, targetVerb, targetObject, allowLegacyGeneric = false) => {
+      const prefix = `fact_locator:${targetObject}|`;
+      const definitions = [
+        {
+          relation: `${targetVerb}_unit:${targetObject}`,
+          type: STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT,
+        },
+        {
+          relation: `${targetVerb}_location:${targetObject}`,
+          type: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+        },
+        {
+          relation: `${targetVerb}_in:${targetObject}`,
+          type: null,
+        },
+      ];
+      const matches = [];
+      const seen = new Set();
+      for (const definition of definitions) {
+        for (const match of findNodeRelations(node, definition.relation)) {
+          const value = match.label.startsWith(prefix)
+            ? match.label.slice(prefix.length)
+            : match.label;
+          const type = definition.type || classifyStructuredQualifier(value, "in").type;
+          const key = `${type}\\u001f${value}`;
+          if (!value || seen.has(key)) continue;
+          seen.add(key);
+          matches.push({ label: value, type, node: match.node });
+        }
+      }
+
+      // Legacy unscoped locator edges are only safe to read when the predicate
+      // has exactly one object, matching the prior memory-compatibility rule.
+      if (matches.length === 0 && allowLegacyGeneric) {
+        for (const match of findNodeRelations(node, `${targetVerb}_in`)) {
+          const value = match.label.startsWith(prefix)
+            ? match.label.slice(prefix.length)
+            : match.label;
+          const type = classifyStructuredQualifier(value, "in").type;
+          const key = `${type}\\u001f${value}`;
+          if (!value || seen.has(key)) continue;
+          seen.add(key);
+          matches.push({ label: value, type, node: match.node });
         }
       }
       return matches;
@@ -1333,16 +1554,15 @@ export class KnowledgeManager {
         }
 
         if (posExact) {
-          const prefix = `fact_locator:${queriedObject}|`;
-          let locators = findNodeRelations(candidateNode, `${verifyVerb}_in:${queriedObject}`).map(m =>
-            m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
-          );
-          if (locators.length === 0 && allPos.length === 1) {
-            locators = findNodeRelations(candidateNode, `${verifyVerb}_in`).map(m => m.label);
-          }
+          const locators = findQualifierMatches(
+            candidateNode,
+            verifyVerb,
+            queriedObject,
+            allPos.length === 1
+          ).map(match => match.label);
           if (queriedLocator && locators.length > 0 && !locators.includes(queriedLocator)) {
             return {
-              text: `No — stored assertion records: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
+              text: `No — stored memory says: ${subjectText} ${verifyVerb} ${queriedObject} in ${locators[0]} (not ${queriedLocator}).`,
               subject: candidateSubject,
               verb: verifyVerb,
               object: queriedObject,
@@ -1354,7 +1574,7 @@ export class KnowledgeManager {
           }
           const locText = locators[0] ? ` in ${locators[0]}` : "";
           return {
-            text: `Yes — stored assertion: ${subjectText} ${verifyVerb} ${queriedObject}${locText}.`,
+            text: `Yes — stored memory says: ${subjectText} ${verifyVerb} ${queriedObject}${locText}.`,
             subject: candidateSubject,
             verb: verifyVerb,
             object: queriedObject,
@@ -1450,13 +1670,12 @@ export class KnowledgeManager {
           const posEdges = findNodeRelations(node, candVerb);
           for (const edge of posEdges) {
             if (!objectCandidates.has(edge.label)) continue;
-            const prefix = `fact_locator:${edge.label}|`;
-            let locators = findNodeRelations(node, `${candVerb}_in:${edge.label}`).map(m =>
-              m.label.startsWith(prefix) ? m.label.slice(prefix.length) : m.label
+            const qualifiers = findQualifierMatches(
+              node,
+              candVerb,
+              edge.label,
+              posEdges.length === 1
             );
-            if (locators.length === 0 && posEdges.length === 1) {
-              locators = findNodeRelations(node, `${candVerb}_in`).map(m => m.label);
-            }
             if (targetLocator && edge.label === targetObject && !locators.includes(targetLocator)) {
               continue;
             }
@@ -1466,7 +1685,8 @@ export class KnowledgeManager {
                 subjectText: subjText,
                 verb: candVerb,
                 object: edge.label,
-                locator: locators.length === 1 ? locators[0] : ""
+                qualifiers,
+                locator: qualifiers.length === 1 ? qualifiers[0].label : ""
               });
             }
           }
@@ -1507,13 +1727,24 @@ export class KnowledgeManager {
 
       if (positiveMatches.length === 1) {
         const match = positiveMatches[0];
-        const locText = match.locator ? ` in ${match.locator}` : "";
+        const qualifiers = match.qualifiers || [];
+        const unit = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT);
+        const location = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION);
+        const unknown = qualifiers.find(item => item.type === STRUCTURED_QUALIFIER_TYPE.UNKNOWN);
+        const qualifierText = qualifiers.length > 1
+          ? ` (${qualifiers.map(item => `${item.type.toLowerCase().replace(/_/g, " ")}: ${item.label}`).join("; ")})`
+          : qualifiers.length === 1
+            ? ` in ${qualifiers[0].label}`
+            : "";
         return {
-          text: `Stored assertion: ${match.subjectText} ${match.verb} ${match.object}${locText}.`,
+          text: `Stored memory says: ${match.subjectText} ${match.verb} ${match.object}${qualifierText}.`,
           subject: match.subject,
           verb: match.verb,
           object: match.object,
-          locator: match.locator,
+          locator: qualifiers.length === 1 ? qualifiers[0].label : "",
+          measurementUnit: unit?.label || "",
+          physicalLocation: location?.label || "",
+          untypedQualifier: unknown?.label || "",
           polarity: "positive",
           source: "structured-memory-subject"
         };
@@ -1635,9 +1866,28 @@ export class KnowledgeManager {
         };
       });
     }).filter(match => match.object);
+    const allNegativeMatches = negativeMatches.slice();
 
     if (query.targetRole === "LOCATOR" && requestedObject) {
-      negativeMatches = negativeMatches.filter(match => match.object === requestedObject);
+      negativeMatches = negativeMatches.filter(match =>
+        match.object === requestedObject &&
+        classifyStructuredQualifier(match.locator, "in").type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      const nonSpatialDenials = allNegativeMatches.filter(match =>
+        match.object === requestedObject &&
+        classifyStructuredQualifier(match.locator, "in").type !== STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      if (objectMatches.length === 0 && negativeMatches.length === 0 && nonSpatialDenials.length > 0) {
+        return {
+          text: `No physical location is recorded for ${subjectText} ${verb} ${requestedObject}. The stored denial contains no typed physical-location qualifier.`,
+          subject,
+          verb,
+          object: requestedObject,
+          locator: "",
+          missingPhysicalLocation: true,
+          source: "structured-memory-missing-physical-location"
+        };
+      }
     }
 
     if (
@@ -1649,7 +1899,11 @@ export class KnowledgeManager {
       if (scoped) {
         const { verbs } = this._collectVerbClaimsForNode(subjectNode, graph);
         const bucket = verbs.get(verb);
-        if (bucket && this._buildVerbClaimSignature(bucket.posObjects, bucket.negClaims) === scoped.claimSignature) {
+        if (bucket && this._buildVerbClaimSignature(
+          bucket.posObjects,
+          bucket.negClaims,
+          bucket.posQualifierTypes
+        ) === scoped.claimSignature) {
           return {
             text: `Reconciled context-scoped assertions for ${subjectText} ${verb}: ${scoped.thesisObject} [${scoped.thesisContext}]; ${scoped.antithesisObject} [${scoped.antithesisContext}].`,
             subject,
@@ -1700,63 +1954,114 @@ export class KnowledgeManager {
     if (objectMatches.length === 0) return null;
     const objectMatch = objectMatches[0];
 
-    // New memories bind the locator to the specific object using a fact bundle.
-    // Older persisted memories used a generic subject -> unit edge, which is
-    // still readable when it is unambiguous and belongs to a single object.
-    const bundleRelation = `${verb}_in:${objectMatch.label}`;
-    const bundleMatches = findRelations(bundleRelation);
-    const parseBundleLocator = match => {
-      const prefix = `fact_locator:${objectMatch.label}|`;
-      return match.label.startsWith(prefix)
-        ? match.label.slice(prefix.length)
-        : match.label;
-    };
+    const qualifierMatches = findQualifierMatches(
+      subjectNode,
+      verb,
+      objectMatch.label,
+      allObjectMatches.length === 1
+    );
 
-    let locatorMatches = bundleMatches.map(match => ({
-      ...match,
-      label: parseBundleLocator(match)
-    }));
-
-    if (locatorMatches.length === 0 && allObjectMatches.length === 1) {
-      // Legacy generic locator edges are only safe to read when the predicate
-      // has a single object claim. With multiple objects, an unpaired legacy
-      // edge could belong to a different object, so do not cross-assign it.
-      locatorMatches = findRelations(`${verb}_in`);
+    if (query.targetRole === "LOCATOR") {
+      const physicalLocations = qualifierMatches.filter(match =>
+        match.type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      if (physicalLocations.length > 1) {
+        const values = physicalLocations.map(match => match.label).slice(0, 5);
+        return {
+          text: `I have conflicting stored physical locations for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
+          subject,
+          verb,
+          object: objectMatch.label,
+          locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+          candidates: values,
+          source: "structured-memory-location-conflict",
+          conflict: true
+        };
+      }
+      if (physicalLocations.length === 0) {
+        return {
+          text: `No physical location is recorded for the assertion: ${subjectText} ${verb} ${objectMatch.label}.`,
+          subject,
+          verb,
+          object: objectMatch.label,
+          locator: "",
+          locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+          source: "structured-memory-missing-physical-location",
+          missingPhysicalLocation: true
+        };
+      }
+      const physicalLocation = physicalLocations[0];
+      return {
+        text: `Stored memory says: ${subjectText} ${verb} ${objectMatch.label} in ${physicalLocation.label}.`,
+        subject,
+        verb,
+        object: objectMatch.label,
+        locator: physicalLocation.label,
+        locatorType: STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION,
+        polarity: "positive",
+        source: "structured-memory-physical-location"
+      };
     }
 
-    if (locatorMatches.length > 1) {
-      const values = locatorMatches.map(match => match.label).slice(0, 5);
+    const qualifierGroups = new Map();
+    for (const match of qualifierMatches) {
+      if (!qualifierGroups.has(match.type)) qualifierGroups.set(match.type, []);
+      if (!qualifierGroups.get(match.type).some(item => item.label === match.label)) {
+        qualifierGroups.get(match.type).push(match);
+      }
+    }
+
+    const conflictingGroups = Array.from(qualifierGroups.entries())
+      .filter(([, values]) => values.length > 1);
+    if (conflictingGroups.length > 0) {
+      const [conflictingType, conflictingValues] = conflictingGroups[0];
+      const categoryLabel = conflictingType === STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT
+        ? "measurement units"
+        : conflictingType === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+          ? "physical locations"
+          : "untyped qualifiers";
+      const values = conflictingValues.map(match => match.label).slice(0, 5);
       return {
-        text: `I have conflicting stored units or locations for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
+        text: `I have conflicting stored ${categoryLabel} for ${subjectText} ${verb} ${objectMatch.label}: ${values.join("; ")}. Please clarify which is current.`,
         subject,
         verb,
         object: objectMatch.label,
         candidates: values,
-        source: "structured-memory-conflict",
+        qualifierType: conflictingType,
+        source: "structured-memory-qualifier-conflict",
         conflict: true
       };
     }
 
-    const locatorMatch = locatorMatches[0] || null;
-    const locatorText = locatorMatch ? ` in ${locatorMatch.label}` : "";
-    if (query.targetRole === "LOCATOR" && !locatorMatch) {
-      return {
-        text: `No recorded unit or location is stored for the assertion: ${subjectText} ${verb} ${objectMatch.label}.`,
-        subject,
-        verb,
-        object: objectMatch.label,
-        locator: "",
-        source: "structured-memory-missing-locator",
-        missingLocator: true
-      };
+    const unitMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT)?.[0] || null;
+    const locationMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION)?.[0] || null;
+    const unknownMatch = qualifierGroups.get(STRUCTURED_QUALIFIER_TYPE.UNKNOWN)?.[0] || null;
+    const qualifierValues = [];
+    if (unitMatch) qualifierValues.push(`measurement unit: ${unitMatch.label}`);
+    if (locationMatch) qualifierValues.push(`physical location: ${locationMatch.label}`);
+    if (unknownMatch) qualifierValues.push(`untyped qualifier: ${unknownMatch.label}`);
+
+    let qualifierText = "";
+    if (qualifierValues.length === 1) {
+      const singleMatch = unitMatch || locationMatch || unknownMatch;
+      qualifierText = ` in ${singleMatch.label}`;
+    } else if (qualifierValues.length > 1) {
+      qualifierText = ` (${qualifierValues.join("; ")})`;
     }
 
     return {
-      text: `Stored assertion: ${subjectText} ${verb} ${objectMatch.label}${locatorText}.`,
+      text: `Stored memory says: ${subjectText} ${verb} ${objectMatch.label}${qualifierText}.`,
       subject,
       verb,
       object: objectMatch.label,
-      locator: locatorMatch?.label || "",
+      locator: qualifierValues.length === 1
+        ? (unitMatch || locationMatch || unknownMatch)?.label || ""
+        : "",
+      locatorType: qualifierValues.length === 1
+        ? (unitMatch || locationMatch || unknownMatch)?.type || STRUCTURED_QUALIFIER_TYPE.UNKNOWN
+        : "",
+      measurementUnit: unitMatch?.label || "",
+      physicalLocation: locationMatch?.label || "",
       polarity: "positive",
       source: "structured-memory"
     };

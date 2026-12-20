@@ -34,11 +34,13 @@ const COMMON_VERBS = new Set([
 
 const COMMON_HELPERS = new Set([
   "the", "a", "an", "and", "or", "in", "on", "at", "by", "for", "with", "from", "to",
-  "across", "during", "of", "within", "between", "through", "into", "onto"
+  "across", "during", "of", "within", "between", "through", "into", "onto",
+  "inside", "outside", "near", "beside", "under", "above", "below", "around"
 ]);
 
 const COMMON_LOCATIVE_PREPS = new Set([
-  "across", "in", "on", "at", "through", "within", "during", "between", "into", "onto", "from"
+  "across", "in", "on", "at", "through", "within", "during", "between", "into", "onto",
+  "inside", "outside", "near", "beside", "under", "above", "below", "around", "from"
 ]);
 
 export class BitwiseGrammarClassifier {
@@ -60,6 +62,7 @@ export class BitwiseGrammarClassifier {
         object: "context",
         modifier: "",
         locator: "",
+        locatorPreposition: "",
         tokens: []
       };
     }
@@ -76,6 +79,7 @@ export class BitwiseGrammarClassifier {
             object: inverted.object || "context",
             modifier: "",
             locator: inverted.locator || "",
+            locatorPreposition: inverted.locatorPreposition || "",
             tokens: []
           };
         }
@@ -95,6 +99,7 @@ export class BitwiseGrammarClassifier {
     const objectParts = [];
     const modifierParts = [];
     const locatorParts = [];
+    let locatorPreposition = "";
 
     let foundVerb = false;
     let foundLocative = false;
@@ -105,8 +110,11 @@ export class BitwiseGrammarClassifier {
 
       // Check helper words
       if (COMMON_HELPERS.has(lower)) {
-        if (COMMON_LOCATIVE_PREPS.has(lower)) {
+        // Only a locative preposition after the predicate starts the trailing
+        // qualifier slot. A pre-verbal "in the ..." phrase remains part of the subject.
+        if (foundVerb && COMMON_LOCATIVE_PREPS.has(lower) && !foundLocative) {
           foundLocative = true;
+          locatorPreposition = lower;
         }
         parsedTokens.push({ word, role: GRAMMAR_ROLES.HELPER, confidence: 0.95 });
         continue;
@@ -158,6 +166,7 @@ export class BitwiseGrammarClassifier {
       object: objectParts.join(" ") || "context",
       modifier: modifierParts.join(" "),
       locator: locatorParts.join(" "),
+      locatorPreposition,
       tokens: parsedTokens
     };
 
