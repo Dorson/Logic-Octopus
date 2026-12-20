@@ -118,7 +118,7 @@ test("same-main A/A comparison allows stochastic counts to differ", () => {
 test("A/A comparison rejects different build SHAs and incomplete candidate provenance", () => {
   const runA = makeRun("A");
   const differentBuild = makeRun("B", { buildSha: "different-sha" });
-  assert.throws(() => compareSelectorRuns(runA, differentBuild), /same main build SHA/);
+  assert.throws(() => compareSelectorRuns(runA, differentBuild), /exact main build SHA/);
 
   const missingProvenance = makeRun("B");
   missingProvenance.telemetry.cognitivePolicy.selectorDecisions[0].selectedCandidate.producer = null;
