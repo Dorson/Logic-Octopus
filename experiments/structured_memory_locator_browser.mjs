@@ -159,11 +159,8 @@ async function runBuild(label, url) {
       });
     }
 
-    const storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
-
-    // Pause only the autonomous action scheduler during the measured question.
-    // Wait for any already-started action to finish first, so a background tool
-    // execution cannot be misattributed to the user's read-only recall turn.
+    // Freeze only autonomous scheduling for this controlled dialogue run.
+    // User turns and the real KnowledgeManager answer path remain active.
     await page.waitForFunction(
       () => window.Octopus?.actionStream?._isExecutingStream === false,
       null,
@@ -175,11 +172,23 @@ async function runBuild(label, url) {
     }));
     await page.evaluate(() => { window.isPaused = true; });
 
+    let storedAcknowledgement;
     let beforeWhere;
     let unitOnlyWhere;
     let afterWhere;
     let resolvedPronoun;
+    let unitRecall;
+    let subjectUnitRecall;
+    let reverseIndexAfterFirstSubjectQuery;
+    let repeatedSubjectUnitRecall;
+    let reverseIndexAfterCacheHit;
+    let locationAcknowledgement;
+    let reverseIndexAfterRelationMutation;
+    let positiveLocation;
+    let subjectLocationRecall;
+    let reverseIndexAfterRebuild;
     try {
+      storedAcknowledgement = await sendTurn(turns[0], "unit-assertion");
       beforeWhere = await snapshot();
       unitOnlyWhere = await sendTurn(turns[1], "unit-only-where");
       afterWhere = await snapshot();
@@ -187,33 +196,33 @@ async function runBuild(label, url) {
         String(window.Octopus?.dialogue?.slots?.get("topic") ||
           window.Octopus?.dialogue?.slots?.get("subject") || "")
       );
+
+      unitRecall = await sendTurn(turns[2], "unit-recall");
+      subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+      reverseIndexAfterFirstSubjectQuery = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+
+      repeatedSubjectUnitRecall = await sendTurn(turns[4], "subject-unit-recall-repeat");
+      reverseIndexAfterCacheHit = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+
+      locationAcknowledgement = await sendTurn(turns[5], "location-assertion");
+      reverseIndexAfterRelationMutation = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
+      positiveLocation = await sendTurn(turns[6], "positive-location-where");
+      subjectLocationRecall = await sendTurn(turns[7], "subject-location-recall");
+      reverseIndexAfterRebuild = await page.evaluate(() =>
+        window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
+      );
     } finally {
       await page.evaluate(state => {
         if (state.hadOwnValue) window.isPaused = state.value;
         else delete window.isPaused;
       }, pauseState);
     }
-
-    const unitRecall = await sendTurn(turns[2], "unit-recall");
-    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
-    const reverseIndexAfterFirstSubjectQuery = await page.evaluate(() =>
-      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
-    );
-
-    const repeatedSubjectUnitRecall = await sendTurn(turns[4], "subject-unit-recall-repeat");
-    const reverseIndexAfterCacheHit = await page.evaluate(() =>
-      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
-    );
-
-    const locationAcknowledgement = await sendTurn(turns[5], "location-assertion");
-    const reverseIndexAfterRelationMutation = await page.evaluate(() =>
-      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
-    );
-    const positiveLocation = await sendTurn(turns[6], "positive-location-where");
-    const subjectLocationRecall = await sendTurn(turns[7], "subject-location-recall");
-    const reverseIndexAfterRebuild = await page.evaluate(() =>
-      window.Octopus?.knowledge?.getReverseSubjectIndexDiagnostics?.() || null
-    );
 
     return {
       label,
