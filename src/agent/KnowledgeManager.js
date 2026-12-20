@@ -1712,9 +1712,28 @@ export class KnowledgeManager {
         };
       });
     }).filter(match => match.object);
+    const allNegativeMatches = negativeMatches.slice();
 
     if (query.targetRole === "LOCATOR" && requestedObject) {
-      negativeMatches = negativeMatches.filter(match => match.object === requestedObject);
+      negativeMatches = negativeMatches.filter(match =>
+        match.object === requestedObject &&
+        classifyStructuredQualifier(match.locator, "in").type === STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      const nonSpatialDenials = allNegativeMatches.filter(match =>
+        match.object === requestedObject &&
+        classifyStructuredQualifier(match.locator, "in").type !== STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION
+      );
+      if (objectMatches.length === 0 && negativeMatches.length === 0 && nonSpatialDenials.length > 0) {
+        return {
+          text: `No physical location is recorded for ${subjectText} ${verb} ${requestedObject}. The stored denial contains no typed physical-location qualifier.`,
+          subject,
+          verb,
+          object: requestedObject,
+          locator: "",
+          missingPhysicalLocation: true,
+          source: "structured-memory-missing-physical-location"
+        };
+      }
     }
 
     if (
