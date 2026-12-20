@@ -15,15 +15,6 @@ function relationBucket(index, relation) {
   return bucket;
 }
 
-function sourceIdBucket(relationMap, objectLabel) {
-  let sourceIds = relationMap.get(objectLabel);
-  if (!sourceIds) {
-    sourceIds = [];
-    relationMap.set(objectLabel, sourceIds);
-  }
-  return sourceIds;
-}
-
 function resolveNegativeObject(relation, targetLabel, normalize) {
   for (const style of NEGATIVE_STYLES_LONGEST_FIRST) {
     const relationPrefix = `not_${style}_`;
