@@ -190,7 +190,12 @@ try {
         gapScans: [],
         hypothesisGenerations: [],
         actionStreamOutcomes: [],
+        selectorBatches: [],
+        selectorDecisions: [],
+        divergenceSignals: [],
         hookAvailability: {},
+        latestCurrentGoal: null,
+        latestCurrentGoalAt: null,
         droppedEvents: 0,
       },
       overflow: {
@@ -200,6 +205,9 @@ try {
         actionCounters: 0,
         qaAssessments: 0,
         qaSkippedSummaries: 0,
+        selectorBatches: 0,
+        selectorDecisions: 0,
+        divergenceSignals: 0,
       },
       initialActionCounters: {
         agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
@@ -417,16 +425,214 @@ try {
       const originalCurrentGoal = goalManager.getCurrentGoal;
       goalManager.getCurrentGoal = function(...args) {
         const result = originalCurrentGoal.apply(this, args);
+        policy.latestCurrentGoal = result ? compactGoal(result) : null;
+        policy.latestCurrentGoalAt = relativeTime();
         if (result) {
           boundedPush(policy.currentGoalSelections, {
             t: relativeTime(),
-            goal: compactGoal(result),
+            goal: policy.latestCurrentGoal,
             activeSubject: activeSubject(),
             activeGoals: (this.goals || []).length,
           }, 500);
         }
         return result;
       };
+    }
+
+    // Read-only observation of the exact candidate objects and score outputs
+    // already computed by the live selector. Never run another candidate scan,
+    // invoke the scorer a second time, or alter the selected result.
+    const selector = agent.thoughtSelector || agent.inquirySelector;
+    const selectorAudit = {
+      enabled: Boolean(
+        selector &&
+        typeof selector.gatherCandidateInquiries === "function" &&
+        typeof selector.evaluateCandidateInquiries === "function" &&
+        typeof selector.selectNextInquiry === "function" &&
+        typeof selector.getCandidateProvenance === "function"
+      ),
+      inSelect: false,
+      lastBatch: [],
+      lastRanked: [],
+    };
+    policy.hookAvailability.selector = selectorAudit.enabled;
+
+    if (selectorAudit.enabled) {
+      const originalGather = selector.gatherCandidateInquiries;
+      selector.gatherCandidateInquiries = function(...args) {
+        const candidates = originalGather.apply(this, args);
+        if (selectorAudit.inSelect) {
+          selectorAudit.lastBatch = candidates.map(candidate => {
+            const provenance = this.getCandidateProvenance(candidate);
+            return {
+              seed: safeValue(candidate?.seed || candidate?.concept || candidate?.text, 220),
+              type: safeValue(candidate?.type || candidate?.inquiryType, 100),
+              provenance: provenance ? {
+                candidateId: safeValue(provenance.candidateId, 120),
+                batchId: safeValue(provenance.batchId, 100),
+                candidateIndex: provenance.candidateIndex,
+                source: safeValue(provenance.source, 80),
+                producer: safeValue(provenance.producer, 100),
+                taskId: safeValue(provenance.taskId, 100),
+                taskIds: Array.isArray(provenance.taskIds)
+                  ? provenance.taskIds.slice(0, 8).map(id => safeValue(id, 100))
+                  : [],
+              } : null,
+            };
+          });
+          const producers = {};
+          for (const candidate of selectorAudit.lastBatch) {
+            const producer = candidate.provenance?.producer || "UNKNOWN";
+            producers[producer] = (producers[producer] || 0) + 1;
+          }
+          boundedPush(policy.selectorBatches, {
+            t: relativeTime(),
+            candidateCount: candidates.length,
+            provenanceCount: selectorAudit.lastBatch.filter(candidate => candidate.provenance).length,
+            producerCounts: producers,
+            candidates: selectorAudit.lastBatch.slice(0, 80),
+          }, 500);
+        }
+        return candidates;
+      };
+
+      const originalEvaluate = selector.evaluateCandidateInquiries;
+      selector.evaluateCandidateInquiries = function(candidates, ...args) {
+        const provenanceBySeed = new Map();
+        if (selectorAudit.inSelect && Array.isArray(candidates)) {
+          for (const candidate of candidates) {
+            const provenance = this.getCandidateProvenance(candidate);
+            const seed = String(candidate?.seed || candidate?.concept || candidate?.text || "").trim();
+            if (seed && provenance) {
+              provenanceBySeed.set(seed, {
+                candidateId: safeValue(provenance.candidateId, 120),
+                batchId: safeValue(provenance.batchId, 100),
+                candidateIndex: provenance.candidateIndex,
+                source: safeValue(provenance.source, 80),
+                producer: safeValue(provenance.producer, 100),
+                taskId: safeValue(provenance.taskId, 100),
+                taskIds: Array.isArray(provenance.taskIds)
+                  ? provenance.taskIds.slice(0, 8).map(id => safeValue(id, 100))
+                  : [],
+              });
+            }
+          }
+        }
+        const evaluated = originalEvaluate.call(this, candidates, ...args);
+        if (selectorAudit.inSelect) {
+          selectorAudit.lastRanked = (evaluated || []).slice(0, 20).map((candidate, index) => {
+            const seed = String(candidate?.seed || candidate?.concept || "").trim();
+            const p = provenanceBySeed.get(seed) || null;
+            return {
+              rank: index + 1,
+              seed: safeValue(seed, 240),
+              type: safeValue(candidate?.type || candidate?.inquiryType, 100),
+              source: p?.source || null,
+              producer: p?.producer || null,
+              candidateId: p?.candidateId || null,
+              batchId: p?.batchId || null,
+              taskId: p?.taskId || null,
+              taskIds: p?.taskIds || [],
+              compositeScore: Number.isFinite(candidate?.compositeScore) ? Number(candidate.compositeScore.toFixed(4)) : null,
+              goalAlignment: Number.isFinite(candidate?.goalAlignment) ? Number(candidate.goalAlignment.toFixed(4)) : null,
+              expectedEvidenceGain: Number.isFinite(candidate?.expectedEvidenceGain) ? Number(candidate.expectedEvidenceGain.toFixed(4)) : null,
+              epistemicUncertainty: Number.isFinite(candidate?.epistemicUncertainty) ? Number(candidate.epistemicUncertainty.toFixed(4)) : null,
+              curiosityDrive: Number.isFinite(candidate?.curiosityDrive) ? Number(candidate.curiosityDrive.toFixed(4)) : null,
+              verificationYield: Number.isFinite(candidate?.verificationYield) ? Number(candidate.verificationYield.toFixed(4)) : null,
+              validationSampleCount: Number.isSafeInteger(candidate?.validationSampleCount) ? candidate.validationSampleCount : null,
+              explorationBonus: Number.isFinite(candidate?.explorationBonus) ? Number(candidate.explorationBonus.toFixed(4)) : null,
+              circularityPenalty: Number.isFinite(candidate?.circularityPenalty) ? Number(candidate.circularityPenalty.toFixed(4)) : null,
+              orthogonalOverlapPenalty: Number.isFinite(candidate?.orthogonalOverlapPenalty) ? Number(candidate.orthogonalOverlapPenalty.toFixed(4)) : null,
+              superficialPenaltyScale: Number.isFinite(candidate?.superficialPenaltyScale) ? Number(candidate.superficialPenaltyScale.toFixed(4)) : null,
+              gapTension: Number.isFinite(candidate?.gapTension) ? Number(candidate.gapTension.toFixed(4)) : null,
+              mdlEfe: Number.isFinite(candidate?.mdlEval?.efe) ? Number(candidate.mdlEval.efe.toFixed(4)) : null,
+            };
+          });
+        }
+        return evaluated;
+      };
+
+      const originalSelect = selector.selectNextInquiry;
+      selector.selectNextInquiry = function(...args) {
+        selectorAudit.lastBatch = [];
+        selectorAudit.lastRanked = [];
+        selectorAudit.inSelect = true;
+        const goalCountBefore = Array.isArray(goalManager?.goals) ? goalManager.goals.length : null;
+        const activeGoalsBefore = currentGoalList();
+        const activeSubjectBefore = activeSubject();
+        const curiosityBefore = Number.isFinite(agent.curiosity) ? agent.curiosity : null;
+        const boredomBefore = Number.isFinite(agent.boredom) ? agent.boredom : null;
+        const stressBefore = Number.isFinite(agent.stress) ? agent.stress : null;
+        const homeostasis = agent.homeostasisEngine || agent.affectiveHomeostasisEngine;
+        const homeostasisMode = safeValue(homeostasis?.mode, 100);
+        const energy = Number.isFinite(homeostasis?.metabolicEnergy) ? homeostasis.metabolicEnergy : null;
+        let result;
+        try {
+          result = originalSelect.apply(this, args);
+        } finally {
+          selectorAudit.inSelect = false;
+        }
+        const selectedSeed = safeValue(result?.inquiry?.rawSeed || result?.inquiry?.seed, 240);
+        const selected = selectorAudit.lastRanked.find(candidate => candidate.seed === selectedSeed) ||
+          selectorAudit.lastRanked.find(candidate => candidate.rank === 1) || null;
+        const selectedTaskOwned = Boolean(selected?.taskId || (selected?.taskIds || []).length);
+        const event = {
+          t: relativeTime(),
+          result: {
+            hasUsefulWork: result?.hasUsefulWork === true,
+            reason: safeValue(result?.reason, 100),
+            topScore: Number.isFinite(result?.topScore) ? Number(result.topScore.toFixed(4)) : null,
+            selectedSeed,
+            selectedType: safeValue(result?.inquiry?.type, 100),
+          },
+          selectedCandidate: selected,
+          candidateCount: selectorAudit.lastBatch.length,
+          provenanceCount: selectorAudit.lastBatch.filter(candidate => candidate.provenance).length,
+          rankedCandidateCount: selectorAudit.lastRanked.length,
+          activeSubject: activeSubjectBefore,
+          activeGoal: policy.latestCurrentGoal,
+          activeGoalCount: goalCountBefore,
+          activeGoals: activeGoalsBefore,
+          selectedTaskOwned,
+          curiosity: curiosityBefore,
+          boredom: boredomBefore,
+          stress: stressBefore,
+          homeostasisMode,
+          metabolicEnergy: energy,
+          graphNodeCount: agent.graph?.nodes?.size ?? null,
+          wisdomScore: Number.isFinite(selector.wisdomScore) ? selector.wisdomScore : null,
+          validatedEvidenceCount: Number.isSafeInteger(selector.validatedEvidenceCount) ? selector.validatedEvidenceCount : null,
+          usefulWorkThresholdConfigured: Number.isFinite(selector.minUsefulWorkThreshold)
+            ? selector.minUsefulWorkThreshold
+            : null,
+          dynamicUsefulWorkThreshold: Number.isFinite(agent.metaLearner?.dynamicMetaTuner?.params?.usefulWorkThreshold)
+            ? agent.metaLearner.dynamicMetaTuner.params.usefulWorkThreshold
+            : null,
+          candidates: selectorAudit.lastRanked,
+        };
+        boundedPush(policy.selectorDecisions, event, 1_000);
+        return result;
+      };
+    }
+
+    // Correlate divergence/self-awareness signals already emitted by the running
+    // agent. These listeners only copy event metadata; they do not issue reviews.
+    for (const eventName of ["SYS_THOUGHT_PROPOSAL", "CORTEX_OPINION", "CORTEX_QUESTION", "CORTEX_ANSWER"]) {
+      agent.bus.on(eventName, event => {
+        if (!event) return;
+        boundedPush(policy.divergenceSignals, {
+          t: relativeTime(),
+          eventName,
+          id: safeValue(event.id, 100),
+          origin: safeValue(event.origin, 80),
+          source: safeValue(event.source, 80),
+          target: safeValue(event.target, 80),
+          confidence: Number.isFinite(event.confidence) ? Number(event.confidence.toFixed(4)) : null,
+          score: Number.isFinite(event.score) ? Number(event.score.toFixed(4)) : null,
+          description: safeValue(event.description, 240),
+          message: safeValue(event.message, 500),
+        }, 1_000);
+      });
     }
 
     // Correlate selected goal/tool execution outcomes with the policy/goal state.
