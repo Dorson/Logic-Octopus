@@ -38,19 +38,20 @@ async function runBuild(label, url) {
       { timeout: 120_000 },
     );
 
-    const probe = await page.evaluate(async () => {
-      const latticeView = window.UI.viewManager.views.get("lattice");
+    const marker = "lattice-topk-controlled-probe";
+    await page.evaluate(() => {
       const nav = document.querySelector('.sb-item[data-view="view-lattice"]');
       if (!nav) throw new Error("Lattice navigation item is unavailable.");
-
       nav.click();
-      await new Promise(resolve => setTimeout(resolve, 100));
-      await page.waitForFunction(() => {
-        const batcher = globalThis[Symbol.for("logic_octopus.bitintel_singleton")]?.batcher;
-        return !batcher || (batcher.queueDepth === 0 && batcher.isProcessing === false);
-      }, null, { timeout: 15_000 });
+    });
+    await page.waitForTimeout(100);
+    await page.waitForFunction(() => {
+      const batcher = globalThis[Symbol.for("logic_octopus.bitintel_singleton")]?.batcher;
+      return !batcher || (batcher.queueDepth === 0 && batcher.isProcessing === false);
+    }, null, { timeout: 15_000 });
 
-      const marker = "lattice-topk-controlled-probe";
+    const refreshCountBefore = await page.evaluate(value => {
+      const latticeView = window.UI.viewManager.views.get("lattice");
       const nodes = new Map();
       for (let index = 0; index < 150; index++) {
         const node = {
@@ -61,7 +62,7 @@ async function runBuild(label, url) {
           isCore: false,
           oIds: [],
           oNames: [],
-          __latticeProbe: marker,
+          __latticeProbe: value,
         };
         nodes.set(node.id, node);
       }
@@ -74,29 +75,33 @@ async function runBuild(label, url) {
           isCore: false,
           oIds: [],
           oNames: [],
-          __latticeProbe: marker,
+          __latticeProbe: value,
         };
         nodes.set(node.id, node);
       }
 
       // Deliver repeated same-turn graph notifications. The candidate uses the
       // batcher's keyed queue to coalesce these before the refresh executes.
-      const refreshCountBefore = latticeView.refreshCount || 0;
+      const before = latticeView.refreshCount || 0;
       for (let index = 0; index < 20; index++) {
         latticeView.onUpdate("lattice", nodes);
       }
+      return before;
+    }, marker);
 
-      await page.waitForFunction(
-        value => {
-          const view = window.UI?.viewManager?.views?.get("lattice");
-          return Array.isArray(view?.visibleNodes) &&
-            view.visibleNodes.length === 150 &&
-            view.visibleNodes.some(node => node.__latticeProbe === value);
-        },
-        marker,
-        { timeout: 20_000 },
-      );
+    await page.waitForFunction(
+      value => {
+        const view = window.UI?.viewManager?.views?.get("lattice");
+        return Array.isArray(view?.visibleNodes) &&
+          view.visibleNodes.length === 150 &&
+          view.visibleNodes.some(node => node.__latticeProbe === value);
+      },
+      marker,
+      { timeout: 20_000 },
+    );
 
+    const probe = await page.evaluate(({ markerValue, refreshBefore }) => {
+      const latticeView = window.UI.viewManager.views.get("lattice");
       const visible = latticeView.visibleNodes;
       const statusText = document.getElementById("lattice-sample-status")?.textContent?.trim() || null;
       const rows = Array.from(document.querySelectorAll("#lattice-body tr"))
@@ -114,11 +119,11 @@ async function runBuild(label, url) {
         statusText,
         selectionStats: latticeView.selectionStats || null,
         refreshCount: latticeView.refreshCount ?? null,
-        refreshCountDelta: (latticeView.refreshCount || 0) - refreshCountBefore,
+        refreshCountDelta: (latticeView.refreshCount || 0) - refreshBefore,
         renderedRows: rows.length,
         firstRenderedRow: rows[0] || null,
       };
-    });
+    }, { markerValue: marker, refreshBefore: refreshCountBefore });
 
     return {
       label,
