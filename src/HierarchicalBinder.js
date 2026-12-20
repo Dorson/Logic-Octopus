@@ -202,15 +202,10 @@ export class HierarchicalBinder {
 
     // Link forest root with octet child nodes
     for (const child of octetNodes) {
-      BitIntel.adjMatrix.addDirectedEdge(forestId, child.id, true);
-      BitIntel.adjMatrix.addDirectedEdge(child.id, forestId, true);
-
-      if (!child.oIds) child.oIds = [];
-      if (!child.oRels) child.oRels = [];
-      if (!child.oIds.includes(forestId)) {
-        child.oIds.push(forestId);
-        child.oRels.push("part_of");
-      }
+      graphManager.addNeighbor(child, forestId, label, "part_of", {
+        allowCapacityBypass: true,
+        adjacencyMode: "bidirectional-directed",
+      });
       child.parentForestId = forestId;
     }
 
@@ -278,15 +273,10 @@ export class HierarchicalBinder {
 
     // Link Meta Domain root with Level 2 forest roots
     for (const forestRoot of forestRoots) {
-      BitIntel.adjMatrix.addDirectedEdge(domainId, forestRoot.id, true);
-      BitIntel.adjMatrix.addDirectedEdge(forestRoot.id, domainId, true);
-
-      if (!forestRoot.oIds) forestRoot.oIds = [];
-      if (!forestRoot.oRels) forestRoot.oRels = [];
-      if (!forestRoot.oIds.includes(domainId)) {
-        forestRoot.oIds.push(domainId);
-        forestRoot.oRels.push("part_of");
-      }
+      graphManager.addNeighbor(forestRoot, domainId, label, "part_of", {
+        allowCapacityBypass: true,
+        adjacencyMode: "bidirectional-directed",
+      });
       forestRoot.parentMetaDomainId = domainId;
     }
 
@@ -530,18 +520,12 @@ export class HierarchicalBinder {
 
     // 5. Add hierarchical edges (Abstract -> Instances)
     for (const instance of nodes) {
-      // Abstract node "is_singular" the instance
-      BitIntel.adjMatrix.addDirectedEdge(newId, instance.id, true);
-      // Instance "part_of" the abstract node
-      BitIntel.adjMatrix.addDirectedEdge(instance.id, newId, true);
-
-      // Update instance node to point back to the abstraction
-      if (!instance.oIds) instance.oIds = [];
-      if (!instance.oRels) instance.oRels = [];
-      if (!instance.oIds.includes(newId)) {
-        instance.oIds.push(newId);
-        instance.oRels.push("part_of");
-      }
+      // The abstract node's outgoing is_singular edge is created by setNode().
+      // Centralize the reciprocal part_of edge and both directed matrix arcs.
+      graphManager.addNeighbor(instance, newId, newLabel, "part_of", {
+        allowCapacityBypass: true,
+        adjacencyMode: "bidirectional-directed",
+      });
     }
 
     return n;
