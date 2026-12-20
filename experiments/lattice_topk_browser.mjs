@@ -142,19 +142,32 @@ const baseline = await runBuild("baseline", baselineUrl);
 const candidate = await runBuild("candidate", candidateUrl);
 
 const stats = candidate.probe.selectionStats;
+
+// Independent oracle over the 500 controlled nodes. Both builds must return
+// the same mathematically correct global top-K; current main is not expected
+// to reproduce a defect that has already been fixed.
+const expectedTop150Labels = Array.from({ length: 500 }, (_, index) => ({
+  lbl: index < 150 ? `early-${index}` : `late-${index}`,
+  act: index < 150 ? 0.2 + index / 2000 : 0.5 + (index - 150) / 1000,
+}))
+  .sort((left, right) => right.act - left.act)
+  .slice(0, 150)
+  .map(node => node.lbl);
+
+const matchesIndependentOracle = probe =>
+  probe.visibleCount === expectedTop150Labels.length &&
+  JSON.stringify(probe.visibleLabels) === JSON.stringify(expectedTop150Labels);
+
 const assertions = {
   bothViewsActivatedAndRenderedTheControlledSample:
     baseline.probe.navigationActive &&
     candidate.probe.navigationActive &&
     baseline.probe.visibleCount === 150 &&
     candidate.probe.visibleCount === 150,
-  baselineReproducesInsertionOrderOmission:
-    baseline.probe.firstVisibleLabel === "early-149" &&
-    baseline.probe.lateCandidateCount === 0,
-  candidateSelectsTheTrueGlobalTop150:
-    candidate.probe.firstVisibleLabel === "late-499" &&
-    candidate.probe.allVisibleAreLateCandidates &&
-    candidate.probe.lateCandidateCount === 150,
+  baselineMatchesIndependentGlobalTop150Oracle:
+    matchesIndependentOracle(baseline.probe),
+  candidateMatchesIndependentGlobalTop150Oracle:
+    matchesIndependentOracle(candidate.probe),
   candidateSelectionScansAllEligibleNodes:
     stats?.scannedNodes === 500 &&
     stats?.eligibleNodes === 500 &&
