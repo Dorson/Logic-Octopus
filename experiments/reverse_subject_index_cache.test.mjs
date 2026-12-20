@@ -164,6 +164,36 @@ test("GraphManager target-label mutation invalidates the cache and rebuilds targ
   }
 });
 
+test("node deletion invalidates the cached source bucket before the next SUBJECT lookup", () => {
+  const h = createHarness();
+  try {
+    h.knowledge.ingestStructuredAssertion(
+      "The obsidian anemometer measures airflow in knots.",
+      0.8,
+    );
+    const first = h.knowledge.answerQuestionFromMemory("Who measures airflow in knots?");
+    assert.equal(first?.subject, "obsidian anemometer");
+    const beforeDelete = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(beforeDelete.buildCount, 1);
+
+    const subjectNode = Array.from(h.graph.nodes.values()).find(node =>
+      String(node?.lbl || "").toLowerCase().trim() === "obsidian anemometer"
+    );
+    assert.ok(subjectNode);
+    assert.equal(h.graph.removeNode(subjectNode.id, true), true);
+    assert.equal(h.knowledge.getReverseSubjectIndexDiagnostics().current, false);
+
+    const afterDelete = h.knowledge.answerQuestionFromMemory("Who measures airflow in knots?");
+    const afterDiagnostics = h.knowledge.getReverseSubjectIndexDiagnostics();
+    assert.equal(afterDelete, null);
+    assert.equal(afterDiagnostics.buildCount, 2);
+    assert.equal(afterDiagnostics.current, true);
+    assert.equal(afterDiagnostics.indexedRelationVersion, h.graph.relationVersion);
+  } finally {
+    cleanup(h);
+  }
+});
+
 test("replacing the graph node Map invalidates the cached snapshot even if relationVersion is unchanged", () => {
   const h = createHarness();
   try {
