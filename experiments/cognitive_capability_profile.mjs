@@ -122,11 +122,25 @@ function browserFailureCount(report) {
     .reduce((total, key) => total + (Array.isArray(browser[key]) ? browser[key].length : 0), 0);
 }
 
+const REQUIRED_OVERFLOW_COUNTERS = Object.freeze([
+  "sysLog",
+  "dialogue",
+  "metrics",
+  "actionCounters",
+  "qaAssessments",
+  "qaSkippedSummaries",
+]);
+
 function overflowCount(report) {
-  const values = Object.values(report?.telemetry?.overflow || {});
-  if (values.length === 0 || !values.every(value => Number.isSafeInteger(value) && value >= 0)) {
+  const overflow = report?.telemetry?.overflow;
+  if (!isRecord(overflow) ||
+      !REQUIRED_OVERFLOW_COUNTERS.every(key =>
+        Number.isSafeInteger(overflow[key]) && overflow[key] >= 0
+      )) {
     return null;
   }
+  const values = Object.values(overflow);
+  if (!values.every(value => Number.isSafeInteger(value) && value >= 0)) return null;
   return sumNumeric(values);
 }
 
@@ -229,6 +243,21 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   if (!finite(telemetry.qaCandidateDispositionCount) ||
       telemetry.qaCandidateDispositionCount !== telemetry.thoughtChainCount) {
     failures.push(armName + " report does not have exactly one QA disposition per thought chain");
+  }
+  if (!finite(telemetry.qaAssessmentCount) ||
+      !Array.isArray(telemetry.qaAssessments) ||
+      telemetry.qaAssessments.length !== telemetry.qaAssessmentCount) {
+    failures.push(armName + " QA assessment array/count is missing or inconsistent");
+  }
+  if (!finite(telemetry.qaSkippedSummaryCount) ||
+      !Array.isArray(telemetry.qaSkippedSummaries) ||
+      telemetry.qaSkippedSummaries.length !== telemetry.qaSkippedSummaryCount) {
+    failures.push(armName + " QA skipped-summary array/count is missing or inconsistent");
+  }
+  if (finite(telemetry.qaAssessmentCount) && finite(telemetry.qaSkippedSummaryCount) &&
+      finite(telemetry.thoughtChainCount) &&
+      telemetry.qaAssessmentCount + telemetry.qaSkippedSummaryCount !== telemetry.thoughtChainCount) {
+    failures.push(armName + " QA assessment and skip counts do not account for every thought chain");
   }
   const unfounded = unfoundedVerificationCount(report);
   if (unfounded === null) failures.push(armName + " report has no QA assessment list for evidence-integrity validation");
@@ -601,5 +630,6 @@ export const COGNITIVE_CAPABILITY_PROFILE_CONTRACT = Object.freeze({
   narrativeSkipQualityChecks: NARRATIVE_SKIP_QUALITY_CHECKS,
   legacyNarrativeQaQualityChecks: LEGACY_NARRATIVE_QA_QUALITY_CHECKS,
   reflectionGateQualityChecks: REFLECTION_GATE_QUALITY_CHECKS,
+  requiredOverflowCounters: REQUIRED_OVERFLOW_COUNTERS,
   metricSpecs: METRIC_SPECS,
 });
