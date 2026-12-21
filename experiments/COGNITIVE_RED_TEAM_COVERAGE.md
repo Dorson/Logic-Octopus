@@ -69,6 +69,31 @@ node --test experiments/cognitive_mutation_smoke.test.mjs
 
 The runner deliberately does not mutate live production files, use an LLM judge, add dependencies, or run a long browser experiment.
 
+## Phase 2B — live runtime path mutations
+
+The follow-on integration runner is `experiments/cognitive_live_path_mutation.test.mjs`. Unlike the self-contained smoke probes, these two tests copy the complete `src/` tree into an OS temporary workspace, copy the ESM `package.json`, symlink the already-installed `node_modules`, and mutate one file inside the copied runtime. The action and memory harnesses then instantiate the mutated classes with their real local module dependencies.
+
+| Mutation | Live path changed | Independent integration guard |
+|---|---|---|
+| M6 — Retry-budget weakening | Change `retryCount < MAX_ACTION_TASK_RETRIES` to `<=` in `ActionStreamEngine.js` | Run a failed action already at the retry limit; it must not be re-enqueued and its exact goal must be suspended with `action_retry_limit_exhausted` |
+| M7 — Memory qualifier loss | Force `KnowledgeManager.correctStructuredAssertion()` to remove every qualifier | Correct the measurement unit and verify that the unrelated physical-location qualifier survives while the old unit disappears |
+
+For each runtime mutation the test:
+- proves the same integration guard passes with the pristine production classes;
+- proves the copied, mutated runtime fails that guard with an assertion failure;
+- checks that the original tracked source SHA-256 did not change; and
+- removes the complete temporary runtime tree and dependency symlink in `finally`.
+
+These are integration-level regression probes for two additional live paths, but they still do not cover every autonomous selector, action outcome, memory migration, or concurrent persistence path. Continue adding focused mutants only where an independently specified invariant and executable oracle exist.
+
+Run directly with:
+
+```bash
+node --test experiments/cognitive_live_path_mutation.test.mjs
+```
+
+The test is included automatically in `npm run test:unit`.
+
 ## Important limitations and open gaps
 
 1. **Action outcome prototype vs live runtime:** `ActionOutcomeContract.js` explicitly describes itself as an isolated prototype not yet wired into `ActionStreamEngine`. The new fixtures test the classifier contract only. They do not prove that the live action path reports completion correctly. A separate production integration change and end-to-end test are required before claiming that protection is complete.
