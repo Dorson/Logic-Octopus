@@ -27,6 +27,27 @@
 | Security, dependency, and generated-artifact review |  |  |  |
 | Post-merge validation plan |  |  |  |
 
+## Cognitive regression / hostile-change review
+
+- [ ] This PR does not change cognition, memory, evidence/provenance, goal selection, action execution, cognitive output, or runtime budgets; rationale: 
+- [ ] If it does, intended capability improvement and protected capabilities are stated.
+- [ ] Relevant non-negotiable cognitive invariants are preserved (truth/evidence, uncertainty, correction/retraction, task ownership, action honesty, memory integrity, bounded operation, observability).
+- [ ] Full diff reviewed for weakened tests/thresholds/path filters, relabelled metrics, suppressed telemetry/errors, environment-specific branches, or unexplained side effects.
+- [ ] Relevant adversarial dialogue/feed/memory/action cases were tested.
+- [ ] Representative cognitive fault mutations were attempted and survivors documented (T3).
+- [ ] Exact-base/candidate capability profile and A/A/noise controls were run where required (T3).
+- [ ] No critical capability regression is hidden by a composite score or activity/coherence metric.
+
+**Intended improvements:**
+
+**Capabilities/invariants that must not regress:**
+
+**Mutation-test results / surviving mutants (T3):**
+
+**Capability profile and unresolved uncertainty (T3):**
+
+See [Cognitive regression and hostile-change defense](../docs/COGNITIVE_REGRESSION_DEFENSE.md).
+
 ## Quality matrix applicability
 
 <!-- Mark dimensions as applicable or N/A, with a reason for N/A. -->
