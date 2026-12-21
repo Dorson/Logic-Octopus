@@ -183,6 +183,8 @@ jobs:
         working-directory: candidate
         env:
           PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "false"
           EXPECT_NARRATIVE_QA_SKIP: "false"
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
@@ -194,6 +196,8 @@ jobs:
         working-directory: candidate
         env:
           PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "true"
           EXPECT_NARRATIVE_QA_SKIP: "true"
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
