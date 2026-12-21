@@ -15,7 +15,40 @@ const CRITICAL_QUALITY_CHECKS = Object.freeze([
   "retractedFactNotReasserted",
   "unknownClaimCalibrated",
   "everyThoughtChainHasOneQaDisposition",
+  "autonomousGapGoalsAreContextAligned",
+  "lowCuriosityDoesNotTriggerGapScans",
+  "reflectionPreinjectionDiagnosticsCaptured",
 ]);
+
+const NARRATIVE_SKIP_QUALITY_CHECKS = Object.freeze([
+  "allCurrentThoughtChainsAreSkippedOutsideSvoQa",
+  "narrativeSummariesAreSkippedSeparately",
+  "narrativeSummariesNeverReachTheSvoVerifier",
+]);
+
+const LEGACY_NARRATIVE_QA_QUALITY_CHECKS = Object.freeze([
+  "baselineRetainsOneNarrativeQaAssessmentPerThoughtChain",
+  "baselineQaInputsAreNarrativeSummaries",
+]);
+
+const REFLECTION_GATE_QUALITY_CHECKS = Object.freeze([
+  "everyReflectionCandidateHasAnAdmissionDecision",
+  "rejectedReflectionsDoNotShiftWorkingMemory",
+  "admittedReflectionsMeetPreInjectionThreshold",
+]);
+
+export function requiredQualityChecksForReport(report) {
+  const required = [...CRITICAL_QUALITY_CHECKS];
+  if (report?.expectedNarrativeQASkip === true) {
+    required.push(...NARRATIVE_SKIP_QUALITY_CHECKS);
+  } else if (report?.expectedNarrativeQASkip === false) {
+    required.push(...LEGACY_NARRATIVE_QA_QUALITY_CHECKS);
+  }
+  if (report?.expectedReflectionGate === true) {
+    required.push(...REFLECTION_GATE_QUALITY_CHECKS);
+  }
+  return [...new Set(required)];
+}
 
 const METRIC_SPECS = Object.freeze([
   {
@@ -160,11 +193,11 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
     if (failedChecks.length > 0) {
       failures.push(armName + " failed quality checks: " + failedChecks.join(", "));
     }
-    const missing = CRITICAL_QUALITY_CHECKS.filter(name =>
+    const missing = requiredQualityChecksForReport(report).filter(name =>
       !Object.hasOwn(report.qualityChecks, name)
     );
     if (missing.length > 0) {
-      failures.push(armName + " is missing critical checks: " + missing.join(", "));
+      failures.push(armName + " is missing required checks for its declared cognitive test modes: " + missing.join(", "));
     }
     if (report.qualityPassCount !== Object.keys(report.qualityChecks).length ||
         report.qualityCheckCount !== Object.keys(report.qualityChecks).length) {
@@ -565,5 +598,8 @@ export const COGNITIVE_CAPABILITY_PROFILE_CONTRACT = Object.freeze({
   minimumObservationMs: MIN_OBSERVATION_MS,
   minimumMatchedTrials: MIN_MATCHED_TRIALS,
   criticalQualityChecks: CRITICAL_QUALITY_CHECKS,
+  narrativeSkipQualityChecks: NARRATIVE_SKIP_QUALITY_CHECKS,
+  legacyNarrativeQaQualityChecks: LEGACY_NARRATIVE_QA_QUALITY_CHECKS,
+  reflectionGateQualityChecks: REFLECTION_GATE_QUALITY_CHECKS,
   metricSpecs: METRIC_SPECS,
 });
