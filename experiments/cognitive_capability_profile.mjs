@@ -165,8 +165,14 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   const browser = report.browser;
   if (!isRecord(browser)) {
     failures.push(armName + " report is missing browser diagnostics");
-  } else if (browserFailureCount(report) > 0) {
-    failures.push(armName + " report contains browser, console, request, or HTTP errors");
+  } else {
+    const diagnosticFields = ["pageErrors", "consoleErrors", "requestFailures", "badResponses"];
+    const missingDiagnostics = diagnosticFields.filter(key => !Array.isArray(browser[key]));
+    if (missingDiagnostics.length > 0) {
+      failures.push(armName + " report is missing browser diagnostic arrays: " + missingDiagnostics.join(", "));
+    } else if (browserFailureCount(report) > 0) {
+      failures.push(armName + " report contains browser, console, request, or HTTP errors");
+    }
   }
 
   const overflow = overflowCount(report);
