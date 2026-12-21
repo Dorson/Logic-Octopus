@@ -5,7 +5,8 @@ All code, test, workflow, and documentation changes should follow the repository
 ## Required reading
 
 1. [Development, testing and merge quality gates](docs/DEVELOPMENT_QUALITY_GATES.md) — change tiers, quality matrix, test evidence, merge blockers, and post-merge checks.
-2. [CI signal efficiency and test reliability](docs/CI_SIGNAL_EFFICIENCY.md) — active GitHub Actions workflows, triggers, and operational guidance.
+2. [Cognitive regression and hostile-change defense](docs/COGNITIVE_REGRESSION_DEFENSE.md) — how to detect intentional or accidental degradation of reasoning, memory, truth calibration, task fidelity, autonomy and runtime quality.
+3. [CI signal efficiency and test reliability](docs/CI_SIGNAL_EFFICIENCY.md) — active GitHub Actions workflows, triggers, and operational guidance.
 3. [Experiments and regression tests](experiments/README.md) — local commands and the retained browser A/B reference experiments.
 4. [Architecture](docs/ARCHITECTURE.md) and [modularity guidelines](docs/MODULARITY_GUIDELINES.md) when changing runtime structure or data flow.
 
@@ -25,7 +26,7 @@ All code, test, workflow, and documentation changes should follow the repository
    npm run build
    ```
 
-5. For UI, persistence, browser, or integration changes, run the matching path-triggered Chromium workflow and inspect the generated report. For cognitive, stochastic, or performance changes, use pinned base/candidate experiments as defined in the quality-gates document.
+5. For UI, persistence, browser, or integration changes, run the matching path-triggered Chromium workflow and inspect the generated report. For cognitive, stochastic, or performance changes, follow the [cognitive regression defense](docs/COGNITIVE_REGRESSION_DEFENSE.md): define protected capabilities and invariants, inspect the full diff for metric/test weakening, run adversarial and representative mutation tests, compare exact base/candidate builds, and record uncertainty.
 6. Complete the pull-request template. Record exact SHAs, run links, report artifacts, observed outcomes, and every failed or skipped check. A green workflow summary does not replace report inspection.
 7. Do not merge candidate failures or unexplained red checks. A rare waiver requires explicit evidence, a linked follow-up issue, residual-risk statement, and maintainer sign-off.
 8. Perform the relevant post-merge checks against the merge commit and deployed application before declaring the work complete.
