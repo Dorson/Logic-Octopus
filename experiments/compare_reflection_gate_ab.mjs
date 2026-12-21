@@ -127,6 +127,22 @@ function dialogueMetrics(report) {
 const baseline = readReport(baselinePath, "Baseline");
 const candidate = readReport(candidatePath, "Candidate");
 
+// Reports identify the exact checkout that produced them; env labels alone are not proof.
+if (process.env.BASELINE_SHA) {
+  assert.equal(baseline.sourceSha, process.env.BASELINE_SHA,
+    "baseline report must identify the exact checked-out base SHA");
+}
+if (process.env.CANDIDATE_SHA) {
+  assert.equal(candidate.sourceSha, process.env.CANDIDATE_SHA,
+    "candidate report must identify the exact checked-out PR head SHA");
+}
+assert.ok(typeof baseline.trialId === "string" && baseline.trialId.length > 0,
+  "baseline report must include a trial identity");
+assert.ok(typeof candidate.trialId === "string" && candidate.trialId.length > 0,
+  "candidate report must include a trial identity");
+assert.equal(baseline.trialId, candidate.trialId,
+  "matched baseline/candidate reports must share a trial identity");
+
 assert.equal(baseline.observationWindowMs, minimumObservationMs,
   "baseline must include the complete five-minute observation window");
 assert.equal(candidate.observationWindowMs, minimumObservationMs,
