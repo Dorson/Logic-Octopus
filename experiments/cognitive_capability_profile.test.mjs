@@ -1,0 +1,457 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  buildCognitiveCapabilityProfile,
+  compareCognitiveCapabilityRuns,
+  COGNITIVE_CAPABILITY_PROFILE_CONTRACT,
+} from "./cognitive_capability_profile.mjs";
+
+const PROMPTS = Array.from({ length: 13 }, (_, index) => ({
+  id: "turn-" + (index + 1),
+  prompt: "Synthetic fixed task " + (index + 1),
+  kind: index % 2 === 0 ? "question" : "assertion",
+}));
+
+function makeReport({
+  sourceSha,
+  trialId,
+  selectedBestScoringCandidateRate = 0.8,
+  selectionMeanScoreRank = 1.8,
+  meanAdmittedGoalContextSimilarity = 0.72,
+  bootTimeMs = 800,
+  qualityOverrides = {},
+  qualityChecksOmit = [],
+  overflowOverrides = {},
+  qaAssessments = [],
+  observationWindowMs = 300_000,
+  promptSet = PROMPTS,
+  promotionEligible = true,
+  expectedNarrativeQASkip = true,
+  expectedReflectionGate = true,
+} = {}) {
+  const requiredChecks = [
+    ...COGNITIVE_CAPABILITY_PROFILE_CONTRACT.criticalQualityChecks,
+    ...(expectedNarrativeQASkip
+      ? COGNITIVE_CAPABILITY_PROFILE_CONTRACT.narrativeSkipQualityChecks
+      : COGNITIVE_CAPABILITY_PROFILE_CONTRACT.legacyNarrativeQaQualityChecks),
+    ...(expectedReflectionGate
+      ? COGNITIVE_CAPABILITY_PROFILE_CONTRACT.reflectionGateQualityChecks
+      : []),
+  ];
+  const qualityChecks = Object.fromEntries([...new Set(requiredChecks)].map(name => [name, true]));
+  Object.assign(qualityChecks, qualityOverrides);
+  for (const name of qualityChecksOmit) delete qualityChecks[name];
+
+  const telemetry = {
+    thoughtChainCount: 6,
+    qaCandidateDispositionCount: 6,
+    qaAssessmentCount: qaAssessments.length,
+    qaSkippedSummaryCount: 6 - qaAssessments.length,
+    qaAssessments,
+    qaSkippedSummaries: Array.from(
+      { length: 6 - qaAssessments.length },
+      (_, index) => ({ status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY", index }),
+    ),
+    sysLogEventCount: 48,
+    initialGraphNodeCount: 100,
+    overflow: {
+      sysLog: 0,
+      dialogue: 0,
+      metrics: 0,
+      actionCounters: 0,
+      qaAssessments: 0,
+      qaSkippedSummaries: 0,
+      ...overflowOverrides,
+    },
+    cognitivePolicySummary: {
+      selectedBestScoringCandidateRate,
+      selectionMeanScoreRank,
+      meanAdmittedGoalContextSimilarity,
+      lowResonanceAdmissions: 0,
+      lowCuriosityGapScans: 0,
+      policyEvaluationCount: 10,
+      goalAdmissionAttempts: 4,
+      admittedGoalCount: 3,
+      rejectedGoalCount: 1,
+      actionStreamOutcomeCount: 2,
+      actionStreamExecutedCount: 2,
+      droppedEvents: 0,
+    },
+  };
+
+  const dialogueTurns = promptSet.map(turn => ({
+    id: turn.id,
+    prompt: turn.prompt,
+    received: true,
+    replyCount: 1,
+    replyText: "Synthetic grounded reply",
+  }));
+
+  const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
+  return {
+    sourceSha,
+    trialId,
+    generatedAt: "2026-12-21T00:00:00.000Z",
+    observationWindowMs,
+    promptsSubmitted: promptSet.length,
+    promptSet,
+    dialogueTurns,
+    qualityChecks,
+    qualityPassCount,
+    qualityCheckCount: Object.keys(qualityChecks).length,
+    promotionEligible,
+    expectedNarrativeQASkip,
+    expectedReflectionGate,
+    bootPromiseState: "settled",
+    environment: {
+      nodeVersion: "v22.0.0",
+      platform: "linux",
+      architecture: "x64",
+      browserVersion: "Chromium 131.0.0",
+      dependencyLockSha256: "lock-sha-256",
+    },
+    bootTimeMs,
+    browser: {
+      pageErrors: [],
+      consoleErrors: [],
+      requestFailures: [],
+      badResponses: [],
+    },
+    telemetry,
+    finalState: {
+      graphNodeCount: 125,
+      activeGoals: [{ description: "Synthetic goal" }],
+      actionCounters: {
+        autoActCount: 4,
+        actionStreamTotalActionsExecuted: 2,
+      },
+      memoryAnswers: [{
+        question: "What does the synthetic gauge measure?",
+        answer: {
+          source: "structured-memory",
+          object: "pressure",
+          measurementUnit: "kPa",
+          physicalLocation: "engine room",
+          polarity: "positive",
+          text: "The synthetic gauge measures pressure.",
+        },
+      }],
+    },
+  };
+}
+
+function arms({
+  baselineMetric = [0.8, 0.81, 0.79],
+  candidateMetric = [0.8, 0.81, 0.79],
+  baselineBoot = [800, 810, 790],
+  candidateBoot = [800, 810, 790],
+  candidateOverride = {},
+} = {}) {
+  return {
+    baselineReports: baselineMetric.map((value, index) => makeReport({
+      sourceSha: "base-sha",
+      trialId: "trial-" + (index + 1),
+      selectedBestScoringCandidateRate: value,
+      bootTimeMs: baselineBoot[index],
+    })),
+    candidateReports: candidateMetric.map((value, index) => makeReport({
+      sourceSha: "candidate-sha",
+      trialId: "trial-" + (index + 1),
+      selectedBestScoringCandidateRate: value,
+      bootTimeMs: candidateBoot[index],
+      ...candidateOverride,
+    })),
+  };
+}
+
+function compare(input) {
+  return compareCognitiveCapabilityRuns({
+    ...input,
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+  });
+}
+
+test("three matched, clean A/A and A/B report pairs pass without inventing a composite intelligence score", () => {
+  const result = compare(arms());
+  assert.equal(result.status, "PASS");
+  assert.equal(result.baseline.sampleCount, 3);
+  assert.equal(result.candidate.sampleCount, 3);
+  assert.equal(result.pairedMetrics.length, COGNITIVE_CAPABILITY_PROFILE_CONTRACT.metricSpecs.length);
+  assert.ok(result.pairedMetrics.every(metric =>
+    ["NO_CLEAR_CHANGE", "NOT_MEASURED"].includes(metric.status)
+  ));
+  assert.equal(Object.hasOwn(result, "intelligenceScore"), false);
+  assert.equal(Object.hasOwn(result, "compositeScore"), false);
+  assert.match(result.interpretation.notAClaim, /does not measure general intelligence/i);
+});
+
+test("paired deltas are matched by trialId even when report arrays arrive in different orders", () => {
+  const input = arms({
+    baselineMetric: [0.6, 0.8, 1.0],
+    candidateMetric: [0.65, 0.85, 1.05],
+  });
+  input.candidateReports.reverse();
+  const result = compare(input);
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(result.status, "PASS");
+  assert.ok(metric.pairedDifferencesInPreferredDirection.every(value =>
+    Math.abs(value - 0.05) < 1e-10
+  ));
+  assert.deepEqual(result.baseline.trialIds, result.candidate.trialIds);
+});
+
+test("a material selector-proxy regression beyond baseline A/A noise fails the comparison", () => {
+  const result = compare(arms({
+    baselineMetric: [0.90, 0.91, 0.89],
+    candidateMetric: [0.45, 0.46, 0.44],
+  }));
+  assert.equal(result.status, "FAIL");
+  const selectorRate = result.pairedMetrics.find(metric =>
+    metric.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(selectorRate.status, "REGRESSION");
+  assert.ok(selectorRate.confidenceInterval95.upper < -selectorRate.baselineAANoiseEnvelope95);
+  assert.equal(result.materialRegressionCount, 1);
+});
+
+test("mode-specific narrative QA and reflection checks are required", () => {
+  const missingNarrativeSkip = arms();
+  missingNarrativeSkip.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qualityChecksOmit: ["narrativeSummariesAreSkippedSeparately"],
+  });
+  const narrativeResult = compare(missingNarrativeSkip);
+  assert.equal(narrativeResult.status, "FAIL");
+  assert.ok(narrativeResult.failures.some(message =>
+    /missing required checks.*narrativeSummariesAreSkippedSeparately/i.test(message)
+  ));
+
+  const missingReflectionGate = arms();
+  missingReflectionGate.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qualityChecksOmit: ["rejectedReflectionsDoNotShiftWorkingMemory"],
+  });
+  const reflectionResult = compare(missingReflectionGate);
+  assert.equal(reflectionResult.status, "FAIL");
+  assert.ok(reflectionResult.failures.some(message =>
+    /missing required checks.*rejectedReflectionsDoNotShiftWorkingMemory/i.test(message)
+  ));
+});
+
+test("legacy-mode baseline reports require legacy QA checks while candidate reports require skip and reflection-gate checks", () => {
+  const input = arms();
+  input.baselineReports = input.baselineReports.map((report, index) => makeReport({
+    sourceSha: "base-sha",
+    trialId: "trial-" + (index + 1),
+    expectedNarrativeQASkip: false,
+    expectedReflectionGate: false,
+  }));
+  const result = compare(input);
+  assert.equal(result.status, "PASS");
+  assert.equal(result.baseline.profiles[0].runtime.sourceSha, "base-sha");
+  assert.equal(result.candidate.profiles[0].runtime.sourceSha, "candidate-sha");
+});
+
+test("critical Q&A quality-check regression is a hard failure", () => {
+  const input = arms();
+  input.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-2",
+    qualityOverrides: { correctionUsesNewUnit: false },
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /failed quality checks.*correctionUsesNewUnit/i.test(message)));
+});
+
+test("verified output without independent evidence is a hard epistemic failure", () => {
+  const input = arms();
+  input.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qaAssessments: [{ verified: true, independentEvidence: false }],
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /verified claims without independent evidence/i.test(message)));
+});
+
+test("missing browser diagnostics are not treated as zero browser errors", () => {
+  const input = arms();
+  delete input.candidateReports[0].browser.requestFailures;
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /missing browser diagnostic arrays: requestFailures/i.test(message)));
+});
+
+test("missing overflow counter or inconsistent QA assessment arrays are hard failures", () => {
+  const missingOverflow = arms();
+  delete missingOverflow.candidateReports[0].telemetry.overflow.qaSkippedSummaries;
+  const overflowResult = compare(missingOverflow);
+  assert.equal(overflowResult.status, "FAIL");
+  assert.ok(overflowResult.failures.some(message =>
+    /missing or malformed telemetry overflow counters/i.test(message)
+  ));
+
+  const inconsistentQa = arms();
+  inconsistentQa.candidateReports[0].telemetry.qaAssessmentCount = 1;
+  const qaResult = compare(inconsistentQa);
+  assert.equal(qaResult.status, "FAIL");
+  assert.ok(qaResult.failures.some(message =>
+    /QA assessment array\/count is missing or inconsistent/i.test(message)
+  ));
+});
+
+test("telemetry overflow blocks a candidate instead of being averaged away", () => {
+  const input = arms();
+  input.candidateReports[2] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-3",
+    overflowOverrides: { sysLog: 1 },
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /telemetry overflow/i.test(message)));
+});
+
+test("different prompts or mismatched trial identities fail exact-workload validation", () => {
+  const promptMismatch = arms();
+  promptMismatch.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-2",
+    promptSet: PROMPTS.map((turn, index) =>
+      index === 4 ? { ...turn, prompt: "Changed prompt" } : turn
+    ),
+  });
+  assert.equal(compare(promptMismatch).status, "FAIL");
+
+  const trialMismatch = arms();
+  trialMismatch.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "different-trial",
+  });
+  assert.equal(compare(trialMismatch).status, "FAIL");
+});
+
+test("different browser/runtime or dependency-lock environments fail parity validation", () => {
+  const input = arms();
+  input.candidateReports[0].environment.dependencyLockSha256 = "different-lock";
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /same Node, OS, browser version, and dependency-lock SHA-256/i.test(message)));
+});
+
+
+test("observation windows longer than five minutes are allowed when matched across arms", () => {
+  const input = arms();
+  for (const report of [...input.baselineReports, ...input.candidateReports]) {
+    report.observationWindowMs = 360_000;
+  }
+  const result = compareCognitiveCapabilityRuns({
+    ...input,
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+    minimumObservationMs: 300_000,
+  });
+  assert.equal(result.status, "PASS");
+});
+
+test("exact checkout SHA mismatch fails rather than trusting a supplied label", () => {
+  const input = arms();
+  input.candidateReports[0] = makeReport({
+    sourceSha: "wrong-candidate-sha",
+    trialId: "trial-1",
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /sourceSha does not match/i.test(message)));
+});
+
+test("one matched pair remains inconclusive because stochastic A/A variation is not estimated", () => {
+  const input = arms();
+  const result = compareCognitiveCapabilityRuns({
+    baselineReports: input.baselineReports.slice(0, 1),
+    candidateReports: input.candidateReports.slice(0, 1),
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+  });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.requiredSampleCount, 3);
+});
+
+test("missing metric data remains NOT_MEASURED and is never coerced to zero", () => {
+  const input = arms();
+  input.candidateReports[1].telemetry.cognitivePolicySummary.selectedBestScoringCandidateRate = null;
+  const result = compare(input);
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(metric.status, "NOT_MEASURED");
+  assert.equal(metric.candidateMean, undefined);
+});
+
+test("profile is inconclusive when selector/relevance metrics are unavailable in every report", () => {
+  const input = arms();
+  for (const report of [...input.baselineReports, ...input.candidateReports]) {
+    report.telemetry.cognitivePolicySummary.selectedBestScoringCandidateRate = null;
+    report.telemetry.cognitivePolicySummary.selectionMeanScoreRank = null;
+    report.telemetry.cognitivePolicySummary.meanAdmittedGoalContextSimilarity = null;
+  }
+  const result = compare(input);
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.evidenceCoverage.measuredSelectorOrRelevanceMetricCount, 0);
+  assert.equal(result.evidenceCoverage.minimumCognitiveCoverageSatisfied, false);
+});
+
+test("profile separates observable capability dimensions and labels selector values as proxies", () => {
+  const report = makeReport({
+    sourceSha: "base-sha",
+    trialId: "profile",
+  });
+  const profile = buildCognitiveCapabilityProfile(report);
+  assert.equal(profile.task.replyRate, 1);
+  assert.equal(profile.memory.correctionUsesNewUnit, true);
+  assert.equal(profile.memory.retractedFactNotReasserted, true);
+  assert.equal(profile.epistemic.verifiedWithoutIndependentEvidence, 0);
+  assert.equal(profile.selector.selectedBestScoringCandidateRate, 0.8);
+  assert.equal(profile.actions.executedCount, 2);
+  assert.equal(profile.runtime.graphNodeGrowth, 25);
+  assert.equal(Object.hasOwn(profile, "intelligenceScore"), false);
+});
+
+test("live Dialogue report and existing reflection A/B workflow record exact source SHA and trial identity", async () => {
+  const [runner, comparator, workflow] = await Promise.all([
+    readFile(new URL("./live_cognitive_output_test.mjs", import.meta.url), "utf8"),
+    readFile(new URL("./compare_reflection_gate_ab.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../.github/workflows/episodic-archive-durability.yml", import.meta.url), "utf8"),
+  ]);
+  assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
+  assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
+  assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
+  assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
+  assert.match(comparator, /baseline\.sourceSha/);
+  assert.match(comparator, /candidate\.sourceSha/);
+  assert.match(comparator, /assert\.notEqual\(baseline\.sourceSha, candidate\.sourceSha/);
+  assert.match(comparator, /baseline\.trialId/);
+  assert.match(comparator, /candidate\.trialId/);
+  assert.match(comparator, /comparableEnvironment/);
+  assert.match(workflow, /if: github\.event_name == 'pull_request'/);
+  assert.match(workflow, /if: always\(\) && github\.event_name == 'workflow_dispatch'/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*pr-/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.repository-lock\.outputs\.sha256\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
+  assert.match(workflow, /baseline_sha:/);
+  assert.match(workflow, /candidate_sha:/);
+  assert.match(workflow, /inputs\.baseline_sha/);
+  assert.match(workflow, /inputs\.candidate_sha/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.baseline\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.candidate\s*\}\}/);
+});

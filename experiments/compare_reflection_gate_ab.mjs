@@ -127,6 +127,41 @@ function dialogueMetrics(report) {
 const baseline = readReport(baselinePath, "Baseline");
 const candidate = readReport(candidatePath, "Candidate");
 
+// Reports identify the exact checkout that produced them; env labels alone are not proof.
+assert.ok(typeof baseline.sourceSha === "string" && baseline.sourceSha.length > 0,
+  "baseline report must identify the exact source SHA");
+assert.ok(typeof candidate.sourceSha === "string" && candidate.sourceSha.length > 0,
+  "candidate report must identify the exact source SHA");
+assert.notEqual(baseline.sourceSha, candidate.sourceSha,
+  "baseline and candidate must be different source revisions");
+if (process.env.BASELINE_SHA) {
+  assert.equal(baseline.sourceSha, process.env.BASELINE_SHA,
+    "baseline report must identify the exact checked-out base SHA");
+}
+if (process.env.CANDIDATE_SHA) {
+  assert.equal(candidate.sourceSha, process.env.CANDIDATE_SHA,
+    "candidate report must identify the exact checked-out PR head SHA");
+}
+assert.ok(typeof baseline.trialId === "string" && baseline.trialId.length > 0,
+  "baseline report must include a trial identity");
+assert.ok(typeof candidate.trialId === "string" && candidate.trialId.length > 0,
+  "candidate report must include a trial identity");
+assert.equal(baseline.trialId, candidate.trialId,
+  "matched baseline/candidate reports must share a trial identity");
+
+const comparableEnvironment = report => ({
+  nodeVersion: report.environment?.nodeVersion ?? null,
+  platform: report.environment?.platform ?? null,
+  architecture: report.environment?.architecture ?? null,
+  browserVersion: report.environment?.browserVersion ?? null,
+  dependencyLockSha256: report.environment?.dependencyLockSha256 ?? null,
+});
+assert.ok(Object.values(comparableEnvironment(baseline)).every(value =>
+  typeof value === "string" && value.length > 0
+), "baseline report must record Node, OS, browser and dependency-lock identities");
+assert.deepEqual(comparableEnvironment(candidate), comparableEnvironment(baseline),
+  "baseline and candidate A/B runs must use equivalent runtime and build dependencies");
+
 assert.equal(baseline.observationWindowMs, minimumObservationMs,
   "baseline must include the complete five-minute observation window");
 assert.equal(candidate.observationWindowMs, minimumObservationMs,
