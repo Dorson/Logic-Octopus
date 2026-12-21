@@ -88,6 +88,7 @@ function makeReport({
     promotionEligible,
     expectedNarrativeQASkip: true,
     expectedReflectionGate: true,
+    bootPromiseState: "settled",
     environment: {
       nodeVersion: "v22.0.0",
       platform: "linux",
