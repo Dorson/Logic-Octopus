@@ -267,6 +267,18 @@ test("missing metric data remains NOT_MEASURED and is never coerced to zero", ()
   assert.equal(metric.candidateMean, undefined);
 });
 
+test("profile is inconclusive when selector/relevance metrics are unavailable in every report", () => {
+  const selectorUnavailable = {
+    baselineMetric: [null, null, null],
+    candidateMetric: [null, null, null],
+  };
+  const input = arms(selectorUnavailable);
+  const result = compare(input);
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.evidenceCoverage.measuredSelectorOrRelevanceMetricCount, 0);
+  assert.equal(result.evidenceCoverage.minimumCognitiveCoverageSatisfied, false);
+});
+
 test("profile separates observable capability dimensions and labels selector values as proxies", () => {
   const report = makeReport({
     sourceSha: "base-sha",
