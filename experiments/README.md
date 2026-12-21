@@ -6,6 +6,8 @@ This directory contains developer tests and a small set of reproducible browser 
 
 Follow [CONTRIBUTING.md](../CONTRIBUTING.md), the [development quality gates](../docs/DEVELOPMENT_QUALITY_GATES.md), the [dialogue/Q&A validation matrix](../docs/QA_VALIDATION_MATRIX.md), and the [cognitive regression defense](../docs/COGNITIVE_REGRESSION_DEFENSE.md). They define the change tiers, evidence expectations, merge blockers, and real-dialogue acceptance criteria.
 
+The versioned [cognitive red-team fixture pack and coverage map](./COGNITIVE_RED_TEAM_COVERAGE.md) document which deterministic trust, provenance, action, and task-ownership contracts are executable today and which cognitive defenses remain gaps. The runner is included automatically by `npm run test:unit`.
+
 ## Routine validation
 
 ```bash
