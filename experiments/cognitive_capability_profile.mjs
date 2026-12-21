@@ -117,6 +117,12 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   if (typeof report.trialId !== "string" || !report.trialId.trim()) {
     failures.push(armName + " report is missing trialId");
   }
+  const environment = report.environment;
+  if (!isRecord(environment) ||
+      !["nodeVersion", "platform", "architecture", "browserVersion", "dependencyLockSha256"]
+        .every(key => typeof environment[key] === "string" && environment[key].trim())) {
+    failures.push(armName + " report is missing Node, OS, browser, or dependency-lock identity");
+  }
   if (!finite(report.observationWindowMs) || report.observationWindowMs < MIN_OBSERVATION_MS) {
     failures.push(armName + " report must contain at least a five-minute observation window");
   }
@@ -358,6 +364,7 @@ export function buildCognitiveCapabilityProfile(report) {
     runtime: {
       sourceSha: report?.sourceSha ?? null,
       trialId: report?.trialId ?? null,
+      environment: report?.environment ?? null,
       observationWindowMs: report?.observationWindowMs ?? null,
       bootTimeMs: finite(report?.bootTimeMs) ? report.bootTimeMs : null,
       graphNodeGrowth: finite(initialGraphNodeCount) && finite(finalGraphNodeCount)
@@ -446,6 +453,13 @@ export function compareCognitiveCapabilityRuns({
   }
 
   const allReports = [...(baselineReports || []), ...(candidateReports || [])];
+  const environmentKeys = ["nodeVersion", "platform", "architecture", "browserVersion", "dependencyLockSha256"];
+  const environmentKeysEqual = report => JSON.stringify(
+    Object.fromEntries(environmentKeys.map(key => [key, report?.environment?.[key] ?? null]))
+  );
+  if (allReports.some(report => environmentKeysEqual(report) !== environmentKeysEqual(allReports[0]))) {
+    failures.push("baseline and candidate runs must use the same Node, OS, browser version, and dependency-lock SHA-256");
+  }
   const promptKeys = allReports.map(promptSetKey);
   if (promptKeys.some(key => !key || key !== promptKeys[0])) {
     failures.push("baseline and candidate reports do not use the exact same prompt set");
