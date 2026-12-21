@@ -46,6 +46,7 @@ concurrency:
 
 jobs:
   durable-archive-browser:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -57,6 +58,9 @@ jobs:
       - name: Install locked repository dependencies
         timeout-minutes: 5
         run: npm ci --no-audit --no-fund
+      - name: Hash repository dependency lock
+        id: repository-lock
+        run: echo "sha256=$(sha256sum package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Install isolated Playwright runner
         timeout-minutes: 3
         run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
@@ -95,6 +99,9 @@ jobs:
         timeout-minutes: 14
         env:
           PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          COGNITIVE_TRIAL_ID: pr-${{ github.event.pull_request.number }}-dialogue
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
           EXPECT_NARRATIVE_QA_SKIP: "true"
           COGNITIVE_OUTPUT_AUDIT_MS: "60000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/live-cognitive-output-test.json
@@ -103,6 +110,9 @@ jobs:
         timeout-minutes: 7
         env:
           PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          COGNITIVE_TRIAL_ID: pr-${{ github.event.pull_request.number }}-feed
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
           COGNITIVE_FEED_AUDIT_MS: "60000"
           COGNITIVE_FEED_AUDIT_OUT: artifacts/flywheel/production-cognitive-feed-audit.json
         run: node experiments/production_cognitive_feed_audit.mjs
@@ -119,6 +129,7 @@ jobs:
           if-no-files-found: warn
 
   reflection-gate-ab:
+    if: always() && github.event_name == 'workflow_dispatch'
     needs: durable-archive-browser
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -224,8 +235,8 @@ jobs:
       - name: Compare baseline and candidate outcomes
         working-directory: candidate
         env:
-          BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
           REFLECTION_BASELINE_REPORT: artifacts/flywheel/reflection-baseline.json
           REFLECTION_CANDIDATE_REPORT: artifacts/flywheel/reflection-candidate.json
           REFLECTION_AB_REPORT: artifacts/flywheel/reflection-ab-comparison.json
