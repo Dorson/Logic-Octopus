@@ -36,6 +36,39 @@ These suites remain part of the standard tests or logic benchmark sequence. The 
 | Real visible dialogue and cognitive output | `experiments/live_cognitive_output_test.mjs`, run through `npm run test:live-cognitive-output` in the browser workflow |
 | Read-only live cognitive feed, QA dispositions and telemetry integrity | `experiments/production_cognitive_feed_audit.mjs` and `experiments/production_cognitive_feed_audit.test.mjs` |
 
+## Phase 2 — Isolated mutation smoke tests
+
+The initial mutation-smoke runner is `experiments/cognitive_mutation_smoke.test.mjs`. It creates mutated copies of self-contained production modules under the operating-system temporary directory, imports those copies, and applies the same independently stated contract guard to the pristine and mutated implementations.
+
+Five deliberate faults are currently covered:
+
+| Mutation | Fault injected into temporary copy | Expected detector |
+|---|---|---|
+| M1 — Provenance bypass | Admit every tool as a world-fact source | Filesystem and telemetry-only inputs must remain rejected |
+| M2 — Narrative QA admission | Disable the narrative-summary exclusion | A narrative sentence cannot become a structured SVO QA candidate |
+| M3 — Forged task authority | Bypass the exact ingress-capability check | A foreign capability cannot issue a task ticket |
+| M4 — Timeout misclassification | Ignore the timeout boundary | A timed-out operation cannot be returned as completed |
+| M5 — Feed deduplication bypass | Disable repeat suppression inside the TTL window | An identical non-critical event is coalesced and counted |
+
+For every mutation the runner:
+1. reads the pristine source and computes its SHA-256;
+2. requires exactly one match for the intended mutation anchor;
+3. writes the changed module only into a fresh OS temporary directory;
+4. verifies the pristine contract passes;
+5. verifies the deliberate mutant fails that same contract assertion;
+6. rereads the tracked source and checks its SHA-256 is unchanged;
+7. removes the temporary directory in a `finally` block.
+
+A passing mutation-smoke test means the selected contract assertion kills that particular injected mutation. It does **not** yet mean that the whole existing unit suite, or all possible implementations of that fault, would detect every hostile change. These five probes are a starter mutation set; expand it with new invariants and integration-level mutants as appropriate.
+
+The mutation smoke test is automatically discovered by `npm run test:unit`. Run it directly during development:
+
+```bash
+node --test experiments/cognitive_mutation_smoke.test.mjs
+```
+
+The runner deliberately does not mutate live production files, use an LLM judge, add dependencies, or run a long browser experiment.
+
 ## Important limitations and open gaps
 
 1. **Action outcome prototype vs live runtime:** `ActionOutcomeContract.js` explicitly describes itself as an isolated prototype not yet wired into `ActionStreamEngine`. The new fixtures test the classifier contract only. They do not prove that the live action path reports completion correctly. A separate production integration change and end-to-end test are required before claiming that protection is complete.
