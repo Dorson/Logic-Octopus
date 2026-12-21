@@ -322,11 +322,12 @@ test("missing metric data remains NOT_MEASURED and is never coerced to zero", ()
 });
 
 test("profile is inconclusive when selector/relevance metrics are unavailable in every report", () => {
-  const selectorUnavailable = {
-    baselineMetric: [null, null, null],
-    candidateMetric: [null, null, null],
-  };
-  const input = arms(selectorUnavailable);
+  const input = arms();
+  for (const report of [...input.baselineReports, ...input.candidateReports]) {
+    report.telemetry.cognitivePolicySummary.selectedBestScoringCandidateRate = null;
+    report.telemetry.cognitivePolicySummary.selectionMeanScoreRank = null;
+    report.telemetry.cognitivePolicySummary.meanAdmittedGoalContextSimilarity = null;
+  }
   const result = compare(input);
   assert.equal(result.status, "INCONCLUSIVE");
   assert.equal(result.evidenceCoverage.measuredSelectorOrRelevanceMetricCount, 0);
