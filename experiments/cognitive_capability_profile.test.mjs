@@ -348,6 +348,9 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(comparator, /candidate\.sourceSha/);
   assert.match(comparator, /baseline\.trialId/);
   assert.match(comparator, /candidate\.trialId/);
+  assert.match(comparator, /comparableEnvironment/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.baseline\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.candidate\s*\}\}/);
 });
