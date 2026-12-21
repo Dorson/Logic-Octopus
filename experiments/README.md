@@ -4,7 +4,7 @@ This directory contains developer tests and a small set of reproducible browser 
 
 ## Contributor and quality guidance
 
-Follow [CONTRIBUTING.md](../CONTRIBUTING.md), the [development quality gates](../docs/DEVELOPMENT_QUALITY_GATES.md), and the [dialogue/Q&A validation matrix](../docs/QA_VALIDATION_MATRIX.md). They define the change tiers, evidence expectations, merge blockers, and real-dialogue acceptance criteria.
+Follow [CONTRIBUTING.md](../CONTRIBUTING.md), the [development quality gates](../docs/DEVELOPMENT_QUALITY_GATES.md), the [dialogue/Q&A validation matrix](../docs/QA_VALIDATION_MATRIX.md), and the [cognitive regression defense](../docs/COGNITIVE_REGRESSION_DEFENSE.md). They define the change tiers, evidence expectations, merge blockers, and real-dialogue acceptance criteria.
 
 ## Routine validation
 
