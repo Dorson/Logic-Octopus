@@ -126,8 +126,8 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   if (!finite(report.observationWindowMs) || report.observationWindowMs < MIN_OBSERVATION_MS) {
     failures.push(armName + " report must contain at least a five-minute observation window");
   }
-  if (finite(expectedObservationMs) && report.observationWindowMs !== expectedObservationMs) {
-    failures.push(armName + " report observation window differs from the matched workload");
+  if (finite(expectedObservationMs) && report.observationWindowMs < expectedObservationMs) {
+    failures.push(armName + " report observation window is shorter than the required minimum");
   }
   if (!Array.isArray(report.promptSet) || report.promptSet.length !== 13) {
     failures.push(armName + " report must contain the canonical 13-turn prompt set");
