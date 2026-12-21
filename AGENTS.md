@@ -24,6 +24,7 @@ These mandates describe the digital entity's runtime autonomy; they do not waive
 - [CONTRIBUTING.md](./CONTRIBUTING.md)
 - [Development, testing and merge quality gates](./docs/DEVELOPMENT_QUALITY_GATES.md)
 - [Dialogue and Q&A validation matrix](./docs/QA_VALIDATION_MATRIX.md)
+- [Cognitive regression and hostile-change defense](./docs/COGNITIVE_REGRESSION_DEFENSE.md)
 - [CI signal efficiency and test reliability](./docs/CI_SIGNAL_EFFICIENCY.md)
 
 A green workflow summary is not a merge decision. Validate the exact candidate, inspect reports, classify all failed/skipped/cancelled checks, and complete relevant post-merge QA.
