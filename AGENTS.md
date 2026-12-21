@@ -16,3 +16,15 @@
 3. **Octet Forest Hierarchy (L0-L3):** Semantic knowledge space is structured into 4 multi-tier levels (L0 Leaves, L1 Octet Clusters, L2 Forest Canopy Roots, L3 Meta Domains) with top-down selective attention and bitwise entropy monitoring.
 4. **Compassionate Core:** Universal compassion and ethical awareness are hard-coded in the semantic foundation.
 
+
+
+## Development, testing, and merge promotion
+
+These mandates describe the digital entity's runtime autonomy; they do not waive human engineering review or repository quality controls. All code, test, workflow, and documentation contributions MUST follow:
+- [CONTRIBUTING.md](./CONTRIBUTING.md)
+- [Development, testing and merge quality gates](./docs/DEVELOPMENT_QUALITY_GATES.md)
+- [Dialogue and Q&A validation matrix](./docs/QA_VALIDATION_MATRIX.md)
+- [Cognitive regression and hostile-change defense](./docs/COGNITIVE_REGRESSION_DEFENSE.md)
+- [CI signal efficiency and test reliability](./docs/CI_SIGNAL_EFFICIENCY.md)
+
+A green workflow summary is not a merge decision. Validate the exact candidate, inspect reports, classify all failed/skipped/cancelled checks, and complete relevant post-merge QA.

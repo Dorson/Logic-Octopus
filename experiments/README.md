@@ -2,6 +2,10 @@
 
 This directory contains developer tests and a small set of reproducible browser experiments. It is not imported by the deployed application. Only the deployment audit helpers referenced by `package.json` are executed during a production build.
 
+## Contributor and quality guidance
+
+Follow [CONTRIBUTING.md](../CONTRIBUTING.md), the [development quality gates](../docs/DEVELOPMENT_QUALITY_GATES.md), the [dialogue/Q&A validation matrix](../docs/QA_VALIDATION_MATRIX.md), and the [cognitive regression defense](../docs/COGNITIVE_REGRESSION_DEFENSE.md). They define the change tiers, evidence expectations, merge blockers, and real-dialogue acceptance criteria.
+
 ## Routine validation
 
 ```bash
@@ -45,9 +49,7 @@ For both examples, use immutable baseline commits, alternate baseline/candidate 
 
 ## Browser and production workflows
 
-- `.github/workflows/pr-quality-gate.yml`: the single automatic PR validation workflow.
-- `.github/workflows/logic-octopus-production-browser.yml`: production Pages, Chromium smoke, and cognitive-feed audit on relevant main pushes or manual dispatch.
-- `.github/workflows/fact-locator-pairing.yml`: manual-only, resource-intensive browser A/B reference suite.
+The repository has one sequential deterministic PR gate, multiple path-filtered production Chromium/integration workflows, a main-branch production Pages/cognitive audit, and a manual-only resource-intensive A/B reference workflow. The complete current workflow list, trigger scope, and responsibilities are maintained in [CI signal efficiency](../docs/CI_SIGNAL_EFFICIENCY.md). Always inspect the changed-file list and confirm the relevant path-filtered workflow actually ran; a workflow that did not trigger is not a pass.
 
 The long async lifecycle soak helper `async_execution_lifecycle_soak.mjs` and live graph stall harness `gw_stall_gating_live_ab.mjs` are retained as optional investigation tools, not automatic CI triggers.
 

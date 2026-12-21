@@ -2,29 +2,30 @@
 
 ## Current workflow topology
 
-The repository has three deliberately distinct workflows:
+The repository currently has **nine workflow definitions**. Their triggers are intentionally different; not every workflow runs for every pull request.
 
-1. **Sequential PR quality gate** (`pr-quality-gate.yml`): one job runs the 46 deterministic Node regression files and eight bounded logic benchmarks sequentially, then checks the Pages source contract, TypeScript project, and production bundle.
-2. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` or by manual dispatch. It verifies deployed Pages assets, runs real Chromium smoke tests, captures the live cognitive feed, and uploads evidence. It does not duplicate the full deterministic suite.
-3. **Manual selector/fact-locator A/B reference** (`fact-locator-pairing.yml`): the resource-intensive, manually dispatched example of pinned baselines, dependency parity, sequential Chromium A/B experiments, bounded timeouts, and evidence capture.
+### Pull-request workflows (path-filtered)
 
-All former dedicated workflow definitions have been retired after their regression files and logic benchmarks were folded into the single PR gate. The experiment scripts remain available for focused manual investigation; they are not all started automatically on every pull request.
+1. **Sequential PR quality gate** (`.github/workflows/pr-quality-gate.yml`): one sequential job runs `npm run test:unit`, `npm run test:logic-benchmarks`, `npm run audit:pages`, `npm run lint`, and `npm run build`. It triggers for relevant application, package, deployment, experiment, and workflow paths.
+2. **Durable VFS memory lifecycle browser verification** (`episodic-archive-durability.yml`): relevant episodic-memory, VFS, condensation, reflection, and thought-chain changes. It exercises real storage and dialogue/cognitive output, followed by a five-minute pinned base/candidate reflection comparison.
+3. **Epistemic evidence dashboard browser verification** (`epistemic-dashboard-browser.yml`): targeted dashboard/UI changes, tested in production Chromium.
+4. **Lattice global top-K browser verification** (`lattice-topk-browser.yml`): targeted Lattice selection/UI changes, compared on exact PR-base and PR-head production builds.
+5. **Proactive action admission backoff browser verification** (`proactive-action-backoff-browser.yml`): targeted action/goal-admission changes, compared on pinned production builds.
+6. **Structured memory typed locator browser verification** (`structured-memory-locator-browser.yml`): targeted structured-memory and qualifier changes, compared on pinned production builds.
+7. **Swarm dashboard wiring browser verification** (`swarm-dashboard-browser.yml`): targeted Swarm/Process Monitor changes, exercised in production Chromium.
 
-## Operational rule for Actions
+### Main-branch and manual workflows
 
-Give each run an expected completion window based on its workload. Set one reminder for the check, do other useful work while it runs, and inspect the result once after the reminder plus a small buffer. If the run remains active, set another suitable reminder. Do not poll continuously or start a duplicate run before diagnosing the previous one.
+8. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` and by manual dispatch. It validates the production bundle, Pages deployment/assets, browser smoke behavior, and a read-only live cognitive-feed audit.
+9. **Sequential selector/fact-locator A/B reference suite** (`fact-locator-pairing.yml`): manual-only, resource-intensive browser experiments and dependency-parity checks. It is a reference/investigation workflow, not an automatic check for every PR.
 
-Concurrency groups cancel only superseded runs of the same workflow/PR. The PR gate has one job and executes its checks sequentially, avoiding simultaneous copies of the same lint/build/test work.
+Path filters are deliberate efficiency controls, but they create an obligation to inspect the changed-file list and ensure the relevant workflow actually triggered. A missing workflow is not a pass. When a source change adds a new path or subsystem, update the corresponding path filters and verify the workflow on a PR that touches those paths.
 
-## Failure taxonomy
+The workflow files are authoritative for exact trigger paths and commands. This summary must be refreshed whenever workflows are added, removed, or repurposed.
 
-1. **Candidate defect:** tested behavior violates the intended contract. Keep the failing fixture, fix the candidate, and rerun the same gate.
-2. **Harness or fixture defect:** the test cannot validly distinguish correct behavior. Fix the harness and preserve the original failure in Git history.
-3. **Execution/infrastructure defect:** a server, browser, or workflow step fails to terminate or produces an infrastructure error. Add a bounded timeout and a phase-labelled report; do not rewrite product code to silence an infrastructure failure.
-4. **Superseded run:** a newer commit makes the run obsolete. The same-workflow concurrency group cancels the stale run; do not count it as a product defect.
-5. **Expected negative control:** a pinned baseline is deliberately known to fail. Record it separately from candidate failure.
+## Standard local gate
 
-## Local commands
+Use Node.js 22 and these commands from a clean checkout:
 
 ```bash
 npm ci
@@ -35,14 +36,33 @@ npm run lint
 npm run build
 ```
 
-The `tsconfig.json` project is scoped to application source, the local server, and Vite configuration. Experiment TypeScript prototypes and browser harnesses are not part of the production TypeScript check.
+The PR gate runs these sequentially to conserve runners and make failures attributable. The `build` script includes the Vite distribution audit. Use focused tests during iteration; run the full gate before merge.
+
+## Operational rule for Actions
+
+Give each run an expected completion window based on its workload. Set one reminder for the check, do other useful work while it runs, and inspect the result once after the reminder plus a small buffer. If the run remains active, set another suitable check. Do not poll continuously or start duplicate runs before diagnosing the previous one.
+
+Concurrency groups cancel only superseded runs of the same workflow/PR where configured. The PR gate has one job and executes its checks sequentially, avoiding simultaneous copies of the same lint/build/test work.
+
+## Failure taxonomy
+
+1. **Candidate defect:** tested behavior violates the intended contract. Keep the failing fixture, fix the candidate, and rerun the same gate.
+2. **Harness or fixture defect:** the test cannot validly distinguish correct behavior. Preserve the original failure, prove the faulty assumption with an independent oracle or exact-base comparison, repair the harness, and rerun it. Do not suppress the guardrail.
+3. **Execution/infrastructure defect:** a server, browser, or workflow step fails to terminate or produces an infrastructure error. Preserve logs, add a bounded timeout and phase-labelled report, and rerun.
+4. **Superseded run:** a newer commit makes the result obsolete. Do not count it as evidence for the latest PR head.
+5. **Expected negative control:** a pinned historical baseline is deliberately known to fail. Keep its result separate from the candidate's result; do not expect current main to reproduce a defect that has already been fixed.
+
+An unexplained red check, candidate failure, cancelled relevant check, or missing report blocks the normal merge path. Any exceptional waiver must be explicit in the PR with evidence, residual risk, a follow-up issue, and maintainer sign-off. See [Development, testing and merge quality gates](./DEVELOPMENT_QUALITY_GATES.md).
 
 ## Evidence retention
 
-The active repository retains two high-quality experiment reports as examples. Routine CI output should be uploaded with short retention rather than committed to `artifacts/` on every run. Retain committed reports only when they demonstrate a reproducible method or acceptance contract.
+Routine CI output should be uploaded as workflow artifacts with short retention rather than committed to `artifacts/` on every run. Retain committed reports only when they demonstrate a reproducible method or acceptance contract. Every experimental report should identify the exact source SHA(s), workload, checks, measurements, errors/dropped events, and limitations.
+
+The repository retains high-quality experiment reports as examples. See [Experiments and regression tests](../experiments/README.md).
 
 ## What this structure does not claim
 
 - A passing harness is not proof of consciousness, general intelligence, or universal liveness.
 - A green test suite covers only the encoded contracts and scenarios.
-- Browser smoke tests, deterministic unit tests, and live-feed audits answer different questions; none replaces the others.
+- Deterministic tests, browser/integration tests, pinned A/B experiments, and post-merge production audits answer different questions; none replaces the others.
+- Path-triggered workflows do not prove that branch protection requires their results. Verify repository protection settings separately and never assume a check is required merely because it exists.
