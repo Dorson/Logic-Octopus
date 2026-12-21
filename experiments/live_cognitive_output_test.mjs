@@ -1040,6 +1040,8 @@ try {
   report = {
     generatedAt: new Date().toISOString(),
     appUrl: TARGET_URL,
+    sourceSha: process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null,
+    trialId: process.env.COGNITIVE_TRIAL_ID || null,
     bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
