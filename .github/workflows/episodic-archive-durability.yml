@@ -141,6 +141,12 @@ jobs:
       - name: Install candidate dependencies
         run: npm ci --prefix candidate --no-audit --no-fund
 
+      - name: Hash exact baseline and candidate dependency locks
+        id: dependency-locks
+        run: |
+          echo "baseline=$(sha256sum baseline/package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "candidate=$(sha256sum candidate/package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Install isolated Playwright runner into candidate
         timeout-minutes: 3
         run: npm install --prefix candidate --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
@@ -184,6 +190,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "false"
           EXPECT_NARRATIVE_QA_SKIP: "false"
@@ -197,6 +204,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4174/
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "true"
           EXPECT_NARRATIVE_QA_SKIP: "true"
