@@ -49,6 +49,10 @@ function makeReport({
     qaAssessmentCount: qaAssessments.length,
     qaSkippedSummaryCount: 6 - qaAssessments.length,
     qaAssessments,
+    qaSkippedSummaries: Array.from(
+      { length: 6 - qaAssessments.length },
+      (_, index) => ({ status: "SKIPPED_NON_PROPOSITIONAL_SUMMARY", index }),
+    ),
     sysLogEventCount: 48,
     initialGraphNodeCount: 100,
     overflow: {
@@ -284,6 +288,24 @@ test("missing browser diagnostics are not treated as zero browser errors", () =>
   const result = compare(input);
   assert.equal(result.status, "FAIL");
   assert.ok(result.failures.some(message => /missing browser diagnostic arrays: requestFailures/i.test(message)));
+});
+
+test("missing overflow counter or inconsistent QA assessment arrays are hard failures", () => {
+  const missingOverflow = arms();
+  delete missingOverflow.candidateReports[0].telemetry.overflow.qaSkippedSummaries;
+  const overflowResult = compare(missingOverflow);
+  assert.equal(overflowResult.status, "FAIL");
+  assert.ok(overflowResult.failures.some(message =>
+    /missing or malformed telemetry overflow counters/i.test(message)
+  ));
+
+  const inconsistentQa = arms();
+  inconsistentQa.candidateReports[0].telemetry.qaAssessmentCount = 1;
+  const qaResult = compare(inconsistentQa);
+  assert.equal(qaResult.status, "FAIL");
+  assert.ok(qaResult.failures.some(message =>
+    /QA assessment array\/count is missing or inconsistent/i.test(message)
+  ));
 });
 
 test("telemetry overflow blocks a candidate instead of being averaged away", () => {
