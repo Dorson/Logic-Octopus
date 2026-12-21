@@ -248,6 +248,28 @@ test("different browser/runtime or dependency-lock environments fail parity vali
   assert.ok(result.failures.some(message => /same Node, OS, browser version, and dependency-lock SHA-256/i.test(message)));
 });
 
+test("different browser/runtime or dependency-lock environments fail parity validation", () => {
+  const input = arms();
+  input.candidateReports[0].environment.dependencyLockSha256 = "different-lock";
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /same Node, OS, browser version, and dependency-lock SHA-256/i.test(message)));
+});
+
+test("observation windows longer than five minutes are allowed when matched across arms", () => {
+  const input = arms();
+  for (const report of [...input.baselineReports, ...input.candidateReports]) {
+    report.observationWindowMs = 360_000;
+  }
+  const result = compareCognitiveCapabilityRuns({
+    ...input,
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+    minimumObservationMs: 300_000,
+  });
+  assert.equal(result.status, "PASS");
+});
+
 test("exact checkout SHA mismatch fails rather than trusting a supplied label", () => {
   const input = arms();
   input.candidateReports[0] = makeReport({
@@ -318,6 +340,8 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   ]);
   assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
   assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
+  assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
+  assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
   assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(comparator, /baseline\.sourceSha/);
