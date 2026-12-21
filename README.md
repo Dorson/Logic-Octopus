@@ -87,6 +87,8 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [development, testing and merge
 
 For real Dialogue UI validation, use the [13-turn Q&A regression and validation matrix](./docs/QA_VALIDATION_MATRIX.md), which defines expected behavior, scoring, edge-case expansion, and evidence reporting.
 
+For high-risk cognitive changes, follow the [cognitive regression and hostile-change defense](./docs/COGNITIVE_REGRESSION_DEFENSE.md), including capability guardrails, adversarial tests, mutation testing, and controlled baseline/candidate comparisons.
+
 ## Developer test and CI workflow
 
 Before proposing a change, run the focused deterministic suite and logic benchmarks:
