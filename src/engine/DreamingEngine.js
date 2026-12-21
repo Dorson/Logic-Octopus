@@ -302,6 +302,14 @@ export class DreamingEngine {
         const cleanRoot = Sys.cleanConceptLabel(rootNode.lbl);
         const cleanDest = Sys.cleanConceptLabel(bestRuleB.lbl);
         if (!cleanRoot || !cleanDest || cleanRoot === cleanDest) continue;
+        const isSyntheticOrMetaConceptLabel = (lbl) =>
+          !lbl ||
+          /^(?:sentence:|tot_implied_|nexus\(|file:|directory:|tool:|affordance:|octet_forest:|meta_domain_)/i.test(String(lbl).trim()) ||
+          /^\d+(?:\.\d+)?$/.test(String(lbl).trim());
+        if (isSyntheticOrMetaConceptLabel(rootNode.lbl) || isSyntheticOrMetaConceptLabel(bestRuleB.lbl)) continue;
+
+        const maxTotImplied = 12;
+        if ((this._totImpliedCount || 0) >= maxTotImplied) continue;
 
         const abstractLbl = `tot_implied_${cleanRoot}_to_${cleanDest}`;
         const abstractId = Sys.hash(abstractLbl);
@@ -325,11 +333,15 @@ export class DreamingEngine {
             id: abstractId,
             lbl: abstractLbl,
             sdr: predictedDestSDR,
-            act: 1.0,
+            act: 0.7,
+            blf: 0.45,
+            ft: 115,
+            flags: 8192,
             oIds: [],
             oNames: [],
             oRels: [],
           };
+          this._totImpliedCount = (this._totImpliedCount || 0) + 1;
           this.agent.graph.setNode(abstractId, newNode);
           this.agent.graph.addNeighbor(rootNode, abstractId, abstractLbl, "tot_predicted");
           this.agent.graph.addNeighbor(newNode, rootNode.id, rootNode.lbl, "tot_origin");
@@ -996,22 +1008,35 @@ export class DreamingEngine {
     
     // 4. Decode the synthesized dream
     if (BitIntel && BitIntel.lsh) {
-        const cands = BitIntel.lsh.query(generatedSdr, 3);
-        const labels = cands.map(id => this.agent.graph.nodes.get(id)?.lbl).filter(Boolean);
+        const isSyntheticOrMetaConceptLabel = (lbl) =>
+          !lbl ||
+          /^(?:sentence:|tot_implied_|nexus\(|file:|directory:|tool:|affordance:|octet_forest:|meta_domain_)/i.test(String(lbl).trim()) ||
+          /^\d+(?:\.\d+)?$/.test(String(lbl).trim());
+        const cands = BitIntel.lsh.query(generatedSdr, 6);
+        const cleanPairs = [];
+        for (const id of cands) {
+          const lbl = this.agent.graph.nodes.get(id)?.lbl;
+          if (!isSyntheticOrMetaConceptLabel(lbl)) {
+            cleanPairs.push({ id, lbl });
+            if (cleanPairs.length >= 2) break;
+          }
+        }
         
-        if (labels.length >= 2) {
+        if (cleanPairs.length >= 2) {
+            const labels = cleanPairs.map(p => p.lbl);
             bus.emit("SYS_LOG", {
                 type: "META",
                 msg: `Dream Diffusion Synthesis: Hallucinated a novel connection between [${labels.join("] and [")}]`
             });
             // Create a conceptual nexus in the graph
             const nexusName = `Nexus(${labels[0]}, ${labels[1]})`;
-            const nexusNode = this.agent.graph.add(nexusName, 0.5);
+            const nexusNode = this.agent.graph.add(nexusName, 0.45);
             if (nexusNode) {
+                 nexusNode.flags = (nexusNode.flags || 0) | 4096;
                  for(let i=0; i<generatedSdr.b.length; i++) nexusNode.sdr.b[i] = generatedSdr.b[i];
                  this.agent.graph.refreshNodeECC?.(nexusNode);
-                 this.agent.graph.addNeighbor(nexusNode, cands[0], labels[0], "diffused_from");
-                 this.agent.graph.addNeighbor(nexusNode, cands[1], labels[1], "diffused_from");
+                 this.agent.graph.addNeighbor(nexusNode, cleanPairs[0].id, cleanPairs[0].lbl, "diffused_from");
+                 this.agent.graph.addNeighbor(nexusNode, cleanPairs[1].id, cleanPairs[1].lbl, "diffused_from");
 
                  // Contextual Epistemic Validation: Differentiate dream context vs global reality
                  if (this.agent.reasoning?.logicEngine) {

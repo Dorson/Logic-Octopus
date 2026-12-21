@@ -353,10 +353,21 @@ export class AssumptionVerificationEngine {
       }
     }
 
-    bus.emit("SYS_LOG", {
-      type: "EPISTEMIC",
-      msg: `Internal representation update: applied Bitwise Method of Difference using a candidate counterexample${assumptionLabel ? ` for [${assumptionLabel}]` : ""}. This is not independent proof that the external claim is false.`
-    });
+    if (!this._refuteLogCache) this._refuteLogCache = new Map();
+    const cacheKey = assumptionLabel ? String(assumptionLabel) : "__unlabeled__";
+    const now = Date.now();
+    const lastLogged = this._refuteLogCache.get(cacheKey) || 0;
+    if (now - lastLogged >= 15000) {
+      this._refuteLogCache.set(cacheKey, now);
+      if (this._refuteLogCache.size > 256) {
+        const oldestKey = this._refuteLogCache.keys().next().value;
+        this._refuteLogCache.delete(oldestKey);
+      }
+      bus.emit("SYS_LOG", {
+        type: "EPISTEMIC",
+        msg: `Internal representation update: applied Bitwise Method of Difference using a candidate counterexample${assumptionLabel ? ` for [${assumptionLabel}]` : ""}. This is not independent proof that the external claim is false.`
+      });
+    }
   }
 
   /**

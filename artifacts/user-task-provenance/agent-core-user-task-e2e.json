@@ -1,0 +1,38 @@
+{
+  "status": "PASS",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36",
+  "checksPassed": 14,
+  "checks": [
+    "real AgentCore completes boot",
+    "AgentCore exposes its real GoalManager and task ledger",
+    "AgentCore and Metaprocess share the same GoalManager",
+    "all three queued user turns return a result",
+    "the real ReasoningEngine adopts turns in queue order",
+    "the real AgentCore queue drains fully",
+    "the real GoalManager retains both distinct adopted goals",
+    "duplicate user adoption attaches two owners to the shared goal",
+    "a distinct user goal retains exactly one task owner",
+    "queued task identities never cross-associate between distinct goals",
+    "the live selector publishes the duplicated goal as AUTONOMOUS / ACTIVE_GOAL",
+    "the live selector preserves ambiguous task ownership out of band",
+    "real GoalManager creates the child under the exact parent",
+    "real child inheritance preserves both parent task owners without choosing a winner"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "unhandledRejections": [],
+  "planInputs": [
+    "[TEST] alpha logistics pipeline: establish staged deployment, observability, rollback guardrails and canary evaluation",
+    "[TEST] bravo backup archive: create immutable backups, restore verification, retention checks and disaster recovery rehearsals",
+    "[TEST] alpha logistics pipeline: establish staged deployment, observability, rollback guardrails and canary evaluation"
+  ],
+  "taskOwnerCounts": {
+    "duplicateGoal": 2,
+    "distinctGoal": 1,
+    "inheritedChild": 2
+  },
+  "testType": "real AgentCore constructor and boot; real AgentCore queue and ticket issuance; real ReasoningEngine.process/_processInternal HTN adoption; real GoalManager.addGoal and child inheritance; real UserTaskLedger; real AutonomousThoughtSelector. Optional UI/language adapters and HTN plan execution are deterministic test doubles.",
+  "consoleErrors": [],
+  "generatedAt": "2026-12-21T01:57:12.546Z",
+  "reportPath": "/app/applet/artifacts/user-task-provenance/agent-core-user-task-e2e.json"
+}

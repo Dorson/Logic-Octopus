@@ -1,0 +1,27 @@
+{
+  "status": "PASS",
+  "testType": "dependency-free deterministic logic and adversarial cohort-isolation validation; not production runtime",
+  "moduleGitBlobSha": "d9cc9989be5503ff87802a8ec7631a954e510ef0",
+  "benchmarkGitBlobSha": "09f650b2830bf2a665df260244ca6eb6608da12a",
+  "checksPassed": 118,
+  "failures": [],
+  "generatedPredictions": 500,
+  "generatedCohorts": 5,
+  "generatedDimensions": 5,
+  "generatedHorizonsMs": [
+    10000,
+    60000,
+    3600000
+  ],
+  "generatedCohortChecks": 75,
+  "insertionOrderInvariant": true,
+  "brierHandCheck": 0.07,
+  "limitations": [
+    "Issuer receipts are structurally checked; cryptographic verification belongs to the trusted caller.",
+    "Synthetic outcomes validate ledger mechanics, not real-world forecast skill.",
+    "No selector integration or reward feedback is implemented; metrics are diagnostic only.",
+    "Calibration is cohort-local and requires sufficient independently observed outcomes."
+  ],
+  "generatedAt": "2026-12-21T03:24:34.801Z",
+  "reportPath": "/app/applet/artifacts/consequence-ledger/consequence-ledger-logic-bench.json"
+}

@@ -120,10 +120,31 @@ export class DriveEngine {
     this.history.push({ ...this.drives, timestamp: Date.now() });
     if (this.history.length > this.maxHistory) this.history.shift();
 
-    bus.emit("SYS_LOG", {
-      type: "DRIVE",
-      msg: `Drives (PID Allostasis): C:${(this.drives.curiosity || 0).toFixed(2)} S:${(this.drives.social || 0).toFixed(2)} P:${(this.drives.preservation || 0).toFixed(2)} O:${(this.drives.order || 0).toFixed(2)} [Load: ${(stress + energyDeficit * 0.5).toFixed(2)}]`,
-    });
+    const load = stress + energyDeficit * 0.5;
+    const now = Date.now();
+    const prevLog = this._lastDriveLog;
+    const deltaExceeded = !prevLog ||
+      Math.abs((this.drives.curiosity || 0) - prevLog.curiosity) >= 0.05 ||
+      Math.abs((this.drives.social || 0) - prevLog.social) >= 0.05 ||
+      Math.abs((this.drives.preservation || 0) - prevLog.preservation) >= 0.05 ||
+      Math.abs((this.drives.order || 0) - prevLog.order) >= 0.05 ||
+      Math.abs(load - prevLog.load) >= 0.05;
+    const heartbeatElapsed = !prevLog || (now - prevLog.timestamp) >= 10000;
+
+    if (deltaExceeded || heartbeatElapsed) {
+      this._lastDriveLog = {
+        curiosity: this.drives.curiosity || 0,
+        social: this.drives.social || 0,
+        preservation: this.drives.preservation || 0,
+        order: this.drives.order || 0,
+        load,
+        timestamp: now,
+      };
+      bus.emit("SYS_LOG", {
+        type: "DRIVE",
+        msg: `Drives (PID Allostasis): C:${(this.drives.curiosity || 0).toFixed(2)} S:${(this.drives.social || 0).toFixed(2)} P:${(this.drives.preservation || 0).toFixed(2)} O:${(this.drives.order || 0).toFixed(2)} [Load: ${load.toFixed(2)}]`,
+      });
+    }
 
     if (this.agent.globalWorkspace) {
         // Find dominant drive

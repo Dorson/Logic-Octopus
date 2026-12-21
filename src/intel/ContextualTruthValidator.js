@@ -34,6 +34,8 @@ export class ContextualTruthValidator {
     this.agent = agent;
     this.localContextRegistry = new Map(); // contextId -> { id, name, sdr, constraints, entrenchment, born }
     this.accessibilityMatrix = new Map(); // worldId -> Set<accessibleWorldId>
+    this._inconclusiveAuditLogCache = new Map(); // Bounded signature -> { ts, status, emptyGlobal }
+    this._lastEmptyGlobalAuditLogTs = null; // Global 30s cooldown for empty-global inconclusive echoes
     
     // Register root reality world
     this.registerLocalContext("global", "Global Reality", null, ["PHYSICAL_REALITY", "GROUND_TRUTH"], 1.0);
@@ -370,10 +372,44 @@ export class ContextualTruthValidator {
       node.internalContextNote = reasoning;
     }
 
-    bus.emit("SYS_LOG", {
-      type: "LOGIC",
-      msg: `Contextual Truth Audit: [${conceptLabel}] -> ${epistemicStatus} (${reasoning})`,
-    });
+    if (hasGlobalContext) {
+      this._lastEmptyGlobalAuditLogTs = null;
+    }
+
+    const shouldEmitAuditLog = (() => {
+      if (epistemicStatus !== "INTERNAL_CONTEXT_INCONCLUSIVE") {
+        // Clear any prior inconclusive entry so future transitions log immediately.
+        const key = `${activeContextId}|${conceptLabel}`;
+        this._inconclusiveAuditLogCache.delete(key);
+        return true;
+      }
+      const key = `${activeContextId}|${conceptLabel}`;
+      const now = Date.now();
+      const prev = this._inconclusiveAuditLogCache.get(key);
+      const isEmptyGlobal = !hasGlobalContext && isGlobalScope;
+      if (prev && prev.emptyGlobal === isEmptyGlobal && (now - prev.ts) < 60000) {
+        return false;
+      }
+      if (isEmptyGlobal && this._lastEmptyGlobalAuditLogTs !== null && (now - this._lastEmptyGlobalAuditLogTs) < 30000) {
+        return false;
+      }
+      if (isEmptyGlobal) {
+        this._lastEmptyGlobalAuditLogTs = now;
+      }
+      this._inconclusiveAuditLogCache.set(key, { ts: now, status: epistemicStatus, emptyGlobal: isEmptyGlobal });
+      if (this._inconclusiveAuditLogCache.size > 512) {
+        const oldestKey = this._inconclusiveAuditLogCache.keys().next().value;
+        this._inconclusiveAuditLogCache.delete(oldestKey);
+      }
+      return true;
+    })();
+
+    if (shouldEmitAuditLog) {
+      bus.emit("SYS_LOG", {
+        type: "LOGIC",
+        msg: `Contextual Truth Audit: [${conceptLabel}] -> ${epistemicStatus} (${reasoning})`,
+      });
+    }
 
     // This diagnostic is intentionally not crystallized into the semantic graph.
     // Doing so would let the validator ingest its own verdict as fresh evidence.
@@ -514,5 +550,7 @@ export class ContextualTruthValidator {
       }
     }
     this.localContextRegistry.clear();
+    this._inconclusiveAuditLogCache.clear();
+    this._lastEmptyGlobalAuditLogTs = null;
   }
 }

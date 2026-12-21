@@ -1,0 +1,44 @@
+{
+  "generatedAt": "2026-12-21T03:25:43.927Z",
+  "appUrl": "http://127.0.0.1:4181/",
+  "bootTimeMs": 8591,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "assertions": {
+    "receivedTransportMessagesReadFromMsgCount": true,
+    "peerCountReadsLiveMapSize": true,
+    "syncAndLearningCountersReadActualFields": true,
+    "gossipRowsRemainSeparateFromTransportCount": true,
+    "allCountersUpdateToZero": true,
+    "displayedRowCountIsNotOverwrittenBySwarmRefresh": true,
+    "processMonitorMatchesLiveWorkerAndGraphTelemetry": true
+  },
+  "passed": true,
+  "result": {
+    "populated": {
+      "peerCount": "2",
+      "transportMessages": "401",
+      "displayedGossipRows": "1",
+      "syncCount": "5",
+      "learningEvents": "3",
+      "initialRows": 0,
+      "displayedRowsAfterGossip": "1"
+    },
+    "zeros": {
+      "peerCount": "0",
+      "transportMessages": "0",
+      "displayedGossipRows": "1",
+      "syncCount": "0",
+      "learningEvents": "0"
+    },
+    "terminalExpected": {
+      "worker": "Worker: Blob Active",
+      "sparsity": "Sparsity: 52% Pruned (17833/37137)"
+    },
+    "terminalActual": {
+      "worker": "Worker: Blob Active",
+      "sparsity": "Sparsity: 52% Pruned (17833/37137)"
+    },
+    "originalSwarmCountersRestorable": true
+  }
+}

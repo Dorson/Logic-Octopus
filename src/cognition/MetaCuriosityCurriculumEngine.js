@@ -31,6 +31,8 @@ export class MetaCuriosityCurriculumEngine {
     this.curriculumBalance = 0.50; // 0.0 = Pure Consolidation, 1.0 = Pure Frontier Exploration
     this.generatedProbeCount = 0;
     this.resolvedProbeCount = 0;
+    this._probeLogCooldowns = new Map(); // Bounded target -> last logged timestamp
+    this._probeLogCooldownMs = 30000;
 
     // Canonical curiosity templates for counterfactual and boundary stress testing
     this.curiosityTemplates = [
@@ -195,11 +197,20 @@ export class MetaCuriosityCurriculumEngine {
       this.curriculumHistory.shift();
     }
 
-    ThoughtLogger.log(
-      "CURRICULUM_PROBE",
-      `[Curiosity Probe Generated] "${query}" (Target: "${nodeName}" | Info Gain: ${expectedInfoGain} bits | Gap Reduction: ${projectedGapReduction}% | ${latencyMs * 1000} µs)`,
-      "cognition"
-    );
+    const cooldownKey = nodeName.toLowerCase();
+    const lastLoggedTs = this._probeLogCooldowns.get(cooldownKey);
+    if (lastLoggedTs === undefined || (probe.timestamp - lastLoggedTs) >= this._probeLogCooldownMs) {
+      this._probeLogCooldowns.set(cooldownKey, probe.timestamp);
+      if (this._probeLogCooldowns.size > 256) {
+        const oldestKey = this._probeLogCooldowns.keys().next().value;
+        this._probeLogCooldowns.delete(oldestKey);
+      }
+      ThoughtLogger.log(
+        "CURRICULUM_PROBE",
+        `[Curiosity Probe Generated] "${query}" (Target: "${nodeName}" | Info Gain: ${expectedInfoGain} bits | Gap Reduction: ${projectedGapReduction}% | ${latencyMs * 1000} µs)`,
+        "cognition"
+      );
+    }
 
     bus.emit("CURRICULUM_PROBE_GENERATED", probe);
 

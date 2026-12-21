@@ -1,0 +1,30 @@
+{
+  "status": "PASS",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36",
+  "testType": "real Chromium browser import and consequence-ledger regression",
+  "assertions": 13,
+  "completed": [
+    "ES module loads in Chromium",
+    "prediction receipt binds the entire forecast payload",
+    "forecast and exact-horizon outcome append successfully",
+    "early measurement is rejected",
+    "late measurement is rejected outside context tolerance",
+    "candidate cannot self-assign a context cohort",
+    "trusted outcome receipt is bound to the exact measurement",
+    "duplicate submissions are idempotent and do not inflate counts",
+    "independent context cohorts do not contaminate one another",
+    "continuous prediction intervals measure coverage and width",
+    "under-sampled cohorts expose no metrics",
+    "snapshots are immutable copies",
+    "malicious Proxy input fails closed"
+  ],
+  "failures": [],
+  "browserErrors": [],
+  "generatedAt": "2026-12-21T01:57:19.150Z",
+  "pageErrors": [],
+  "consoleErrors": [],
+  "moduleGitBlobSha": "d9cc9989be5503ff87802a8ec7631a954e510ef0",
+  "harnessGitBlobSha": "8380791f0b0c36aa0ae159aebc05f08b002a1fab",
+  "runnerGitBlobSha": "71ae65f73322666128ac01bde50fe7eabfadfb19",
+  "reportPath": "/app/applet/artifacts/consequence-ledger/consequence-ledger-browser.json"
+}

@@ -2362,7 +2362,7 @@ export class NaturalLanguageSynthesizer {
           }
         }
         if (relTargets.length > 0) {
-          return `${capConcept} ${primaryRel || "relates closely to"} ${relTargets.join(" and ")} through verified empirical dynamics.`;
+          return `${capConcept} ${primaryRel || "relates closely to"} ${relTargets.join(" and ")} within the current internal knowledge graph.`;
         }
       }
       return this.synthesizeExplanation(cleanConcept, gNode, context);
@@ -2372,7 +2372,7 @@ export class NaturalLanguageSynthesizer {
     const clouds = BitwiseSemanticCloud.distillGrammaticalClouds(cleanConcept, graph, context);
     const verb = (clouds.verbs && clouds.verbs.length > 0) ? clouds.verbs[0] : "coordinates";
     const obj = (clouds.objects && clouds.objects.length > 0) ? clouds.objects[0] : "epistemic relations";
-    const ctx = (clouds.contexts && clouds.contexts.length > 0) ? clouds.contexts[0] : "verified empirical observations";
+    const ctx = (clouds.contexts && clouds.contexts.length > 0) ? clouds.contexts[0] : "internal graph associations";
     const conjV = this.conjugateVerb(verb, subjPhrase, "present");
 
     return `${capConcept} ${conjV} ${obj} within ${ctx}.`;
@@ -5224,6 +5224,29 @@ export class NaturalLanguageSynthesizer {
     if (!sentence || typeof sentence !== "string" || !graphManager) return null;
     const cleanSentence = sentence.trim();
     if (cleanSentence.length < 5) return null;
+
+    // Centralized semantic graph admission filter: keep diagnostic logs,
+    // markdown blends, truncated fragments, and synthetic artifact strings out
+    // of the permanent concept lattice (before allocating any pooled SDR).
+    if (/^(?:thought trend analysis\b|belief propagation cascade:|contextual truth (?:audit|validation):|logical deduction\s*\[|internally supported hypothesis:|frontier exploration generated\b|empirical causal discovery:)/i.test(cleanSentence)) {
+      return null;
+    }
+    if (/\*\*|×|\btot_implied_|\bnexus\(/i.test(cleanSentence)) {
+      return null;
+    }
+    if (/cross-domain analogical discovery:.*\bthat\s+"?\d+"?\s+is\s+related\s+to\b/i.test(cleanSentence)) {
+      return null;
+    }
+    if (/[:\[(\{,]\s*$/.test(cleanSentence)) {
+      return null;
+    }
+    const openBrackets = (cleanSentence.match(/\[/g) || []).length;
+    const closeBrackets = (cleanSentence.match(/\]/g) || []).length;
+    const openParens = (cleanSentence.match(/\(/g) || []).length;
+    const closeParens = (cleanSentence.match(/\)/g) || []).length;
+    if (openBrackets !== closeBrackets || openParens !== closeParens) {
+      return null;
+    }
 
     const tokens = Sys.tokenize(cleanSentence.toLowerCase());
     if (tokens.length === 0) return null;

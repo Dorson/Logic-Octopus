@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "benchmark": "semantic lexical Map index vs full-cluster linear scan",
+  "generatedAt": "2026-12-21T03:24:41.184Z",
+  "source": {
+    "manifestFiles": 100,
+    "manifestClusters": 2269,
+    "manifestTerms": 30402,
+    "actualClusterRows": 2269,
+    "sourceBytes": 343105,
+    "indexedUniqueTerms": 20887,
+    "indexedClusters": 2269,
+    "postings": 30399,
+    "sourceFiles": 100
+  },
+  "build": {
+    "elapsedMs": 216.992,
+    "heapDeltaBytes": 11025352
+  },
+  "lookup": {
+    "queries": 703,
+    "indexedCandidates": 995,
+    "semanticMismatches": 0,
+    "indexedP50Ms": 0.008,
+    "indexedP95Ms": 0.0178,
+    "linearScanP50Ms": 0.1903,
+    "linearScanP95Ms": 0.277,
+    "p50Speedup": 23.79,
+    "p95Speedup": 15.56
+  },
+  "constraints": {
+    "lookupReadsOnlyIndex": true,
+    "fullScanUsedOnlyAsBenchmarkBaseline": true,
+    "preservesMultipleSenseMembership": true,
+    "noVfsWrites": true
+  }
+}

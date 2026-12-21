@@ -1,0 +1,280 @@
+{
+  "status": "PASS",
+  "testType": "deterministic typed-action contract comparison against the current ActionStreamEngine string heuristic; synthetic contract fixtures only",
+  "assertions": 244,
+  "failures": [],
+  "fixtureCount": 24,
+  "currentActionStreamStringFixtures": 11,
+  "futureStructuredAdapterFixtures": 13,
+  "baselineMarksReturnedWhenCandidateDoesNot": [],
+  "baselineRejectsReturnedText": [
+    "natural-language-unknown",
+    "documentation-mentions-error-marker",
+    "documentation-mentions-file-not-found",
+    "documentation-mentions-failed-to"
+  ],
+  "permutationCases": 62,
+  "generatedCases": 144,
+  "generatedMatrix": {
+    "errorFlags": 4,
+    "successFlags": 4,
+    "resultValues": 9
+  },
+  "candidateClaimsGoalProgress": 0,
+  "candidateClaimsFactualTruth": 0,
+  "classifications": [
+    {
+      "id": "ordinary-toolforge-text-return",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": true,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "toolforge-fault-prefix",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "toolforge-error-prefix",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "natural-language-unknown",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "documentation-mentions-error-marker",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "documentation-mentions-file-not-found",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "documentation-mentions-failed-to",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "normal-content-starts-with-error-word-not-marker",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": true,
+      "baselineSuccess": true,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "empty-string-return",
+      "expected": "RETURNED_EMPTY",
+      "candidate": "RETURNED_EMPTY",
+      "baselineComparable": true,
+      "baselineSuccess": true,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "timeout-boundary",
+      "expected": "TIMED_OUT",
+      "candidate": "TIMED_OUT",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "thrown-exception-boundary",
+      "expected": "THREW",
+      "candidate": "THREW",
+      "baselineComparable": true,
+      "baselineSuccess": false,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-transactional-error-flag",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-explicit-success-false",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-explicit-error-status",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-contradictory-success-and-error",
+      "expected": "CONFLICTED",
+      "candidate": "CONFLICTED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-unrecognized-status",
+      "expected": "AMBIGUOUS",
+      "candidate": "AMBIGUOUS",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-missing-result-and-signals",
+      "expected": "AMBIGUOUS",
+      "candidate": "AMBIGUOUS",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-non-boolean-error-flag",
+      "expected": "AMBIGUOUS",
+      "candidate": "AMBIGUOUS",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-success-status-without-result",
+      "expected": "RETURNED_EMPTY",
+      "candidate": "RETURNED_EMPTY",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-explicit-false-error-is-not-a-success-claim",
+      "expected": "FAILED",
+      "candidate": "FAILED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-success-flag-conflicts-with-fault-result-prefix",
+      "expected": "CONFLICTED",
+      "candidate": "CONFLICTED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-success-and-failure-status-conflict",
+      "expected": "CONFLICTED",
+      "candidate": "CONFLICTED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": false,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-normal-number-result",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    },
+    {
+      "id": "future-normal-boolean-result",
+      "expected": "RETURNED",
+      "candidate": "RETURNED",
+      "baselineComparable": false,
+      "baselineSuccess": null,
+      "candidateInvocationReturned": true,
+      "goalProgressStatus": "UNASSESSED",
+      "factualTruthStatus": "UNASSESSED"
+    }
+  ],
+  "limitations": [
+    "No ActionStreamEngine integration is performed in this experiment.",
+    "Execution-return classification is not goal completion or factual truth.",
+    "The fixture truth labels describe the typed interface contract, not external-world verification.",
+    "Structured response-object fixtures are future-adapter compatibility tests, not present-day ActionStream return shapes.",
+    "Real goal progress needs a separately authenticated postcondition check."
+  ],
+  "moduleGitBlobSha": "5afc98972ce32472d3c68985c2c9ce09ec6d3d88",
+  "benchmarkGitBlobSha": "4c23b03e4515901235f851e5c1eb42de2bb6cad5",
+  "actionStreamBaselineGitBlobSha": "9e1949d559114de376bfbe3ff3fc6d386de96f82",
+  "toolForgeBaselineGitBlobSha": "86ea5e1aab02bb611878f47eb2cd2bbbbcfd4e84",
+  "generatedAt": "2026-12-21T03:24:35.447Z",
+  "reportPath": "/app/applet/artifacts/action-outcome-contract/action-outcome-contract-logic-bench.json"
+}

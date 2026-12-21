@@ -300,7 +300,12 @@ export class AgentCore {
     this.environmentMapper = new EnvironmentMapper(this);
     this.actionStream = new ActionStreamEngine(this);
     this.actionStreamEngine = this.actionStream;
-    this.interruptController = new InterruptController(this);
+    this.interruptController = new InterruptController(this, {
+      cycleBudget: 16,
+      outputCycleBudget: 24,
+      stagnationBudget: 16,
+      timeBudgetMs: 12000,
+    });
     this.stateVerifier = new StateTransitionVerifier(this);
     this.stateTransitionVerifier = this.stateVerifier;
     this.metaLearner = MetaLearner;

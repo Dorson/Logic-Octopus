@@ -319,15 +319,11 @@ export class ThoughtLogger {
     const settledStr = settledTopics.length > 0 ? settledTopics.join(", ") : "none";
     const dominantStr = dominantTopics.length > 0 ? dominantTopics.join(", ") : "general reasoning";
 
-    const trendSentence = `Thought Trend Analysis (FIFO Window: ${sampleCount} thoughts): Primary focus is [${dominantStr}], with surging acceleration in [${surgingStr}] and settled topics [${settledStr}]. Topic entropy exhibits ${entropyDescription} driven predominantly by ${topSource} synthesis. Conclusion: Thought trajectory demonstrates self-directed cognitive progress with zero memory bloat.`;
+    const trendSentence = `Thought Trend Analysis (FIFO Window: ${sampleCount} thoughts): Primary focus is [${dominantStr}], with surging acceleration in [${surgingStr}] and settled topics [${settledStr}]. Topic entropy exhibits ${entropyDescription} driven predominantly by ${topSource} synthesis. Conclusion: Summary reflects the rolling FIFO log window only.`;
 
-    if (graph) {
-      NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-        trendSentence,
-        graph,
-        { blf: 0.95, thoughtTrendAnalysis: true }
-      );
-    }
+    // Do not crystallize diagnostic trend logs into the semantic knowledge graph;
+    // keep telemetry isolated in the returned report and scratchpad summary.
+    void graph;
 
     // Append executive self-reasoning trend step to scratchpad
     await this.appendScratchpad(`Trend Analysis: ${trendSentence}`);

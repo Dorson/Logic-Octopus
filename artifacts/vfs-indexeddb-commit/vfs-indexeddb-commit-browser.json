@@ -1,0 +1,30 @@
+{
+  "status": "PASS",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36",
+  "testType": "real IndexedDB write transaction and read-back verification",
+  "assertions": 16,
+  "completed": [
+    "IndexedDB is available for strict commit tests",
+    "VFS mutation is acknowledged only after IndexedDB commit and read-back",
+    "memory-only fallback is rejected and leaves the path dirty",
+    "IndexedDB transaction setup failure is returned to the caller",
+    "read-back mismatch rejects commit acknowledgement and keeps path dirty",
+    "binary payloads are verified byte-for-byte",
+    "a same-path writer waits behind commit and is not lost",
+    "episodic archive retains its buffer after an ambiguous acknowledgement and retries without duplicate append",
+    "episodic archive preserves events that arrive during an in-flight durable commit",
+    "weekly condensation keeps daily logs when IndexedDB replacement commit fails",
+    "weekly condensation retries an ambiguous successful commit without duplicating archive sections",
+    "concurrent daily append prevents partial source deletion and retry stores only the appended tail",
+    "scratchpad compaction retains the source when the long-term IndexedDB commit fails",
+    "scratchpad compaction retries a lost long-term acknowledgement without duplicating summary markers",
+    "scratchpad replacement failure rolls back the original snapshot durably",
+    "scratchpad concurrent input is not overwritten by conditional replacement"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "generatedAt": "2026-12-21T03:25:50.230Z",
+  "consoleErrors": [],
+  "harnessGitBlobSha": "debe762100afda412664c70336ceed6208e820aa",
+  "reportPath": "/app/applet/artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json"
+}

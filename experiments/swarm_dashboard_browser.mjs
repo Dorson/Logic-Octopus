@@ -122,10 +122,15 @@ try {
         learningEvents: document.getElementById("s-learned")?.textContent || null,
       };
 
-      // The Terminal view is driven by the canonical runtime; compare its exact
-      // strings with the worker bridge and graph's own sparsity accessor.
+      // The Terminal view is driven by the canonical runtime; refresh it and
+      // compare its exact strings with the worker bridge and graph's own
+      // sparsity accessor in the same synchronous tick so live autonomous
+      // mutations cannot drift between expected and rendered snapshots.
       clickView("terminal");
-      await new Promise(resolve => setTimeout(resolve, 400));
+      const terminalView = ui.viewManager.views.get("terminal");
+      if (typeof terminalView?.updateActiveMonitor === "function") {
+        terminalView.updateActiveMonitor();
+      }
       const terminalExpected = expectedProcessMonitor();
       const terminalActual = {
         worker: document.getElementById("worker-bridge-stat")?.textContent || null,

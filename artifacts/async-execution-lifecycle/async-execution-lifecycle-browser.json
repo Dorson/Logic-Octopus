@@ -1,0 +1,171 @@
+{
+  "status": "PASS",
+  "testType": "real Chromium async execution lifecycle integration",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36",
+  "assertions": [
+    {
+      "name": "concurrent root processes keep explicit parentage",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "both overlapping processes are tracked",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "first process settles successfully",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "out-of-order completion preserves the still-live process",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "active process registry clears after both settle",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "managed process receives an AbortSignal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "kill dispatches cancellation to the live operation",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "process remains CANCELLING until Promise settlement",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "late process result finalizes as KILLED, not completed",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "freeze detector tracks simultaneous process tokens",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "freeze checkpoint is owned by its token",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "stale token cannot overwrite an active checkpoint",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "ending A does not mark B idle",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "freeze detector returns to idle after final token",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "scheduler watchdog executes one attempt",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "scheduler timeout aborts the task signal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "timed-out Promise remains attached to its task",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "scheduler does not overlap a retry with a live Promise",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "scheduler releases in-flight ownership only after settlement",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "successful scheduler execution reports SCHEDULER_COOP to the governor",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "browser runtime created a real worker pool",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "worker pool keeps one active job per worker",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "excess worker work waits in the bounded host queue",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "worker results return to their exact task owners",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "worker queue and callbacks clear after all jobs settle",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "worker deadline terminates non-responsive worker and rejects caller",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "worker pool replaces a timed-out execution environment",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "fallback caller receives timeout promptly",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "fallback timeout aborts cooperative signal",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "fallback keeps capacity while underlying Promise is still live",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "fallback releases capacity only after actual settlement",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "failures": [],
+  "browserErrors": [],
+  "completedAssertions": 31,
+  "failedAssertions": 0,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "generatedAt": "2026-12-21T01:57:18.058Z",
+  "reportPath": "/app/applet/artifacts/async-execution-lifecycle/async-execution-lifecycle-browser.json",
+  "commitSha": null
+}

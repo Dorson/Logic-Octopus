@@ -1,0 +1,86 @@
+{
+  "generatedAt": "2026-12-21T02:09:45.319Z",
+  "appUrl": "http://127.0.0.1:4185/",
+  "bootTimeMs": 3734,
+  "pageErrors": [],
+  "consoleErrors": [],
+  "assertions": {
+    "zeroSampleIsNotPresentedAsZeroPercent": true,
+    "skippedSummaryCounterStartsAtZero": true,
+    "skippedNarrativesDisplaySeparatelyFromQASamples": true,
+    "skippedCounterDoesNotChangeWhenQAEventsArrive": true,
+    "highCoherenceIsDisplayedSeparately": true,
+    "statusDenominatorIsCorrect": true,
+    "goalContextMetricIsLabeledAndRendered": true,
+    "positiveEvidenceChangesNumeratorAndDenominator": true,
+    "pendingOnlyWindowDoesNotRetainExpiredPositiveEvidence": true,
+    "boundedWindowHasExactlyOneHundredSamples": true,
+    "readOnlyPresentationDoesNotChangeCognitiveState": true,
+    "expectedPanelElementsExist": true
+  },
+  "passed": true,
+  "browserReport": {
+    "initialState": {
+      "sampleWindow": "Awaiting QA assessments",
+      "skippedSummaryCount": "0",
+      "evidenceBacked": "Unavailable",
+      "independentEvidence": "—",
+      "verified": "—",
+      "statusMix": "No QA assessment samples yet.",
+      "coherence": "98%",
+      "goalContextResonance": "76%",
+      "goalOrigin": "User-requested",
+      "authenticatedInquiries": "No inquiry outcomes yet"
+    },
+    "skippedState": {
+      "skippedSummaryCount": "5",
+      "sampleWindow": "Awaiting QA assessments",
+      "evidenceBacked": "Unavailable"
+    },
+    "mixedState": {
+      "sampleWindow": "15 / 100 (rolling)",
+      "skippedSummaryCount": "5",
+      "evidenceBacked": "0 / 15 (0%)",
+      "independentEvidence": "0 / 15",
+      "verified": "0 / 15",
+      "statusMix": "Ineligible parse: 12 · Retrieval mismatch: 3 · Internal consistency only: 0 · Pending: 0 · Other: 0",
+      "coherence": "98%",
+      "goalContextResonance": "76%",
+      "goalOrigin": "User-requested"
+    },
+    "positiveState": {
+      "sampleWindow": "16 / 100 (rolling)",
+      "skippedSummaryCount": "5",
+      "evidenceBacked": "1 / 16 (6%)",
+      "independentEvidence": "1 / 16",
+      "verified": "1 / 16",
+      "statusMix": "Ineligible parse: 12 · Retrieval mismatch: 3 · Internal consistency only: 0 · Pending: 0 · Other: 1"
+    },
+    "pendingState": {
+      "sampleWindow": "100 / 100 (rolling)",
+      "skippedSummaryCount": "5",
+      "evidenceBacked": "0 / 100 (0%)",
+      "independentEvidence": "0 / 100",
+      "verified": "0 / 100",
+      "statusMix": "Ineligible parse: 0 · Retrieval mismatch: 0 · Internal consistency only: 0 · Pending: 100 · Other: 0",
+      "rollingWindowLength": 100
+    },
+    "before": {
+      "graphNodeCount": 13005,
+      "actionExecutionCount": 0,
+      "goalCount": 0,
+      "wisdomScore": 0,
+      "validatedEvidenceCount": 0,
+      "epistemicMaturity": 0.05
+    },
+    "after": {
+      "graphNodeCount": 13005,
+      "actionExecutionCount": 0,
+      "goalCount": 0,
+      "wisdomScore": 0,
+      "validatedEvidenceCount": 0,
+      "epistemicMaturity": 0.05
+    },
+    "readOnlyStateUnchanged": true
+  }
+}

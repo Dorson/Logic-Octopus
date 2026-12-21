@@ -1,0 +1,61 @@
+{
+  "status": "PASS",
+  "testType": "decision-module logic validation; not Chromium and not full runtime",
+  "moduleGitBlobSha": "01b095330c520be7db1cf9142e1a7db3f4d64059",
+  "harnessGitBlobSha": "21183e676ae48f485436fc67cd63eb889fa3f950",
+  "scenarioCount": 32,
+  "deterministicScenarioReplays": 224,
+  "scenarioFailures": 0,
+  "decisionModes": {
+    "UNIQUE_PARETO_WINNER": 84,
+    "HIGH_STAKES_INFORMATION_SEEKING": 7,
+    "NO_ELIGIBLE_ACTION": 49,
+    "DEFERRED": 7,
+    "CONTEXT_TIEBREAK_ESCALATION": 7,
+    "CONTEXTUAL_TIEBREAK_REQUIRED": 7,
+    "CONTEXT_DECLARED_TIEBREAK": 28,
+    "UNRESOLVED_CANDIDATE_REVIEW": 7,
+    "HIGH_STAKES_ESCALATION": 14,
+    "BOUNDED_FAIRNESS_WITHIN_PARETO_FRONT": 7,
+    "QUIESCENT": 7
+  },
+  "randomizedCandidateClouds": 500,
+  "permutationChecks": 500,
+  "unusedMotivationNoiseChecks": 500,
+  "randomizedCloudFailures": 0,
+  "nearEpsilonPermutations": 6,
+  "nearEpsilonParetoFrontSizes": [
+    3,
+    3,
+    3,
+    3,
+    3,
+    3
+  ],
+  "nearEpsilonSelections": [
+    "A",
+    "A",
+    "A",
+    "A",
+    "A",
+    "A"
+  ],
+  "contextPriorityFlip": {
+    "benefitPriority": "benefit_first",
+    "riskPriority": "risk_first"
+  },
+  "missingContextTieBreak": "DEFERRED",
+  "noSchemaDefers": true,
+  "publicPolicyMetadataImmutable": true,
+  "invertedCanonicalRiskDirectionRejected": true,
+  "explicitRiskReductionBenefit": "higher_reduction",
+  "noveltyOnlySelection": "novel_option",
+  "failures": [],
+  "limitations": [
+    "Does not execute AutonomousThoughtSelector or compare the live selector baseline.",
+    "Does not run Chromium or browser-integrated source imports.",
+    "Signal values are synthetic fixtures; calibration and full AgentCore shadow mode remain untested."
+  ],
+  "generatedAt": "2026-12-21T03:24:37.717Z",
+  "reportPath": "/app/applet/artifacts/contextual-motivation/contextual-motivation-logic-bench.json"
+}

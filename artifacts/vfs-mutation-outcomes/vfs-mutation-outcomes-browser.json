@@ -1,0 +1,27 @@
+{
+  "status": "PASS",
+  "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/155.0.8059.12 Safari/537.36",
+  "testType": "actual FSTools, ToolForge and MemoryCondenser module behavior with controlled VFS mutation and durability commit outcomes",
+  "assertions": 13,
+  "completed": [
+    "registered tools use the real ToolForge runtime",
+    "quota-rejected fs_write is reported as an execution failure",
+    "quota-rejected fs_append is reported as an execution failure",
+    "quota-rejected memory_record reaches ToolForge as one execution failure",
+    "successful fs_write preserves the transactional result contract",
+    "successful fs_append preserves the transactional result contract",
+    "weekly condensation never deletes daily logs when summary write is rejected",
+    "weekly condensation never deletes daily logs when IndexedDB commit is unverified",
+    "weekly condensation deletes source logs only after the replacement summary is committed",
+    "scratchpad is not rewritten when long-term append is rejected",
+    "scratchpad remains intact when compacted replacement write is rejected",
+    "scratchpad rolls back replacement when final IndexedDB commit fails",
+    "scratchpad compaction succeeds only when both append and replacement write commit"
+  ],
+  "failures": [],
+  "pageErrors": [],
+  "generatedAt": "2026-12-21T03:25:39.709Z",
+  "consoleErrors": [],
+  "harnessGitBlobSha": "bebf3625ed95cd347b3df3717f1078d6dd42df4f",
+  "reportPath": "/app/applet/artifacts/vfs-mutation-outcomes/vfs-mutation-outcomes-browser.json"
+}

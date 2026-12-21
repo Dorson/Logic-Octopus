@@ -95,10 +95,22 @@ export class BitwiseEpistemicDebate {
         
         const ext = aaf.computeGroundedExtension();
         
+        const formatWinningAntithesis = (text) => {
+          const normalizedAnti = String(text || "")
+            .replace(/^(?:Dialectic challenge:\s*|What if\s+|Consider if\s+|Consider the counter-condition where\s+)/i, "")
+            .replace(/[?]+$/, "")
+            .trim();
+          return normalizedAnti
+            ? `Provisional counter-hypothesis: ${normalizedAnti.endsWith(".") ? normalizedAnti : normalizedAnti + "."}`
+            : currentThesis;
+        };
+
         if (ext.IN.has("T1") && !ext.IN.has("A1")) {
           finalSynthesisText = currentThesis; // Thesis defeated antithesis
+          SDR.release(antithesisSDR);
+          break; // Fixed point reached; avoid repeating identical round
         } else if (ext.IN.has("A1") && !ext.IN.has("T1")) {
-          finalSynthesisText = antithesisText; // Antithesis defeated thesis
+          finalSynthesisText = formatWinningAntithesis(antithesisText);
         } else {
           // Quantum Epistemic Decision Arbitration for tied/undecided dialectics
           const quantum = this.agent?.reasoning?.quantumCognition;
@@ -113,7 +125,9 @@ export class BitwiseEpistemicDebate {
             if (qArbitration.rankings.length >= 2) {
               const diff = Math.abs(qArbitration.rankings[0].score - qArbitration.rankings[1].score);
               if (diff > 0.12) {
-                finalSynthesisText = qArbitration.bestCandidate.text;
+                finalSynthesisText = qArbitration.bestCandidate.id === "A1"
+                  ? formatWinningAntithesis(qArbitration.bestCandidate.text)
+                  : qArbitration.bestCandidate.text;
               } else {
                 finalSynthesisText = this.synthesizeNaturalLanguageDialectic(currentThesis, antithesisText);
               }
@@ -142,21 +156,23 @@ export class BitwiseEpistemicDebate {
 
 
       // Release previous SDR and update with new Synthesis SDR
+      const unchangedSynthesis = finalSynthesisText === currentThesis;
       SDR.release(currentSDR);
       SDR.release(antithesisSDR);
       currentSDR = SDR.simHash(finalSynthesisText);
 
       currentThesis = finalSynthesisText;
+      if (unchangedSynthesis) break;
     }
 
-    // 5. Elevate verified Synthesis into L3 Meta Domain in the Hierarchical Knowledge Graph
+    // 5. Record internal dialectic synthesis in the Hierarchical Knowledge Graph at provisional internal confidence
     let synthesisNode = null;
     if (this.agent && this.agent.graph) {
       synthesisNode = NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
         finalSynthesisText,
         this.agent.graph,
-        { blf: 0.95, dialectic: true }
-      ) || this.agent.graph.add(finalSynthesisText, 0.85);
+        { blf: 0.62, dialectic: true, epistemicLevel: "INTERNAL_DIALECTIC" }
+      ) || this.agent.graph.add(finalSynthesisText, 0.62);
       HierarchicalBinder.bindMetaDomain(this.agent.graph, [synthesisNode]);
 
       // Dynamic Hebbian Reinforcement: Potentiate synaptic link between thesis and synthesis
@@ -166,14 +182,14 @@ export class BitwiseEpistemicDebate {
         const thesisNode = this.agent.graph.nodes.get(thesisHash);
         if (thesisNode && synthesisNode && thesisNode.id !== synthesisNode.id) {
           this.agent.graph.addNeighbor(thesisNode, synthesisNode.id, synthesisNode.lbl, "synthesizes_to");
-          hebbian.setSynapticWeight(thesisNode.id, synthesisNode.id, 0.88, "synthesizes_to");
+          hebbian.setSynapticWeight(thesisNode.id, synthesisNode.id, 0.72, "synthesizes_to");
         }
       }
     }
 
-    // 6. Record Non-Axiomatic Evidential Statement in NARS
+    // 6. Record provisional internal dialectic hypothesis in NARS (never inflate to ValidInvariant)
     if (this.agent?.intel?.nars) {
-      this.agent.intel.nars.addStatement(finalSynthesisText, "ValidInvariant", 1.0, 0.95, currentSDR);
+      this.agent.intel.nars.addStatement(finalSynthesisText, "DialecticHypothesis", 0.65, 0.35, currentSDR);
     }
 
     const resultReport = {

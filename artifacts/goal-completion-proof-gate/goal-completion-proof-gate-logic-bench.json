@@ -1,0 +1,24 @@
+{
+  "status": "PASS",
+  "testType": "deterministic isolated proof gate and adversarial trust-boundary logic benchmark; not wired into GoalManager",
+  "checksPassed": 295,
+  "failures": [],
+  "generatedGoals": 250,
+  "generatedProofs": 1168,
+  "generatedCompleteGoals": 125,
+  "generatedIncompleteGoals": 125,
+  "generatedAllConjunctive": true,
+  "completionRequiresFreshQuorumForEveryCondition": true,
+  "gateHasNoGoalCompletionSideEffect": true,
+  "moduleGitBlobSha": "8d866f03eb6d6876c8214904529467703e7d58e6",
+  "benchmarkGitBlobSha": "3fd56351a08c34416466a115efa97e2360e1cb01",
+  "limitations": [
+    "Receipts are structurally checked; cryptographic signature verification belongs in the trusted caller.",
+    "Synthetic verifier receipts do not prove actual external-world truth.",
+    "The prototype does not inspect tool invocation results or infer goal postconditions.",
+    "No GoalManager or ActionStreamEngine integration is performed.",
+    "Durable storage, proof revocation policy, verifier independence governance, and crash recovery are future work."
+  ],
+  "generatedAt": "2026-12-21T03:24:36.028Z",
+  "reportPath": "/app/applet/artifacts/goal-completion-proof-gate/goal-completion-proof-gate-logic-bench.json"
+}\n
