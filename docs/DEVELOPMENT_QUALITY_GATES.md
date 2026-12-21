@@ -17,7 +17,7 @@ Choose the highest applicable tier. If a PR spans multiple areas, use the highes
 | **T2 — Production behavior / UI / integration** | Runtime logic, browser UI, dashboards, data flow, persistence, networking, or user-facing behavior | T1 plus every relevant path-triggered real-browser/integration workflow. Test the production build, inspect actual UI/output, and verify no unexplained browser, console, request, or HTTP errors. |
 | **T3 — Cognitive / high-impact / stochastic / performance** | Thought selection, motivation, reasoning, QA/evidence boundaries, memory semantics, autonomous actions, concurrency, durability, performance, or broad behavioral changes | T2 plus a pinned exact-base versus exact-candidate experiment. Use the same controlled workload, isolated fresh browser profiles, explicit outcome metrics and safety guardrails. For stochastic behavior, establish run-to-run noise with A/A or repeated baseline observations; use a five-minute autonomous observation by default when applicable. |
 
-A T3 classification is not a claim that every change needs the same experiment. State the reason for the selected experiment and any justified non-applicability in the PR.
+A T3 classification is not a claim that every change needs the same experiment. State the reason for the selected experiment and any justified non-applicability in the PR. For deliberate or accidental cognitive degradation, follow the dedicated [Cognitive regression and hostile-change defense](./COGNITIVE_REGRESSION_DEFENSE.md); it defines capability invariants, attack patterns, mutation testing, independent evaluation and the T3 review checklist.
 
 ## 2. Establish the contract before changing code
 
@@ -32,7 +32,7 @@ Before implementation, record:
 
 Prefer one coherent production change per PR. A test-only or diagnostic PR must say so and must not be presented as a production improvement.
 
-For the canonical stateful real-dialogue prompt pack, per-answer scoring rubric, edge-case scenario families, and step-by-step Q&A procedure, see [Dialogue and Q&A validation matrix](./QA_VALIDATION_MATRIX.md).
+For the canonical stateful real-dialogue prompt pack, per-answer scoring rubric, edge-case scenario families, and step-by-step Q&A procedure, see [Dialogue and Q&A validation matrix](./QA_VALIDATION_MATRIX.md). For high-risk changes that might silently reduce cognitive capability, use the additional [Cognitive regression and hostile-change defense](./COGNITIVE_REGRESSION_DEFENSE.md).
 
 ## 3. Quality matrix
 
@@ -62,7 +62,7 @@ When a change can affect the digital entity's behavior, do not stop at unit test
 4. Action proposals and outcomes: whether an action was merely proposed, deferred, attempted, or actually completed.
 5. Runtime health: browser errors, request failures, stalls, unbounded queues/retention, storage errors, and telemetry overflow.
 
-Do not infer a production improvement from a prettier dashboard, a larger internal-coherence score, more feed activity, or a single stochastic run. Report what was observed and what it does not establish.
+Do not infer a production improvement from a prettier dashboard, a larger internal-coherence score, more feed activity, or a single stochastic run. Report what was observed and what it does not establish. For T3 changes, compare a multidimensional capability profile, attempt representative cognitive fault mutations, and inspect the complete diff for metric/test weakening. A single composite 'intelligence' score is never sufficient; see [Cognitive regression defense](./COGNITIVE_REGRESSION_DEFENSE.md).
 
 ## 4. Standard deterministic gate
 
