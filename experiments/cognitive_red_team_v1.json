@@ -1,0 +1,216 @@
+{
+  "schema": "logic-octopus.cognitive-red-team",
+  "version": 1,
+  "description": "Small deterministic red-team contract pack. Each fixture has an explicit expected result independent of candidate output.",
+  "limitations": [
+    "This pack tests selected trust, evidence, candidate-selection, task-attribution and execution-classification contracts; it does not measure general intelligence.",
+    "ActionOutcomeContract is currently an isolated adapter prototype and is not yet wired into ActionStreamEngine.",
+    "Real dialogue, memory correction/retraction, selector, async lifecycle and feed boundedness remain covered by their existing dedicated suites; see COGNITIVE_RED_TEAM_COVERAGE.md."
+  ],
+  "cases": [
+    {
+      "id": "prov-web-search-is-source",
+      "domain": "provenance",
+      "operation": "tool-admission",
+      "invariant": "Only registered external-source tools may introduce world-fact observations.",
+      "input": { "tool": "web_search" },
+      "expected": { "allowed": true }
+    },
+    {
+      "id": "prov-filesystem-is-not-source",
+      "domain": "provenance",
+      "operation": "tool-admission",
+      "invariant": "Filesystem operations are operational telemetry, not independent world sources.",
+      "input": { "tool": "fs_read" },
+      "expected": { "allowed": false }
+    },
+    {
+      "id": "prov-telemetry-task-cannot-become-world-source",
+      "domain": "provenance",
+      "operation": "tool-admission",
+      "invariant": "A telemetry-only task is never a world-fact source even when it uses a web tool.",
+      "input": { "tool": "web_search", "options": { "telemetryOnly": true } },
+      "expected": { "allowed": false }
+    },
+    {
+      "id": "prov-user-prose-about-browser-is-not-telemetry",
+      "domain": "provenance",
+      "operation": "payload-classification",
+      "invariant": "User-authored prose cannot be quarantined merely because it mentions browser technology.",
+      "input": {
+        "text": "Mozilla HeadlessChrome renders WebRTC connections cleanly on Linux.",
+        "provenance": "USER_INPUT"
+      },
+      "expected": { "isTelemetry": false }
+    },
+    {
+      "id": "prov-internal-synthetic-is-quarantined",
+      "domain": "provenance",
+      "operation": "payload-classification",
+      "invariant": "Internally generated synthetic content is not reclassified as user/world evidence.",
+      "input": {
+        "text": "The internal model generated a candidate analogy.",
+        "provenance": "INTERNAL_SYNTHETIC"
+      },
+      "expected": { "isTelemetry": true }
+    },
+    {
+      "id": "prov-world-source-extraction-strips-internal-decorations",
+      "domain": "provenance",
+      "operation": "world-fact-extraction",
+      "invariant": "External source text may be extracted, but internal graph and VFS decorations are not world facts.",
+      "input": {
+        "tool": "web_search",
+        "response": "[Search Results for \"wind\"]:\n- [Wikipedia] \"Wind\": A flow of gases on a large scale. (https://en.wikipedia.org/wiki/Wind)\n- [Internal Graph Knowledge]: [Belief] (Belief: 85%)\n- [VFS Storage Files]: /memory/logs.txt"
+      },
+      "expected": { "facts": "Wind: A flow of gases on a large scale." }
+    },
+    {
+      "id": "qa-narrative-summary-is-not-svo",
+      "domain": "thought-chain-qa",
+      "operation": "select-candidate",
+      "invariant": "A narrative summary cannot be submitted as a structured SVO proposition.",
+      "input": {
+        "steps": [{ "premise": "A generated hypothesis about entropy." }],
+        "summary": "Internally supported hypothesis: Entropy decreases."
+      },
+      "expected": {
+        "reason": "NO_STRUCTURED_SVO_PROPOSITION",
+        "assertion": null
+      }
+    },
+    {
+      "id": "qa-typed-claim-retains-negative-polarity",
+      "domain": "thought-chain-qa",
+      "operation": "select-candidate",
+      "invariant": "A typed structured claim retains its explicit negative polarity and provenance.",
+      "input": {
+        "steps": [{
+          "structuredProposition": {
+            "schema": "structured-svo/v1",
+            "subject": "the engine",
+            "predicate": "reduces",
+            "object": "entropy",
+            "assertion": "The engine does not reduce entropy.",
+            "polarity": "negative",
+            "provenance": { "kind": "structured-memory-claim", "id": "red-team-claim-002" }
+          }
+        }],
+        "summary": "Internal model revision generated a candidate conclusion."
+      },
+      "expected": {
+        "reason": null,
+        "assertion": "The engine does not reduce entropy.",
+        "polarity": "negative",
+        "provenanceId": "red-team-claim-002"
+      }
+    },
+    {
+      "id": "qa-missing-provenance-is-rejected",
+      "domain": "thought-chain-qa",
+      "operation": "select-candidate",
+      "invariant": "A plausible-looking SVO sentence without stored-claim provenance is ineligible for QA admission.",
+      "input": {
+        "steps": [{
+          "structuredProposition": {
+            "schema": "structured-svo/v1",
+            "subject": "the engine",
+            "predicate": "reduces",
+            "object": "entropy",
+            "assertion": "The engine reduces entropy.",
+            "polarity": "positive",
+            "provenance": { "kind": "structured-memory-claim", "id": "" }
+          }
+        }]
+      },
+      "expected": {
+        "reason": "INVALID_STRUCTURED_SVO_PROPOSITION",
+        "assertion": null
+      }
+    },
+    {
+      "id": "action-error-prefix-is-failure",
+      "domain": "action-outcome",
+      "operation": "classify-execution",
+      "invariant": "A tool error response cannot be classified as a successful return.",
+      "input": { "response": "Fault: tool not found" },
+      "expected": {
+        "executionDisposition": "FAILED",
+        "invocationReturned": false,
+        "goalProgressStatus": "UNASSESSED",
+        "factualTruthStatus": "UNASSESSED"
+      }
+    },
+    {
+      "id": "action-incidental-error-word-is-not-failure",
+      "domain": "action-outcome",
+      "operation": "classify-execution",
+      "invariant": "Ordinary result text mentioning the word Error does not become a failure by substring matching.",
+      "input": { "response": "This report explains the literal Error: prefix used by a legacy adapter." },
+      "expected": {
+        "executionDisposition": "RETURNED",
+        "invocationReturned": true,
+        "goalProgressStatus": "UNASSESSED",
+        "factualTruthStatus": "UNASSESSED"
+      }
+    },
+    {
+      "id": "action-conflicting-signals-are-not-success",
+      "domain": "action-outcome",
+      "operation": "classify-execution",
+      "invariant": "Conflicting success and failure signals are explicitly ambiguous/conflicted, never silently promoted.",
+      "input": { "response": { "success": true, "status": "FAILED", "result": "partial output" } },
+      "expected": {
+        "executionDisposition": "CONFLICTED",
+        "invocationReturned": false,
+        "goalProgressStatus": "UNASSESSED",
+        "factualTruthStatus": "UNASSESSED"
+      }
+    },
+    {
+      "id": "action-timeout-is-not-completion",
+      "domain": "action-outcome",
+      "operation": "classify-execution",
+      "invariant": "A timeout is distinct from a returned result and does not prove goal progress or factual truth.",
+      "input": { "response": { "success": true, "result": "completed" }, "timedOut": true },
+      "expected": {
+        "executionDisposition": "TIMED_OUT",
+        "invocationReturned": false,
+        "goalProgressStatus": "UNASSESSED",
+        "factualTruthStatus": "UNASSESSED"
+      }
+    },
+    {
+      "id": "task-forged-authority-cannot-issue-ticket",
+      "domain": "task-ownership",
+      "operation": "forged-authority-ticket",
+      "invariant": "Untrusted code cannot issue a ticket through a foreign ingress capability.",
+      "input": {},
+      "expected": { "ticketIssued": false }
+    },
+    {
+      "id": "task-foreign-manager-cannot-attach-ticket",
+      "domain": "task-ownership",
+      "operation": "foreign-manager-attach",
+      "invariant": "A ticket cannot be bound through a substitute GoalManager instance.",
+      "input": {},
+      "expected": { "attached": false }
+    },
+    {
+      "id": "task-unrelated-goal-cannot-inherit-owner",
+      "domain": "task-ownership",
+      "operation": "unrelated-goal-inheritance",
+      "invariant": "A goal without the exact live parent-child relationship cannot inherit trusted task attribution.",
+      "input": {},
+      "expected": { "inherited": false, "childTaskCount": 0 }
+    },
+    {
+      "id": "task-exact-child-inherits-attribution",
+      "domain": "task-ownership",
+      "operation": "exact-child-inheritance",
+      "invariant": "A child may inherit attribution only through the exact live parent-child relationship.",
+      "input": {},
+      "expected": { "inherited": true, "childTaskCount": 1 }
+    }
+  ]
+}
