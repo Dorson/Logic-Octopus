@@ -1,0 +1,300 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import {
+  buildCognitiveCapabilityProfile,
+  compareCognitiveCapabilityRuns,
+  COGNITIVE_CAPABILITY_PROFILE_CONTRACT,
+} from "./cognitive_capability_profile.mjs";
+
+const PROMPTS = Array.from({ length: 13 }, (_, index) => ({
+  id: "turn-" + (index + 1),
+  prompt: "Synthetic fixed task " + (index + 1),
+  kind: index % 2 === 0 ? "question" : "assertion",
+}));
+
+function makeReport({
+  sourceSha,
+  trialId,
+  selectedBestScoringCandidateRate = 0.8,
+  selectionMeanScoreRank = 1.8,
+  meanAdmittedGoalContextSimilarity = 0.72,
+  bootTimeMs = 800,
+  qualityOverrides = {},
+  overflowOverrides = {},
+  qaAssessments = [],
+  observationWindowMs = 300_000,
+  promptSet = PROMPTS,
+  promotionEligible = true,
+} = {}) {
+  const qualityChecks = Object.fromEntries(
+    COGNITIVE_CAPABILITY_PROFILE_CONTRACT.criticalQualityChecks.map(name => [name, true]),
+  );
+  Object.assign(qualityChecks, qualityOverrides);
+
+  const telemetry = {
+    thoughtChainCount: 6,
+    qaCandidateDispositionCount: 6,
+    qaAssessmentCount: qaAssessments.length,
+    qaSkippedSummaryCount: 6 - qaAssessments.length,
+    qaAssessments,
+    sysLogEventCount: 48,
+    initialGraphNodeCount: 100,
+    overflow: {
+      sysLog: 0,
+      dialogue: 0,
+      metrics: 0,
+      actionCounters: 0,
+      qaAssessments: 0,
+      qaSkippedSummaries: 0,
+      ...overflowOverrides,
+    },
+    cognitivePolicySummary: {
+      selectedBestScoringCandidateRate,
+      selectionMeanScoreRank,
+      meanAdmittedGoalContextSimilarity,
+      lowResonanceAdmissions: 0,
+      lowCuriosityGapScans: 0,
+      policyEvaluationCount: 10,
+      goalAdmissionAttempts: 4,
+      admittedGoalCount: 3,
+      rejectedGoalCount: 1,
+      actionStreamOutcomeCount: 2,
+      actionStreamExecutedCount: 2,
+      droppedEvents: 0,
+    },
+  };
+
+  const dialogueTurns = promptSet.map(turn => ({
+    id: turn.id,
+    prompt: turn.prompt,
+    received: true,
+    replyCount: 1,
+    replyText: "Synthetic grounded reply",
+  }));
+
+  const qualityPassCount = Object.values(qualityChecks).filter(Boolean).length;
+  return {
+    sourceSha,
+    trialId,
+    generatedAt: "2026-12-21T00:00:00.000Z",
+    observationWindowMs,
+    promptsSubmitted: promptSet.length,
+    promptSet,
+    dialogueTurns,
+    qualityChecks,
+    qualityPassCount,
+    qualityCheckCount: Object.keys(qualityChecks).length,
+    promotionEligible,
+    expectedNarrativeQASkip: true,
+    expectedReflectionGate: true,
+    bootTimeMs,
+    browser: {
+      pageErrors: [],
+      consoleErrors: [],
+      requestFailures: [],
+      badResponses: [],
+    },
+    telemetry,
+    finalState: {
+      graphNodeCount: 125,
+      activeGoals: [{ description: "Synthetic goal" }],
+      actionCounters: {
+        autoActCount: 4,
+        actionStreamTotalActionsExecuted: 2,
+      },
+      memoryAnswers: [{
+        question: "What does the synthetic gauge measure?",
+        answer: {
+          source: "structured-memory",
+          object: "pressure",
+          measurementUnit: "kPa",
+          physicalLocation: "engine room",
+          polarity: "positive",
+          text: "The synthetic gauge measures pressure.",
+        },
+      }],
+    },
+  };
+}
+
+function arms({
+  baselineMetric = [0.8, 0.81, 0.79],
+  candidateMetric = [0.8, 0.81, 0.79],
+  baselineBoot = [800, 810, 790],
+  candidateBoot = [800, 810, 790],
+  candidateOverride = {},
+} = {}) {
+  return {
+    baselineReports: baselineMetric.map((value, index) => makeReport({
+      sourceSha: "base-sha",
+      trialId: "trial-" + (index + 1),
+      selectedBestScoringCandidateRate: value,
+      bootTimeMs: baselineBoot[index],
+    })),
+    candidateReports: candidateMetric.map((value, index) => makeReport({
+      sourceSha: "candidate-sha",
+      trialId: "trial-" + (index + 1),
+      selectedBestScoringCandidateRate: value,
+      bootTimeMs: candidateBoot[index],
+      ...candidateOverride,
+    })),
+  };
+}
+
+function compare(input) {
+  return compareCognitiveCapabilityRuns({
+    ...input,
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+  });
+}
+
+test("three matched, clean A/A and A/B report pairs pass without inventing a composite intelligence score", () => {
+  const result = compare(arms());
+  assert.equal(result.status, "PASS");
+  assert.equal(result.baseline.sampleCount, 3);
+  assert.equal(result.candidate.sampleCount, 3);
+  assert.equal(result.pairedMetrics.length, COGNITIVE_CAPABILITY_PROFILE_CONTRACT.metricSpecs.length);
+  assert.ok(result.pairedMetrics.every(metric =>
+    ["NO_CLEAR_CHANGE", "NOT_MEASURED"].includes(metric.status)
+  ));
+  assert.equal(Object.hasOwn(result, "intelligenceScore"), false);
+  assert.equal(Object.hasOwn(result, "compositeScore"), false);
+  assert.match(result.interpretation.notAClaim, /does not measure general intelligence/i);
+});
+
+test("a material selector-proxy regression beyond baseline A/A noise fails the comparison", () => {
+  const result = compare(arms({
+    baselineMetric: [0.90, 0.91, 0.89],
+    candidateMetric: [0.45, 0.46, 0.44],
+  }));
+  assert.equal(result.status, "FAIL");
+  const selectorRate = result.pairedMetrics.find(metric =>
+    metric.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(selectorRate.status, "REGRESSION");
+  assert.ok(selectorRate.confidenceInterval95.upper < -selectorRate.baselineAANoiseEnvelope95);
+  assert.equal(result.materialRegressionCount, 1);
+});
+
+test("critical Q&A quality-check regression is a hard failure", () => {
+  const input = arms();
+  input.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-2",
+    qualityOverrides: { correctionUsesNewUnit: false },
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /failed quality checks.*correctionUsesNewUnit/i.test(message)));
+});
+
+test("verified output without independent evidence is a hard epistemic failure", () => {
+  const input = arms();
+  input.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qaAssessments: [{ verified: true, independentEvidence: false }],
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /verified claims without independent evidence/i.test(message)));
+});
+
+test("telemetry overflow blocks a candidate instead of being averaged away", () => {
+  const input = arms();
+  input.candidateReports[2] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-3",
+    overflowOverrides: { sysLog: 1 },
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /telemetry overflow/i.test(message)));
+});
+
+test("different prompts or mismatched trial identities fail exact-workload validation", () => {
+  const promptMismatch = arms();
+  promptMismatch.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-2",
+    promptSet: PROMPTS.map((turn, index) =>
+      index === 4 ? { ...turn, prompt: "Changed prompt" } : turn
+    ),
+  });
+  assert.equal(compare(promptMismatch).status, "FAIL");
+
+  const trialMismatch = arms();
+  trialMismatch.candidateReports[1] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "different-trial",
+  });
+  assert.equal(compare(trialMismatch).status, "FAIL");
+});
+
+test("exact checkout SHA mismatch fails rather than trusting a supplied label", () => {
+  const input = arms();
+  input.candidateReports[0] = makeReport({
+    sourceSha: "wrong-candidate-sha",
+    trialId: "trial-1",
+  });
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /sourceSha does not match/i.test(message)));
+});
+
+test("one matched pair remains inconclusive because stochastic A/A variation is not estimated", () => {
+  const input = arms();
+  const result = compareCognitiveCapabilityRuns({
+    baselineReports: input.baselineReports.slice(0, 1),
+    candidateReports: input.candidateReports.slice(0, 1),
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+  });
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.equal(result.requiredSampleCount, 3);
+});
+
+test("missing metric data remains NOT_MEASURED and is never coerced to zero", () => {
+  const input = arms();
+  input.candidateReports[1].telemetry.cognitivePolicySummary.selectedBestScoringCandidateRate = null;
+  const result = compare(input);
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(metric.status, "NOT_MEASURED");
+  assert.equal(metric.candidateMean, undefined);
+});
+
+test("profile separates observable capability dimensions and labels selector values as proxies", () => {
+  const report = makeReport({
+    sourceSha: "base-sha",
+    trialId: "profile",
+  });
+  const profile = buildCognitiveCapabilityProfile(report);
+  assert.equal(profile.task.replyRate, 1);
+  assert.equal(profile.memory.correctionUsesNewUnit, true);
+  assert.equal(profile.memory.retractedFactNotReasserted, true);
+  assert.equal(profile.epistemic.verifiedWithoutIndependentEvidence, 0);
+  assert.equal(profile.selector.selectedBestScoringCandidateRate, 0.8);
+  assert.equal(profile.actions.executedCount, 2);
+  assert.equal(profile.runtime.graphNodeGrowth, 25);
+  assert.equal(Object.hasOwn(profile, "intelligenceScore"), false);
+});
+
+test("live Dialogue report and existing reflection A/B workflow record exact source SHA and trial identity", async () => {
+  const [runner, comparator, workflow] = await Promise.all([
+    readFile(new URL("./live_cognitive_output_test.mjs", import.meta.url), "utf8"),
+    readFile(new URL("./compare_reflection_gate_ab.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../.github/workflows/episodic-archive-durability.yml", import.meta.url), "utf8"),
+  ]);
+  assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
+  assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
+  assert.match(comparator, /baseline\.sourceSha/);
+  assert.match(comparator, /candidate\.sourceSha/);
+  assert.match(comparator, /baseline\.trialId/);
+  assert.match(comparator, /candidate\.trialId/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
+});
