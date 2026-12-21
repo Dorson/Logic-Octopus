@@ -226,6 +226,14 @@ test("verified output without independent evidence is a hard epistemic failure",
   assert.ok(result.failures.some(message => /verified claims without independent evidence/i.test(message)));
 });
 
+test("missing browser diagnostics are not treated as zero browser errors", () => {
+  const input = arms();
+  delete input.candidateReports[0].browser.requestFailures;
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message => /missing browser diagnostic arrays: requestFailures/i.test(message)));
+});
+
 test("telemetry overflow blocks a candidate instead of being averaged away", () => {
   const input = arms();
   input.candidateReports[2] = makeReport({
