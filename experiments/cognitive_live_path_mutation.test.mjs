@@ -106,12 +106,12 @@ async function applyRuntimeMutation({ sourcePath, find, replace, loadModules, ru
     const mutantModules = await loadModules(directory, cacheKey);
 
     await assert.doesNotReject(
-      () => runGuard(baselineModules),
+      () => Promise.resolve().then(() => runGuard(baselineModules)),
       "the pristine live runtime must satisfy the integration contract",
     );
 
     await assert.rejects(
-      () => runGuard(mutantModules),
+      () => Promise.resolve().then(() => runGuard(mutantModules)),
       error => error?.code === "ERR_ASSERTION",
       "the live-path integration contract must detect the injected regression",
     );
