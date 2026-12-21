@@ -151,7 +151,7 @@ The comparator requires at least **three repeated baseline runs and three candid
 - identify the exact expected source SHA and a non-empty trial ID; record and match Node version, OS/architecture, Chromium version, and the exact build dependency-lock SHA-256;
 - use the same canonical 13-turn prompt pack;
 - complete the same observation window of at least five minutes;
-- be promotion-eligible, have all quality checks pass, and contain no browser errors or telemetry overflow;
+- be promotion-eligible, have all quality checks pass, have a settled boot promise and finite boot-time measurement, and contain complete browser diagnostics with no browser errors or telemetry overflow;
 - have exactly one QA disposition per completed thought chain and no verified claim without independent evidence.
 
 Baseline repeats estimate an empirical A/A noise envelope for each metric. Baseline/candidate values are paired by their stable `trialId` (not by array/file order), and candidate-minus-baseline paired differences are summarized with a 95% confidence interval. A metric is labelled `IMPROVEMENT`, `REGRESSION`, `NO_CLEAR_CHANGE`, or `NOT_MEASURED`. Missing values are never coerced to zero.
@@ -178,7 +178,7 @@ COGNITIVE_CAPABILITY_PROFILE_OUT=artifacts/cognitive-capability/profile.json \
 node experiments/compare_cognitive_capability_profile.mjs
 ```
 
-The general repeated-run comparator is currently a manually invoked report-analysis tool; it is not yet a new always-on or long-running workflow. The existing specialized reflection A/B workflow continues to run its existing two-arm five-minute comparison and now verifies exact source identities plus baseline/candidate dependency-lock hashes. The general repeated-run comparator rejects environment or lockfile mismatches rather than attributing them to cognition. A later Phase 3B task can add a manual-only workflow that orchestrates the required three paired runs without imposing long stochastic experiments on unrelated PRs.
+The general repeated-run comparator is currently a manually invoked report-analysis tool; it is not yet a new always-on or long-running workflow. The existing specialized reflection A/B workflow continues to run its existing two-arm five-minute comparison and now verifies exact source identities plus baseline/candidate dependency-lock hashes. Its manual dispatch requires explicit `baseline_sha` and `candidate_sha` inputs, and it rejects identical source revisions. The general repeated-run comparator rejects environment or lockfile mismatches rather than attributing them to cognition. A later Phase 3B task can add a manual-only workflow that orchestrates the required three paired runs without imposing long stochastic experiments on unrelated PRs.
 
 ## Phase 1 acceptance and interpretation
 
