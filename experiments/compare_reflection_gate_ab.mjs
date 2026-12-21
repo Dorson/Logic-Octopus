@@ -128,6 +128,12 @@ const baseline = readReport(baselinePath, "Baseline");
 const candidate = readReport(candidatePath, "Candidate");
 
 // Reports identify the exact checkout that produced them; env labels alone are not proof.
+assert.ok(typeof baseline.sourceSha === "string" && baseline.sourceSha.length > 0,
+  "baseline report must identify the exact source SHA");
+assert.ok(typeof candidate.sourceSha === "string" && candidate.sourceSha.length > 0,
+  "candidate report must identify the exact source SHA");
+assert.notEqual(baseline.sourceSha, candidate.sourceSha,
+  "baseline and candidate must be different source revisions");
 if (process.env.BASELINE_SHA) {
   assert.equal(baseline.sourceSha, process.env.BASELINE_SHA,
     "baseline report must identify the exact checked-out base SHA");
