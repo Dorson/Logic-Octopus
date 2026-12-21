@@ -171,6 +171,23 @@ test("three matched, clean A/A and A/B report pairs pass without inventing a com
   assert.match(result.interpretation.notAClaim, /does not measure general intelligence/i);
 });
 
+test("paired deltas are matched by trialId even when report arrays arrive in different orders", () => {
+  const input = arms({
+    baselineMetric: [0.6, 0.8, 1.0],
+    candidateMetric: [0.65, 0.85, 1.05],
+  });
+  input.candidateReports.reverse();
+  const result = compare(input);
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(result.status, "PASS");
+  assert.ok(metric.pairedDifferencesInPreferredDirection.every(value =>
+    Math.abs(value - 0.05) < 1e-10
+  ));
+  assert.deepEqual(result.baseline.trialIds, result.candidate.trialIds);
+});
+
 test("a material selector-proxy regression beyond baseline A/A noise fails the comparison", () => {
   const result = compare(arms({
     baselineMetric: [0.90, 0.91, 0.89],
