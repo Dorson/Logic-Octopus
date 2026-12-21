@@ -143,6 +143,19 @@ assert.ok(typeof candidate.trialId === "string" && candidate.trialId.length > 0,
 assert.equal(baseline.trialId, candidate.trialId,
   "matched baseline/candidate reports must share a trial identity");
 
+const comparableEnvironment = report => ({
+  nodeVersion: report.environment?.nodeVersion ?? null,
+  platform: report.environment?.platform ?? null,
+  architecture: report.environment?.architecture ?? null,
+  browserVersion: report.environment?.browserVersion ?? null,
+  dependencyLockSha256: report.environment?.dependencyLockSha256 ?? null,
+});
+assert.ok(Object.values(comparableEnvironment(baseline)).every(value =>
+  typeof value === "string" && value.length > 0
+), "baseline report must record Node, OS, browser and dependency-lock identities");
+assert.deepEqual(comparableEnvironment(candidate), comparableEnvironment(baseline),
+  "baseline and candidate A/B runs must use equivalent runtime and build dependencies");
+
 assert.equal(baseline.observationWindowMs, minimumObservationMs,
   "baseline must include the complete five-minute observation window");
 assert.equal(candidate.observationWindowMs, minimumObservationMs,
