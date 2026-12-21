@@ -481,11 +481,13 @@ export function compareCognitiveCapabilityRuns({
     };
   }
 
-  const baselineProfiles = baselineReports.map(buildCognitiveCapabilityProfile);
-  const candidateProfiles = candidateReports.map(buildCognitiveCapabilityProfile);
+  const orderedBaselineReports = baselineTrialIds.map(trialId => baselineByTrial.get(trialId));
+  const orderedCandidateReports = baselineTrialIds.map(trialId => candidateByTrial.get(trialId));
+  const baselineProfiles = orderedBaselineReports.map(buildCognitiveCapabilityProfile);
+  const candidateProfiles = orderedCandidateReports.map(buildCognitiveCapabilityProfile);
   const comparisonMetrics = METRIC_SPECS.map(spec => {
-    const baselineValues = baselineReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
-    const candidateValues = candidateReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
+    const baselineValues = orderedBaselineReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
+    const candidateValues = orderedCandidateReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
     return summarizeMetric(spec, baselineValues, candidateValues);
   });
   const regressions = comparisonMetrics.filter(metric => metric.status === "REGRESSION");
