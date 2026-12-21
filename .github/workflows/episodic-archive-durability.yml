@@ -27,6 +27,15 @@ on:
       - "src/engine/FocusedThoughtChainEngine.js"
       - ".github/workflows/episodic-archive-durability.yml"
   workflow_dispatch:
+    inputs:
+      baseline_sha:
+        description: Exact baseline commit SHA for the manual A/B comparison
+        required: true
+        type: string
+      candidate_sha:
+        description: Exact candidate commit SHA for the manual A/B comparison
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -114,20 +123,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
-      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
       COGNITIVE_OUTPUT_AUDIT_MS: "300000"
     steps:
       - name: Checkout exact PR base (baseline)
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.BASELINE_SHA }}
           path: baseline
 
       - name: Checkout PR head (candidate)
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ env.CANDIDATE_SHA }}
           path: candidate
 
       - name: Set up Node.js
