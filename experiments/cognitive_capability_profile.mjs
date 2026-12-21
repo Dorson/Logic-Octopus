@@ -476,12 +476,21 @@ export function compareCognitiveCapabilityRuns({
   });
   const regressions = comparisonMetrics.filter(metric => metric.status === "REGRESSION");
   const measured = comparisonMetrics.filter(metric => metric.status !== "NOT_MEASURED");
+  const measuredSelectorMetrics = comparisonMetrics.filter(metric =>
+    ["selection", "task relevance"].includes(metric.dimension) &&
+    metric.status !== "NOT_MEASURED"
+  );
+  const status = regressions.length > 0
+    ? "FAIL"
+    : measuredSelectorMetrics.length === 0
+      ? "INCONCLUSIVE"
+      : "PASS";
 
   return {
     schema: "logic-octopus.cognitive-capability-comparison",
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
-    status: regressions.length > 0 ? "FAIL" : measured.length > 0 ? "PASS" : "INCONCLUSIVE",
+    status,
     baseline: {
       sourceSha: expectedBaselineSha,
       sampleCount: baselineCount,
@@ -495,6 +504,12 @@ export function compareCognitiveCapabilityRuns({
       profiles: candidateProfiles,
     },
     pairedMetrics: comparisonMetrics,
+    evidenceCoverage: {
+      measuredMetricCount: measured.length,
+      notMeasuredMetricCount: comparisonMetrics.length - measured.length,
+      measuredSelectorOrRelevanceMetricCount: measuredSelectorMetrics.length,
+      minimumCognitiveCoverageSatisfied: measuredSelectorMetrics.length > 0,
+    },
     materialRegressionCount: regressions.length,
     materialRegressions: regressions.map(metric => ({
       key: metric.key,
