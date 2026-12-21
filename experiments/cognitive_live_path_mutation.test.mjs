@@ -38,10 +38,18 @@ function sha256(value) {
 
 async function makeRuntimeCopy() {
   const directory = await mkdtemp(path.join(tmpdir(), "logic-octopus-runtime-mutant-"));
-  await cp(path.join(ROOT, "src"), path.join(directory, "src"), { recursive: true });
-  await copyFile(path.join(ROOT, "package.json"), path.join(directory, "package.json"));
-  await symlink(path.join(ROOT, "node_modules"), path.join(directory, "node_modules"), "dir");
-  return directory;
+  try {
+    await cp(path.join(ROOT, "src"), path.join(directory, "src"), { recursive: true });
+    // DataIngestor.js imports the checked-in JSZip vendor asset by relative path.
+    // Copy required runtime vendor assets so imports resolve inside the isolated tree.
+    await cp(path.join(ROOT, "vendor"), path.join(directory, "vendor"), { recursive: true });
+    await copyFile(path.join(ROOT, "package.json"), path.join(directory, "package.json"));
+    await symlink(path.join(ROOT, "node_modules"), path.join(directory, "node_modules"), "dir");
+    return directory;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 async function loadActionModules(root, cacheKey = "") {
