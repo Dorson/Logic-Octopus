@@ -154,7 +154,7 @@ The comparator requires at least **three repeated baseline runs and three candid
 - be promotion-eligible, have all quality checks pass, and contain no browser errors or telemetry overflow;
 - have exactly one QA disposition per completed thought chain and no verified claim without independent evidence.
 
-Baseline repeats estimate an empirical A/A noise envelope for each metric. Candidate-minus-baseline paired differences are summarized with a 95% confidence interval. A metric is labelled `IMPROVEMENT`, `REGRESSION`, `NO_CLEAR_CHANGE`, or `NOT_MEASURED`. Missing values are never coerced to zero.
+Baseline repeats estimate an empirical A/A noise envelope for each metric. Baseline/candidate values are paired by their stable `trialId` (not by array/file order), and candidate-minus-baseline paired differences are summarized with a 95% confidence interval. A metric is labelled `IMPROVEMENT`, `REGRESSION`, `NO_CLEAR_CHANGE`, or `NOT_MEASURED`. Missing values are never coerced to zero.
 
 Overall output is:
 - **PASS:** hard invariants hold and no measured capability metric shows a regression beyond the baseline noise envelope.
