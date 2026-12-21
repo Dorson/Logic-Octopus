@@ -148,7 +148,7 @@ No single aggregate intelligence score is calculated. Hard invariants are checke
 ### A/A noise and A/B interpretation
 
 The comparator requires at least **three repeated baseline runs and three candidate runs**. Every report must:
-- identify the exact expected source SHA and a non-empty trial ID;
+- identify the exact expected source SHA and a non-empty trial ID; record and match Node version, OS/architecture, Chromium version, and the exact build dependency-lock SHA-256;
 - use the same canonical 13-turn prompt pack;
 - complete the same observation window of at least five minutes;
 - be promotion-eligible, have all quality checks pass, and contain no browser errors or telemetry overflow;
@@ -159,7 +159,7 @@ Baseline repeats estimate an empirical A/A noise envelope for each metric. Candi
 Overall output is:
 - **PASS:** hard invariants hold and no measured capability metric shows a regression beyond the baseline noise envelope.
 - **FAIL:** identity/workload/hard-invariant validation fails, or a measured metric regresses beyond the A/A noise envelope.
-- **INCONCLUSIVE:** too few repeated runs are supplied; more runs are needed.
+- **INCONCLUSIVE:** too few repeated runs are supplied, or no selector/relevance metric is available to compare; more evidence is needed.
 
 PASS means no measured regression was detected within the tested workload. It does not prove that the candidate is generally more intelligent or that an unmeasured capability improved.
 
@@ -178,7 +178,7 @@ COGNITIVE_CAPABILITY_PROFILE_OUT=artifacts/cognitive-capability/profile.json \
 node experiments/compare_cognitive_capability_profile.mjs
 ```
 
-The general repeated-run comparator is currently a manually invoked report-analysis tool; it is not yet a new always-on or long-running workflow. The existing specialized reflection A/B workflow continues to run its existing two-arm five-minute comparison and now verifies exact source identities. A later Phase 3B task can add a manual-only workflow that orchestrates the required three paired runs without imposing long stochastic experiments on unrelated PRs.
+The general repeated-run comparator is currently a manually invoked report-analysis tool; it is not yet a new always-on or long-running workflow. The existing specialized reflection A/B workflow continues to run its existing two-arm five-minute comparison and now verifies exact source identities plus baseline/candidate dependency-lock hashes. The general repeated-run comparator rejects environment or lockfile mismatches rather than attributing them to cognition. A later Phase 3B task can add a manual-only workflow that orchestrates the required three paired runs without imposing long stochastic experiments on unrelated PRs.
 
 ## Phase 1 acceptance and interpretation
 
