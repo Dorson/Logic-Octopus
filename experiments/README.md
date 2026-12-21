@@ -2,6 +2,8 @@
 
 This directory contains developer tests and a small set of reproducible browser experiments. It is not imported by the deployed application. Only the deployment audit helpers referenced by `package.json` are executed during a production build.
 
+The versioned [cognitive red-team fixture pack and coverage map](./COGNITIVE_RED_TEAM_COVERAGE.md) document which deterministic trust, provenance, action, and task-ownership contracts are executable today and which cognitive defenses remain gaps. The runner is included automatically by `npm run test:unit`.
+
 ## Routine validation
 
 ```bash
