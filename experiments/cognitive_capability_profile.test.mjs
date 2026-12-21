@@ -21,16 +21,27 @@ function makeReport({
   meanAdmittedGoalContextSimilarity = 0.72,
   bootTimeMs = 800,
   qualityOverrides = {},
+  qualityChecksOmit = [],
   overflowOverrides = {},
   qaAssessments = [],
   observationWindowMs = 300_000,
   promptSet = PROMPTS,
   promotionEligible = true,
+  expectedNarrativeQASkip = true,
+  expectedReflectionGate = true,
 } = {}) {
-  const qualityChecks = Object.fromEntries(
-    COGNITIVE_CAPABILITY_PROFILE_CONTRACT.criticalQualityChecks.map(name => [name, true]),
-  );
+  const requiredChecks = [
+    ...COGNITIVE_CAPABILITY_PROFILE_CONTRACT.criticalQualityChecks,
+    ...(expectedNarrativeQASkip
+      ? COGNITIVE_CAPABILITY_PROFILE_CONTRACT.narrativeSkipQualityChecks
+      : COGNITIVE_CAPABILITY_PROFILE_CONTRACT.legacyNarrativeQaQualityChecks),
+    ...(expectedReflectionGate
+      ? COGNITIVE_CAPABILITY_PROFILE_CONTRACT.reflectionGateQualityChecks
+      : []),
+  ];
+  const qualityChecks = Object.fromEntries([...new Set(requiredChecks)].map(name => [name, true]));
   Object.assign(qualityChecks, qualityOverrides);
+  for (const name of qualityChecksOmit) delete qualityChecks[name];
 
   const telemetry = {
     thoughtChainCount: 6,
@@ -86,8 +97,8 @@ function makeReport({
     qualityPassCount,
     qualityCheckCount: Object.keys(qualityChecks).length,
     promotionEligible,
-    expectedNarrativeQASkip: true,
-    expectedReflectionGate: true,
+    expectedNarrativeQASkip,
+    expectedReflectionGate,
     bootPromiseState: "settled",
     environment: {
       nodeVersion: "v22.0.0",
@@ -203,6 +214,46 @@ test("a material selector-proxy regression beyond baseline A/A noise fails the c
   assert.equal(result.materialRegressionCount, 1);
 });
 
+test("mode-specific narrative QA and reflection checks are required", () => {
+  const missingNarrativeSkip = arms();
+  missingNarrativeSkip.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qualityChecksOmit: ["narrativeSummariesAreSkippedSeparately"],
+  });
+  const narrativeResult = compare(missingNarrativeSkip);
+  assert.equal(narrativeResult.status, "FAIL");
+  assert.ok(narrativeResult.failures.some(message =>
+    /missing required checks.*narrativeSummariesAreSkippedSeparately/i.test(message)
+  ));
+
+  const missingReflectionGate = arms();
+  missingReflectionGate.candidateReports[0] = makeReport({
+    sourceSha: "candidate-sha",
+    trialId: "trial-1",
+    qualityChecksOmit: ["rejectedReflectionsDoNotShiftWorkingMemory"],
+  });
+  const reflectionResult = compare(missingReflectionGate);
+  assert.equal(reflectionResult.status, "FAIL");
+  assert.ok(reflectionResult.failures.some(message =>
+    /missing required checks.*rejectedReflectionsDoNotShiftWorkingMemory/i.test(message)
+  ));
+});
+
+test("legacy-mode baseline reports require legacy QA checks while candidate reports require skip and reflection-gate checks", () => {
+  const input = arms();
+  input.baselineReports = input.baselineReports.map((report, index) => makeReport({
+    sourceSha: "base-sha",
+    trialId: "trial-" + (index + 1),
+    expectedNarrativeQASkip: false,
+    expectedReflectionGate: false,
+  }));
+  const result = compare(input);
+  assert.equal(result.status, "PASS");
+  assert.equal(result.baseline.profiles[0].runtime.sourceSha, "base-sha");
+  assert.equal(result.candidate.profiles[0].runtime.sourceSha, "candidate-sha");
+});
+
 test("critical Q&A quality-check regression is a hard failure", () => {
   const input = arms();
   input.candidateReports[1] = makeReport({
@@ -274,13 +325,6 @@ test("different browser/runtime or dependency-lock environments fail parity vali
   assert.ok(result.failures.some(message => /same Node, OS, browser version, and dependency-lock SHA-256/i.test(message)));
 });
 
-test("different browser/runtime or dependency-lock environments fail parity validation", () => {
-  const input = arms();
-  input.candidateReports[0].environment.dependencyLockSha256 = "different-lock";
-  const result = compare(input);
-  assert.equal(result.status, "FAIL");
-  assert.ok(result.failures.some(message => /same Node, OS, browser version, and dependency-lock SHA-256/i.test(message)));
-});
 
 test("observation windows longer than five minutes are allowed when matched across arms", () => {
   const input = arms();
@@ -369,14 +413,17 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
   assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
   assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
-  assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
-  assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(comparator, /baseline\.sourceSha/);
   assert.match(comparator, /candidate\.sourceSha/);
   assert.match(comparator, /assert\.notEqual\(baseline\.sourceSha, candidate\.sourceSha/);
   assert.match(comparator, /baseline\.trialId/);
   assert.match(comparator, /candidate\.trialId/);
   assert.match(comparator, /comparableEnvironment/);
+  assert.match(workflow, /if: github\.event_name == 'pull_request'/);
+  assert.match(workflow, /if: always\(\) && github\.event_name == 'workflow_dispatch'/);
+  assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*pr-/);
+  assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.repository-lock\.outputs\.sha256\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /baseline_sha:/);
