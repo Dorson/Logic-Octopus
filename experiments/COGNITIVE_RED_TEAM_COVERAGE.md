@@ -114,6 +114,72 @@ The complete deterministic suite also runs it automatically:
 npm run test:unit
 ```
 
+## Phase 3 — repeated-run capability profile comparator
+
+The report-level comparator is now implemented in:
+
+- `experiments/cognitive_capability_profile.mjs`: pure profile extraction and comparison functions.
+- `experiments/compare_cognitive_capability_profile.mjs`: command-line report loader and JSON output writer.
+- `experiments/cognitive_capability_profile.test.mjs`: synthetic contract tests for input validation, hard gates, noise envelopes, regression classification, and non-composite reporting.
+
+### Source identity and trial metadata
+
+`experiments/live_cognitive_output_test.mjs` now records:
+
+- `sourceSha`: `COGNITIVE_SOURCE_SHA` (or GitHub's `GITHUB_SHA` as a fallback);
+- `trialId`: `COGNITIVE_TRIAL_ID`.
+
+The existing [episodic archive / reflection A-B workflow](../.github/workflows/episodic-archive-durability.yml) supplies the exact base SHA and PR head SHA to the respective baseline and candidate runs, with the same trial identity. `compare_reflection_gate_ab.mjs` checks the report identities against those exact checkout SHAs and checks that the trial IDs match.
+
+### Capability dimensions
+
+The profile keeps dimensions separate:
+
+- **Task fidelity:** submitted turns and rendered-reply rate.
+- **Epistemic calibration:** unsupported verified claims, independent evidence, and unknown-claim calibration.
+- **Memory integrity:** correction, retraction, typed-location and measurement-unit contract outcomes, plus final memory-answer summaries.
+- **Selection and goal relevance:** selected best-candidate rate, mean selected rank, admitted-goal context similarity, low-resonance admissions, and gap-scan counts. These are explicitly labelled proxies.
+- **Action observations:** action outcomes and executed-action counters; action counts are descriptive, not assumed to be task success.
+- **Cognitive flow:** thought-chain rate, QA disposition counts, feed event counts and dropped-event counts.
+- **Runtime health:** boot time, graph-node growth, browser errors and telemetry overflow.
+
+No single aggregate intelligence score is calculated. Hard invariants are checked independently and cannot be offset by improvements in throughput, activity or a proxy metric.
+
+### A/A noise and A/B interpretation
+
+The comparator requires at least **three repeated baseline runs and three candidate runs**. Every report must:
+- identify the exact expected source SHA and a non-empty trial ID;
+- use the same canonical 13-turn prompt pack;
+- complete the same observation window of at least five minutes;
+- be promotion-eligible, have all quality checks pass, and contain no browser errors or telemetry overflow;
+- have exactly one QA disposition per completed thought chain and no verified claim without independent evidence.
+
+Baseline repeats estimate an empirical A/A noise envelope for each metric. Candidate-minus-baseline paired differences are summarized with a 95% confidence interval. A metric is labelled `IMPROVEMENT`, `REGRESSION`, `NO_CLEAR_CHANGE`, or `NOT_MEASURED`. Missing values are never coerced to zero.
+
+Overall output is:
+- **PASS:** hard invariants hold and no measured capability metric shows a regression beyond the baseline noise envelope.
+- **FAIL:** identity/workload/hard-invariant validation fails, or a measured metric regresses beyond the A/A noise envelope.
+- **INCONCLUSIVE:** too few repeated runs are supplied; more runs are needed.
+
+PASS means no measured regression was detected within the tested workload. It does not prove that the candidate is generally more intelligent or that an unmeasured capability improved.
+
+### Running the repeated-run comparator
+
+First produce at least three baseline and three candidate reports from the exact production builds. Use a fresh Chromium profile for each run, a matching `COGNITIVE_TRIAL_ID` for each baseline/candidate pair, `COGNITIVE_SOURCE_SHA` for the checkout, and a 300,000 ms observation window. Keep dependencies, browser version, prompt pack, settings and resource limits equivalent. Alternate or randomize run order where practical.
+
+Then run from the repository root:
+
+```bash
+BASELINE_SHA=<exact-base-commit> \
+CANDIDATE_SHA=<exact-candidate-commit> \
+COGNITIVE_BASELINE_REPORTS='["artifacts/base-1.json","artifacts/base-2.json","artifacts/base-3.json"]' \
+COGNITIVE_CANDIDATE_REPORTS='["artifacts/candidate-1.json","artifacts/candidate-2.json","artifacts/candidate-3.json"]' \
+COGNITIVE_CAPABILITY_PROFILE_OUT=artifacts/cognitive-capability/profile.json \
+node experiments/compare_cognitive_capability_profile.mjs
+```
+
+The general repeated-run comparator is currently a manually invoked report-analysis tool; it is not yet a new always-on or long-running workflow. The existing specialized reflection A/B workflow continues to run its existing two-arm five-minute comparison and now verifies exact source identities. A later Phase 3B task can add a manual-only workflow that orchestrates the required three paired runs without imposing long stochastic experiments on unrelated PRs.
+
 ## Phase 1 acceptance and interpretation
 
 - Every fixture is executed against the production helper or module named by its domain.
