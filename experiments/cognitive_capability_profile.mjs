@@ -117,6 +117,16 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   if (typeof report.trialId !== "string" || !report.trialId.trim()) {
     failures.push(armName + " report is missing trialId");
   }
+  if (typeof report.expectedNarrativeQASkip !== "boolean" ||
+      typeof report.expectedReflectionGate !== "boolean") {
+    failures.push(armName + " report is missing explicit cognitive-test mode flags");
+  }
+  if (report.bootPromiseState !== "settled" && report.bootPromiseState !== "not-exposed") {
+    failures.push(armName + " application boot promise did not settle cleanly");
+  }
+  if (!finite(report.bootTimeMs) || report.bootTimeMs < 0) {
+    failures.push(armName + " report is missing a valid boot-time measurement");
+  }
   const environment = report.environment;
   if (!isRecord(environment) ||
       !["nodeVersion", "platform", "architecture", "browserVersion", "dependencyLockSha256"]
@@ -373,6 +383,7 @@ export function buildCognitiveCapabilityProfile(report) {
       environment: report?.environment ?? null,
       observationWindowMs: report?.observationWindowMs ?? null,
       bootTimeMs: finite(report?.bootTimeMs) ? report.bootTimeMs : null,
+      bootPromiseState: report?.bootPromiseState ?? null,
       graphNodeGrowth: finite(initialGraphNodeCount) && finite(finalGraphNodeCount)
         ? finalGraphNodeCount - initialGraphNodeCount : null,
       finalGraphNodeCount: finite(finalGraphNodeCount) ? finalGraphNodeCount : null,
