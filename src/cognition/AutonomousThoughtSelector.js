@@ -187,11 +187,10 @@ export class AutonomousThoughtSelector {
     const activeGoalSDR = activeGoal?.sdr || null;
     // Do not double-count the currently selected explicit task: its alignment
     // is already represented by goalAlignment below.
-    const taskContextGoalsById = new Map(
-      getTrustedActiveUserTaskGoals(this.agent, goalManager)
-        .filter(goal => goal !== activeGoal)
-        .map(goal => [goal.id, goal])
-    );
+    // The verified live task goals are semantic context anchors, not ownership
+    // credentials. Their ledger IDs never enter candidate scoring.
+    const taskContextGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager)
+      .filter(goal => goal !== activeGoal);
 
     const evaluated = [];
 
@@ -339,23 +338,20 @@ export class AutonomousThoughtSelector {
         goalAlignment = 0.85;
       }
 
-      // 6b. Fit to the exact live user-task goal that produced this candidate.
-      // Only this selector's private WeakMap provenance can identify that goal;
-      // candidate text or caller-supplied taskId/taskGoalId fields are ignored.
-      // The score is a relevance signal only, never ownership or action authority.
+      // 6b. Semantic relevance to verified, live user-task context.
+      // Ownership metadata is attribution only: neither private task IDs nor
+      // caller-supplied taskId/taskGoalId fields affect this score.
+      // Any candidate can be relevant by semantic fit; task IDs confer no priority.
       let taskContextAlignment = 0;
-      const candidateProvenance = this.#candidateProvenance.get(cand) || null;
-      if (candidateProvenance?.producer === "LIVE_USER_TASK" &&
-          Array.isArray(candidateProvenance.taskIds) &&
-          candidateProvenance.taskIds.length > 0) {
-        const taskGoal = taskContextGoalsById.get(candidateProvenance.taskGoalId);
-        if (taskGoal?.sdr?.b) {
-          try {
-            const similarity = Bitwise.cosine(candSDR.b, taskGoal.sdr.b);
-            if (Number.isFinite(similarity)) taskContextAlignment = similarity;
-          } catch {
-            // A malformed/stale anchor contributes no task-context score.
+      for (const taskGoal of taskContextGoals) {
+        if (!taskGoal?.sdr?.b) continue;
+        try {
+          const similarity = Bitwise.cosine(candSDR.b, taskGoal.sdr.b);
+          if (Number.isFinite(similarity) && similarity > taskContextAlignment) {
+            taskContextAlignment = similarity;
           }
+        } catch {
+          // A malformed/stale anchor contributes no task-context score.
         }
       }
 
