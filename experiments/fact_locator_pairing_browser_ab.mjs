@@ -6,55 +6,55 @@ const reportPath = process.env.LOCATOR_PAIRING_REPORT ||
   "artifacts/fact-state/locator-pairing-browser-ab.json";
 
 const facts = [
-  "The zephyrite monitoring unit measures turbine speed in rpm.",
-  "The zephyrite monitoring unit measures coolant flow rate in liters per minute.",
-  "The zephyrite monitoring unit measures bearing direction in degrees.",
-  "The zephyrite monitoring unit measures magnetic deviation in degrees.",
-  "The zephyrite monitoring unit measures hydraulic pressure in kilopascals.",
-  "The zephyrite monitoring unit measures hydraulic pressure in the engine room.",
-  "The zephyrite speed probe measures turbine speed in rpm."
+  "The zephyrite compass measures wind speed in knots.",
+  "The zephyrite compass measures coolant flow in liters per minute.",
+  "The zephyrite compass measures direction in degrees.",
+  "The zephyrite compass measures magnetic deviation in degrees.",
+  "The zephyrite compass measures hydraulic pressure in kilopascals.",
+  "The zephyrite compass measures hydraulic pressure in the engine room.",
+  "The zephyrite probe measures turbine speed in rpm."
 ];
 
 const questions = [
   {
-    id: "turbine-speed-where",
-    text: "Where does zephyrite monitoring unit measure turbine speed?",
+    id: "wind-speed-where",
+    text: "Where does zephyrite compass measure wind speed?",
     expected: "missing-physical-location",
     excluded: ["rpm", "engine room"]
   },
   {
     id: "coolant-flow-where",
-    text: "Where does zephyrite monitoring unit measure coolant flow rate?",
+    text: "Where does zephyrite compass measure coolant flow?",
     expected: "missing-physical-location",
     excluded: ["liters per minute", "engine room"]
   },
   {
     id: "bearing-direction-where",
-    text: "Where does zephyrite monitoring unit measure bearing direction?",
+    text: "Where does zephyrite compass measure direction?",
     expected: "missing-physical-location",
     excluded: ["degrees", "engine room"]
   },
   {
     id: "magnetic-deviation-where",
-    text: "Where does zephyrite monitoring unit measure magnetic deviation?",
+    text: "Where does zephyrite compass measure magnetic deviation?",
     expected: "missing-physical-location",
     excluded: ["degrees", "engine room"]
   },
   {
     id: "hydraulic-pressure-where",
-    text: "Where does zephyrite monitoring unit measure hydraulic pressure?",
+    text: "Where does zephyrite compass measure hydraulic pressure?",
     expected: "engine room",
     excluded: ["kilopascals"]
   },
   {
     id: "multi-object-conflict",
-    text: "What does zephyrite monitoring unit measure?",
+    text: "What does zephyrite compass measure?",
     expected: "conflict",
     excluded: []
   },
   {
     id: "unit-recall",
-    text: "What does zephyrite speed probe measure?",
+    text: "Who measures turbine speed?",
     expected: "rpm",
     excluded: []
   }
@@ -65,13 +65,13 @@ const normalize = value => String(value || "")
   .replace(/\s+/g, " ")
   .trim();
 
-const monitorLabel = "zephyrite monitoring unit";
-const probeLabel = "zephyrite speed probe";
+const monitorLabel = "zephyrite compass";
+const probeLabel = "zephyrite probe";
 
 const requiredTypedEdges = [
-  ["measures_unit:turbine speed", "fact_locator:turbine speed|rpm"],
-  ["measures_unit:coolant flow rate", "fact_locator:coolant flow rate|liters per minute"],
-  ["measures_unit:bearing direction", "fact_locator:bearing direction|degrees"],
+  ["measures_unit:wind speed", "fact_locator:wind speed|knots"],
+  ["measures_unit:coolant flow", "fact_locator:coolant flow|liters per minute"],
+  ["measures_unit:direction", "fact_locator:direction|degrees"],
   ["measures_unit:magnetic deviation", "fact_locator:magnetic deviation|degrees"],
   ["measures_unit:hydraulic pressure", "fact_locator:hydraulic pressure|kilopascals"],
   ["measures_location:hydraulic pressure", "fact_locator:hydraulic pressure|engine room"]
@@ -263,12 +263,12 @@ try {
     ([relation, target]) => hasEdge(monitorEdges, relation, target)
   );
   const candidateKeepsSharedDegreesObjectScoped =
-    hasEdge(monitorEdges, "measures_unit:bearing direction", "fact_locator:bearing direction|degrees") &&
+    hasEdge(monitorEdges, "measures_unit:direction", "fact_locator:direction|degrees") &&
     hasEdge(monitorEdges, "measures_unit:magnetic deviation", "fact_locator:magnetic deviation|degrees");
   const noLocationQueries = [
-    ["turbine-speed-where", "rpm"],
+    ["wind-speed-where", "knots"],
     ["coolant-flow-where", "liters per minute"],
-    ["bearing-direction-where", "degrees"],
+    ["direction-where", "degrees"],
     ["magnetic-deviation-where", "degrees"]
   ].map(([id, unit]) => ({ read: getRead({ afterReload: { reads: candidate.reads } }, id), unit }));
   const candidateDoesNotLeakUnitsAsLocations = noLocationQueries.every(({ read, unit }) =>
@@ -282,12 +282,13 @@ try {
     !normalize(hydraulicWhere.reply).includes("kilopascals");
   const unitRecall = getRead({ afterReload: { reads: candidate.reads } }, "unit-recall");
   const candidateRecallsUnitAfterReload = Boolean(unitRecall) &&
+    normalize(unitRecall.reply).includes("zephyrite probe") &&
     normalize(unitRecall.reply).includes("turbine speed") &&
     normalize(unitRecall.reply).includes("rpm");
   const conflictRead = getRead({ afterReload: { reads: candidate.reads } }, "multi-object-conflict");
   const candidatePreservesMultiObjectAmbiguity = Boolean(conflictRead) &&
     normalize(conflictRead.reply).includes("conflicting") &&
-    ["turbine speed", "coolant flow rate", "bearing direction", "magnetic deviation", "hydraulic pressure"]
+    ["wind speed", "coolant flow", "direction", "magnetic deviation", "hydraulic pressure"]
       .every(value => normalize(conflictRead.reply).includes(value));
 
   const gates = {
@@ -306,7 +307,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before typed qualifier semantics with the candidate. A single monitoring subject records five distinct measurements with four recognized units (including two objects sharing degrees) and a separate physical location. The test persists only relevant graph nodes through production PersistenceManager, reloads from IndexedDB, then uses normal chat to verify object-scoped typed graph relations, where-vs-unit separation, positive location recall, unit recall, multi-object ambiguity, and read-only question handling.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before typed qualifier semantics with the candidate. The known two-word subject “zephyrite compass” records five distinct measurements with four recognized units (including two objects sharing degrees) and a separate physical location; a second known two-word subject provides a unit-recall control. The test persists only relevant graph nodes through production PersistenceManager, reloads from IndexedDB, then uses normal chat to verify object-scoped typed graph relations, where-vs-unit separation, positive location recall, unit recall, multi-object ambiguity, and read-only question handling.",
     baseline,
     candidate,
     gates,
