@@ -94,20 +94,20 @@ export function registerLogicTools(forge) {
       const res = await engine.abductiveDisentangle(treatment, outcome, premise);
       const rankingScore = Number.isFinite(res.causalScore) ? res.causalScore : 0;
       const structuralSupport = res.structuralSupport || {};
-      return `Abductive Hypothesis Analysis (read-only; not causal validation):\\n` +
-             `- Treatment: [${treatment}]\\n` +
-             `- Outcome: [${outcome}]\\n` +
-             `- Verdict: ${res.verdict || "UNRESOLVED"}\\n` +
-             `- Evidence Status: ${res.evidenceStatus || "UNVERIFIED"}\\n` +
-             `- Candidate Confounder: ${res.abducedConfounder || "None identified"}\\n` +
-             `- Exploratory Ranking Score: ${rankingScore.toFixed(3)} (not a causal effect or probability)\\n` +
-             `- Structural C -> T support: ${structuralSupport.candidateToTreatment === true ? "YES" : "NO"}\\n` +
-             `- Structural C -> Y support: ${structuralSupport.candidateToOutcome === true ? "YES" : "NO"}\\n` +
-             `- Structural Common-Parent Fork: ${structuralSupport.commonParentFork === true ? "YES" : "NO"}\\n` +
-             `- Intervention Performed: ${res.interventionPerformed === true ? "YES" : "NO"}\\n` +
-             `- External Outcome Measured: NO\\n` +
-             `- Graph Mutated: ${res.graphMutated === true ? "YES" : "NO"}\\n` +
-             `- World Models Revised: ${res.theoryRevised === true ? "YES" : "NO"}\\n` +
+      return `Abductive Hypothesis Analysis (read-only; not causal validation):\n` +
+             `- Treatment: [${treatment}]\n` +
+             `- Outcome: [${outcome}]\n` +
+             `- Verdict: ${res.verdict || "UNRESOLVED"}\n` +
+             `- Evidence Status: ${res.evidenceStatus || "UNVERIFIED"}\n` +
+             `- Candidate Confounder: ${res.abducedConfounder || "None identified"}\n` +
+             `- Exploratory Ranking Score: ${rankingScore.toFixed(3)} (not a causal effect or probability)\n` +
+             `- Structural C -> T support: ${structuralSupport.candidateToTreatment === true ? "YES" : "NO"}\n` +
+             `- Structural C -> Y support: ${structuralSupport.candidateToOutcome === true ? "YES" : "NO"}\n` +
+             `- Structural Common-Parent Fork: ${structuralSupport.commonParentFork === true ? "YES" : "NO"}\n` +
+             `- Intervention Performed: ${res.interventionPerformed === true ? "YES" : "NO"}\n` +
+             `- External Outcome Measured: NO\n` +
+             `- Graph Mutated: ${res.graphMutated === true ? "YES" : "NO"}\n` +
+             `- World Models Revised: ${res.theoryRevised === true ? "YES" : "NO"}\n` +
              `- Explanation: ${res.explanation || "No independent causal validation was performed."}`;
     },
     "Read-only exploratory confounder-hypothesis ranking from semantic and existing graph structure. It does not execute a Pearl do-intervention, mutate causal graph edges, independently validate real-world causality, or revise World Models.",
@@ -1541,7 +1541,7 @@ export function registerLogicTools(forge) {
         );
         if (dreamResult && dreamResult.code) {
           // Use test_and_deploy_tool to deploy it safely
-          let deployArgs = `${dreamResult.name}|${dreamResult.desc}|${dreamResult.testArgs}|${dreamResult.code.replace(/\n/g, "\\n")}`;
+          let deployArgs = `${dreamResult.name}|${dreamResult.desc}|${dreamResult.testArgs}|${dreamResult.code.replace(/\n/g, "\n")}`;
           let res = await forge.use("test_and_deploy_tool", deployArgs);
           return `Proactive Tool Synthesis: Attempted to create [${dreamResult.name}] for concept [${targetConcept}]. Result: ${res}`;
         }
