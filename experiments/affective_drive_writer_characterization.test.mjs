@@ -901,7 +901,7 @@ test("CognitionManager hypothesis transitivity writer applies its curiosity puls
       [{ seed: "hypothesis transitivity candidate" }],
       { b: new Uint32Array(8) },
     );
-    assert.equal(selected[0].curiosityDrive, 0.55);
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.55) < 1e-12);
     SDR.release(selected[0].sdr);
   } finally {
     RNG.next = original.randomNext;
