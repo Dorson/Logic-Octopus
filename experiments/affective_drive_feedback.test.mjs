@@ -22,11 +22,17 @@ function releaseModel(model) {
   if (model?.state) SDR.release(model.state);
 }
 
-test("one authenticated-progress pulse changes primary drives relative to no verified progress", () => {
+test("one ledger-authenticated progress pulse changes primary drives without being replayed", () => {
   const stagnant = makeModel();
   const progressing = makeModel();
+  const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
+  const ledger = { isValidationRecord: value => value === receipt };
 
   try {
+    assert.equal(progressing.queueValidatedEvidenceProgress(receipt, ledger), true);
+    assert.equal(progressing.queueValidatedEvidenceProgress(receipt, ledger), false,
+      "the same receipt cannot queue a second pulse");
+
     const sharedMetrics = {
       novelty: 0.0015,
       predictionError: 0,
@@ -39,15 +45,8 @@ test("one authenticated-progress pulse changes primary drives relative to no ver
     let stagnantState;
     let progressingState;
     for (let tick = 0; tick < 8; tick++) {
-      stagnantState = advanceObservedTick(stagnant, {
-        ...sharedMetrics,
-        verifiedProgress: 0,
-      });
-      progressingState = advanceObservedTick(progressing, {
-        ...sharedMetrics,
-        // One validated outcome creates one pulse; it is not replayed every tick.
-        verifiedProgress: tick === 0 ? 0.2 : 0,
-      });
+      stagnantState = advanceObservedTick(stagnant, sharedMetrics);
+      progressingState = advanceObservedTick(progressing, sharedMetrics);
     }
 
     assert.ok(
@@ -103,19 +102,25 @@ test("raw fitness-derived success may affect valence but does not itself reward 
   }
 });
 
-test("CognitionManager queues evidence gain only from a new authenticated validation record", () => {
+test("CognitionManager forwards only authenticated receipts; the model caps and consumes the pulse once", () => {
   const acceptedRecords = new WeakSet();
   const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
   const secondReceipt = Object.freeze({ validated: true, evidenceGain: 0.9 });
+  const forgedRecord = Object.freeze({ validated: true, evidenceGain: 0.9 });
   acceptedRecords.add(receipt);
   acceptedRecords.add(secondReceipt);
-  const forgedRecord = Object.freeze({ validated: true, evidenceGain: 0.9 });
+
+  const emotions = makeModel();
+  const expectedMax = makeModel();
+  const maxReceipt = Object.freeze({ validated: true, evidenceGain: 1 });
+  acceptedRecords.add(maxReceipt);
+  const ledger = { isValidationRecord: value => acceptedRecords.has(value) };
+  assert.equal(expectedMax.queueValidatedEvidenceProgress(maxReceipt, ledger), true);
 
   const cognition = Object.create(CognitionManager.prototype);
   cognition.agent = {
-    epistemicEvidenceLedger: {
-      isValidationRecord: value => acceptedRecords.has(value),
-    },
+    emotions,
+    epistemicEvidenceLedger: ledger,
     knowledge: {
       getStructuredConflictSummary: () => ({ totalConflicts: 0 }),
     },
@@ -126,41 +131,99 @@ test("CognitionManager queues evidence gain only from a new authenticated valida
     coherence: 0.6,
   };
   cognition._appliedValidationRecords = new WeakSet();
-  cognition._pendingVerifiedDriveGain = 0;
 
-  const first = cognition.applyValidatedEvidenceDelta(receipt);
-  assert.equal(first.applied, true);
-  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+  try {
+    const first = cognition.applyValidatedEvidenceDelta(receipt);
+    assert.equal(first.applied, true);
+    const second = cognition.applyValidatedEvidenceDelta(secondReceipt);
+    assert.equal(second.applied, true);
 
-  const second = cognition.applyValidatedEvidenceDelta(secondReceipt);
-  assert.equal(second.applied, true);
-  assert.equal(cognition._pendingVerifiedDriveGain, 1,
-    "multiple genuine receipts accumulate only to the bounded maximum");
+    const duplicate = cognition.applyValidatedEvidenceDelta(receipt);
+    assert.equal(duplicate.applied, false);
+    const forged = cognition.applyValidatedEvidenceDelta(forgedRecord);
+    assert.equal(forged.applied, false);
 
-  const duplicate = cognition.applyValidatedEvidenceDelta(receipt);
-  assert.equal(duplicate.applied, false);
-  assert.equal(cognition._pendingVerifiedDriveGain, 1);
+    const metrics = {
+      novelty: 0.0015,
+      predictionError: 0,
+      vmStress: 0,
+      coherence: 0.98,
+      success: 0.2,
+      energy: 1,
+    };
+    const afterFirst = advanceObservedTick(emotions, metrics);
+    const expectedFirst = advanceObservedTick(expectedMax, metrics);
+    assert.equal(afterFirst.curiosity, expectedFirst.curiosity);
+    assert.equal(afterFirst.boredom, expectedFirst.boredom,
+      "two valid receipts saturate at the same bounded pulse as evidenceGain 1");
 
-  const forged = cognition.applyValidatedEvidenceDelta(forgedRecord);
-  assert.equal(forged.applied, false);
-  assert.equal(cognition._pendingVerifiedDriveGain, 1);
+    const afterSecond = advanceObservedTick(emotions, metrics);
+    const expectedSecond = advanceObservedTick(expectedMax, metrics);
+    assert.equal(afterSecond.curiosity, expectedSecond.curiosity);
+    assert.equal(afterSecond.boredom, expectedSecond.boredom,
+      "the queued evidence pulse is consumed once and is not replayed on the next update");
+  } finally {
+    releaseModel(emotions);
+    releaseModel(expectedMax);
+  }
 });
 
-test("metaReasoning consumes the pending verified-drive gain once and clears it after the emotional update", async () => {
-  const source = await readFile(
+test("CognitionManager passes opaque validation records to the private model queue, not numeric metrics", async () => {
+  const managerSource = await readFile(
     new URL("../src/agent/CognitionManager.js", import.meta.url),
     "utf8",
   );
-  const start = source.indexOf("  metaReasoning(options = {}) {");
-  assert.ok(start >= 0);
-  const block = source.slice(start, start + 2_000);
-  const emotionalUpdate = block.indexOf("a.emotions.update({");
-  const progressInput = block.indexOf("verifiedProgress:");
-  const clearPending = block.indexOf("this._pendingVerifiedDriveGain = 0");
-  assert.ok(emotionalUpdate >= 0);
-  assert.ok(progressInput > emotionalUpdate);
-  assert.ok(clearPending > progressInput);
-  assert.match(block, /_pendingVerifiedDriveGain\s*\|\|\s*0/);
+  const applyStart = managerSource.indexOf("  applyValidatedEvidenceDelta(evidenceValidation) {");
+  const metaStart = managerSource.indexOf("  metaReasoning(options = {}) {");
+  assert.ok(applyStart >= 0 && metaStart > applyStart);
+  const applyBlock = managerSource.slice(applyStart, metaStart);
+  const metaBlock = managerSource.slice(metaStart, metaStart + 2_000);
+
+  assert.match(applyBlock, /queueValidatedEvidenceProgress\(evidenceValidation, ledger\)/);
+  assert.ok(metaBlock.includes("a.emotions.update({"));
+  assert.doesNotMatch(metaBlock, /verifiedProgress:/);
+  assert.doesNotMatch(metaBlock, /pendingVerifiedDriveGain/);
+
+  const modelSource = await readFile(
+    new URL("../src/cognition/BitwiseEmotionalModel.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(modelSource, /#pendingVerifiedDriveGain/);
+  assert.match(modelSource, /queueValidatedEvidenceProgress\(evidenceValidation, evidenceLedger\)/);
+  assert.doesNotMatch(modelSource, /metrics\.verifiedProgress/);
+});
+
+test("public numeric affect metrics cannot forge verified progress", () => {
+  const control = makeModel();
+  const spoofed = makeModel();
+  try {
+    let controlState;
+    let spoofedState;
+    for (let tick = 0; tick < 8; tick++) {
+      controlState = advanceObservedTick(control, {
+        novelty: 0.0015,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        success: 0.2,
+        energy: 1,
+      });
+      spoofedState = advanceObservedTick(spoofed, {
+        novelty: 0.0015,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        success: 0.2,
+        verifiedProgress: 1,
+        energy: 1,
+      });
+    }
+    assert.equal(spoofedState.curiosity, controlState.curiosity);
+    assert.equal(spoofedState.boredom, controlState.boredom);
+  } finally {
+    releaseModel(control);
+    releaseModel(spoofed);
+  }
 });
 
 test("sustained low novelty without progress still increases boredom", () => {
