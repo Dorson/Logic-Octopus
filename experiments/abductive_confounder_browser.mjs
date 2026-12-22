@@ -28,7 +28,9 @@ try {
 
   page.on("pageerror", error => pageErrors.push(String(error.stack || error.message).slice(0, 2000)));
   page.on("console", message => {
-    if (message.type() === "error") consoleErrors.push(String(message.text()).slice(0, 1000));
+    if (message.type() !== "error") return;
+    const value = String(message.text()).slice(0, 1000);
+    if (!/WebSocket|ERR_CONNECTION_REFUSED/i.test(value)) consoleErrors.push(value);
   });
   page.on("requestfailed", request => {
     if (request.url().startsWith(targetUrl)) {
@@ -377,15 +379,22 @@ try {
     };
   });
 
-  const failures = Object.entries(probe.assertions).filter(([, value]) => value !== true);
+  const browserAssertions = {
+    zeroPageErrors: pageErrors.length === 0,
+    zeroConsoleErrors: consoleErrors.length === 0,
+    zeroRequestFailures: requestFailures.length === 0,
+    zeroBadResponses: badResponses.length === 0
+  };
+  const assertions = { ...probe.assertions, ...browserAssertions };
+  const failures = Object.entries(assertions).filter(([, value]) => value !== true);
   const report = {
     generatedAt: new Date().toISOString(),
     appUrl: targetUrl,
     sourceSha: process.env.COGNITIVE_SOURCE_SHA || null,
     browser: "Chromium",
     status: failures.length === 0 ? "PASS" : "FAIL",
-    assertionCount: Object.keys(probe.assertions).length,
-    assertions: probe.assertions,
+    assertionCount: Object.keys(assertions).length,
+    assertions,
     failures: failures.map(([name, value]) => ({ name, value })),
     pageErrors,
     consoleErrors,
