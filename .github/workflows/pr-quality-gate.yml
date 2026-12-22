@@ -1,4 +1,5 @@
 name: Sequential PR quality gate
+# Isolated test-branch push trigger also runs the affective writer characterization fixture.
 
 on:
   pull_request:
