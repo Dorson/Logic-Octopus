@@ -5,6 +5,8 @@ import { AgentCore } from "../src/agent/AgentCore.js";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { bindAffectiveDriveScalars } from "../src/agent/DriveStateBinding.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
+import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
+import { WorkingMemory } from "../src/memory/WorkingMemory.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -202,5 +204,93 @@ test("actual affective writers preserve one public/model/SDR state through a det
     console.warn = originalWarn;
     selector.destroy();
     emotions.destroy();
+  }
+});
+
+
+test("WorkingMemory novelty-cloud pulse updates the shared drive only above its info-gain threshold", () => {
+  const high = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(high.agent);
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesizeGoal = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  const admittedGoals = [];
+
+  high.agent.goalManager.addGoal = (description, priority) => {
+    admittedGoals.push({ description, priority });
+  };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => "Investigate " + concept;
+  globalThis.window = { Octopus: high.agent };
+
+  try {
+    const candidate = {
+      lbl: "quantization",
+      novelty: 0.6,
+      sdr: SDR.simHash("quantization"),
+      flags: 0,
+    };
+    const workingMemory = Object.create(WorkingMemory.prototype);
+    Object.assign(workingMemory, {
+      noveltyBuffer: [candidate],
+      lastNoveltyEvaluationTime: 0,
+      noveltyDebounceMs: 1500,
+      _noveltyCycleIdx: 0,
+      contextSDR: null,
+    });
+
+    workingMemory.processNoveltyCloud(true);
+
+    assert.equal(admittedGoals.length, 1, "high information gain should create one curiosity goal");
+    assert.equal(admittedGoals[0].priority, 0.72);
+    assert.ok(Math.abs(high.agent.curiosity - 0.5) < 1e-12);
+    assert.equal(high.agent.curiosity, high.emotions.curiosity);
+    assert.equal(high.agent.emotions.state.b[4], 3);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "working memory candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, high.agent.curiosity);
+    SDR.release(selected[0].sdr);
+
+    // A lower novelty score produces infoGain below 0.70 and must not pulse the drive.
+    const low = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+    const lowSelector = new AutonomousThoughtSelector(low.agent);
+    const lowGoals = [];
+    low.agent.goalManager.addGoal = (...args) => lowGoals.push(args);
+    globalThis.window = { Octopus: low.agent };
+
+    const lowCandidate = {
+      lbl: "ontology",
+      novelty: 0.3,
+      sdr: SDR.simHash("ontology"),
+      flags: 0,
+    };
+    const lowWorkingMemory = Object.create(WorkingMemory.prototype);
+    Object.assign(lowWorkingMemory, {
+      noveltyBuffer: [lowCandidate],
+      lastNoveltyEvaluationTime: 0,
+      noveltyDebounceMs: 1500,
+      _noveltyCycleIdx: 0,
+      contextSDR: null,
+    });
+    lowWorkingMemory.processNoveltyCloud(true);
+
+    assert.equal(lowGoals.length, 0, "sub-threshold information gain must not admit a goal");
+    assert.equal(low.agent.curiosity, 0.4);
+    assert.equal(low.agent.curiosity, low.emotions.curiosity);
+    assert.equal(low.agent.emotions.state.b[4], 2);
+
+    lowSelector.destroy();
+    low.emotions.destroy();
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesizeGoal;
+    if (originalWindowPresent) {
+      globalThis.window = originalWindow;
+    } else {
+      delete globalThis.window;
+    }
+    selector.destroy();
+    high.emotions.destroy();
   }
 });
