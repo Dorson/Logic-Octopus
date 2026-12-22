@@ -455,3 +455,27 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.baseline\s*\}\}/);
   assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.dependency-locks\.outputs\.candidate\s*\}\}/);
 });
+
+
+test("manual capability workflow runs three exact five-minute paired trials without joining ordinary PR CI", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/cognitive-capability-profile.yml", import.meta.url),
+    "utf8",
+  );
+  assert.match(workflow, /^name: Repeated cognitive capability profile A\/A and A\/B/m);
+  assert.match(workflow, /^  workflow_dispatch:/m);
+  assert.doesNotMatch(workflow, /^  (?:push|pull_request):/m);
+  assert.match(workflow, /ref: \$\{\{ inputs\.baseline_sha \}\}/);
+  assert.match(workflow, /ref: \$\{\{ inputs\.candidate_sha \}\}/);
+  assert.match(workflow, /BASELINE_LOCK.*CANDIDATE_LOCK/);
+  assert.equal((workflow.match(/COGNITIVE_OUTPUT_AUDIT_MS: "300000"/g) || []).length, 6);
+  assert.equal((workflow.match(/run: node experiments\/live_cognitive_output_test\.mjs/g) || []).length, 6);
+  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-1/);
+  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-2/);
+  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-3/);
+  assert.match(workflow, /COGNITIVE_BASELINE_REPORTS:/);
+  assert.match(workflow, /COGNITIVE_CANDIDATE_REPORTS:/);
+  assert.match(workflow, /node experiments\/compare_cognitive_capability_profile\.mjs/);
+  assert.match(workflow, /cancel-in-progress: false/);
+  assert.match(workflow, /Upload all six reports, comparison and preview logs/);
+});
