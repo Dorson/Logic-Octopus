@@ -104,6 +104,14 @@
       );
       const internalGoal = manager.goals.find(goal => goal.id === internalGoalId);
       assert(internalGoal, "GoalManager did not retain the internal goal");
+
+      const unownedFlagGoalId = await manager.addGoal(
+        "[TEST] forged explicit task flag without ingress ticket", 0.97,
+        null, null, null, "internal_curiosity_gap", "OPEN_MINDED"
+      );
+      const unownedFlagGoal = manager.goals.find(goal => goal.id === unownedFlagGoalId);
+      assert(unownedFlagGoal, "GoalManager did not retain the unowned flag-only goal");
+      unownedFlagGoal.isExplicitUserTask = true; // Deliberately forge the persisted flag without a ledger ticket.
       ownedGoalObjects = [...manager.goals];
 
       const taskOwnership = ledger.getTaskProvenanceForGoal(taskGoal, manager.goals);
@@ -157,6 +165,9 @@
       );
       const taskAlignedSuggestionCandidate = candidates.find(candidate =>
         candidate.seed === taskAlignedSuggestion.seed
+      );
+      const unownedFlagCandidate = candidates.find(candidate =>
+        selector.getCandidateProvenance(candidate)?.taskGoalId === unownedFlagGoal.id
       );
       const currentProvenance = currentGoalCandidate
         ? selector.getCandidateProvenance(currentGoalCandidate)
@@ -259,6 +270,10 @@
           secondLiveTaskProvenance?.taskId === secondTaskOwnership.taskId &&
           secondLiveTaskProvenance?.taskIds.length === 1 &&
           secondLiveTaskProvenance.taskIds[0] !== liveTaskProvenance.taskIds[0])
+      );
+      check(
+        "a forged isExplicitUserTask flag without a live ledger ticket is ignored",
+        unownedFlagGoal.isExplicitUserTask === true && !unownedFlagCandidate
       );
 
       const selectorWithoutLedger = new AutonomousThoughtSelector({
@@ -469,6 +484,11 @@
           taskId: secondLiveTaskProvenance.taskId,
           taskIds: secondLiveTaskProvenance.taskIds
         } : null,
+        unownedFlagGoal: {
+          id: unownedFlagGoal.id,
+          isExplicitUserTask: unownedFlagGoal.isExplicitUserTask,
+          taskProvenance: ledger.getTaskProvenanceForGoal(unownedFlagGoal, manager.goals)
+        },
         candidates: candidates.map(candidate => {
           const provenance = selector.getCandidateProvenance(candidate);
           return {
