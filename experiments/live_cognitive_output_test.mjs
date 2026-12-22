@@ -204,6 +204,15 @@ try {
         actionStreamOutcomes: [],
         hookAvailability: {},
         droppedEvents: 0,
+        droppedEventsByStream: {
+          policyEvaluations: 0,
+          selectedTasks: 0,
+          gapScans: 0,
+          hypothesisGenerations: 0,
+          goalAdmissions: 0,
+          currentGoalSelections: 0,
+          actionStreamOutcomes: 0,
+        },
       },
       overflow: {
         sysLog: 0,
@@ -268,12 +277,16 @@ try {
       };
     };
     const currentGoalList = () => (goalManager?.goals || []).slice(0, 20).map(compactGoal);
-    const boundedPush = (list, item, limit = 1_000) => {
+    const boundedPush = (list, item, limit = 1_000, streamKey = null) => {
       if (list.length >= limit) {
         policy.droppedEvents++;
-        return;
+        if (streamKey && Object.hasOwn(policy.droppedEventsByStream, streamKey)) {
+          policy.droppedEventsByStream[streamKey]++;
+        }
+        return false;
       }
       list.push(item);
+      return true;
     };
     policy.hookAvailability = {
       cognition: Boolean(cognition),
@@ -305,13 +318,14 @@ try {
             energy: state?.energy ?? null,
           },
           activeSubject: activeSubject(),
+          activeGoalCount: Array.isArray(goalManager?.goals) ? goalManager.goals.length : 0,
           activeGoals: currentGoalList(),
           candidates: (tasks || []).map(task => ({
             type: safeValue(task.type, 100),
             score: Number.isFinite(task.score) ? Number(task.score.toFixed(4)) : null,
             learnedScore: Number.isFinite(task.learnedScore) ? Number(task.learnedScore.toFixed(4)) : null,
           })),
-        });
+        }, 1_000, "policyEvaluations");
         return selected;
       };
     }
@@ -336,7 +350,7 @@ try {
           activeSubject: activeSubject(),
           activeGoals: currentGoalList(),
           graphNodes: agent.graph?.nodes?.size ?? null,
-        });
+        }, 1_000, "selectedTasks");
         return originalExecute.call(this, task, ...args);
       };
     }
@@ -362,7 +376,7 @@ try {
           .filter(goal => !beforeIds.has(goal.id))
           .slice(0, 10)
           .map(compactGoal);
-        boundedPush(policy.gapScans, before, 250);
+        boundedPush(policy.gapScans, before, 250, "gapScans");
         return result;
       };
     }
@@ -388,7 +402,7 @@ try {
           .filter(goal => !beforeIds.has(goal.id))
           .slice(0, 10)
           .map(compactGoal);
-        boundedPush(policy.hypothesisGenerations, snapshot, 250);
+        boundedPush(policy.hypothesisGenerations, snapshot, 250, "hypothesisGenerations");
         return result;
       };
     }
@@ -419,7 +433,7 @@ try {
         event.admitted = Boolean(result) && added.some(goal => goal.id === result);
         event.addedGoals = added.slice(0, 5).map(compactGoal);
         event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
-        boundedPush(policy.goalAdmissions, event, 500);
+        boundedPush(policy.goalAdmissions, event, 500, "goalAdmissions");
         return result;
       };
     }
@@ -435,7 +449,7 @@ try {
             goal: compactGoal(result),
             activeSubject: activeSubject(),
             activeGoals: (this.goals || []).length,
-          }, 500);
+          }, 500, "currentGoalSelections");
         }
         return result;
       };
@@ -469,7 +483,7 @@ try {
         } finally {
           event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
           event.actionCountAfter = Number.isSafeInteger(this.totalActionsExecuted) ? this.totalActionsExecuted : null;
-          boundedPush(policy.actionStreamOutcomes, event, 500);
+          boundedPush(policy.actionStreamOutcomes, event, 500, "actionStreamOutcomes");
         }
       };
     }
@@ -813,7 +827,11 @@ try {
   const mean = values => values.length
     ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4))
     : null;
-  const activeGoalCounts = policyEvents.map(event => event.activeGoals.length);
+  const activeGoalCounts = policyEvents
+    .map(event => Number.isSafeInteger(event.activeGoalCount)
+      ? event.activeGoalCount
+      : (Array.isArray(event.activeGoals) ? event.activeGoals.length : null))
+    .filter(Number.isSafeInteger);
   const noGoalPolicyEvents = policyEvents.filter(event => event.activeGoals.length === 0);
   const goalAdmissions = capture.cognitivePolicy.goalAdmissions;
   const admittedGoals = goalAdmissions.filter(event => event.admitted);
@@ -910,7 +928,12 @@ try {
     meanCuriosityAtSelection: mean(policyEvents.map(event => event.state.curiosity).filter(Number.isFinite)),
     meanBoredomAtSelection: mean(policyEvents.map(event => event.state.boredom).filter(Number.isFinite)),
     meanGoalCountAtSelection: mean(activeGoalCounts),
+    maxGoalCountAtSelection: activeGoalCounts.length ? Math.max(...activeGoalCounts) : null,
     gapScanCount: capture.cognitivePolicy.gapScans.length,
+    gapGoalAdmissions: admittedGoals.filter(event =>
+      event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
+    ).length,
+    currentGoalSelectionCount: capture.cognitivePolicy.currentGoalSelections.length,
     hypothesisGenerationCount: capture.cognitivePolicy.hypothesisGenerations.length,
     goalAdmissionAttempts: goalAdmissions.length,
     admittedGoalCount: admittedGoals.length,
@@ -947,6 +970,8 @@ try {
     ).length,
     hookAvailability: capture.cognitivePolicy.hookAvailability,
     droppedEvents: capture.cognitivePolicy.droppedEvents,
+    observerCaptureDroppedEvents: capture.cognitivePolicy.droppedEvents,
+    droppedEventsByStream: { ...capture.cognitivePolicy.droppedEventsByStream },
   };
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const qaCandidateDispositionCount =
@@ -1126,7 +1151,9 @@ try {
       dialogueTurns.length === turns.length &&
       qualityPassCount === Object.keys(qualityChecks).length &&
       capture.overflow &&
-      Object.values(capture.overflow).every(count => count === 0),
+      Object.values(capture.overflow).every(count => count === 0) &&
+      Number.isSafeInteger(capture.cognitivePolicy?.droppedEvents) &&
+      capture.cognitivePolicy.droppedEvents === 0,
   };
 
   ensureDirectory(OUT_PATH);
