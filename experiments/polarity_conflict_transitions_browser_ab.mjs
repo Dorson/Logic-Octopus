@@ -17,7 +17,7 @@ const scenarios = [
     positiveRelation: "measures",
     negativeRelation: "not_do_measures",
     negativeTarget: "fact_negation:do:measures:pressure|kilopascals",
-    locatorRelation: "measures_in:pressure",
+    locatorRelation: "measures_unit:pressure",
     locatorTarget: "fact_locator:pressure|kilopascals",
     transitionKind: "retraction"
   },
@@ -32,7 +32,7 @@ const scenarios = [
     positiveRelation: "measures",
     negativeRelation: "not_do_measures",
     negativeTarget: "fact_negation:do:measures:voltage|volts",
-    locatorRelation: "measures_in:voltage",
+    locatorRelation: "measures_unit:voltage",
     locatorTarget: "fact_locator:voltage|volts",
     transitionKind: "correction"
   }
@@ -254,18 +254,18 @@ try {
     candidateRetractionRemovesOnlyNegativeAndPreservesPositive:
       !hasEdge(candidateById["retract-denial"]?.afterEdges || [], "not_do_measures", "fact_negation:do:measures:pressure|kilopascals") &&
       hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures", "pressure") &&
-      hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures_in:pressure", "fact_locator:pressure|kilopascals") &&
+      hasEdge(candidateById["retract-denial"]?.afterEdges || [], "measures_unit:pressure", "fact_locator:pressure|kilopascals") &&
       contains(candidateById["retract-denial"]?.transitionReply, "retracted stored assertion"),
     candidateCorrectionRemovesNegativeAndStoresPositive:
       !hasEdge(candidateById["correct-denial"]?.afterEdges || [], "not_do_measures", "fact_negation:do:measures:voltage|volts") &&
       hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures", "voltage") &&
-      hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures_in:voltage", "fact_locator:voltage|volts") &&
+      hasEdge(candidateById["correct-denial"]?.afterEdges || [], "measures_unit:voltage", "fact_locator:voltage|volts") &&
       contains(candidateById["correct-denial"]?.transitionReply, "updated stored assertion"),
     candidateTransitionsHaveNoHandledErrors:
       candidate.handledErrors.length === 0,
     bothTransitionsPersistAcrossReload:
       scenarios.every(scenario =>
-        contains(candidateReads[scenario.id]?.directAnswer, "stored assertion") &&
+        contains(candidateReads[scenario.id]?.directAnswer, "stored memory says") &&
         contains(candidateReads[scenario.id]?.directAnswer, scenario.object)
       ),
     candidateUsesMemoryAfterReload:
