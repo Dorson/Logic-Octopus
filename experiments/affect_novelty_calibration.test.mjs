@@ -46,7 +46,7 @@ function makeMetricController({
   return controller;
 }
 
-function simulateAffect(noveltySamples) {
+function simulateAffect(noveltySamples, stepMs = 200) {
   const originalNow = Date.now;
   let now = 1_800_000_000_000;
   Date.now = () => now;
@@ -55,7 +55,7 @@ function simulateAffect(noveltySamples) {
   const samples = [];
   try {
     for (const novelty of noveltySamples) {
-      now += 1_000;
+      now += stepMs;
       const snapshot = model.update({
         novelty,
         predictionError: 0,
@@ -129,24 +129,27 @@ test("phase cadence can leave the prior novelty value unchanged between novelty 
 });
 
 test("actual emotional model reaches curiosity floor and boredom saturation under measured near-zero novelty", () => {
-  const samples = simulateAffect(Array(12).fill(0.0015));
-  const seventh = samples[6];
+  const samples = simulateAffect(Array(40).fill(0.0015), 200);
+  const saturation = samples[33];
   const final = samples.at(-1);
 
-  assert.equal(seventh.curiosity, 0.1);
-  assert.equal(seventh.boredom, 1);
-  assert.equal(seventh.stress, 0);
+  assert.equal(saturation.curiosity, 0.1);
+  assert.equal(saturation.boredom, 1);
+  assert.equal(saturation.stress, 0);
   assert.ok(final.curiosity >= 0.1 && final.curiosity <= 0.100001);
   assert.equal(final.boredom, 1);
   assert.ok(final.arousal < 0.01);
 });
 
 test("emotional-model curiosity has a clear novelty break-even point and recovers when novelty is materially higher", () => {
-  const breakEven = 0.08 / 0.35;
-  const low = simulateAffect([0.0015, 0.0015, 0.0015]);
-  const higher = simulateAffect([0.0015, 0.0015, 0.4, 0.4, 0.4]);
+  const breakEven = (0.08 * 0.2) / 0.35;
+  const low = simulateAffect(Array(40).fill(0.0015), 200);
+  const higher = simulateAffect([
+    ...Array(40).fill(0.0015),
+    ...Array(9).fill(0.4),
+  ], 200);
 
-  assert.ok(breakEven > 0.22 && breakEven < 0.23);
+  assert.ok(breakEven > 0.04 && breakEven < 0.05);
   assert.equal(low.at(-1).curiosity, 0.1);
   assert.ok(higher.at(-1).curiosity > 0.25);
   assert.equal(higher.at(-1).boredom, 0);
