@@ -4296,20 +4296,17 @@ export class AbductiveEngine {
   }
 
   /**
-   * Abductive Disentanglement & Scientific Theory Revision under Deceptive Correlations
-   * Evaluates if an observed correlation between treatment (T) and outcome (Y) is
-   * causal or spurious due to a latent confounder (C).
-   * 
-   * Grounded in:
-   * 1. Pearl Level-2 Virtual Intervention testing (do(T))
-   * 2. Peircean Inference to the Best Explanation (IBE) with Harmonic Mean dual-explanatory balance
-   * 3. Graph 2-hop causal neighborhood traversal with syntactic token filtering
-   * 4. Automated Scientific Theory Revision in Living Memoir (World Models) and Semantic Graph
-   * 
-   * @param {string} treatment 
-   * @param {string} outcome 
-   * @param {string} [premise] 
-   * @returns {Promise<{ verdict: string, abducedConfounder: string|null, causalScore: number, explanation: string, theoryRevised: boolean }>}
+   * Generates exploratory confounder hypotheses for an observed treatment/outcome pair.
+   *
+   * Similarity and graph-neighborhood evidence can rank candidates, but they do not
+   * execute a do(T) intervention or independently validate a causal theory. This
+   * method is intentionally read-only: it never rewires the causal graph or writes
+   * a durable World Models revision.
+   *
+   * @param {string} treatment
+   * @param {string} outcome
+   * @param {string} [premise]
+   * @returns {Promise<object>} An explicitly unverified hypothesis and structural-support summary.
    */
   async abductiveDisentangle(treatment, outcome, premise = "") {
     if (!this.agent || !this.agent.graph) {
@@ -4467,73 +4464,55 @@ export class AbductiveEngine {
 
     candidates.sort((a, b) => b.totalScore - a.totalScore);
 
-    // Occam's Criterion: If a candidate explains both with high confidence, spurious correlation is rejected
-    let isSpurious = false;
-    let bestExplanation = null;
-
-    if (candidates.length > 0 && (candidates[0].totalScore >= 0.45 || candidates[0].graphBonus > 0)) {
-      bestExplanation = candidates[0].lbl;
-      isSpurious = true;
-    }
-
-    // 2. Scientific Theory Revision
-    let theoryRevised = false;
-    if (isSpurious && bestExplanation) {
-      // A. Sever false causal link if present
-      if (tNode && oId && hasNeighbor(tNode, oId)) {
-        if (this.agent.graph.hasNeighbor(tNode, oId)) this.agent.graph.removeNeighbor(tNode, oId);
-        if (this.agent.workingMemory?.removeNeighbor) this.agent.workingMemory.removeNeighbor(tNode, oId);
-      }
-      if (oNode && tId && hasNeighbor(oNode, tId)) {
-        if (this.agent.graph.hasNeighbor(oNode, tId)) this.agent.graph.removeNeighbor(oNode, tId);
-        if (this.agent.workingMemory?.removeNeighbor) this.agent.workingMemory.removeNeighbor(oNode, tId);
-      }
-
-      // B. Wire / reinforce causal links from root cause to both conditions
-      const cObj = findNodeAndId(bestExplanation);
-      const cNode = cObj.node;
-      if (cNode) {
-        if (tId && !hasNeighbor(cNode, tId)) {
-          this.agent.graph.addNeighbor(cNode, tId, treatment, "causes");
+    // Abduction is hypothesis generation, not intervention or causal validation.
+    // Even a pre-existing C -> T and C -> Y fork is only structural support.
+    // No result from this observational method may rewrite the graph or World Models.
+    const bestCandidate = candidates.length > 0 ? candidates[0] : null;
+    const bestExplanation = bestCandidate?.lbl || null;
+    const structuralSupport = bestCandidate
+      ? {
+          candidateToTreatment: hasNeighbor(bestCandidate.node, tId),
+          candidateToOutcome: hasNeighbor(bestCandidate.node, oId),
+          commonParentFork:
+            hasNeighbor(bestCandidate.node, tId) && hasNeighbor(bestCandidate.node, oId)
         }
-        if (oId && !hasNeighbor(cNode, oId)) {
-          this.agent.graph.addNeighbor(cNode, oId, outcome, "causes");
-        }
-      }
+      : {
+          candidateToTreatment: false,
+          candidateToOutcome: false,
+          commonParentFork: false
+        };
 
-      // C. Revise Living Memoir (World Models Chapter)
-      if (this.agent.livingMemoir) {
-        const scientificTheory = `Refuted spurious correlation: [${treatment}] does not cause [${outcome}]. Latent root mechanism is governed by [${bestExplanation}], which drives both observed phenomena.`;
-        if (typeof this.agent.livingMemoir.recordScientificRevision === "function") {
-          await this.agent.livingMemoir.recordScientificRevision(treatment, outcome, bestExplanation, scientificTheory);
-          theoryRevised = true;
-        } else {
-          await this.agent.livingMemoir.auditAgainstBeliefs(treatment, 0.1, "REFUTED", `Spurious correlation with ${outcome} refuted; common cause is ${bestExplanation}`);
-          theoryRevised = true;
-        }
-      }
+    const evidenceStatus = "UNVERIFIED";
+    const verdict = bestCandidate ? "UNVERIFIED_HYPOTHESIS" : "UNRESOLVED";
+    // Keep this score useful for internal branch ranking, not as a probability or proof.
+    const causalScore = bestCandidate
+      ? Math.min(0.49, Math.max(0, bestCandidate.harmonic))
+      : 0.49;
+    const explanation = bestCandidate
+      ? `Exploratory confounder candidate "${bestExplanation}" was identified (similarity score ${bestCandidate.harmonic.toFixed(3)}). Structural common-parent support is ${structuralSupport.commonParentFork ? "present" : "not established"}; this is not an executed do(${treatment}) intervention or independent causal validation. No graph edges were changed and no World Models revision was written.`
+      : `No confounder candidate was identified for [${treatment}] and [${outcome}]. The absence of a candidate does not establish direct causality: no intervention or independent causal validation was performed, and the causal relation remains unresolved.`;
 
-      // D. Broadcast audit telemetry
-      const auditLog = `[Abductive Theory Revision] Refuted spurious link: ${treatment} does not cause ${outcome}. True common cause: ${bestExplanation}.`;
-      ThoughtLogger.appendScratchpad(auditLog).catch(() => {});
-      bus.emit("SYS_LOG", { type: "ABDUCTION", msg: auditLog });
+    if (bestCandidate) {
+      const hypothesisLog = `[Unverified Abductive Hypothesis] Candidate [${bestExplanation}] for [${treatment}] / [${outcome}]. Structural common-parent support: ${structuralSupport.commonParentFork ? "present" : "not established"}. No intervention executed; no causal graph or World Models revision applied.`;
+      try {
+        ThoughtLogger.appendScratchpad(hypothesisLog).catch(() => {});
+      } catch (_) {}
+      bus.emit("SYS_LOG", { type: "ABDUCTION_HYPOTHESIS", msg: hypothesisLog });
     }
 
     SDR.release(tSDR);
     SDR.release(oSDR);
-
-    const verdict = isSpurious ? "SPURIOUS_CORRELATION_REJECTED" : "ACCEPTED_AS_CAUSAL";
-    const causalScore = isSpurious ? 0.08 : 0.85;
-    const explanation = isSpurious
-      ? `Abductive analysis identified confounding root cause "${bestExplanation}". Virtual intervention do(${treatment}) leaves ${outcome} invariant, refuting direct causality.`
-      : `No confounding root cause discovered; direct causal dependency retained.`;
 
     return {
       verdict,
       abducedConfounder: bestExplanation,
       causalScore,
       explanation,
-      theoryRevised
+      theoryRevised: false,
+      evidenceStatus,
+      structuralSupport,
+      interventionPerformed: false,
+      graphMutated: false
     };
   }
 
