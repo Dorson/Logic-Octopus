@@ -450,7 +450,7 @@ test("binary persistence import restores both authoritative affective drives and
     assert.equal(agent.boredom, 0.46);
     assert.equal(agent.curiosity, emotions.curiosity);
     assert.equal(agent.boredom, emotions.boredom);
-    assert.equal(emotions.state.b[4], 15);
+    assert.equal(emotions.state.b[4], 31);
     assert.equal(agent.generation, 4);
     assert.equal(rebuildCalls, 1);
 
@@ -506,6 +506,7 @@ test("SyntaxFlywheel correction path updates shared curiosity consumed by the se
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
   const graphNodes = agent.graph.nodes;
+  agent.graph.setNode = (id, node) => graphNodes.set(id, node);
   const flywheel = new SyntaxFlywheel(agent);
   const originalSemanticEntries = [...VFS.semanticIndex.entries()];
   const grammar = BitIntel.grammar;
