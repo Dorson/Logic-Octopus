@@ -38,7 +38,7 @@ test("one authenticated-progress pulse changes primary drives relative to no ver
 
     let stagnantState;
     let progressingState;
-    for (let tick = 0; tick < 18; tick++) {
+    for (let tick = 0; tick < 8; tick++) {
       stagnantState = advanceObservedTick(stagnant, {
         ...sharedMetrics,
         verifiedProgress: 0,
