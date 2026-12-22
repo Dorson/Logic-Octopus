@@ -6,7 +6,7 @@ import { BitwiseProximalCausal } from "./BitwiseProximalCausal.js";
 
 /**
  * BitwiseDoCalculus
- * Implements Judea Pearl's Causal Intervention Framework (Do-Calculus) for Hyperdimensional Bitwise Graphs.
+ * Implements an internal Pearl-style Do-Calculus model simulator over hyperdimensional causal graphs.
  * Runs an internal model simulation of P(Y | do(X)) over mutilated causal SDR models.
  * This is a prediction from the current in-memory graph, not an external intervention,
  * not a measured post-intervention outcome, and not independent causal validation.
@@ -237,7 +237,7 @@ export class BitwiseDoCalculus {
       }
     }
 
-    // Measure causal effect score: Poincaré hyperbolic geodesic distance between observational Y and do(X) outcome Y
+    // Measure internal model divergence between the stored outcome SDR and simulated prediction.
     const causalDist = Bitwise.poincareDistance(nodeY.sdr.b, predictedOutcome.b);
     const causalEffectScore = 1.0 - (1.0 / (1.0 + causalDist));
 
