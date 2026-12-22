@@ -758,3 +758,85 @@ test("CognitionManager deep-sleep recovery clears boredom through the authoritat
     emotions.destroy();
   }
 });
+
+
+test("CognitionManager curiosity-gap writer pulses only after GoalManager admission", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const cognition = makeCognitionManager(agent);
+  const originalNominalCheck = NaturalLanguageSynthesizer._isValidNominalConcept;
+  const node = {
+    id: "gap-node",
+    lbl: "photosynthesis",
+    act: 0.9,
+    blf: 0.4,
+    oIds: [],
+    flags: 0,
+  };
+  const admitted = [];
+  const goalManager = {
+    goals: [],
+    addGoal(description, priority, metadata) {
+      admitted.push({ description, priority, metadata });
+      this.goals.push({ desc: description });
+      return Promise.resolve("accepted-goal-id");
+    },
+    enqueueTask() {},
+  };
+  agent.graph.nodes.set(node.id, node);
+  agent.graph.activeNodeSet = new Set([node.id]);
+  agent.metaprocess.goalManager = goalManager;
+  cognition._getCuriosityGapContextSimilarity = () => 0.9;
+  NaturalLanguageSynthesizer._isValidNominalConcept = () => true;
+
+  try {
+    cognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(admitted.length, 1);
+    assert.equal(admitted[0].metadata.drive, "internal_curiosity_gap");
+    assert.equal(admitted[0].metadata.commitment, "OPEN_MINDED");
+    assert.ok(admitted[0].description.includes("photosynthesis"));
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "curiosity-gap admission candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+
+    // Re-run with an equivalent frontier whose goal admission is rejected.
+    const rejected = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+    const rejectedSelector = new AutonomousThoughtSelector(rejected.agent);
+    const rejectedCognition = makeCognitionManager(rejected.agent);
+    const rejectedNode = { ...node, id: "rejected-gap-node" };
+    rejected.agent.graph.nodes.set(rejectedNode.id, rejectedNode);
+    rejected.agent.graph.activeNodeSet = new Set([rejectedNode.id]);
+    rejected.agent.metaprocess.goalManager = {
+      goals: [],
+      addGoal: () => Promise.resolve(null),
+    };
+    rejectedCognition._getCuriosityGapContextSimilarity = () => 0.9;
+    rejectedCognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(rejected.agent.curiosity, 0.4);
+    assert.equal(rejected.agent.curiosity, rejected.emotions.curiosity);
+    const rejectedSelected = rejectedSelector.evaluateCandidateInquiries(
+      [{ seed: "rejected curiosity-gap candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(rejectedSelected[0].curiosityDrive, 0.4);
+    SDR.release(rejectedSelected[0].sdr);
+
+    rejectedSelector.destroy();
+    rejected.emotions.destroy();
+  } finally {
+    NaturalLanguageSynthesizer._isValidNominalConcept = originalNominalCheck;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
