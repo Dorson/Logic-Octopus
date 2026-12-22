@@ -111,21 +111,22 @@ test("phase cadence can leave the prior novelty value unchanged between novelty 
     nodeCount: 13_100,
     previousNodeCount: 13_000,
     currentGraphVersion: 2,
-    previousGraphVersion: 2,
+    previousGraphVersion: 1,
     metricTick: 0,
     initialNovelty: 0.0015,
   });
 
-  // First invocation advances to phase 1: the graph has grown, but only
-  // active-subspace entropy is eligible for refresh on this tick.
-  controller.evaluateMetrics({ refreshOnly: true });
-  assert.equal(controller.metrics.novelty, 0.0015);
-
-  // The graph version is held constant for this diagnostic. The following
-  // phase-2 tick does not revisit novelty when the graph version is unchanged.
+  // The graph version has advanced, but the next phase-1 tick refreshes
+  // active-subspace entropy rather than graph novelty.
   controller.evaluateMetrics({ refreshOnly: true });
   assert.equal(controller.metrics.novelty, 0.0015);
   assert.equal(controller.lastNodeCount, 13_000);
+
+  // The following phase-2 tick sees the same new graph version and catches up.
+  controller.evaluateMetrics({ refreshOnly: true });
+  const expected = 0.5 * 0.0015 + 0.5 * (100 / 13_100);
+  assert.ok(Math.abs(controller.metrics.novelty - expected) < 1e-9);
+  assert.equal(controller.lastNodeCount, 13_100);
 });
 
 test("actual emotional model reaches curiosity floor and boredom saturation under measured near-zero novelty", () => {
