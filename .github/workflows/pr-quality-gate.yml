@@ -45,7 +45,7 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Execute real affective writer characterization
         timeout-minutes: 2
-        run: node --test --test-timeout=60000 experiments/affective_drive_writer_characterization.test.mjs
+        run: node --test --test-timeout=60000 --test-force-exit experiments/affective_drive_writer_characterization.test.mjs
 
   sequential-quality-gate:
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
