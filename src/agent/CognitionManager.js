@@ -95,9 +95,6 @@ export class CognitionManager {
     this._preConflictEntropy = null;
     this._lastUnresolvedConflicts = 0;
     this._appliedValidationRecords = new WeakSet();
-    // Bounded one-shot drive recovery accumulated only from authenticated
-    // evidence records; consumed by the next emotional-model update.
-    this._pendingVerifiedDriveGain = 0;
     this._lastPathSphereAbstainAt = -Infinity;
     this._lastPathSphereCtxWords = null;
     if (typeof Profiler !== "undefined" && typeof Profiler.registerEscapeHandler === "function") {
@@ -155,12 +152,12 @@ export class CognitionManager {
     this._appliedValidationRecords.add(evidenceValidation);
     const a = this.agent;
     const gain = Math.max(0, Math.min(1, evidenceValidation.evidenceGain));
-    // Queue only an opaque, ledger-authenticated, positive evidence event.
-    // Accumulation is bounded; duplicates and forged records were rejected above.
-    this._pendingVerifiedDriveGain = Math.min(
-      1,
-      Math.max(0, Number(this._pendingVerifiedDriveGain) || 0) + gain
-    );
+    // The emotional model independently verifies and queues this opaque record;
+    // no caller-supplied numeric progress value enters its public update metrics.
+    const emotionalModel = a.emotions || a.emotionalModel;
+    if (typeof emotionalModel?.queueValidatedEvidenceProgress === "function") {
+      emotionalModel.queueValidatedEvidenceProgress(evidenceValidation, ledger);
+    }
     const { unresolvedCount } = this._collectConflictState();
     const entropyBefore = Number.isFinite(a.entropy) ? a.entropy : 0.5;
     const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
@@ -316,11 +313,8 @@ export class CognitionManager {
       vmStress: VM.stress,
       coherence: mpMetrics ? mpMetrics.coherence : (a.coherence || 0.5),
       success: a.fitness > 0.5 ? 0.2 : 0,
-      verifiedProgress: Math.max(0, Math.min(1, Number(this._pendingVerifiedDriveGain || 0))),
       energy: a.energy,
     });
-    // The authenticated reward pulse is consumed once; idle cycles cannot replay it.
-    this._pendingVerifiedDriveGain = 0;
 
     // Sync legacy scalars
     a.curiosity = emotionalState.curiosity;
