@@ -106,7 +106,9 @@ test("raw fitness-derived success may affect valence but does not itself reward 
 test("CognitionManager queues evidence gain only from a new authenticated validation record", () => {
   const acceptedRecords = new WeakSet();
   const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
+  const secondReceipt = Object.freeze({ validated: true, evidenceGain: 0.9 });
   acceptedRecords.add(receipt);
+  acceptedRecords.add(secondReceipt);
   const forgedRecord = Object.freeze({ validated: true, evidenceGain: 0.9 });
 
   const cognition = Object.create(CognitionManager.prototype);
@@ -130,13 +132,18 @@ test("CognitionManager queues evidence gain only from a new authenticated valida
   assert.equal(first.applied, true);
   assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
 
+  const second = cognition.applyValidatedEvidenceDelta(secondReceipt);
+  assert.equal(second.applied, true);
+  assert.equal(cognition._pendingVerifiedDriveGain, 1,
+    "multiple genuine receipts accumulate only to the bounded maximum");
+
   const duplicate = cognition.applyValidatedEvidenceDelta(receipt);
   assert.equal(duplicate.applied, false);
-  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+  assert.equal(cognition._pendingVerifiedDriveGain, 1);
 
   const forged = cognition.applyValidatedEvidenceDelta(forgedRecord);
   assert.equal(forged.applied, false);
-  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+  assert.equal(cognition._pendingVerifiedDriveGain, 1);
 });
 
 test("metaReasoning consumes the pending verified-drive gain once and clears it after the emotional update", async () => {
