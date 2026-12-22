@@ -1517,6 +1517,7 @@ test("PersistenceManager clearState resets both authoritative drives and selecto
   agent.metaprocess.goalManager = {
     goals: [{ desc: "stale goal" }],
     taskQueue: [{ tool: "stale" }],
+    getCurrentGoal: () => null,
   };
   agent.semanticDataLoader = { forceReload: async () => {} };
 
