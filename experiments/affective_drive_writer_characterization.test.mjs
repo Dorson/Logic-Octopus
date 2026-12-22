@@ -1104,3 +1104,97 @@ test("CognitionManager EXPLORE_AUTONOMIC applies pre-pulse before autonomic call
     emotions.destroy();
   }
 });
+
+
+test("CognitionManager ponder latent-resonance bridge applies its curiosity decay", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.8, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    batchPush: BitIntel.batcher.push,
+    cmsQueryHashes: BitIntel.cms.queryHashes,
+    attentionResonance: BitIntel.attention.resonance,
+    adaptiveDecay: Sys.adaptiveDecayEWA,
+    yield: Sys.yield,
+    randomNext: RNG.next,
+    vmStress: VM.stress,
+    vmLastFrameTime: VM.lastFrameTime,
+  };
+
+  const nodes = new Map();
+  for (let index = 0; index < 4; index += 1) {
+    const id = "ponder-node-" + index;
+    nodes.set(id, {
+      id,
+      lbl: ["photosynthesis", "chlorophyll", "stomata", "thylakoid"][index],
+      sdr: SDR.simHash("ponder concept " + index),
+      act: 0.5,
+      blf: 0.8,
+      oIds: [],
+      flags: 0,
+      cmsH1: index + 1,
+      cmsH2: index + 101,
+      ft: 100,
+      fp: 100,
+    });
+  }
+
+  agent.graph = {
+    nodes,
+    nodeIds: Array.from(nodes.keys()),
+    activeNodeSet: new Set(nodes.keys()),
+    hasNeighbor: () => true,
+    removeNode: () => {},
+  };
+  agent.ctxSDR = null; // skip inference paths; reach the bounded latent-resonance branch
+  agent.ctxWindow = [];
+  agent.coherence = 0.8;
+  agent.shifts = 0;
+  agent.trackSequence = () => {};
+  agent._extractInferenceRules = () => {};
+  const cognition = makeCognitionManager(agent);
+  cognition._ponderChunkCount = 1; // finish this single chunk without scheduling a continuation
+  cognition._isPondering = false;
+  cognition._ponderIterator = null;
+
+  let rngCall = 0;
+  BitIntel.batcher.push = (callback) => callback();
+  BitIntel.cms.queryHashes = () => 0;
+  BitIntel.attention.resonance = () => 0;
+  Sys.adaptiveDecayEWA = (value) => value;
+  Sys.yield = async () => {};
+  RNG.next = () => {
+    const phase = rngCall++ % 3;
+    return phase === 2 ? 1 : 0;
+  };
+  VM.stress = 0.9;
+  VM.lastFrameTime = performance.now() - 14;
+
+  try {
+    await cognition.ponder();
+
+    assert.ok(Math.abs(agent.curiosity - 0.78) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(cognition._isPondering, false);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "ponder latent bridge candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.78) < 1e-12);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.batcher.push = original.batchPush;
+    BitIntel.cms.queryHashes = original.cmsQueryHashes;
+    BitIntel.attention.resonance = original.attentionResonance;
+    Sys.adaptiveDecayEWA = original.adaptiveDecay;
+    Sys.yield = original.yield;
+    RNG.next = original.randomNext;
+    VM.stress = original.vmStress;
+    VM.lastFrameTime = original.vmLastFrameTime;
+    for (const node of nodes.values()) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
