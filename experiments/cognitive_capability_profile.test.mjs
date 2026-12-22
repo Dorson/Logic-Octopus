@@ -674,6 +674,9 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /if: github\.event_name == 'pull_request'/);
   assert.match(workflow, /if: always\(\) && github\.event_name == 'workflow_dispatch'/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
+  assert.equal((workflow.match(/COGNITIVE_OBSERVER_HARNESS_SHA:/g) || []).length, 3);
+  assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*pr-/);
   assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.repository-lock\.outputs\.sha256\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
