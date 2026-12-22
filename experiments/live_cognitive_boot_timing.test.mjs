@@ -49,6 +49,20 @@ test("boot time is frozen immediately after app readiness and boot-promise resol
   );
 });
 
+test("production feed audit records the exact source SHA separately from the workflow merge SHA", async () => {
+  const source = await readFile(
+    new URL("./production_cognitive_feed_audit.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    source,
+    /const HEAD_SHA = process\.env\.COGNITIVE_SOURCE_SHA \|\| process\.env\.GITHUB_SHA \|\| null;/,
+  );
+  assert.match(source, /const WORKFLOW_SHA = process\.env\.GITHUB_SHA \|\| null;/);
+  assert.match(source, /commitSha: HEAD_SHA/);
+  assert.match(source, /workflowSha: WORKFLOW_SHA/);
+});
+
 test("boot timing failures remain explicit rather than becoming valid duration samples", async () => {
   const source = await readFile(runnerPath, "utf8");
   assert.match(source, /const bootPromiseState = await page\.evaluate/);
