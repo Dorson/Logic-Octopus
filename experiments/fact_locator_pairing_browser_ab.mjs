@@ -20,7 +20,7 @@ const questions = [
     id: "wind-speed-where",
     text: "Where does zephyrite compass measure wind speed?",
     expected: "missing-physical-location",
-    excluded: ["rpm", "engine room"]
+    excluded: ["knots", "engine room"]
   },
   {
     id: "coolant-flow-where",
@@ -29,7 +29,7 @@ const questions = [
     excluded: ["liters per minute", "engine room"]
   },
   {
-    id: "bearing-direction-where",
+    id: "direction-where",
     text: "Where does zephyrite compass measure direction?",
     expected: "missing-physical-location",
     excluded: ["degrees", "engine room"]
