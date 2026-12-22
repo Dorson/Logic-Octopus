@@ -10,8 +10,8 @@ const facts = [
   "The zephyrite sensor measures battery status."
 ];
 const questions = [
-  { text: "Where does zephyrite sensor measure pressure?", kind: "known-locator", expected: "kilopascals" },
-  { text: "Where does zephyrite sensor measure battery status?", kind: "missing-locator", expected: "no recorded unit or location" },
+  { text: "Who measures pressure?", kind: "known-unit-recall", expected: "kilopascals" },
+  { text: "Where does zephyrite sensor measure battery status?", kind: "missing-physical-location", expected: "no physical location is recorded" },
   { text: "What does zephyrite sensor measure?", kind: "object-conflict", expected: "conflicting" }
 ];
 
@@ -153,13 +153,15 @@ try {
       b[1]?.reply === "GENERAL_FALLBACK" &&
       b[1]?.directAnswer === null &&
       baseline.reasoningCalls === 1,
-    candidateAnswersKnownLocatorExactly:
+    candidateRecallsKnownMeasurementUnit:
       c[0]?.containsExpected === true &&
-      normalize(c[0]?.reply).includes("stored assertion"),
+      normalize(c[0]?.reply).includes("zephyrite sensor") &&
+      normalize(c[0]?.reply).includes("kilopascals") &&
+      normalize(c[0]?.reply).includes("stored memory"),
     candidateStatesLocatorAbsenceExplicitly:
       c[1]?.containsExpected === true &&
       normalize(c[1]?.reply).includes("battery status") &&
-      normalize(c[1]?.reply).includes("no recorded unit or location") &&
+      normalize(c[1]?.reply).includes("no physical location is recorded") &&
       !normalize(c[1]?.reply).includes("kilopascals"),
     candidatePreservesObjectConflict:
       normalize(c[2]?.reply).includes("conflicting") &&
@@ -174,7 +176,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. A subject/predicate has two object values: one assertion supplies a unit, the other supplies no locator. Assertions are submitted through real AgentCore.handleUser(), graph nodes are flushed through production PersistenceManager, the full app reloads from IndexedDB, and three questions are asked through normal chat. The candidate must retrieve the stated unit, explicitly say that no unit/location is recorded for the second object without borrowing the first object's unit, and preserve the object conflict for an open-ended question.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. A subject/predicate has two object values: one assertion supplies a measurement unit, the other supplies no qualifier. Assertions are submitted through real AgentCore.handleUser(), graph nodes are flushed through production PersistenceManager, the full app reloads from IndexedDB, and three questions are asked through normal chat: a subject query to recall the known unit, a physical where-query for the object with no location, and an open-ended object query to check conflict preservation. The candidate must recall the unit without treating it as a place, explicitly report that no physical location is recorded for the second object, and preserve the object conflict."
     baseline,
     candidate,
     gates,
