@@ -23,6 +23,7 @@ import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
 import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
 import { QuineEngine, CompassionEngine } from "../src/engine.js";
 import { ErrorHandler } from "../src/utils/ErrorHandler.js";
+import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 import { VM } from "../src/core/VM.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
@@ -1196,5 +1197,165 @@ test("CognitionManager ponder latent-resonance bridge applies its curiosity deca
     for (const node of nodes.values()) SDR.release(node.sdr);
     selector.destroy();
     emotions.destroy();
+  }
+});
+
+
+test("CognitionManager async hypothesis proposal distinguishes consensus, no-consensus and rejection", async () => {
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    deductor: BitIntel.deductor,
+    dmn: BitIntel.dmn,
+    sdm: BitIntel.sdm,
+    appendScratchpad: ThoughtLogger.appendScratchpad,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  BitIntel.deductor = null;
+  BitIntel.dmn = null;
+  BitIntel.sdm = null;
+  ThoughtLogger.appendScratchpad = async () => {};
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  const scenarios = [
+    {
+      name: "consensus",
+      proposal: async () => ({ consensusReached: true, confidence: 0.88, sdr: null }),
+      expectedCuriosity: 0.5,
+      expectedPremises: 1,
+      expectedCommits: 1,
+      expectedReleases: 0,
+    },
+    {
+      name: "no-consensus",
+      proposal: async () => ({ consensusReached: false, confidence: 0.31, sdr: null }),
+      expectedCuriosity: 0.4,
+      expectedPremises: 0,
+      expectedCommits: 1,
+      expectedReleases: 0,
+    },
+    {
+      name: "rejected-proposal",
+      proposal: async () => { throw new Error("deterministic peer-review transport rejection"); },
+      expectedCuriosity: 0.45,
+      expectedPremises: 1,
+      expectedCommits: 0,
+      expectedReleases: 1,
+    },
+  ];
+
+  try {
+    for (const scenario of scenarios) {
+      const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const selector = new AutonomousThoughtSelector(agent);
+      const n1 = {
+        id: "n1",
+        lbl: "photosynthesis",
+        blf: 0.8,
+        oIds: ["pivot"],
+        sdr: SDR.simHash("photosynthesis"),
+      };
+      const n2 = {
+        id: "n2",
+        lbl: "chlorophyll",
+        blf: 0.8,
+        oIds: [],
+        sdr: SDR.simHash("chlorophyll"),
+      };
+      const pivot = {
+        id: "pivot",
+        lbl: "plant biology",
+        blf: 0.8,
+        oIds: ["n1", "n2"],
+        sdr: SDR.simHash("plant biology"),
+      };
+      n1.sdr.hybridSimilarity = () => 0.1;
+      n1.sdr.tversky = () => 0;
+
+      agent.graph.nodes.set(n1.id, n1);
+      agent.graph.nodes.set(n2.id, n2);
+      agent.graph.nodes.set(pivot.id, pivot);
+      agent.graph.activeNodeSet = new Set([n1.id]);
+      agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+      agent.shifts = 0;
+      agent.workingMemory = null;
+      agent.globalWorkspace = null;
+
+      let premiseCount = 0;
+      agent.reasoning = {
+        logicEngine: {
+          deduce: () => "A proof was derived with certainty from the supplied premises.",
+          addPremise: () => { premiseCount += 1; },
+        },
+      };
+
+      let commitCount = 0;
+      let releaseCount = 0;
+      const cognition = makeCognitionManager(agent);
+      cognition.interplayEngine = {
+        proposeThought: () => scenario.proposal(),
+      };
+      cognition.hypothesisProposalGate = {
+        reserve: () => ({
+          allowed: true,
+          reservation: { key: scenario.name, token: 1, tracked: true },
+        }),
+        commit: () => { commitCount += 1; return true; },
+        release: () => { releaseCount += 1; return true; },
+      };
+
+      try {
+        cognition._generateHypothesis();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.equal(premiseCount, scenario.expectedPremises, scenario.name + ": premise count");
+        assert.equal(agent.shifts, scenario.expectedPremises, scenario.name + ": shift count");
+        assert.equal(commitCount, scenario.expectedCommits, scenario.name + ": proposal commit count");
+        assert.equal(releaseCount, scenario.expectedReleases, scenario.name + ": proposal release count");
+        assert.ok(
+          Math.abs(agent.curiosity - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": curiosity value",
+        );
+        assert.equal(agent.curiosity, emotions.curiosity);
+        assert.equal(agent.boredom, 0.25);
+
+        const selected = selector.evaluateCandidateInquiries(
+          [{ seed: scenario.name + " async proposal selector candidate" }],
+          { b: new Uint32Array(8) },
+        );
+        assert.ok(
+          Math.abs(selected[0].curiosityDrive - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": selector must consume the asynchronous final drive value",
+        );
+        SDR.release(selected[0].sdr);
+      } finally {
+        for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+        selector.destroy();
+        emotions.destroy();
+      }
+    }
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    BitIntel.deductor = original.deductor;
+    BitIntel.dmn = original.dmn;
+    BitIntel.sdm = original.sdm;
+    ThoughtLogger.appendScratchpad = original.appendScratchpad;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
   }
 });
