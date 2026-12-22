@@ -7,6 +7,8 @@ import {
   COGNITIVE_CAPABILITY_PROFILE_CONTRACT,
 } from "./cognitive_capability_profile.mjs";
 
+const TEST_OBSERVER_HARNESS_SHA = "e".repeat(40);
+
 const PROMPTS = [
   { id: "assert-measurement", prompt: "The obsidian anemometer measures airflow in knots.", kind: "assertion" },
   { id: "initial-value-recall", prompt: "What does obsidian anemometer measure?", kind: "question" },
@@ -39,6 +41,7 @@ function makeReport({
   promotionEligible = true,
   observerCaptureDroppedEvents = 0,
   droppedEventsByStream = {},
+  observerHarnessSha = TEST_OBSERVER_HARNESS_SHA,
   expectedNarrativeQASkip = true,
   expectedReflectionGate = true,
 } = {}) {
@@ -120,6 +123,7 @@ function makeReport({
   return {
     sourceSha,
     trialId,
+    observerHarnessSha,
     generatedAt: "2026-12-21T00:00:00.000Z",
     observationWindowMs,
     promptsSubmitted: promptSet.length,
@@ -200,6 +204,7 @@ function compare(input) {
     ...input,
     expectedBaselineSha: "base-sha",
     expectedCandidateSha: "candidate-sha",
+    expectedObserverHarnessSha: TEST_OBSERVER_HARNESS_SHA,
   });
 }
 
@@ -210,6 +215,8 @@ test("three matched, clean A/A and A/B report pairs pass without inventing a com
   assert.equal(result.candidate.sampleCount, 3);
   assert.equal(result.observerCapture.complete, true);
   assert.equal(result.observerCapture.droppedEventCount, 0);
+  assert.equal(result.observerHarness.sha, TEST_OBSERVER_HARNESS_SHA);
+  assert.equal(result.observerHarness.complete, true);
   assert.equal(result.activityTails.candidate.length, 3);
   assert.equal(result.activityTails.candidate[0].goalAdmissionAttempts, 4);
   assert.equal(result.activityTails.candidate[0].gapScanCount, 2);
@@ -442,6 +449,7 @@ test("observation windows longer than five minutes are allowed when matched acro
     ...input,
     expectedBaselineSha: "base-sha",
     expectedCandidateSha: "candidate-sha",
+    expectedObserverHarnessSha: TEST_OBSERVER_HARNESS_SHA,
     minimumObservationMs: 300_000,
   });
   assert.equal(result.status, "PASS");
@@ -465,6 +473,7 @@ test("one matched pair remains inconclusive because stochastic A/A variation is 
     candidateReports: input.candidateReports.slice(0, 1),
     expectedBaselineSha: "base-sha",
     expectedCandidateSha: "candidate-sha",
+    expectedObserverHarnessSha: TEST_OBSERVER_HARNESS_SHA,
   });
   assert.equal(result.status, "INCONCLUSIVE");
   assert.equal(result.requiredSampleCount, 3);
@@ -556,6 +565,38 @@ test("independent browser and application telemetry failures remain hard failure
   assert.ok(result.failures.some(message => /contains browser, console, request, or HTTP errors/i.test(message)));
 });
 
+test("missing or mismatched observer-harness identity is inconclusive, never a product failure", () => {
+  const missing = arms();
+  missing.candidateReports[0].observerHarnessSha = null;
+  const missingResult = compare(missing);
+  assert.equal(missingResult.status, "INCONCLUSIVE");
+  assert.ok(missingResult.observerHarness.issues.some(issue =>
+    issue.reason === "observer_harness_sha_missing_or_mismatched" &&
+    issue.actualSha === null
+  ));
+
+  const mismatched = arms();
+  mismatched.baselineReports[1].observerHarnessSha = "f".repeat(40);
+  const mismatchResult = compare(mismatched);
+  assert.equal(mismatchResult.status, "INCONCLUSIVE");
+  assert.ok(mismatchResult.observerHarness.issues.some(issue =>
+    issue.reason === "observer_harness_sha_missing_or_mismatched" &&
+    issue.expectedSha === TEST_OBSERVER_HARNESS_SHA &&
+    issue.actualSha === "f".repeat(40)
+  ));
+
+  const missingExpected = compareCognitiveCapabilityRuns({
+    ...arms(),
+    expectedBaselineSha: "base-sha",
+    expectedCandidateSha: "candidate-sha",
+    expectedObserverHarnessSha: undefined,
+  });
+  assert.equal(missingExpected.status, "INCONCLUSIVE");
+  assert.ok(missingExpected.observerHarness.issues.some(issue =>
+    issue.reason === "expected_observer_harness_sha_missing_or_malformed"
+  ));
+});
+
 test("profile separates observable capability dimensions and labels selector values as proxies", () => {
   const report = makeReport({
     sourceSha: "base-sha",
@@ -572,6 +613,7 @@ test("profile separates observable capability dimensions and labels selector val
   assert.equal(profile.selector.currentGoalSelectionCount, 4);
   assert.equal(profile.selector.meanGoalCountAtSelection, 1.75);
   assert.equal(profile.selector.maxGoalCountAtSelection, 3);
+  assert.equal(profile.runtime.observerHarnessSha, TEST_OBSERVER_HARNESS_SHA);
   assert.equal(profile.cognitiveFlow.observerCaptureDroppedEvents, 0);
   assert.deepEqual(profile.cognitiveFlow.observerCaptureDroppedEventsByStream, {
     policyEvaluations: 0,
@@ -588,11 +630,12 @@ test("profile separates observable capability dimensions and labels selector val
 });
 
 test("live Dialogue report and existing reflection A/B workflow record exact source SHA and trial identity", async () => {
-  const [runner, comparator, workflow, profile] = await Promise.all([
+  const [runner, comparator, workflow, profile, profileWorkflow] = await Promise.all([
     readFile(new URL("./live_cognitive_output_test.mjs", import.meta.url), "utf8"),
     readFile(new URL("./compare_reflection_gate_ab.mjs", import.meta.url), "utf8"),
     readFile(new URL("../.github/workflows/episodic-archive-durability.yml", import.meta.url), "utf8"),
     readFile(new URL("./cognitive_capability_profile.mjs", import.meta.url), "utf8"),
+    readFile(new URL("../.github/workflows/cognitive-capability-profile.yml", import.meta.url), "utf8"),
   ]);
   assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
   assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
@@ -605,13 +648,23 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
   assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(runner, /observerCaptureDroppedEvents:\s*capture\.cognitivePolicy\.droppedEvents/);
+  assert.match(runner, /observerHarnessSha:\s*process\.env\.COGNITIVE_OBSERVER_HARNESS_SHA/);
   assert.match(runner, /droppedEventsByStream/);
   assert.match(runner, /capture\.cognitivePolicy\.droppedEvents === 0/);
   assert.match(profile, /positive_observer_capture_drops/);
   assert.match(profile, /status: "INCONCLUSIVE"/);
   assert.match(profile, /observerCaptureDroppedEvents/);
+  assert.match(profile, /observerHarnessIssue\(report, expectedObserverHarnessSha\)/);
+  assert.match(profile, /observerHarnessSha: report\?\.observerHarnessSha/);
   assert.match(profile, /maxGoalCountAtSelection/);
   assert.match(profile, /currentGoalSelectionCount/);
+  assert.match(profile, /expectedObserverHarnessSha/);
+  assert.match(profileWorkflow, /observer_harness_sha:/);
+  assert.match(profileWorkflow, /ref: \$\{\{ inputs\.observer_harness_sha \}\}/);
+  assert.match(profileWorkflow, /Checkout exact cognitive observer harness/);
+  assert.match(profileWorkflow, /observer-harness\/experiments\/\$FILE/);
+  assert.match(profileWorkflow, /candidate\/experiments\/\$FILE/);
+  assert.match(profileWorkflow, /OBSERVER_HARNESS_SHA: \$\{\{ env\.OBSERVER_HARNESS_SHA \}\}/);
   assert.match(comparator, /baseline\.sourceSha/);
   assert.match(comparator, /candidate\.sourceSha/);
   assert.match(comparator, /assert\.notEqual\(baseline\.sourceSha, candidate\.sourceSha/);
