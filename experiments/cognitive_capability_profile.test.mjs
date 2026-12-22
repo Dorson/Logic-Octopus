@@ -311,7 +311,7 @@ test("a rejected or timed-out application boot promise invalidates its timing sa
 
     assert.equal(result.status, "FAIL");
     assert.ok(result.failures.some(message =>
-      /candidate application boot promise did not settle cleanly/i.test(message)
+      /candidate trial \d+ application boot promise did not settle cleanly/i.test(message)
     ));
   }
 });
