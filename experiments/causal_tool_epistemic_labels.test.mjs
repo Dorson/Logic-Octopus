@@ -156,8 +156,9 @@ test("BitwiseDoCalculus returns model-simulation status and never crystallizes i
     children: new Set()
   });
 
+  let result = null;
   try {
-    const result = engine.evaluateIntervention("rainfall", interventionSdr, "erosion");
+    result = engine.evaluateIntervention("rainfall", interventionSdr, "erosion");
 
     assert.equal(result.simulationStatus, "MODEL_SIMULATION_ONLY");
     assert.equal(result.interventionPerformed, false);
