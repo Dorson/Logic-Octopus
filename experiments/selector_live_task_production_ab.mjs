@@ -263,16 +263,22 @@ async function runArm(browser, arm, url, trialId) {
       };
 
       const selection = selector.selectNextInquiry({ previousOutputParams });
-      const selectedRow = selection.hasUsefulWork
-        ? evaluatedRows.find(row => row.seed === selection.inquiry?.rawSeed)
-        : evaluatedRows[0] || null;
+      const topRankedRow = evaluatedRows.find(row => row.seed === selection.inquiry?.rawSeed) ||
+        evaluatedRows[0] || null;
+      const selectedRow = selection.hasUsefulWork ? topRankedRow : null;
       const taskContinuationRow = evaluatedRows.find(row => row.producer === "LIVE_USER_TASK") || null;
       const taskRelatedSuggestionRow = evaluatedRows.find(row =>
         row.producer === "PREVIOUS_OUTPUT_SUGGESTION" &&
         row.semanticTaskSimilarity !== null &&
         row.semanticTaskSimilarity >= 0.80
       ) || null;
+      const topRankedCandidateIsTaskRelated = Boolean(
+        topRankedRow &&
+        topRankedRow.semanticTaskSimilarity !== null &&
+        topRankedRow.semanticTaskSimilarity >= 0.80
+      );
       const taskRelatedSelected = Boolean(
+        selection.hasUsefulWork &&
         selectedRow &&
         selectedRow.semanticTaskSimilarity !== null &&
         selectedRow.semanticTaskSimilarity >= 0.80
@@ -297,11 +303,13 @@ async function runArm(browser, arm, url, trialId) {
         taskContinuationCandidate: taskContinuationRow,
         taskRelatedThoughtCandidate: taskRelatedSuggestionRow,
         selected: selectedRow,
+        topRankedCandidate: topRankedRow,
         selection: {
           hasUsefulWork: selection.hasUsefulWork,
           reason: selection.reason,
           topScore: Number.isFinite(selection.topScore) ? Number(selection.topScore.toFixed(4)) : null,
         },
+        topRankedCandidateIsTaskRelated,
         taskRelatedSelected,
         evaluatedTopFive: evaluatedRows.slice(0, 5),
         taskContextAvailable: taskGoals.length > 0,
