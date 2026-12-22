@@ -84,15 +84,15 @@
       assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second user-task ticket did not finish");
 
       const secondTaskDescription = "[TEST] user task: audit episodic memory archive";
-      const secondTaskTicket = ledger.issueTicket(authority, manager.goals);
-      assert(secondTaskTicket, "second distinct user-task ticket was not issued");
+      const distinctTaskTicket = ledger.issueTicket(authority, manager.goals);
+      assert(distinctTaskTicket, "second distinct user-task ticket was not issued");
       const secondTaskGoalId = await manager.addGoal(
-        secondTaskDescription, 0.44, null, null, null, null, "OPEN_MINDED", null, secondTaskTicket
+        secondTaskDescription, 0.44, null, null, null, null, "OPEN_MINDED", null, distinctTaskTicket
       );
       const secondTaskGoal = manager.goals.find(goal => goal.id === secondTaskGoalId);
       assert(secondTaskGoal, "GoalManager did not retain the second distinct user task");
       ownedGoalObjects = [...manager.goals];
-      assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second distinct user-task ticket did not finish");
+      assert(ledger.finishTurn(distinctTaskTicket, manager.goals), "second distinct user-task ticket did not finish");
 
       const secondTaskOwnership = ledger.getTaskProvenanceForGoal(secondTaskGoal, manager.goals);
       assert(secondTaskOwnership.taskId && secondTaskOwnership.taskIds.length === 1,
