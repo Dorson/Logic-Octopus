@@ -72,6 +72,8 @@ export class LivingMemoirManager {
     this._isReflecting = false;
     this._isAuditing = false;
     this._lastReflectionTimestamp = 0;
+    // Causal validation receipts are opaque, scope-bound and single-use.
+    this._usedCausalInterventionRecords = new WeakSet();
   }
 
   /**
@@ -449,7 +451,33 @@ export class LivingMemoirManager {
    * @param {string} theoryRationale 
    * @returns {Promise<boolean>}
    */
-  async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "") {
+  async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "", validationRecord = null) {
+    // Observational abduction is never authorization to rewrite the World Models.
+    // Until a separately tested causal-intervention verifier is installed, this
+    // API fails closed. The verifier must attest the exact T/Y/C scope and return
+    // true only for an executed, independently evaluated intervention.
+    if (
+      !validationRecord ||
+      typeof validationRecord !== "object" ||
+      this._usedCausalInterventionRecords.has(validationRecord)
+    ) {
+      return false;
+    }
+
+    const verifier = this.agent?.causalInterventionVerifier;
+    if (!verifier || typeof verifier.isValidatedIntervention !== "function") return false;
+    let independentlyValidated = false;
+    try {
+      independentlyValidated = await verifier.isValidatedIntervention(validationRecord, {
+        treatment,
+        outcome,
+        confounder
+      }) === true;
+    } catch (_) {
+      independentlyValidated = false;
+    }
+    if (!independentlyValidated) return false;
+
     let rollback = null;
     try {
       if (!this.data) await this.loadOrCreateMemoir();
@@ -521,6 +549,9 @@ export class LivingMemoirManager {
         rollback();
         return false;
       }
+
+      // Consume authorization only after the canonical JSON commit succeeded.
+      this._usedCausalInterventionRecords.add(validationRecord);
 
       bus.emit("SYS_LOG", {
         type: "THEORY_REVISED",
