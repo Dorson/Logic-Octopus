@@ -56,7 +56,7 @@ export class BitwiseEmotionalModel {
 
   /**
    * Updates homeostatic emotional dynamics and continuous VAD phase space.
-   * @param {Object} metrics { novelty, predictionError, vmStress, coherence, success, energy, empathyDelta }
+   * @param {Object} metrics { novelty, predictionError, vmStress, coherence, success, verifiedProgress, energy, empathyDelta }
    * @returns {Object} Updated affective state snapshot
    */
   update(metrics = {}) {
