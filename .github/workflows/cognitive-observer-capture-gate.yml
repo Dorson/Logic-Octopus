@@ -1,0 +1,35 @@
+name: Cognitive observer capture completeness (isolated test branch)
+
+on:
+  push:
+    branches:
+      - test/cognitive-observer-capture-gate-20261222
+    paths:
+      - experiments/live_cognitive_output_test.mjs
+      - experiments/cognitive_capability_profile.mjs
+      - experiments/cognitive_capability_profile.test.mjs
+      - .github/workflows/cognitive-observer-capture-gate.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cognitive-observer-capture-gate-20261222
+  cancel-in-progress: true
+
+jobs:
+  observer-capture-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout isolated harness branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+      - name: Verify observer completeness, comparison status and per-trial activity tails
+        timeout-minutes: 2
+        run: node --test --test-timeout=60000 --test-force-exit experiments/cognitive_capability_profile.test.mjs
