@@ -145,6 +145,18 @@ const REQUIRED_OBSERVER_CAPTURE_STREAMS = Object.freeze([
   "actionStreamOutcomes",
 ]);
 
+const REQUIRED_OBSERVER_HOOKS = Object.freeze([
+  "cognition",
+  "evaluatePolicy",
+  "executeCognitiveTask",
+  "identifyLogicalGaps",
+  "generateHypothesis",
+  "goalManager",
+  "goalAdd",
+  "currentGoal",
+  "actionStream",
+]);
+
 function observerCaptureIssue(report) {
   const policy = report?.telemetry?.cognitivePolicySummary;
   const dropped = policy?.observerCaptureDroppedEvents;
@@ -160,6 +172,20 @@ function observerCaptureIssue(report) {
       reason: "observer_capture_count_mismatch",
       droppedEvents: dropped,
       legacyDroppedEvents: policy?.droppedEvents ?? null,
+    };
+  }
+  const hooks = policy?.hookAvailability;
+  if (!isRecord(hooks)) {
+    return {
+      reason: "missing_or_malformed_observer_hook_availability",
+      unavailableHooks: [...REQUIRED_OBSERVER_HOOKS],
+    };
+  }
+  const unavailableHooks = REQUIRED_OBSERVER_HOOKS.filter(key => hooks[key] !== true);
+  if (unavailableHooks.length > 0) {
+    return {
+      reason: "required_observer_hook_unavailable",
+      unavailableHooks,
     };
   }
   const byStream = policy?.droppedEventsByStream;
