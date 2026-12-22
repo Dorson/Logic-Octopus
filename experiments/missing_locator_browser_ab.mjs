@@ -176,7 +176,7 @@ try {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. A subject/predicate has two object values: one assertion supplies a measurement unit, the other supplies no qualifier. Assertions are submitted through real AgentCore.handleUser(), graph nodes are flushed through production PersistenceManager, the full app reloads from IndexedDB, and three questions are asked through normal chat: a subject query to recall the known unit, a physical where-query for the object with no location, and an open-ended object query to check conflict preservation. The candidate must recall the unit without treating it as a place, explicitly report that no physical location is recorded for the second object, and preserve the object conflict."
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. A subject/predicate has two object values: one assertion supplies a measurement unit, the other supplies no qualifier. Assertions are submitted through real AgentCore.handleUser(), graph nodes are flushed through production PersistenceManager, the full app reloads from IndexedDB, and three questions are asked through normal chat: a subject query to recall the known unit, a physical where-query for the object with no location, and an open-ended object query to check conflict preservation. The candidate must recall the unit without treating it as a place, explicitly report that no physical location is recorded for the second object, and preserve the object conflict.",
     baseline,
     candidate,
     gates,
