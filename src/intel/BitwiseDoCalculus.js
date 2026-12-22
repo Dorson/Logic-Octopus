@@ -7,9 +7,9 @@ import { BitwiseProximalCausal } from "./BitwiseProximalCausal.js";
 /**
  * BitwiseDoCalculus
  * Implements Judea Pearl's Causal Intervention Framework (Do-Calculus) for Hyperdimensional Bitwise Graphs.
- * Allows the entity to evaluate P(Y | do(X)) by constructing mutilated causal SDR models.
- * Clamps variable X while severing incoming parent bit dependencies, isolating genuine causal drivers
- * from spurious back-door correlations before action execution.
+ * Runs an internal model simulation of P(Y | do(X)) over mutilated causal SDR models.
+ * This is a prediction from the current in-memory graph, not an external intervention,
+ * not a measured post-intervention outcome, and not independent causal validation.
  */
 export class BitwiseDoCalculus {
   /**
@@ -19,7 +19,7 @@ export class BitwiseDoCalculus {
   constructor(orchestrator = null) {
     this.orchestrator = orchestrator;
     this.causalNodes = new Map(); // nodeId -> { sdr: SDR, parents: Set<string>, children: Set<string> }
-    this.interventionsExecuted = 0;
+    this.simulationsEvaluated = 0;
   }
 
   /**
@@ -115,12 +115,13 @@ export class BitwiseDoCalculus {
   }
 
   /**
-   * Executes Do-Calculus Intervention: do(X = interventionSDR).
-   * Mutilates graph G by removing incoming edges to X, clamping X's state, and propagating causal impact downstream along DAG paths.
-   * @param {string} targetX Name of node to intervene upon
-   * @param {SDR|string} interventionInput Value/state to force on X
-   * @param {string} outcomeY Target outcome variable to evaluate
-   * @returns {{ outcomeSDR: SDR, causalEffectScore: number, backdoorsBlocked: number, poincareDist: number }}
+   * Simulates an internal model clamp do(X = interventionSDR) on the cached causal DAG.
+   * This does not apply a treatment to an external system or observe a real outcome.
+   * The returned divergence score is an internal model metric only.
+   * @param {string} targetX Name of the model node to clamp
+   * @param {SDR|string} interventionInput Model state/value to clamp
+   * @param {string} outcomeY Model outcome node to predict
+   * @returns {object} A provisional model prediction explicitly marked MODEL_SIMULATION_ONLY
    */
   evaluateIntervention(targetX, interventionInput, outcomeY) {
     let interventionSDR = null;
@@ -159,10 +160,22 @@ export class BitwiseDoCalculus {
 
     if (!nodeX || !nodeY || !interventionSDR) {
       if (dynIntervention && interventionSDR) SDR.release(interventionSDR);
-      return { outcomeSDR: SDR.acquire(), causalEffectScore: 0, backdoorsBlocked: 0, poincareDist: 0 };
+      return {
+        outcomeSDR: SDR.acquire(),
+        causalEffectScore: 0,
+        modelDivergenceScore: 0,
+        backdoorsBlocked: 0,
+        poincareDist: 0,
+        simulationStatus: "MODEL_SIMULATION_ONLY",
+        interventionPerformed: false,
+        externalOutcomeMeasured: false,
+        independentEvidenceValidated: false,
+        validationReceiptIssued: false,
+        graphMutated: false
+      };
     }
 
-    this.interventionsExecuted++;
+    this.simulationsEvaluated++;
     const backdoorsBlocked = nodeX.parents.size;
 
     // Construct Mutilated Model G_do(X):
@@ -228,21 +241,15 @@ export class BitwiseDoCalculus {
     const causalDist = Bitwise.poincareDistance(nodeY.sdr.b, predictedOutcome.b);
     const causalEffectScore = 1.0 - (1.0 / (1.0 + causalDist));
 
-    const direction = causalEffectScore > 0.5 ? "strongly modifies" : "subtly modulates";
-    const causalSentence = `Intervening on ${targetX} via do(${targetX}) ${direction} the state of ${outcomeY} (Causal Effect: ${causalEffectScore.toFixed(2)}, Backdoors Blocked: ${backdoorsBlocked}).`;
+    // This is an internal graph simulation only. Do not crystallize its prediction
+    // into the shared knowledge graph: model output is not independent evidence.
+    const simulationSummary =
+      `Internal model simulation of do(${targetX} = requested state) predicts a model divergence of ${causalEffectScore.toFixed(3)} for [${outcomeY}]. No external treatment was applied and no external outcome was measured.`;
 
     bus.emit("SYS_LOG", {
-      type: "PEARL",
-      msg: `Pearl Do-Calculus: Evaluated P(${outcomeY} | do(${targetX})). Blocked ${backdoorsBlocked} backdoor parent paths. Causal Impact Score: ${causalEffectScore.toFixed(3)} (Poincaré Dist: ${causalDist.toFixed(2)}). Statement: "${causalSentence}"`,
+      type: "CAUSAL_SIMULATION",
+      msg: `[MODEL_SIMULATION_ONLY] ${simulationSummary} Internal model parent paths examined: ${backdoorsBlocked}. No validation receipt was issued.`
     });
-
-    if (graph && causalEffectScore > 0.35) {
-      NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-        causalSentence,
-        graph,
-        { blf: 0.88, causal: true }
-      );
-    }
 
     SDR.release(clampedXSDR);
     if (dynIntervention && interventionSDR) {
@@ -251,10 +258,19 @@ export class BitwiseDoCalculus {
 
     return {
       outcomeSDR: predictedOutcome,
+      // Compatibility field retained for internal callers; this is not an
+      // empirical causal effect. Use modelDivergenceScore for new code.
       causalEffectScore,
+      modelDivergenceScore: causalEffectScore,
       backdoorsBlocked,
       poincareDist: causalDist,
-      causalSentence,
+      simulationSummary,
+      simulationStatus: "MODEL_SIMULATION_ONLY",
+      interventionPerformed: false,
+      externalOutcomeMeasured: false,
+      independentEvidenceValidated: false,
+      validationReceiptIssued: false,
+      graphMutated: false
     };
   }
 
