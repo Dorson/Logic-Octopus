@@ -945,9 +945,6 @@ try {
     }, {}),
     meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
     lowResonanceAdmissions,
-    gapGoalAdmissions: admittedGoals.filter(event =>
-      event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
-    ).length,
     lowResonanceGapGoalAdmissions: admittedGoals.filter(event =>
       event.addedGoals.some(goal =>
         goal.drive === "internal_curiosity_gap" &&
