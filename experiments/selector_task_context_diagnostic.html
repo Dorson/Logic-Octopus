@@ -70,6 +70,16 @@
       assert(taskGoal, "GoalManager did not retain the ticketed user task");
       assert(ledger.finishTurn(taskTicket, manager.goals), "user-task ticket did not finish");
 
+      // A duplicate ingress turn shares the exact existing goal. The ledger must
+      // retain both owners as ambiguous rather than selecting one taskId.
+      const secondTaskTicket = ledger.issueTicket(authority, manager.goals);
+      assert(secondTaskTicket, "second task ingress ticket was not issued");
+      const duplicateTaskGoalId = await manager.addGoal(
+        taskDescription, 0.62, null, null, null, null, "OPEN_MINDED", null, secondTaskTicket
+      );
+      assert(duplicateTaskGoalId === taskGoal.id, "duplicate task ingress did not attach to the same exact GoalManager goal");
+      assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second user-task ticket did not finish");
+
       const internalDescription = "[TEST] internal goal: examine peer gossip";
       const internalGoalId = await manager.addGoal(
         internalDescription, 0.98, null, null, null, "internal_curiosity_gap", "OPEN_MINDED"
@@ -82,7 +92,7 @@
 
       check(
         "a live explicit user-task goal remains authenticated in UserTaskLedger",
-        taskGoal.isExplicitUserTask === true && taskOwnership.taskId !== null && taskOwnership.taskIds.length === 1
+        taskGoal.isExplicitUserTask === true && taskOwnership.taskId === null && taskOwnership.taskIds.length === 2
       );
       check(
         "the higher-priority internal goal becomes GoalManager current goal in the no-context control",
@@ -103,11 +113,21 @@
       const currentGoalCandidate = candidates.find(candidate =>
         candidate.seed.includes(internalDescription)
       );
+      const liveTaskCandidate = candidates.find(candidate => {
+        const provenance = selector.getCandidateProvenance(candidate);
+        return provenance?.producer === "LIVE_USER_TASK" &&
+          provenance.taskIds?.length === 2 &&
+          provenance.taskIds.includes(taskOwnership.taskIds[0]) &&
+          provenance.taskIds.includes(taskOwnership.taskIds[1]);
+      });
       const suggestionCandidate = candidates.find(candidate =>
         candidate.seed === taskSuggestion.seed
       );
       const currentProvenance = currentGoalCandidate
         ? selector.getCandidateProvenance(currentGoalCandidate)
+        : null;
+      const liveTaskProvenance = liveTaskCandidate
+        ? selector.getCandidateProvenance(liveTaskCandidate)
         : null;
       const suggestionProvenance = suggestionCandidate
         ? selector.getCandidateProvenance(suggestionCandidate)
@@ -118,8 +138,10 @@
         Boolean(currentGoalCandidate && currentProvenance?.producer === "ACTIVE_GOAL")
       );
       check(
-        "primary candidate gathering does not emit a separate candidate for the other live explicit user-task goal",
-        !candidates.some(candidate => candidate.concept === taskGoal.desc)
+        "primary candidate gathering emits the non-current live explicit user task",
+        Boolean(liveTaskCandidate && liveTaskCandidate.concept === taskGoal.desc &&
+          liveTaskProvenance?.taskId === null &&
+          liveTaskProvenance?.taskIds.length === 2)
       );
       check(
         "a task-related previous-output suggestion is not authenticated as the original user task",
@@ -129,6 +151,10 @@
       check(
         "the selected internal goal carries no user-task ownership",
         currentProvenance?.taskId === null
+      );
+      check(
+        "duplicate task owners remain ambiguous on the generated selector candidate",
+        liveTaskProvenance?.taskId === null && liveTaskProvenance?.taskIds.length === 2
       );
 
       const sharedNode = { fam: 128, blf: 0.5, curiosity: 0.8 };
@@ -157,15 +183,27 @@
       const internalContext = Object.fromEntries(internalContextRows.map(row => [row.id, row]));
       const internalGoalAlignmentForTask = internalContext["ticketed-user-task-anchor"]?.goalAlignment;
       const internalGoalAlignmentForInternal = internalContext["internal-goal-anchor"]?.goalAlignment;
+      const taskContextAlignmentForTask = internalContext["ticketed-user-task-anchor"]?.taskContextAlignment;
+      const taskContextAlignmentForInternal = internalContext["internal-goal-anchor"]?.taskContextAlignment;
 
       check(
-        "with the internal goal selected, the selector strongly aligns the internal candidate and ranks it above the unrelated task anchor",
+        "with the internal goal selected, current-goal alignment still favors the internal candidate",
         Number.isFinite(internalGoalAlignmentForInternal) &&
           internalGoalAlignmentForInternal >= 0.98 &&
           Number.isFinite(internalGoalAlignmentForTask) &&
-          internalGoalAlignmentForTask + 0.15 < internalGoalAlignmentForInternal,
-        "Expected internal goal alignment >= 0.98 and at least 0.15 above task alignment; actual internal=" +
-          String(internalGoalAlignmentForInternal) + ", task=" + String(internalGoalAlignmentForTask)
+          internalGoalAlignmentForTask + 0.15 < internalGoalAlignmentForInternal
+      );
+      check(
+        "the independent task-context alignment strongly favors the live user-task anchor",
+        Number.isFinite(taskContextAlignmentForTask) &&
+          taskContextAlignmentForTask >= 0.98 &&
+          Number.isFinite(taskContextAlignmentForInternal) &&
+          taskContextAlignmentForTask > taskContextAlignmentForInternal + 0.15
+      );
+      check(
+        "the trusted explicit-task candidate wins over the unrelated higher-priority internal goal candidate",
+        internalContext["ticketed-user-task-anchor"].compositeScore >
+          internalContext["internal-goal-anchor"].compositeScore
       );
 
       const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
@@ -187,6 +225,11 @@
           internalContext["ticketed-user-task-anchor"].expectedEvidenceGain ===
           noTaskMetadata["ticketed-user-task-anchor"].expectedEvidenceGain
       );
+      check(
+        "candidate-supplied taskId/taskIds does not alter trusted task-context alignment",
+        internalContext["ticketed-user-task-anchor"].taskContextAlignment ===
+          noTaskMetadata["ticketed-user-task-anchor"].taskContextAlignment
+      );
 
       const originalGetCurrentGoal = manager.getCurrentGoal;
       manager.getCurrentGoal = () => taskGoal;
@@ -194,6 +237,11 @@
       const taskContext = Object.fromEntries(taskContextRows.map(row => [row.id, row]));
       manager.getCurrentGoal = originalGetCurrentGoal;
 
+      check(
+        "the already-current explicit task is not double-counted as a separate task-context anchor",
+        taskContext["ticketed-user-task-anchor"].taskContextAlignment === 0 &&
+          taskContext["internal-goal-anchor"].taskContextAlignment === 0
+      );
       check(
         "counterfactual task-goal selection reverses the goal-alignment anchor",
         taskContext["ticketed-user-task-anchor"].goalAlignment >= 0.98 &&
@@ -209,6 +257,22 @@
           internalContext["ticketed-user-task-anchor"].epistemicUncertainty &&
           taskContext["ticketed-user-task-anchor"].expectedEvidenceGain ===
           internalContext["ticketed-user-task-anchor"].expectedEvidenceGain
+      );
+
+      taskGoal.suspended = true;
+      const suspendedRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      check(
+        "suspended user-task goals stop contributing task-context alignment",
+        suspendedRows.every(row => row.taskContextAlignment === 0)
+      );
+      taskGoal.suspended = false;
+
+      manager.goals = manager.goals.filter(goal => goal !== taskGoal);
+      const removedRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      check(
+        "removed or reconciled user-task goals stop contributing task-context alignment",
+        removedRows.every(row => row.taskContextAlignment === 0) &&
+          ledger.activeTaskCount === 0
       );
 
       report = {
@@ -230,8 +294,14 @@
           desc: taskGoal.desc,
           priority: taskGoal.priority,
           isExplicitUserTask: taskGoal.isExplicitUserTask,
-          taskId: taskOwnership.taskId
+          taskId: taskOwnership.taskId,
+          taskIds: taskOwnership.taskIds
         },
+        liveTaskCandidate: liveTaskProvenance ? {
+          producer: liveTaskProvenance.producer,
+          taskId: liveTaskProvenance.taskId,
+          taskIds: liveTaskProvenance.taskIds
+        } : null,
         candidates: candidates.map(candidate => {
           const provenance = selector.getCandidateProvenance(candidate);
           return {
@@ -246,12 +316,15 @@
           whenInternalGoalIsCurrent: {
             taskGoalAlignment: internalGoalAlignmentForTask,
             internalGoalAlignment: internalGoalAlignmentForInternal,
+            taskContextAlignmentForTask,
+            taskContextAlignmentForInternal,
             taskCompositeScore: internalContext["ticketed-user-task-anchor"].compositeScore,
             internalCompositeScore: internalContext["internal-goal-anchor"].compositeScore
           },
           whenExplicitTaskIsCurrent: {
             taskGoalAlignment: taskContext["ticketed-user-task-anchor"].goalAlignment,
             internalGoalAlignment: taskContext["internal-goal-anchor"].goalAlignment,
+            taskContextAlignment: taskContext["ticketed-user-task-anchor"].taskContextAlignment,
             taskCompositeScore: taskContext["ticketed-user-task-anchor"].compositeScore,
             internalCompositeScore: taskContext["internal-goal-anchor"].compositeScore
           },
