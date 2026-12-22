@@ -133,17 +133,56 @@ export class PersistenceManager {
         const unpacker = new BinaryUnpacker(metaBuffer);
         unpacker.readUint32(); // format version
         
-        a.curiosity = unpacker.readFloat64();
-        a.coherence = unpacker.readFloat64();
-        a.preservation = unpacker.readFloat64();
-        a.boredom = unpacker.readFloat64();
-        a.entropy = unpacker.readFloat64();
-        a.shifts = unpacker.readFloat64();
-        a.generation = unpacker.readUint32();
-        a.mutations = unpacker.readUint32();
-        a.fitness = unpacker.readFloat64();
-        
-        const numNodes = unpacker.readUint32();
+        // Stage the complete metadata header before mutating the live agent.
+        // A malformed later scalar must not leave earlier values applied or clear
+        // the existing graph before the affective drive validation can fail.
+        const metadata = {
+          curiosity: unpacker.readFloat64(),
+          coherence: unpacker.readFloat64(),
+          preservation: unpacker.readFloat64(),
+          boredom: unpacker.readFloat64(),
+          entropy: unpacker.readFloat64(),
+          shifts: unpacker.readFloat64(),
+          generation: unpacker.readUint32(),
+          mutations: unpacker.readUint32(),
+          fitness: unpacker.readFloat64(),
+          numNodes: unpacker.readUint32(),
+        };
+
+        for (const field of [
+          "curiosity",
+          "coherence",
+          "preservation",
+          "boredom",
+          "entropy",
+          "shifts",
+          "fitness",
+        ]) {
+          if (!Number.isFinite(metadata[field])) {
+            throw new TypeError(`Invalid v4 metadata: ${field} must be finite.`);
+          }
+        }
+        for (const field of ["curiosity", "boredom"]) {
+          if (metadata[field] < 0 || metadata[field] > 1) {
+            throw new RangeError(`Invalid v4 metadata: ${field} must be between 0 and 1.`);
+          }
+        }
+
+        // All metadata fields have now been parsed and validated. Apply them
+        // together before beginning the separate graph/adjacency/SDM restore.
+        Object.assign(a, {
+          curiosity: metadata.curiosity,
+          coherence: metadata.coherence,
+          preservation: metadata.preservation,
+          boredom: metadata.boredom,
+          entropy: metadata.entropy,
+          shifts: metadata.shifts,
+          generation: metadata.generation,
+          mutations: metadata.mutations,
+          fitness: metadata.fitness,
+        });
+
+        const numNodes = metadata.numNodes;
         a.graph.clearNodes();
         
         const yieldToEventLoop = () => {

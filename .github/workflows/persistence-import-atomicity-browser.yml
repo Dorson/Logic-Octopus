@@ -1,0 +1,82 @@
+name: Persistence import atomicity browser verification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/agent/PersistenceManager.js"
+      - "experiments/persistence_import_metadata_atomicity.test.mjs"
+      - "experiments/persistence_import_metadata_atomicity_browser.mjs"
+      - "experiments/persistence_import_metadata_atomicity_browser.html"
+      - ".github/workflows/persistence-import-atomicity-browser.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: persistence-import-browser-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  persistence-import-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 4
+        run: npx playwright install --with-deps chromium
+
+      - name: Start Vite source-module server
+        run: |
+          npx vite --host 127.0.0.1 --port 4173 --strictPort > /tmp/persistence-import-vite.log 2>&1 &
+          echo $! > /tmp/persistence-import-vite.pid
+
+      - name: Wait for persistence browser fixture
+        timeout-minutes: 2
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4173/experiments/persistence_import_metadata_atomicity_browser.html >/dev/null; then
+              echo "Persistence browser fixture is reachable."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/persistence-import-vite.log
+          exit 1
+
+      - name: Run real Chromium v4 import atomicity checks
+        timeout-minutes: 3
+        env:
+          PERSISTENCE_IMPORT_BROWSER_URL: http://127.0.0.1:4173/experiments/persistence_import_metadata_atomicity_browser.html
+          PERSISTENCE_IMPORT_BROWSER_TIMEOUT_MS: "30000"
+        run: node experiments/persistence_import_metadata_atomicity_browser.mjs
+
+      - name: Upload persistence import browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: persistence-import-atomicity-browser
+          path: |
+            artifacts/persistence-import/persistence-import-atomicity-browser.json
+            /tmp/persistence-import-vite.log
+          if-no-files-found: warn
+          retention-days: 30
