@@ -6,18 +6,76 @@ const reportPath = process.env.LOCATOR_PAIRING_REPORT ||
   "artifacts/fact-state/locator-pairing-browser-ab.json";
 
 const facts = [
-  "The zephyrite compass measures wind speed in knots.",
-  "The zephyrite compass measures direction in degrees.",
-  "The zephyrite compass measures magnetic deviation in degrees."
-];
-const questions = [
-  { text: "Where does zephyrite compass measure wind speed?", expected: "knots", excluded: "degrees" },
-  { text: "Where does zephyrite compass measure direction?", expected: "degrees", excluded: "knots" },
-  { text: "Where does zephyrite compass measure magnetic deviation?", expected: "degrees", excluded: "knots" },
-  { text: "What does zephyrite compass measure?", expected: null, excluded: null }
+  "The zephyrite monitoring unit measures turbine speed in rpm.",
+  "The zephyrite monitoring unit measures coolant flow rate in liters per minute.",
+  "The zephyrite monitoring unit measures bearing direction in degrees.",
+  "The zephyrite monitoring unit measures magnetic deviation in degrees.",
+  "The zephyrite monitoring unit measures hydraulic pressure in kilopascals.",
+  "The zephyrite monitoring unit measures hydraulic pressure in the engine room.",
+  "The zephyrite speed probe measures turbine speed in rpm."
 ];
 
-const normalize = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+const questions = [
+  {
+    id: "turbine-speed-where",
+    text: "Where does zephyrite monitoring unit measure turbine speed?",
+    expected: "missing-physical-location",
+    excluded: ["rpm", "engine room"]
+  },
+  {
+    id: "coolant-flow-where",
+    text: "Where does zephyrite monitoring unit measure coolant flow rate?",
+    expected: "missing-physical-location",
+    excluded: ["liters per minute", "engine room"]
+  },
+  {
+    id: "bearing-direction-where",
+    text: "Where does zephyrite monitoring unit measure bearing direction?",
+    expected: "missing-physical-location",
+    excluded: ["degrees", "engine room"]
+  },
+  {
+    id: "magnetic-deviation-where",
+    text: "Where does zephyrite monitoring unit measure magnetic deviation?",
+    expected: "missing-physical-location",
+    excluded: ["degrees", "engine room"]
+  },
+  {
+    id: "hydraulic-pressure-where",
+    text: "Where does zephyrite monitoring unit measure hydraulic pressure?",
+    expected: "engine room",
+    excluded: ["kilopascals"]
+  },
+  {
+    id: "multi-object-conflict",
+    text: "What does zephyrite monitoring unit measure?",
+    expected: "conflict",
+    excluded: []
+  },
+  {
+    id: "unit-recall",
+    text: "What does zephyrite speed probe measure?",
+    expected: "rpm",
+    excluded: []
+  }
+];
+
+const normalize = value => String(value || "")
+  .toLowerCase()
+  .replace(/\s+/g, " ")
+  .trim();
+
+const monitorLabel = "zephyrite monitoring unit";
+const probeLabel = "zephyrite speed probe";
+
+const requiredTypedEdges = [
+  ["measures_unit:turbine speed", "fact_locator:turbine speed|rpm"],
+  ["measures_unit:coolant flow rate", "fact_locator:coolant flow rate|liters per minute"],
+  ["measures_unit:bearing direction", "fact_locator:bearing direction|degrees"],
+  ["measures_unit:magnetic deviation", "fact_locator:magnetic deviation|degrees"],
+  ["measures_unit:hydraulic pressure", "fact_locator:hydraulic pressure|kilopascals"],
+  ["measures_location:hydraulic pressure", "fact_locator:hydraulic pressure|engine room"]
+];
 
 async function waitForAgent(page) {
   await page.waitForFunction(
@@ -35,7 +93,7 @@ async function probeBuild(browser, build, url) {
   await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const stateBeforeReload = await page.evaluate(async ({ facts, questions }) => {
+  const stateBeforeReload = await page.evaluate(async ({ facts, subjectLabels }) => {
     const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
     const agent = window.Octopus;
     window.isPaused = true;
@@ -50,30 +108,27 @@ async function probeBuild(browser, build, url) {
     }
 
     const graph = agent.graph;
-    const subjectNode = Array.from(graph.nodes.values()).find(
-      node => norm(node.lbl) === "zephyrite compass"
+    const findSubject = label => Array.from(graph.nodes.values()).find(
+      node => norm(node.lbl) === label
     );
-    const edges = [];
-    if (subjectNode) {
-      for (let index = 0; index < (subjectNode.oIds || []).length; index++) {
-        const target = graph.nodes.get(subjectNode.oIds[index]);
-        edges.push({
-          relation: norm(subjectNode.oRels?.[index]),
-          target: norm(target?.lbl || subjectNode.oNames?.[index])
-        });
-      }
-    }
-
-    const directAnswers = questions.map(question => ({
-      question: question.text,
-      answer: agent.knowledge.answerQuestionFromMemory(question.text)?.text || null
-    }));
-
+    const captureEdges = node => {
+      if (!node) return [];
+      return (node.oIds || []).map((id, index) => {
+        const target = graph.nodes.get(id);
+        return {
+          relation: norm(node.oRels?.[index]),
+          target: norm(target?.lbl || node.oNames?.[index])
+        };
+      });
+    };
+    const subjects = subjectLabels.map(label => ({ label, node: findSubject(label) }));
     const requiredIds = new Set();
-    if (subjectNode) {
-      requiredIds.add(subjectNode.id);
-      for (const id of subjectNode.oIds || []) requiredIds.add(id);
+    for (const { node } of subjects) {
+      if (!node) continue;
+      requiredIds.add(node.id);
+      for (const id of node.oIds || []) requiredIds.add(id);
     }
+
     const dirtySet = graph.persistenceDirtySet || graph.dirtySet;
     const deferredDirtyIds = dirtySet
       ? Array.from(dirtySet).filter(id => !requiredIds.has(id))
@@ -89,22 +144,51 @@ async function probeBuild(browser, build, url) {
       : [];
 
     return {
-      edges,
-      directAnswers,
+      edgesBySubject: Object.fromEntries(
+        subjects.map(({ label, node }) => [label, captureEdges(node)])
+      ),
       relevantNodeCount: requiredIds.size,
-      allRelevantNodesFlushed: requiredIds.size > 0 && unsavedRequiredIds.length === 0,
-      unsavedRequiredIds
+      allRelevantNodesFlushed: requiredIds.size > 0 && unsavedRequiredIds.length === 0
     };
-  }, { facts, questions });
+  }, { facts, subjectLabels: [monitorLabel, probeLabel] });
 
   await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
   await waitForAgent(page);
 
-  const afterReload = await page.evaluate(async questions => {
+  const afterReload = await page.evaluate(async ({ questions, subjectLabels }) => {
     const agent = window.Octopus;
     window.isPaused = true;
     try { agent.workerBridge?.pause?.(); } catch (_) {}
 
+    const norm = value => String(value || "").toLowerCase().replace(/\s+/g, " ").trim();
+    const graph = agent.graph;
+    const captureEdges = label => {
+      const node = Array.from(graph.nodes.values()).find(
+        item => norm(item.lbl) === label
+      );
+      if (!node) return [];
+      return (node.oIds || []).map((id, index) => {
+        const target = graph.nodes.get(id);
+        return {
+          relation: norm(node.oRels?.[index]),
+          target: norm(target?.lbl || node.oNames?.[index])
+        };
+      });
+    };
+    const snapshot = () => {
+      const goalManager = agent.metaprocess?.goalManager || agent.goalManager;
+      return {
+        edgesBySubject: Object.fromEntries(
+          subjectLabels.map(label => [label, captureEdges(label)])
+        ),
+        activeGoals: Array.isArray(goalManager?.goals) ? goalManager.goals.length : null,
+        actionExecutions: Number.isSafeInteger(agent?.actionStream?.totalActionsExecuted)
+          ? agent.actionStream.totalActionsExecuted
+          : null
+      };
+    };
+
+    const beforeReads = snapshot();
     const originalProcess = agent.reasoning.process.bind(agent.reasoning);
     let reasoningCalls = 0;
     agent.reasoning.process = async () => {
@@ -121,100 +205,108 @@ async function probeBuild(browser, build, url) {
     } finally {
       agent.reasoning.process = originalProcess;
     }
-    return { reads, reasoningCalls };
-  }, questions);
+    const afterReads = snapshot();
+    return {
+      beforeReads,
+      afterReads,
+      reads,
+      reasoningCalls,
+      readOnly: JSON.stringify(beforeReads) === JSON.stringify(afterReads)
+    };
+  }, { questions, subjectLabels: [monitorLabel, probeLabel] });
 
   await page.close();
   return { build, stateBeforeReload, afterReload, pageErrors };
 }
 
+function getRead(run, id) {
+  return run.afterReload.reads.find(read => read.id === id);
+}
+
+function hasEdge(edges, relation, target) {
+  return edges.some(edge =>
+    edge.relation === relation && edge.target === target
+  );
+}
+
 function summarize(run) {
+  const monitorEdges = run.afterReload.beforeReads.edgesBySubject[monitorLabel] || [];
+  const probeEdges = run.afterReload.beforeReads.edgesBySubject[probeLabel] || [];
   return {
-    edgesBeforeReload: run.stateBeforeReload.edges,
-    directAnswersBeforeReload: run.stateBeforeReload.directAnswers,
+    monitorEdges,
+    probeEdges,
     allRelevantNodesFlushed: run.stateBeforeReload.allRelevantNodesFlushed,
-    answersAfterReload: run.afterReload.reads.map(item => ({
-      question: item.text,
-      expected: item.expected,
-      excluded: item.excluded,
-      reply: item.reply,
-      containsExpected: item.expected
-        ? normalize(item.reply).includes(normalize(item.expected))
-        : null,
-      excludesCompetingUnit: item.excluded
-        ? !normalize(item.reply).includes(normalize(item.excluded))
-        : null
-    })),
-    reasoningCallsAfterReload: run.afterReload.reasoningCalls,
+    reads: run.afterReload.reads,
+    reasoningCalls: run.afterReload.reasoningCalls,
+    readOnly: run.afterReload.readOnly,
     pageErrors: run.pageErrors
   };
 }
 
-async function closeBrowserBounded(browser, timeoutMs = 5000) {
-  let timer;
-  const closePromise = browser.close().then(
-    () => true,
-    error => {
-      console.error("[browser-ab] browser.close() rejected:", error?.message || error);
-      return true;
-    },
-  );
-  try {
-    return await Promise.race([
-      closePromise,
-      new Promise(resolve => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 const browser = await chromium.launch({ headless: true });
 try {
-  const baseline = summarize(await probeBuild(browser, "pre-change main", baselineUrl));
-  const candidate = summarize(await probeBuild(browser, "candidate", candidateUrl));
-  const byQuestion = summary => summary.answersAfterReload;
-  const baselineAnswers = byQuestion(baseline);
-  const candidateAnswers = byQuestion(candidate);
+  const baseline = summarize(await probeBuild(browser, "pre-typed-locator main", baselineUrl));
+  const candidate = summarize(await probeBuild(browser, "typed-locator candidate", candidateUrl));
+  const baselineWhereReplies = baseline.reads.filter(read => read.id.endsWith("-where"));
+  const baselineUsesLegacyLocator = baseline.monitorEdges.some(edge =>
+    edge.relation === "measures_in"
+  ) && !baseline.monitorEdges.some(edge =>
+    edge.relation.startsWith("measures_unit:") ||
+    edge.relation.startsWith("measures_location:")
+  );
+  const baselineReproducesLocatorCollision = baselineUsesLegacyLocator &&
+    baselineWhereReplies.length === 5 &&
+    baselineWhereReplies.every(read => normalize(read.reply).includes("conflicting"));
 
-  // The legacy implementation mentions both expected and competing units in
-  // its conflict response, proving it cannot bind a unit to a requested object.
-  const baselineCannotPairBothUnits =
-    [0, 1, 2].every(index =>
-      baselineAnswers[index]?.containsExpected === true &&
-      baselineAnswers[index]?.excludesCompetingUnit === false
-    );
-  const candidatePairsWindSpeedWithKnots =
-    candidateAnswers[0]?.containsExpected === true &&
-    candidateAnswers[0]?.excludesCompetingUnit === true;
-  const candidatePairsDirectionWithDegrees =
-    candidateAnswers[1]?.containsExpected === true &&
-    candidateAnswers[1]?.excludesCompetingUnit === true;
-  const candidatePairsSharedDegreesUnitWithoutCollision =
-    candidateAnswers[2]?.containsExpected === true &&
-    candidateAnswers[2]?.excludesCompetingUnit === true;
-  const candidateStillSurfacesTheObjectConflict =
-    normalize(candidateAnswers[3]?.reply).includes("conflicting") &&
-    normalize(candidateAnswers[3]?.reply).includes("wind speed") &&
-    normalize(candidateAnswers[3]?.reply).includes("direction") &&
-    normalize(candidateAnswers[3]?.reply).includes("magnetic deviation");
+  const monitorEdges = candidate.monitorEdges;
+  const candidatePersistsAllObjectScopedQualifiers = requiredTypedEdges.every(
+    ([relation, target]) => hasEdge(monitorEdges, relation, target)
+  );
+  const candidateKeepsSharedDegreesObjectScoped =
+    hasEdge(monitorEdges, "measures_unit:bearing direction", "fact_locator:bearing direction|degrees") &&
+    hasEdge(monitorEdges, "measures_unit:magnetic deviation", "fact_locator:magnetic deviation|degrees");
+  const noLocationQueries = [
+    ["turbine-speed-where", "rpm"],
+    ["coolant-flow-where", "liters per minute"],
+    ["bearing-direction-where", "degrees"],
+    ["magnetic-deviation-where", "degrees"]
+  ].map(([id, unit]) => ({ read: getRead({ afterReload: { reads: candidate.reads } }, id), unit }));
+  const candidateDoesNotLeakUnitsAsLocations = noLocationQueries.every(({ read, unit }) =>
+    read &&
+    /no physical location is recorded/i.test(read.reply) &&
+    !normalize(read.reply).includes(unit)
+  );
+  const hydraulicWhere = getRead({ afterReload: { reads: candidate.reads } }, "hydraulic-pressure-where");
+  const candidateReturnsOnlyThePhysicalLocation = Boolean(hydraulicWhere) &&
+    normalize(hydraulicWhere.reply).includes("engine room") &&
+    !normalize(hydraulicWhere.reply).includes("kilopascals");
+  const unitRecall = getRead({ afterReload: { reads: candidate.reads } }, "unit-recall");
+  const candidateRecallsUnitAfterReload = Boolean(unitRecall) &&
+    normalize(unitRecall.reply).includes("turbine speed") &&
+    normalize(unitRecall.reply).includes("rpm");
+  const conflictRead = getRead({ afterReload: { reads: candidate.reads } }, "multi-object-conflict");
+  const candidatePreservesMultiObjectAmbiguity = Boolean(conflictRead) &&
+    normalize(conflictRead.reply).includes("conflicting") &&
+    ["turbine speed", "coolant flow rate", "bearing direction", "magnetic deviation", "hydraulic pressure"]
+      .every(value => normalize(conflictRead.reply).includes(value));
 
   const gates = {
-    baselineCannotCorrectlyPairBothUnits: baselineCannotPairBothUnits,
+    baselineReproducesLegacyLocatorCollision: baselineReproducesLocatorCollision,
+    candidatePersistsAllObjectScopedQualifiers: candidatePersistsAllObjectScopedQualifiers,
+    candidateKeepsSharedDegreesObjectScoped: candidateKeepsSharedDegreesObjectScoped,
+    candidateDoesNotLeakUnitsAsPhysicalLocations: candidateDoesNotLeakUnitsAsLocations,
+    candidateReturnsOnlyThePhysicalLocation: candidateReturnsOnlyThePhysicalLocation,
+    candidateRecallsUnitAfterIndexedDbReload: candidateRecallsUnitAfterReload,
+    candidatePreservesMultiObjectAmbiguity: candidatePreservesMultiObjectAmbiguity,
+    candidateUsesStructuredMemoryForAllQuestions: candidate.reasoningCalls === 0,
+    questionReadsDoNotMutateCognitiveState: candidate.readOnly,
     candidatePersistsRelevantNodes: candidate.allRelevantNodesFlushed,
-    candidatePairsWindSpeedWithKnots,
-    candidatePairsDirectionWithDegrees,
-    candidatePairsSharedDegreesUnitWithoutCollision,
-    candidateStillSurfacesTheObjectConflict,
-    candidateUsesStructuredMemoryForAllFourQuestions: candidate.reasoningCallsAfterReload === 0,
     noBrowserPageErrors: baseline.pageErrors.length === 0 && candidate.pageErrors.length === 0
   };
 
   const report = {
     generatedAt: new Date().toISOString(),
-    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before this PR with the candidate. Three assertions use the same subject and predicate but different objects; two objects intentionally share the same unit label. The test submits them through real AgentCore.handleUser(), checks the graph, flushes only relevant nodes through production PersistenceManager, reloads from IndexedDB, then asks three object-specific unit questions plus an open-ended object question through normal chat. The candidate must pair each object with its own unit while preserving ambiguity for the open-ended conflicting question.",
+    design: "Paired Chromium full-app A/B comparing the exact main commit immediately before typed qualifier semantics with the candidate. A single monitoring subject records five distinct measurements with four recognized units (including two objects sharing degrees) and a separate physical location. The test persists only relevant graph nodes through production PersistenceManager, reloads from IndexedDB, then uses normal chat to verify object-scoped typed graph relations, where-vs-unit separation, positive location recall, unit recall, multi-object ambiguity, and read-only question handling.",
     baseline,
     candidate,
     gates,
@@ -225,13 +317,33 @@ try {
   const path = await import("node:path");
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
   await fs.writeFile(reportPath, JSON.stringify(report, null, 2));
-  console.log(JSON.stringify({ baseline, candidate, gates, promotionEligible: report.promotionEligible, report: reportPath }, null, 2));
+  console.log(JSON.stringify({
+    baseline,
+    candidate,
+    gates,
+    promotionEligible: report.promotionEligible,
+    report: reportPath
+  }, null, 2));
   if (!report.promotionEligible) process.exitCode = 1;
 } catch (error) {
   console.error("[fact-locator-pairing-ab] fatal:", error);
   process.exitCode = 1;
 } finally {
-  const closed = await closeBrowserBounded(browser);
+  let timer;
+  const closePromise = browser.close().then(
+    () => true,
+    error => {
+      console.error("[browser-ab] browser.close() rejected:", error?.message || error);
+      return true;
+    }
+  );
+  const closed = await Promise.race([
+    closePromise,
+    new Promise(resolve => {
+      timer = setTimeout(() => resolve(false), 5000);
+    })
+  ]);
+  clearTimeout(timer);
   if (!closed) {
     console.error("[browser-ab] Chromium shutdown exceeded 5000ms after page cleanup; force-exiting with the test result.");
     process.exit(process.exitCode ?? 0);
