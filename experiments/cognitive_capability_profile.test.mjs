@@ -292,6 +292,7 @@ test("legacy-mode baseline reports require legacy QA checks while candidate repo
   input.baselineReports = input.baselineReports.map((report, index) => makeReport({
     sourceSha: "base-sha",
     trialId: "trial-" + (index + 1),
+    selectedBestScoringCandidateRate: [0.8, 0.81, 0.79][index],
     expectedNarrativeQASkip: false,
     expectedReflectionGate: false,
   }));
