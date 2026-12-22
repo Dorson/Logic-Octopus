@@ -128,6 +128,7 @@ The report-level comparator is now implemented in:
 
 - `sourceSha`: `COGNITIVE_SOURCE_SHA` (or GitHub's `GITHUB_SHA` as a fallback);
 - `trialId`: `COGNITIVE_TRIAL_ID`.
+- `promptSetVersion` and `promptSetSha256`: the canonical `logic-octopus-dialogue-qna-v1` prompt-pack identity. The runner verifies the hash before launching Chromium.
 
 The existing [episodic archive / reflection A-B workflow](../.github/workflows/episodic-archive-durability.yml) supplies the exact base SHA and PR head SHA to the respective baseline and candidate runs, with the same trial identity. `compare_reflection_gate_ab.mjs` checks the report identities against those exact checkout SHAs and checks that the trial IDs match.
 
@@ -149,7 +150,7 @@ No single aggregate intelligence score is calculated. Hard invariants are checke
 
 The comparator requires at least **three repeated baseline runs and three candidate runs**. Every report must:
 - identify the exact expected source SHA and a non-empty trial ID; record and match Node version, OS/architecture, Chromium version, and the exact build dependency-lock SHA-256;
-- use the same canonical 13-turn prompt pack;
+- use the pinned canonical 13-turn prompt pack version and SHA-256, with the hash recomputed from each report's prompt payload;
 - complete the same observation window of at least five minutes;
 - be promotion-eligible, have all quality checks pass, have a settled boot promise and finite boot-time measurement, and contain complete browser diagnostics with no browser errors or telemetry overflow;
 - have exactly one QA disposition per completed thought chain, QA assessment/skip arrays matching their recorded counts, all six named overflow counters present and zero, and no verified claim without independent evidence.
@@ -191,3 +192,5 @@ The manual reflection comparison requires explicit `baseline_sha` and `candidate
 - The pack checks that execution classification leaves goal progress and factual truth `UNASSESSED`; a tool return is not proof of goal completion or factual truth.
 - This is a T1 test-infrastructure baseline. It does not modify production cognition, wire prototype action classification into the live runtime, or claim a measurable cognitive improvement.
 - PASS means these selected deterministic contracts pass on the tested source SHA. It does not mean hostile changes are fully detectable; mutation testing and capability A/B remain outstanding.
+
+The canonical prompt pack is pinned as `logic-octopus-dialogue-qna-v1` with SHA-256 `54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948`. The runner refuses to start if the source prompt array drifts, and the comparator recomputes the hash from each report payload. A deliberate prompt-pack revision therefore requires an explicit version/hash update and review.

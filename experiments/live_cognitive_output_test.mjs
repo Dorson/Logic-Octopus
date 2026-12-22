@@ -94,6 +94,13 @@ const turns = [
   },
 ];
 
+const PROMPT_SET_VERSION = "logic-octopus-dialogue-qna-v1";
+const EXPECTED_PROMPT_SET_SHA256 = "54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948";
+const promptSetSha256 = createHash("sha256").update(JSON.stringify(turns)).digest("hex");
+if (promptSetSha256 !== EXPECTED_PROMPT_SET_SHA256) {
+  throw new Error("Canonical dialogue prompt pack changed without an explicit version/hash review.");
+}
+
 const safeString = value => String(value ?? "").replace(/\u0000/g, "").slice(0, 3_000);
 const round = value => Number(Number(value).toFixed(4));
 
@@ -1062,6 +1069,8 @@ try {
     expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
     observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
+    promptSetVersion: PROMPT_SET_VERSION,
+    promptSetSha256,
     promptSet: turns,
     dialogueTurns,
     qualityChecks,

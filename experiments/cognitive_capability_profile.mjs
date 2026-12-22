@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
+
 const MIN_OBSERVATION_MS = 300_000;
 const MIN_MATCHED_TRIALS = 3;
+const CANONICAL_PROMPT_SET_VERSION = "logic-octopus-dialogue-qna-v1";
+const CANONICAL_PROMPT_SET_SHA256 = "54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948";
 
 const CRITICAL_QUALITY_CHECKS = Object.freeze([
   "allTurnsReceivedRenderedReply",
@@ -188,6 +192,14 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   }
   if (!Array.isArray(report.promptSet) || report.promptSet.length !== 13) {
     failures.push(armName + " report must contain the canonical 13-turn prompt set");
+  }
+  const computedPromptSha256 = Array.isArray(report.promptSet)
+    ? createHash("sha256").update(JSON.stringify(stablePromptSet(report))).digest("hex")
+    : null;
+  if (report.promptSetVersion !== CANONICAL_PROMPT_SET_VERSION ||
+      report.promptSetSha256 !== CANONICAL_PROMPT_SET_SHA256 ||
+      computedPromptSha256 !== CANONICAL_PROMPT_SET_SHA256) {
+    failures.push(armName + " report does not match the canonical pinned prompt pack version or SHA-256");
   }
   if (report.promptsSubmitted !== report.promptSet?.length) {
     failures.push(armName + " promptsSubmitted does not match promptSet length");

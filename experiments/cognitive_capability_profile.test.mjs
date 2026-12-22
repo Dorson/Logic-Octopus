@@ -7,11 +7,21 @@ import {
   COGNITIVE_CAPABILITY_PROFILE_CONTRACT,
 } from "./cognitive_capability_profile.mjs";
 
-const PROMPTS = Array.from({ length: 13 }, (_, index) => ({
-  id: "turn-" + (index + 1),
-  prompt: "Synthetic fixed task " + (index + 1),
-  kind: index % 2 === 0 ? "question" : "assertion",
-}));
+const PROMPTS = [
+  { id: "assert-measurement", prompt: "The obsidian anemometer measures airflow in knots.", kind: "assertion" },
+  { id: "initial-value-recall", prompt: "What does obsidian anemometer measure?", kind: "question" },
+  { id: "possessive-follow-up", prompt: "It also records humidity in percent.", kind: "assertion" },
+  { id: "possessive-fact-recall", prompt: "What does it record?", kind: "question" },
+  { id: "correction", prompt: "Correction: it measures airflow in meters per second.", kind: "correction" },
+  { id: "negative-assertion", prompt: "It does not transmit telemetry in bauds.", kind: "denial" },
+  { id: "retraction", prompt: "Retract: it records humidity in percent.", kind: "retraction" },
+  { id: "corrected-value-query", prompt: "What does obsidian anemometer measure?", kind: "question" },
+  { id: "pronoun-locator-query", prompt: "Where does it measure airflow?", kind: "question" },
+  { id: "negative-polarity-query", prompt: "Does it transmit telemetry?", kind: "question" },
+  { id: "inverse-subject-query", prompt: "What measures airflow?", kind: "question" },
+  { id: "retracted-fact-query", prompt: "What does obsidian anemometer record?", kind: "question" },
+  { id: "unknown-claim-query", prompt: "Does the obsidian anemometer contain a quantum compass?", kind: "unknown-question" },
+];
 
 function makeReport({
   sourceSha,
@@ -95,6 +105,8 @@ function makeReport({
     generatedAt: "2026-12-21T00:00:00.000Z",
     observationWindowMs,
     promptsSubmitted: promptSet.length,
+    promptSetVersion: "logic-octopus-dialogue-qna-v1",
+    promptSetSha256: "54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948",
     promptSet,
     dialogueTurns,
     qualityChecks,
@@ -433,6 +445,12 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   ]);
   assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
   assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
+  assert.match(runner, /PROMPT_SET_VERSION/);
+  assert.match(runner, /EXPECTED_PROMPT_SET_SHA256/);
+  assert.match(runner, /promptSetSha256/);
+  assert.match(runner, /promptSetVersion: PROMPT_SET_VERSION/);
+  assert.match(comparator, /CANONICAL_PROMPT_SET_VERSION/);
+  assert.match(comparator, /CANONICAL_PROMPT_SET_SHA256/);
   assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
   assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(comparator, /baseline\.sourceSha/);
@@ -478,4 +496,19 @@ test("manual capability workflow runs three exact five-minute paired trials with
   assert.match(workflow, /node experiments\/compare_cognitive_capability_profile\.mjs/);
   assert.match(workflow, /cancel-in-progress: false/);
   assert.match(workflow, /Upload all six reports, comparison and preview logs/);
+});
+
+
+test("canonical dialogue prompt pack version and SHA are pinned and tampered prompt content fails", () => {
+  const input = arms();
+  const tampered = input.candidateReports[0];
+  tampered.promptSet[0] = {
+    ...tampered.promptSet[0],
+    prompt: "Replace the canonical regression prompt",
+  };
+  const result = compare(input);
+  assert.equal(result.status, "FAIL");
+  assert.ok(result.failures.some(message =>
+    /canonical pinned prompt pack version or SHA-256/i.test(message)
+  ));
 });
