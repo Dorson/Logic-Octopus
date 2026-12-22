@@ -69,6 +69,11 @@ export class BitwiseEmotionalModel {
     const vmStress = metrics.vmStress !== undefined ? metrics.vmStress : 0.0;
     const coherence = metrics.coherence !== undefined ? metrics.coherence : 0.8;
     const success = metrics.success !== undefined ? metrics.success : 0.0;
+    // This signal is supplied only by CognitionManager after an opaque,
+    // ledger-authenticated evidence receipt has been accepted exactly once.
+    const verifiedProgress = Number.isFinite(metrics.verifiedProgress)
+      ? Math.max(0, Math.min(1, metrics.verifiedProgress))
+      : 0;
     const energy = metrics.energy !== undefined ? metrics.energy : this.energy;
 
     // 1. Update Continuous Affective Dimensions (Valence, Arousal, Dominance)
@@ -84,19 +89,23 @@ export class BitwiseEmotionalModel {
     const targetDominance = Math.max(0.1, Math.min(1.0, coherence * 0.6 + energy * 0.3 - vmStress * 0.4));
     this.dominance += (targetDominance - this.dominance) * (0.25 * dt * 10);
 
-    // 2. Derive Classical Primary Drives with Continuous Decay Dynamics
-    // Curiosity: Stimulated by novelty and positive agency; dampened by extreme stress
-    this.curiosity = Math.max(0.1, Math.min(1.0, this.curiosity + (novelty * 0.35 - 0.08 * dt) * (1.0 - this.stress * 0.5)));
+    // 2. Derive Classical Primary Drives with Continuous Decay Dynamics.
+    // Novelty remains the exploration signal; authenticated evidence progress is
+    // a separate one-shot recovery input. Raw fitness/success is not drive credit.
+    const curiosityDelta =
+      (novelty * 0.35 - 0.08 * dt) * (1.0 - this.stress * 0.5) +
+      (0.15 * verifiedProgress);
+    this.curiosity = Math.max(0.1, Math.min(1.0, this.curiosity + curiosityDelta));
 
     // Stress: Combines VM load and prediction dissonance
     this.stress = Math.max(0.0, Math.min(1.0, vmStress * 0.55 + predError * 0.45));
 
-    // Boredom: Accumulates when novelty is low and stress is low
-    if (novelty < 0.15 && this.stress < 0.3) {
-      this.boredom = Math.min(1.0, this.boredom + 0.15 * dt);
-    } else {
-      this.boredom = Math.max(0.0, this.boredom - 0.6 * dt);
-    }
+    // Boredom still responds to stagnation and genuine novelty. A bounded,
+    // authenticated progress pulse offsets only part of one update's drift.
+    const boredomDelta = (novelty < 0.15 && this.stress < 0.3)
+      ? (0.15 * dt)
+      : (-0.6 * dt);
+    this.boredom = Math.max(0, Math.min(1.0, this.boredom + boredomDelta - (0.35 * verifiedProgress)));
 
     this.coherence = coherence;
     this.energy = energy;
