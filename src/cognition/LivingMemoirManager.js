@@ -619,6 +619,28 @@ export class LivingMemoirManager {
         });
         return false;
       }
+
+      if (typeof VFS.commitPathsToIndexedDB !== "function") {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager cannot confirm a durable IndexedDB commit; causal revision withheld."
+        });
+        return false;
+      }
+      const commit = await VFS.commitPathsToIndexedDB([LivingMemoirManager.VFS_JSON_PATH]);
+      if (
+        commit?.status !== "COMMITTED" ||
+        commit.storage !== "INDEXEDDB" ||
+        commit.count !== 1 ||
+        !Array.isArray(commit.paths) ||
+        !commit.paths.includes(LivingMemoirManager.VFS_JSON_PATH)
+      ) {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager canonical JSON IndexedDB commit was not verified."
+        });
+        return false;
+      }
     } catch (err) {
       bus.emit("SYS_LOG", {
         type: "ERR",
