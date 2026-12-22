@@ -32,6 +32,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Validate manual fact-locator workflow YAML syntax
+        timeout-minutes: 1
+        run: |
+          ruby <<'RUBY'
+          require "psych"
+
+          path = ".github/workflows/fact-locator-pairing.yml"
+          document = Psych.parse_file(path)
+          abort "#{path}: empty YAML document" unless document&.root
+          puts "#{path}: YAML parsed successfully"
+          RUBY
       - name: Install locked repository dependencies
         timeout-minutes: 5
         run: npm ci --no-audit --no-fund
