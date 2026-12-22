@@ -23,6 +23,7 @@ import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
 import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
 import { QuineEngine, CompassionEngine } from "../src/engine.js";
 import { ErrorHandler } from "../src/utils/ErrorHandler.js";
+import { VM } from "../src/core/VM.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -981,6 +982,124 @@ test("CognitionManager proven-hypothesis fallback writes one curiosity pulse wit
     Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
     Bitwise.bitwiseHDCResolution = original.resolution;
     for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+async function runSelectedMetaReasoningTask(agent, selectedTaskType) {
+  const cognition = makeCognitionManager(agent);
+  const original = {
+    emotionUpdate: agent.emotions.update,
+    schedule: VM.schedule,
+    randomNext: RNG.next,
+    attentionAdjust: BitIntel.attention.adjustWindowSize,
+  };
+  let scheduled = null;
+
+  cognition._isExecutingTask = false;
+  cognition._lastTaskExecutionTime = Number.NEGATIVE_INFINITY;
+  cognition._lastGapScanTime = Number.POSITIVE_INFINITY;
+  cognition._lastPlasticityTime = Number.POSITIVE_INFINITY;
+  cognition._collectConflictState = () => ({ unresolvedCount: 0 });
+  cognition._computeConflictFloor = () => 0;
+  cognition._completeCognitiveTask = () => {};
+  cognition.metrics = { taskPerformance: new Map(), taskHistory: [], history: [] };
+  cognition.rl = {
+    evaluatePolicy: (_state, tasks) => {
+      assert.ok(tasks.some((task) => task.type === selectedTaskType));
+      return selectedTaskType;
+    },
+  };
+
+  agent.metaprocess.metrics = { novelty: 0.2, surprise: 0.1, coherence: 0.8 };
+  agent.emotions.update = () => ({
+    curiosity: agent.curiosity,
+    boredom: agent.boredom,
+    energy: agent.energy,
+  });
+  VM.schedule = (callback) => {
+    scheduled = Promise.resolve().then(callback);
+    return scheduled;
+  };
+  RNG.next = () => 1;
+  BitIntel.attention.adjustWindowSize = () => {};
+
+  try {
+    cognition.metaReasoning();
+    assert.ok(scheduled, selectedTaskType + ": metaReasoning must schedule its selected task");
+    await scheduled;
+    return cognition;
+  } finally {
+    agent.emotions.update = original.emotionUpdate;
+    VM.schedule = original.schedule;
+    RNG.next = original.randomNext;
+    BitIntel.attention.adjustWindowSize = original.attentionAdjust;
+  }
+}
+
+test("CognitionManager LEARN_SYNTAX success response applies both drive satiation writes", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.7, boredom: 0.8 });
+  const selector = new AutonomousThoughtSelector(agent);
+  agent.syntaxFlywheel = {
+    successfulReconstructions: 4,
+    async runSyntaxFlywheelCycle() {
+      this.successfulReconstructions += 1;
+    },
+  };
+
+  try {
+    await runSelectedMetaReasoningTask(agent, "LEARN_SYNTAX");
+
+    assert.ok(Math.abs(agent.curiosity - 0.55) < 1e-12);
+    assert.ok(Math.abs(agent.boredom - 0.4) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 15);
+    assert.equal(agent.state, "ONLINE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "successful syntax task candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.55);
+    SDR.release(selected[0].sdr);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("CognitionManager EXPLORE_AUTONOMIC applies pre-pulse before autonomic callback", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.5, boredom: 0.8 });
+  const selector = new AutonomousThoughtSelector(agent);
+  let autonomicSnapshot = null;
+  agent._autonomic = async () => {
+    autonomicSnapshot = {
+      curiosity: agent.curiosity,
+      boredom: agent.boredom,
+    };
+  };
+
+  try {
+    await runSelectedMetaReasoningTask(agent, "EXPLORE_AUTONOMIC");
+
+    assert.deepEqual(autonomicSnapshot, { curiosity: 0.8, boredom: 0.4 });
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0.4);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 15);
+    assert.equal(agent.state, "ONLINE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "explore autonomic candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
     selector.destroy();
     emotions.destroy();
   }
