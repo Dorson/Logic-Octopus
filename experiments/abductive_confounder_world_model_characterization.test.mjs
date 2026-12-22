@@ -426,15 +426,23 @@ test("CAUSAL_LOGIC thought-chain branches propagate unverified status and bounde
 
   chain.detectDataType = () => ({ CAUSAL_LOGIC: 1 });
   chain.probabilisticSelectMethod = () => "CAUSAL_LOGIC";
+  const originalExecute = chain.executeCognitiveMethod.bind(chain);
+  chain.executeCognitiveMethod = async (...args) => ({
+    ...(await originalExecute(...args)),
+    // The branch priors alone would push 0.49 above the epistemic cap.
+    validity: 0.49
+  });
   const branchSet = await chain.exploreThoughtBranches(
     { concept: "rainfall", premise: "Rainfall causes erosion", node: { oNames: [OUTCOME] }, entailment: 0.99 },
     null
   );
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 7);
   assert.equal(branchSet.method, "CAUSAL_LOGIC");
   assert.equal(branchSet.alternatives.length, 2);
   assert.equal(branchSet.winningBranch.meta.evidenceStatus, "UNVERIFIED");
   assert.equal(branchSet.winningBranch.meta.interventionPerformed, false);
+  assert.ok(branchSet.winningBranch.score <= 0.49);
+  assert.ok(branchSet.alternatives.every(branch => branch.score <= 0.49));
 });
 
 test("unvalidated CAUSAL_LOGIC steps cannot be promoted to PROVEN by internal entailment alone", () => {
