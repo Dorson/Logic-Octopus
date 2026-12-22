@@ -40,7 +40,7 @@ test("positive progress feedback prevents the drive state matching an otherwise 
         ...sharedMetrics,
         success: 0,
       });
-      progressingState = advanceOneSecond(progressing, {
+      progressingState = advanceObservedTick(progressing, {
         ...sharedMetrics,
         // CognitionManager currently supplies 0.2 when agent.fitness > 0.5.
         success: 0.2,
@@ -75,8 +75,8 @@ test("sustained low novelty without progress still increases boredom", () => {
   try {
     const before = model.boredom;
     let state;
-    for (let tick = 0; tick < 5; tick++) {
-      state = advanceOneSecond(model, {
+    for (let tick = 0; tick < 10; tick++) {
+      state = advanceObservedTick(model, {
         novelty: 0.0015,
         predictionError: 0,
         vmStress: 0,
@@ -96,8 +96,8 @@ test("genuine contextual novelty can recover boredom after a stagnant period", (
   const model = makeModel();
   try {
     let state;
-    for (let tick = 0; tick < 8; tick++) {
-      state = advanceOneSecond(model, {
+    for (let tick = 0; tick < 18; tick++) {
+      state = advanceObservedTick(model, {
         novelty: 0.0015,
         predictionError: 0,
         vmStress: 0,
@@ -110,7 +110,7 @@ test("genuine contextual novelty can recover boredom after a stagnant period", (
     const depletedCuriosity = state.curiosity;
 
     for (let tick = 0; tick < 3; tick++) {
-      state = advanceOneSecond(model, {
+      state = advanceObservedTick(model, {
         novelty: 0.30,
         predictionError: 0,
         vmStress: 0,
@@ -139,7 +139,7 @@ test("emotional-model output stays finite and bounded across measured novelty ex
     ];
 
     for (const sample of samples) {
-      const state = advanceOneSecond(model, {
+      const state = advanceObservedTick(model, {
         ...sample,
         predictionError: 0,
         vmStress: 0,
