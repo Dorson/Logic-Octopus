@@ -47,6 +47,7 @@ try {
     candidateReports,
     expectedBaselineSha: process.env.BASELINE_SHA,
     expectedCandidateSha: process.env.CANDIDATE_SHA,
+    expectedObserverHarnessSha: process.env.OBSERVER_HARNESS_SHA,
     minimumObservationMs: Number(process.env.COGNITIVE_MIN_OBSERVATION_MS) || 300_000,
   });
 

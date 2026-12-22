@@ -11,6 +11,10 @@ on:
         description: Exact candidate commit SHA (40-character commit)
         required: true
         type: string
+      observer_harness_sha:
+        description: Exact commit SHA containing the cognitive observer and comparator used for every trial
+        required: true
+        type: string
       baseline_narrative_qa_skip:
         description: Whether the baseline uses typed narrative QA skips
         required: true
@@ -46,6 +50,8 @@ jobs:
     env:
       BASELINE_SHA: ${{ inputs.baseline_sha }}
       CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha }}
+      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha }}
     steps:
       - name: Validate exact, distinct commit inputs
         shell: bash
@@ -53,6 +59,7 @@ jobs:
           set -euo pipefail
           [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "baseline_sha must be a full 40-character lowercase commit SHA"; exit 1; }
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$OBSERVER_HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "observer_harness_sha must be a full 40-character lowercase commit SHA"; exit 1; }
           [[ "$BASELINE_SHA" != "$CANDIDATE_SHA" ]] || { echo "Baseline and candidate SHAs must differ"; exit 1; }
 
       - name: Checkout exact baseline build
@@ -61,11 +68,17 @@ jobs:
           ref: ${{ inputs.baseline_sha }}
           path: baseline
 
-      - name: Checkout exact candidate build and experiment runner
+      - name: Checkout exact candidate production build
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.candidate_sha }}
           path: candidate
+
+      - name: Checkout exact cognitive observer harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.observer_harness_sha }}
+          path: observer-harness
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7.2.0
@@ -109,6 +122,23 @@ jobs:
       - name: Build exact candidate production bundle
         timeout-minutes: 8
         run: npm run build --prefix candidate
+
+      - name: Verify and stage the pinned observer harness after production builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_HARNESS_SHA="$(git -C observer-harness rev-parse HEAD)"
+          [[ "$ACTUAL_HARNESS_SHA" == "$OBSERVER_HARNESS_SHA" ]] || {
+            echo "Observer harness checkout SHA does not match the requested exact commit."
+            exit 1
+          }
+          for FILE in live_cognitive_output_test.mjs cognitive_capability_profile.mjs compare_cognitive_capability_profile.mjs; do
+            test -s "observer-harness/experiments/$FILE"
+            cp "observer-harness/experiments/$FILE" "candidate/experiments/$FILE"
+          done
+          echo "Application production bundles were built from the exact baseline/candidate SHAs before observer scripts were staged."
+          echo "Observer runner and comparator SHA: $ACTUAL_HARNESS_SHA"
+          test -s candidate/dist/index.html
 
       - name: Start isolated baseline and candidate production previews
         timeout-minutes: 3
@@ -341,6 +371,7 @@ jobs:
         env:
           BASELINE_SHA: ${{ env.BASELINE_SHA }}
           CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
           COGNITIVE_MIN_OBSERVATION_MS: "300000"
           COGNITIVE_BASELINE_REPORTS: '["artifacts/cognitive-capability/baseline-1.json","artifacts/cognitive-capability/baseline-2.json","artifacts/cognitive-capability/baseline-3.json","artifacts/cognitive-capability/baseline-4.json","artifacts/cognitive-capability/baseline-5.json","artifacts/cognitive-capability/baseline-6.json"]'
           COGNITIVE_CANDIDATE_REPORTS: '["artifacts/cognitive-capability/candidate-1.json","artifacts/cognitive-capability/candidate-2.json","artifacts/cognitive-capability/candidate-3.json","artifacts/cognitive-capability/candidate-4.json","artifacts/cognitive-capability/candidate-5.json","artifacts/cognitive-capability/candidate-6.json"]'

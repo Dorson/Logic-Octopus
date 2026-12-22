@@ -100,6 +100,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ github.event.pull_request.head.sha }}
           COGNITIVE_TRIAL_ID: pr-${{ github.event.pull_request.number }}-dialogue
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
           EXPECT_NARRATIVE_QA_SKIP: "true"
@@ -210,6 +211,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "false"
@@ -224,6 +226,7 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4174/
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: reflection-admission-1
           EXPECT_REFLECTION_GATE: "true"
