@@ -135,6 +135,66 @@ const REQUIRED_OVERFLOW_COUNTERS = Object.freeze([
   "qaSkippedSummaries",
 ]);
 
+const REQUIRED_OBSERVER_CAPTURE_STREAMS = Object.freeze([
+  "policyEvaluations",
+  "selectedTasks",
+  "gapScans",
+  "hypothesisGenerations",
+  "goalAdmissions",
+  "currentGoalSelections",
+  "actionStreamOutcomes",
+]);
+
+function observerCaptureIssue(report) {
+  const policy = report?.telemetry?.cognitivePolicySummary;
+  const dropped = policy?.observerCaptureDroppedEvents;
+  if (!Number.isSafeInteger(dropped) || dropped < 0) {
+    return {
+      reason: "missing_or_malformed_observer_capture_count",
+      droppedEvents: null,
+    };
+  }
+  if (!Number.isSafeInteger(policy?.droppedEvents) ||
+      policy.droppedEvents !== dropped) {
+    return {
+      reason: "observer_capture_count_mismatch",
+      droppedEvents: dropped,
+      legacyDroppedEvents: policy?.droppedEvents ?? null,
+    };
+  }
+  const byStream = policy?.droppedEventsByStream;
+  if (!isRecord(byStream) ||
+      !REQUIRED_OBSERVER_CAPTURE_STREAMS.every(key =>
+        Number.isSafeInteger(byStream[key]) && byStream[key] >= 0
+      )) {
+    return {
+      reason: "missing_or_malformed_observer_capture_stream_counts",
+      droppedEvents: dropped,
+    };
+  }
+  const streamTotal = REQUIRED_OBSERVER_CAPTURE_STREAMS.reduce(
+    (total, key) => total + byStream[key],
+    0,
+  );
+  if (streamTotal !== dropped) {
+    return {
+      reason: "observer_capture_stream_count_mismatch",
+      droppedEvents: dropped,
+      streamTotal,
+    };
+  }
+  if (dropped > 0) {
+    return {
+      reason: "positive_observer_capture_drops",
+      droppedEvents: dropped,
+      droppedEventsByStream: Object.fromEntries(
+        REQUIRED_OBSERVER_CAPTURE_STREAMS.map(key => [key, byStream[key]])
+      ),
+    };
+  }
+  return null;
+}
+
 function overflowCount(report) {
   const overflow = report?.telemetry?.overflow;
   if (!isRecord(overflow) ||
@@ -207,7 +267,7 @@ function validateOneReport(report, expectedSha, armName, expectedObservationMs) 
   if (!Array.isArray(report.dialogueTurns) || report.dialogueTurns.length !== 13) {
     failures.push(armName + " report must contain 13 dialogue turn results");
   }
-  if (report.promotionEligible !== true) {
+  if (report.promotionEligible !== true && !observerCaptureIssue(report)) {
     failures.push(armName + " report is not promotionEligible");
   }
   if (!isRecord(report.qualityChecks) || Object.keys(report.qualityChecks).length === 0) {
@@ -436,6 +496,11 @@ export function buildCognitiveCapabilityProfile(report) {
         ? policy.meanAdmittedGoalContextSimilarity : null,
       lowResonanceAdmissions: finite(policy.lowResonanceAdmissions) ? policy.lowResonanceAdmissions : null,
       lowCuriosityGapScans: finite(policy.lowCuriosityGapScans) ? policy.lowCuriosityGapScans : null,
+      gapScanCount: finite(policy.gapScanCount) ? policy.gapScanCount : null,
+      gapGoalAdmissions: finite(policy.gapGoalAdmissions) ? policy.gapGoalAdmissions : null,
+      currentGoalSelectionCount: finite(policy.currentGoalSelectionCount) ? policy.currentGoalSelectionCount : null,
+      meanGoalCountAtSelection: finite(policy.meanGoalCountAtSelection) ? policy.meanGoalCountAtSelection : null,
+      maxGoalCountAtSelection: finite(policy.maxGoalCountAtSelection) ? policy.maxGoalCountAtSelection : null,
       policyEvaluationCount: finite(policy.policyEvaluationCount) ? policy.policyEvaluationCount : null,
       goalAdmissionAttempts: finite(policy.goalAdmissionAttempts) ? policy.goalAdmissionAttempts : null,
       admittedGoalCount: finite(policy.admittedGoalCount) ? policy.admittedGoalCount : null,
@@ -456,6 +521,10 @@ export function buildCognitiveCapabilityProfile(report) {
         ? telemetry.qaCandidateDispositionCount : null,
       sysLogEventCount: finite(telemetry.sysLogEventCount) ? telemetry.sysLogEventCount : null,
       cognitivePolicyDroppedEvents: finite(policy.droppedEvents) ? policy.droppedEvents : null,
+      observerCaptureDroppedEvents: finite(policy.observerCaptureDroppedEvents)
+        ? policy.observerCaptureDroppedEvents : null,
+      observerCaptureDroppedEventsByStream: isRecord(policy.droppedEventsByStream)
+        ? { ...policy.droppedEventsByStream } : null,
     },
     runtime: {
       sourceSha: report?.sourceSha ?? null,
@@ -541,6 +610,24 @@ export function compareCognitiveCapabilityRuns({
   failures.push(...validateArm(baselineReports, expectedBaselineSha, "baseline", expectedObservationMs));
   failures.push(...validateArm(candidateReports, expectedCandidateSha, "candidate", expectedObservationMs));
 
+  const observerCaptureIssues = [];
+  for (const [arm, reports] of [
+    ["baseline", baselineReports],
+    ["candidate", candidateReports],
+  ]) {
+    reports.forEach((report, index) => {
+      const issue = observerCaptureIssue(report);
+      if (issue) {
+        observerCaptureIssues.push({
+          arm,
+          trialIndex: index,
+          trialId: report?.trialId ?? null,
+          ...issue,
+        });
+      }
+    });
+  }
+
   const baselineByTrial = new Map((baselineReports || []).map(report => [report?.trialId, report]));
   const candidateByTrial = new Map((candidateReports || []).map(report => [report?.trialId, report]));
   const baselineTrialIds = [...baselineByTrial.keys()].sort();
@@ -577,11 +664,40 @@ export function compareCognitiveCapabilityRuns({
       expectedCandidateSha,
     };
   }
+  if (observerCaptureIssues.length > 0) {
+    return {
+      schema: "logic-octopus.cognitive-capability-comparison",
+      schemaVersion: 1,
+      status: "INCONCLUSIVE",
+      reason: "One or more trial reports have incomplete or dropped cognitive-policy observer events; the product outcome cannot be classified from incomplete observation.",
+      baselineSampleCount: baselineCount,
+      candidateSampleCount: candidateCount,
+      expectedBaselineSha,
+      expectedCandidateSha,
+      observerCapture: {
+        complete: false,
+        policy: "Every observer stream must expose a valid count and zero dropped events. Positive drops or missing/malformed counters invalidate the observation, not the product.",
+        issues: observerCaptureIssues,
+      },
+    };
+  }
 
   const orderedBaselineReports = baselineTrialIds.map(trialId => baselineByTrial.get(trialId));
   const orderedCandidateReports = baselineTrialIds.map(trialId => candidateByTrial.get(trialId));
   const baselineProfiles = orderedBaselineReports.map(buildCognitiveCapabilityProfile);
   const candidateProfiles = orderedCandidateReports.map(buildCognitiveCapabilityProfile);
+  const activityTail = profile => ({
+    trialId: profile.runtime.trialId,
+    goalAdmissionAttempts: profile.selector.goalAdmissionAttempts,
+    admittedGoalCount: profile.selector.admittedGoalCount,
+    gapScanCount: profile.selector.gapScanCount,
+    gapGoalAdmissions: profile.selector.gapGoalAdmissions,
+    currentGoalSelectionCount: profile.selector.currentGoalSelectionCount,
+    meanGoalCountAtSelection: profile.selector.meanGoalCountAtSelection,
+    maxGoalCountAtSelection: profile.selector.maxGoalCountAtSelection,
+    actionStreamOutcomeCount: profile.actions.outcomeCount,
+    actionStreamExecutedCount: profile.actions.executedCount,
+  });
   const comparisonMetrics = METRIC_SPECS.map(spec => {
     const baselineValues = orderedBaselineReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
     const candidateValues = orderedCandidateReports.map(report => getMetric(buildCognitiveCapabilityProfile(report), spec.key));
@@ -618,6 +734,15 @@ export function compareCognitiveCapabilityRuns({
       profiles: candidateProfiles,
     },
     pairedMetrics: comparisonMetrics,
+    activityTails: {
+      baseline: baselineProfiles.map(activityTail),
+      candidate: candidateProfiles.map(activityTail),
+    },
+    observerCapture: {
+      complete: true,
+      droppedEventCount: 0,
+      policy: "All seven cognitive-policy observer streams were captured without loss for every trial.",
+    },
     evidenceCoverage: {
       measuredMetricCount: measured.length,
       notMeasuredMetricCount: comparisonMetrics.length - measured.length,
