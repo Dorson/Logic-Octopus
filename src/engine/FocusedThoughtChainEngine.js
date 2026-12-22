@@ -1049,7 +1049,17 @@ export class FocusedThoughtChainEngine {
             verificationScore = 0.7 * verificationScore + 0.3 * ctxSim;
           }
 
-          if (step.stage === "AXIOM" || verificationScore >= 0.65) {
+          const unvalidatedCausalStep =
+            step.selectedMethod === "CAUSAL_LOGIC" &&
+            (step.causalEvidenceStatus !== "VALIDATED" || step.causalInterventionPerformed !== true);
+
+          if (unvalidatedCausalStep) {
+            // Similarity, graph structure and internal entailment cannot substitute
+            // for an independently validated intervention outcome.
+            if (step.tag !== "[MAYBE]" || step.polarity !== "[NEUTRAL]") passChanges++;
+            step.tag = "[MAYBE]";
+            step.polarity = "[NEUTRAL]";
+          } else if (step.stage === "AXIOM" || verificationScore >= 0.65) {
             if (step.tag !== "[PROVEN]") {
               step.tag = "[PROVEN]";
               step.polarity = "[POSITIVE]";
@@ -1868,6 +1878,11 @@ export class FocusedThoughtChainEngine {
       step.branchDecision = branchRes.decision;
       step.selectedMethod = branchRes.method;
       step.branchScore = branchRes.winningBranch?.score || 0.7;
+      if (step.selectedMethod === "CAUSAL_LOGIC") {
+        step.causalEvidenceStatus = branchRes.winningBranch?.meta?.evidenceStatus || "UNVERIFIED";
+        step.causalInterventionPerformed = branchRes.winningBranch?.meta?.interventionPerformed === true;
+        step.causalStructuralSupport = branchRes.winningBranch?.meta?.structuralSupport || null;
+      }
       branchDecisions.push(branchRes);
     }
 
