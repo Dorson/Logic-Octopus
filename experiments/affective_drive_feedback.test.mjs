@@ -188,7 +188,9 @@ test("CognitionManager passes opaque records to the private queue and consumes i
   const metaBlock = managerSource.slice(metaStart, metaStart + 2_000);
 
   assert.match(applyBlock, /queueValidatedEvidenceProgress\(evidenceValidation, ledger\)/);
-  assert.ok(metaBlock.includes("a.emotions.updateFromCognition({"));
+  assert.match(metaBlock, /const emotionalUpdate = typeof a\.emotions\.updateFromCognition/);
+  assert.ok(metaBlock.includes("a.emotions.updateFromCognition.bind(a.emotions)"));
+  assert.ok(metaBlock.includes("a.emotions.update.bind(a.emotions)"));
   assert.doesNotMatch(metaBlock, /verifiedProgress:/);
   assert.doesNotMatch(metaBlock, /pendingVerifiedDriveGain/);
 
