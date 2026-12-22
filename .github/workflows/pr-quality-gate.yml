@@ -1,5 +1,5 @@
 name: Sequential PR quality gate
-# Isolated test-branch push trigger runs the latest affective writer characterization fixture (hypothesis outcome coverage).
+# Isolated test-branch push trigger runs the latest affective writer characterization fixture (complete hypothesis selector mock).
 
 on:
   pull_request:
