@@ -179,6 +179,10 @@ try {
     ]);
   });
 
+  // Freeze the boot measurement at the readiness boundary. Dialogue turns and
+  // the autonomous observation window must never be included in this metric.
+  const bootTimeMs = round(performance.now() - navigationStart);
+
   await page.evaluate(maxEvents => {
     const agent = window.Octopus;
     const capture = window.__liveCognitiveOutputTest = {
@@ -1063,7 +1067,7 @@ try {
       browserVersion: browser.version(),
       dependencyLockSha256,
     },
-    bootTimeMs: round(performance.now() - navigationStart),
+    bootTimeMs,
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
     expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
