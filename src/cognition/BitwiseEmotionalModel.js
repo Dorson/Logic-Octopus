@@ -114,8 +114,6 @@ export class BitwiseEmotionalModel {
     return this.#updateWithProgress(metrics, verifiedProgress);
   }
 
-    // Consume a model-private, ledger-authenticated pulse only in the cognitive path.
-    // Ordinary public update(metrics) calls cannot consume or manufacture progress.
   #updateWithProgress(metrics = {}, verifiedProgress = 0) {
     const now = Date.now();
     const dt = Math.min(1.0, Math.max(0.01, (now - this.lastTime) / 1000));
