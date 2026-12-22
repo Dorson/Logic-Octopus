@@ -41,6 +41,17 @@ function makeReport({
   promotionEligible = true,
   observerCaptureDroppedEvents = 0,
   droppedEventsByStream = {},
+  hookAvailability = {
+    cognition: true,
+    evaluatePolicy: true,
+    executeCognitiveTask: true,
+    identifyLogicalGaps: true,
+    generateHypothesis: true,
+    goalManager: true,
+    goalAdd: true,
+    currentGoal: true,
+    actionStream: true,
+  },
   observerHarnessSha = TEST_OBSERVER_HARNESS_SHA,
   expectedNarrativeQASkip = true,
   expectedReflectionGate = true,
@@ -98,6 +109,7 @@ function makeReport({
       maxGoalCountAtSelection: 3,
       droppedEvents: observerCaptureDroppedEvents,
       observerCaptureDroppedEvents,
+      hookAvailability,
       droppedEventsByStream: {
         policyEvaluations: 0,
         selectedTasks: 0,
@@ -565,6 +577,25 @@ test("independent browser and application telemetry failures remain hard failure
   assert.ok(result.failures.some(message => /contains browser, console, request, or HTTP errors/i.test(message)));
 });
 
+test("missing or unavailable observer hooks make the comparison inconclusive", () => {
+  const missing = arms();
+  delete missing.candidateReports[0].telemetry.cognitivePolicySummary.hookAvailability;
+  const missingResult = compare(missing);
+  assert.equal(missingResult.status, "INCONCLUSIVE");
+  assert.ok(missingResult.observerCapture.issues.some(issue =>
+    issue.reason === "missing_or_malformed_observer_hook_availability"
+  ));
+
+  const unavailable = arms();
+  unavailable.candidateReports[1].telemetry.cognitivePolicySummary.hookAvailability.generateHypothesis = false;
+  const unavailableResult = compare(unavailable);
+  assert.equal(unavailableResult.status, "INCONCLUSIVE");
+  assert.ok(unavailableResult.observerCapture.issues.some(issue =>
+    issue.reason === "required_observer_hook_unavailable" &&
+    issue.unavailableHooks.includes("generateHypothesis")
+  ));
+});
+
 test("missing or mismatched observer-harness identity is inconclusive, never a product failure", () => {
   const missing = arms();
   missing.candidateReports[0].observerHarnessSha = null;
@@ -656,6 +687,8 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(profile, /observerCaptureDroppedEvents/);
   assert.match(profile, /observerHarnessIssue\(report, expectedObserverHarnessSha\)/);
   assert.match(profile, /observerHarnessSha: report\?\.observerHarnessSha/);
+  assert.match(profile, /required_observer_hook_unavailable/);
+  assert.match(profile, /REQUIRED_OBSERVER_HOOKS/);
   assert.match(profile, /maxGoalCountAtSelection/);
   assert.match(profile, /currentGoalSelectionCount/);
   assert.match(profile, /expectedObserverHarnessSha/);
