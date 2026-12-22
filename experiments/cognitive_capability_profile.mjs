@@ -343,9 +343,15 @@ function summarizeMetric(spec, baselineValues, candidateValues) {
   const ciLower = effect - critical * standardError;
   const ciUpper = effect + critical * standardError;
   const aaNoise95 = percentile(baselineAadifferences, 0.95) ?? 0;
-  let status = "NO_CLEAR_CHANGE";
+  // A non-significant result is not automatically evidence of preservation.
+  // PASS is permitted only when the interval rules out degradation beyond the
+  // observed A/A noise boundary. If the interval still overlaps that harmful
+  // region, more matched trials are needed and the metric is inconclusive.
+  let status = "INCONCLUSIVE";
   if (ciLower > aaNoise95) status = "IMPROVEMENT";
   else if (ciUpper < -aaNoise95) status = "REGRESSION";
+  else if (ciLower >= -aaNoise95 && ciUpper <= aaNoise95) status = "NO_CLEAR_CHANGE";
+  else if (ciLower >= -aaNoise95) status = "NO_MATERIAL_REGRESSION";
 
   return {
     ...spec,
@@ -582,6 +588,7 @@ export function compareCognitiveCapabilityRuns({
     return summarizeMetric(spec, baselineValues, candidateValues);
   });
   const regressions = comparisonMetrics.filter(metric => metric.status === "REGRESSION");
+  const inconclusiveMetrics = comparisonMetrics.filter(metric => metric.status === "INCONCLUSIVE");
   const measured = comparisonMetrics.filter(metric => metric.status !== "NOT_MEASURED");
   const measuredSelectorMetrics = comparisonMetrics.filter(metric =>
     ["selection", "task relevance"].includes(metric.dimension) &&
@@ -589,7 +596,7 @@ export function compareCognitiveCapabilityRuns({
   );
   const status = regressions.length > 0
     ? "FAIL"
-    : measuredSelectorMetrics.length === 0
+    : measuredSelectorMetrics.length === 0 || inconclusiveMetrics.length > 0
       ? "INCONCLUSIVE"
       : "PASS";
 
@@ -615,6 +622,8 @@ export function compareCognitiveCapabilityRuns({
       measuredMetricCount: measured.length,
       notMeasuredMetricCount: comparisonMetrics.length - measured.length,
       measuredSelectorOrRelevanceMetricCount: measuredSelectorMetrics.length,
+      inconclusiveMetricCount: inconclusiveMetrics.length,
+      inconclusiveMetricKeys: inconclusiveMetrics.map(metric => metric.key),
       minimumCognitiveCoverageSatisfied: measuredSelectorMetrics.length > 0,
     },
     materialRegressionCount: regressions.length,
@@ -629,7 +638,7 @@ export function compareCognitiveCapabilityRuns({
       passMeaning: "All hard invariants passed and no measured capability metric showed a regression beyond the repeated-baseline A/A noise envelope at the stated confidence interval.",
       notAClaim: "This profile does not measure general intelligence or prove a cognitive improvement. It reports observable contracts and descriptive proxies separately.",
       proxyWarning: "Selector metrics are proxies and require interpretation alongside actual task outcomes. Thought-chain counts, goal counts, action counts, graph growth, coherence and activity are not treated as intelligence scores.",
-      samplePolicy: "At least three repeated runs per arm, identical prompts and observation windows, exact source SHAs, and repeated baseline runs are required. Increase samples when stochastic variation is high.",
+      samplePolicy: "At least three repeated runs per arm, identical prompts and observation windows, exact source SHAs, and repeated baseline runs are required. A confidence interval that still permits degradation beyond the baseline A/A noise boundary is INCONCLUSIVE, not PASS; gather more matched trials.",
       missingDataPolicy: "Missing/non-finite metric values are reported as NOT_MEASURED; they are never coerced to zero.",
     },
   };
