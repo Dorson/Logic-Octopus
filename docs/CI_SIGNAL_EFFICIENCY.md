@@ -2,7 +2,7 @@
 
 ## Current workflow topology
 
-The repository currently has **nine workflow definitions**. Their triggers are intentionally different; not every workflow runs for every pull request.
+The repository currently has **ten workflow definitions**. Their triggers are intentionally different; not every workflow runs for every pull request.
 
 ### Pull-request workflows (path-filtered)
 
@@ -18,6 +18,7 @@ The repository currently has **nine workflow definitions**. Their triggers are i
 
 8. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` and by manual dispatch. It validates the production bundle, Pages deployment/assets, browser smoke behavior, and a read-only live cognitive-feed audit.
 9. **Sequential selector/fact-locator A/B reference suite** (`fact-locator-pairing.yml`): manual-only, resource-intensive browser experiments and dependency-parity checks. It is a reference/investigation workflow, not an automatic check for every PR.
+10. **Repeated cognitive capability profile A/A and A/B** (`cognitive-capability-profile.yml`): manual-only, resource-intensive six-session production-build experiment. Its exact baseline/candidate SHAs and cognitive test modes must be pinned; execute it from a dedicated test branch, never from `main`.
 
 Path filters are deliberate efficiency controls, but they create an obligation to inspect the changed-file list and ensure the relevant workflow actually triggered. A missing workflow is not a pass. When a source change adds a new path or subsystem, update the corresponding path filters and verify the workflow on a PR that touches those paths.
 
@@ -43,6 +44,19 @@ The PR gate runs these sequentially to conserve runners and make failures attrib
 Give each run an expected completion window based on its workload. Set one reminder for the check, do other useful work while it runs, and inspect the result once after the reminder plus a small buffer. If the run remains active, set another suitable check. Do not poll continuously or start duplicate runs before diagnosing the previous one.
 
 Concurrency groups cancel only superseded runs of the same workflow/PR where configured. The PR gate has one job and executes its checks sequentially, avoiding simultaneous copies of the same lint/build/test work.
+
+## Isolated branch rule for manual and AI-agent workflow runs
+
+`main` is the integration branch, not the execution ref for long-running experiments or autonomous coding-agent Actions runs.
+
+- Create a dedicated branch named `test/<purpose>-YYYYMMDD` from the exact candidate commit being evaluated. Do not select `main` as the run's ref.
+- Keep the reusable workflow definition on the default branch when GitHub's manual-dispatch discovery requires it, but explicitly select the dedicated test branch as the execution ref. The workflow file's presence on the default branch does not mean the run must execute against `main`.
+- Pin baseline and candidate commit SHAs as explicit workflow inputs or branch-scoped configuration. Checkout those exact SHAs for the application builds; do not rely on an implicit checkout of `main`, a moving branch name, or GitHub's synthetic pull-request merge SHA as the candidate identity.
+- If manual dispatch is unavailable or fails, do not retry against `main` and do not broaden triggers. Create a temporary test branch with a narrowly scoped `push` trigger for that exact branch, commit the explicit experiment configuration there, and run once from that branch. Keep this trigger and run-only configuration out of `main`; do not merge them as production workflow behavior.
+- For an agent-launched experiment, the agent must report the test branch, triggering commit SHA, pinned baseline/candidate SHAs, run URL, artifact identifiers, and final disposition. One experiment per candidate; avoid duplicate concurrent runs.
+- Inspect every report and compare its embedded source SHA to the pinned candidate SHA. Preserve useful artifacts/reports, then delete the temporary execution branch only after the evidence is recorded. Do not merge a test branch merely because its workflow passed.
+
+A workflow-dispatch error is an execution blocker, not permission to fall back to `main`. Diagnose the dispatch and branch ref, or use the isolated branch-scoped push path above.
 
 ## Failure taxonomy
 
