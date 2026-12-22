@@ -524,6 +524,39 @@ test("World Models revision rolls back when canonical JSON persistence fails", a
   }
 });
 
+
+test("World Models revision rolls back when canonical JSON VFS write returns false", async () => {
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
+  const originalWrite = VFS.write;
+  const attempts = [];
+  const events = [];
+  const unsubscribe = bus.on("SYS_LOG", event => events.push(event));
+  VFS.write = async (path, payload) => {
+    attempts.push({ path, payload });
+    return false;
+  };
+
+  try {
+    const result = await manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "Validated test-only scientific revision.",
+      validationRecord
+    );
+    assert.equal(result, false);
+    assert.deepEqual(attempts.map(item => item.path), [LivingMemoirManager.VFS_JSON_PATH]);
+    assert.deepEqual(manager.data.chapters.WORLD_MODELS.entries, []);
+    assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 0);
+    assert.equal(manager.data.totalRevisions, 0);
+    assert.equal(events.some(event => event?.type === "THEORY_REVISED"), false);
+    assert.equal(events.some(event => event?.type === "ERR"), true);
+  } finally {
+    VFS.write = originalWrite;
+    unsubscribe();
+  }
+});
+
 test("World Models revision remains durable when only the Markdown projection fails", async () => {
   const { manager, validationRecord } = createMemoirFixture({ authorized: true });
   const originalWrite = VFS.write;
@@ -537,7 +570,7 @@ test("World Models revision remains durable when only the Markdown projection fa
       canonicalJson = payload;
       return true;
     }
-    throw new Error("synthetic Markdown projection failure");
+    return false;
   };
 
   try {
@@ -558,7 +591,7 @@ test("World Models revision remains durable when only the Markdown projection fa
     assert.equal(persisted.chapters.WORLD_MODELS.entries.length, 1);
     assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
     assert.equal(events.some(event => event?.type === "THEORY_REVISED"), true);
-    assert.equal(events.some(event => event?.type === "ERR"), true);
+    assert.equal(events.some(event => event?.type === "WARN"), true);
     const repeated = await manager.recordScientificRevision(
       TREATMENT,
       OUTCOME,
