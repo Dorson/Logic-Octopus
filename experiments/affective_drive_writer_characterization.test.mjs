@@ -21,7 +21,7 @@ import { DB } from "../src/memory.js";
 import { DataIngestor } from "../src/DataIngestor.js";
 import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
 import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
-import { QuineEngine, CompassionEngine } from "../src/engine.js";
+import { QuineEngine, CompassionEngine, MathEngine } from "../src/engine.js";
 import { ErrorHandler } from "../src/utils/ErrorHandler.js";
 import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 import { VM } from "../src/core/VM.js";
@@ -1484,5 +1484,87 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
     Bitwise.abduction = original.abduction;
     Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
     Bitwise.bitwiseHDCResolution = original.resolution;
+  }
+});
+
+
+test("PersistenceManager clearState resets both authoritative drives and selector state", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    bitIntelClear: BitIntel.clear,
+    toolForgeInit: ToolForge.init,
+    dbClear: DB.clear,
+    mathSeedNumbers: MathEngine.seedNumbers,
+    compassionSeed: CompassionEngine.seedCompassion,
+  };
+  const originalToolEntries = Array.from(ToolForge.registry.entries());
+
+  agent.graph = {
+    nodes: new Map([["stale", { id: "stale" }]]),
+    dirtySet: new Set(["stale"]),
+    persistenceDirtySet: new Set(["stale"]),
+    persistenceDeleteSet: new Set(["deleted"]),
+    dirtyLSH: true,
+    clearNodes() { this.nodes.clear(); },
+  };
+  agent.hierarchical = { sentenceBuffer: ["stale"], wordBuffer: ["stale"] };
+  agent.optimizer = {
+    history: [1, 2, 3],
+    lastAction: "OLD",
+    lastStress: 0.9,
+  };
+  agent.metaprocess.goalManager = {
+    goals: [{ desc: "stale goal" }],
+    taskQueue: [{ tool: "stale" }],
+  };
+  agent.semanticDataLoader = { forceReload: async () => {} };
+
+  BitIntel.clear = () => {};
+  ToolForge.init = () => {};
+  ToolForge.registry.clear();
+  DB.clear = async () => {};
+  MathEngine.seedNumbers = () => {};
+  CompassionEngine.seedCompassion = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.clearState();
+
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 0);
+    assert.equal(agent.coherence, 0.5);
+    assert.equal(agent.entropy, 0);
+    assert.equal(agent.generation, 1);
+    assert.equal(agent.mutations, 0);
+    assert.equal(agent.graph.nodes.size, 0);
+    assert.equal(agent.graph.dirtySet.size, 0);
+    assert.equal(agent.metaprocess.goalManager.goals.length, 0);
+    assert.equal(agent.metaprocess.goalManager.taskQueue.length, 0);
+    assert.deepEqual(agent.hierarchical.sentenceBuffer, []);
+    assert.deepEqual(agent.hierarchical.wordBuffer, []);
+    assert.deepEqual(agent.optimizer.history, []);
+    assert.equal(agent.optimizer.lastAction, "STABLE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "cleared state selector candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.clear = original.bitIntelClear;
+    ToolForge.init = original.toolForgeInit;
+    DB.clear = original.dbClear;
+    MathEngine.seedNumbers = original.mathSeedNumbers;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    ToolForge.registry.clear();
+    for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
+    if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
+    selector.destroy();
+    emotions.destroy();
   }
 });
