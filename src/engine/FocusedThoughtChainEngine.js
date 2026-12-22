@@ -936,7 +936,16 @@ export class FocusedThoughtChainEngine {
       }
       SDR.release(sdr);
 
-      const compositeScore = Number((execRes.validity * 0.7 + b.prior * 0.2 + contextBonus).toFixed(3));
+      let compositeScore = Number((execRes.validity * 0.7 + b.prior * 0.2 + contextBonus).toFixed(3));
+      const unvalidatedCausalBranch =
+        selectedMethod === "CAUSAL_LOGIC" &&
+        (execRes.meta?.evidenceStatus !== "VALIDATED" ||
+          execRes.meta?.interventionPerformed !== true);
+      if (unvalidatedCausalBranch) {
+        // Priors and semantic-context similarity cannot inflate an unvalidated
+        // causal hypothesis back above the MAYBE/UNVERIFIED confidence boundary.
+        compositeScore = Math.min(0.49, compositeScore);
+      }
       evaluatedBranches.push({
         ...b,
         score: compositeScore,
