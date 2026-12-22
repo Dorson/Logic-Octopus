@@ -19,6 +19,7 @@ const MEASUREMENT_UNIT_ALIASES = new Set([
   "megapascal", "megapascals", "mpa",
   "psi", "bar", "bars", "millibar", "millibars", "atmosphere", "atmospheres",
   "degree celsius", "degrees celsius", "celsius", "°c",
+  "degree", "degrees",
   "degree fahrenheit", "degrees fahrenheit", "fahrenheit", "°f",
   "kelvin", "kelvins",
   "psu", "practical salinity unit", "practical salinity units",
