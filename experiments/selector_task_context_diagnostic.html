@@ -132,6 +132,20 @@
       const suggestionProvenance = suggestionCandidate
         ? selector.getCandidateProvenance(suggestionCandidate)
         : null;
+      const gatheredRows = selector.evaluateCandidateInquiries(candidates);
+      const gatheredBySeed = Object.fromEntries(gatheredRows.map(row => [row.seed, row]));
+      const trustedTaskRow = liveTaskCandidate ? gatheredBySeed[liveTaskCandidate.seed] : null;
+      const currentGoalRow = currentGoalCandidate ? gatheredBySeed[currentGoalCandidate.seed] : null;
+      const forgedTaskCopy = liveTaskCandidate ? {
+        ...liveTaskCandidate,
+        taskId: taskOwnership.taskIds[0],
+        taskIds: taskOwnership.taskIds,
+        taskGoalId: taskGoal.id
+      } : null;
+      const forgedTaskRows = forgedTaskCopy
+        ? selector.evaluateCandidateInquiries([forgedTaskCopy])
+        : [];
+      const forgedTaskRow = forgedTaskRows[0] || null;
 
       check(
         "primary candidate gathering emits the selected current goal",
@@ -183,8 +197,6 @@
       const internalContext = Object.fromEntries(internalContextRows.map(row => [row.id, row]));
       const internalGoalAlignmentForTask = internalContext["ticketed-user-task-anchor"]?.goalAlignment;
       const internalGoalAlignmentForInternal = internalContext["internal-goal-anchor"]?.goalAlignment;
-      const taskContextAlignmentForTask = internalContext["ticketed-user-task-anchor"]?.taskContextAlignment;
-      const taskContextAlignmentForInternal = internalContext["internal-goal-anchor"]?.taskContextAlignment;
 
       check(
         "with the internal goal selected, current-goal alignment still favors the internal candidate",
@@ -194,16 +206,19 @@
           internalGoalAlignmentForTask + 0.15 < internalGoalAlignmentForInternal
       );
       check(
-        "the independent task-context alignment strongly favors the live user-task anchor",
-        Number.isFinite(taskContextAlignmentForTask) &&
-          taskContextAlignmentForTask >= 0.98 &&
-          Number.isFinite(taskContextAlignmentForInternal) &&
-          taskContextAlignmentForTask > taskContextAlignmentForInternal + 0.15
+        "only the selector-generated live-task candidate receives trusted task-context alignment",
+        Number.isFinite(trustedTaskRow?.taskContextAlignment) &&
+          trustedTaskRow.taskContextAlignment >= 0.98 &&
+          currentGoalRow?.taskContextAlignment === 0
       );
       check(
-        "the trusted explicit-task candidate wins over the unrelated higher-priority internal goal candidate",
-        internalContext["ticketed-user-task-anchor"].compositeScore >
-          internalContext["internal-goal-anchor"].compositeScore
+        "the trusted live-task candidate outranks the higher-priority unrelated internal goal",
+        trustedTaskRow.compositeScore > currentGoalRow.compositeScore
+      );
+      check(
+        "copying the task candidate and forging taskId/taskIds/taskGoalId does not grant task-context alignment",
+        forgedTaskRow?.taskContextAlignment === 0 &&
+          forgedTaskRow?.compositeScore < trustedTaskRow.compositeScore
       );
 
       const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
@@ -233,34 +248,30 @@
 
       const originalGetCurrentGoal = manager.getCurrentGoal;
       manager.getCurrentGoal = () => taskGoal;
-      const taskContextRows = selector.evaluateCandidateInquiries(fixedCandidates);
-      const taskContext = Object.fromEntries(taskContextRows.map(row => [row.id, row]));
+      const taskContextRows = selector.evaluateCandidateInquiries([liveTaskCandidate, currentGoalCandidate]);
+      const taskContext = Object.fromEntries(taskContextRows.map(row => [row.seed, row]));
       manager.getCurrentGoal = originalGetCurrentGoal;
 
       check(
         "the already-current explicit task is not double-counted as a separate task-context anchor",
-        taskContext["ticketed-user-task-anchor"].taskContextAlignment === 0 &&
-          taskContext["internal-goal-anchor"].taskContextAlignment === 0
+        taskContext[liveTaskCandidate.seed].taskContextAlignment === 0
       );
       check(
         "counterfactual task-goal selection reverses the goal-alignment anchor",
-        taskContext["ticketed-user-task-anchor"].goalAlignment >= 0.98 &&
-          taskContext["internal-goal-anchor"].goalAlignment + 0.15 <
-            taskContext["ticketed-user-task-anchor"].goalAlignment,
-        "Expected task goal alignment >= 0.98 and at least 0.15 above internal alignment; actual task=" +
-          String(taskContext["ticketed-user-task-anchor"].goalAlignment) + ", internal=" +
-          String(taskContext["internal-goal-anchor"].goalAlignment)
+        taskContext[liveTaskCandidate.seed].goalAlignment >= 0.98 &&
+          taskContext[currentGoalCandidate.seed].goalAlignment + 0.15 <
+            taskContext[liveTaskCandidate.seed].goalAlignment
       );
       check(
         "epistemic uncertainty and expected evidence gain remain independent of the selected motivation goal",
-        taskContext["ticketed-user-task-anchor"].epistemicUncertainty ===
-          internalContext["ticketed-user-task-anchor"].epistemicUncertainty &&
-          taskContext["ticketed-user-task-anchor"].expectedEvidenceGain ===
-          internalContext["ticketed-user-task-anchor"].expectedEvidenceGain
+        taskContext[liveTaskCandidate.seed].epistemicUncertainty ===
+          trustedTaskRow.epistemicUncertainty &&
+          taskContext[liveTaskCandidate.seed].expectedEvidenceGain ===
+          trustedTaskRow.expectedEvidenceGain
       );
 
       taskGoal.suspended = true;
-      const suspendedRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      const suspendedRows = selector.evaluateCandidateInquiries([liveTaskCandidate]);
       check(
         "suspended user-task goals stop contributing task-context alignment",
         suspendedRows.every(row => row.taskContextAlignment === 0)
@@ -268,7 +279,7 @@
       taskGoal.suspended = false;
 
       manager.goals = manager.goals.filter(goal => goal !== taskGoal);
-      const removedRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      const removedRows = selector.evaluateCandidateInquiries([liveTaskCandidate]);
       check(
         "removed or reconciled user-task goals stop contributing task-context alignment",
         removedRows.every(row => row.taskContextAlignment === 0) &&
@@ -277,7 +288,7 @@
 
       report = {
         status: failures.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
-        diagnosticDisposition: "CURRENT_SELECTOR_USES_ONLY_SELECTED_GOAL_AS_ALIGNMENT_ANCHOR",
+        diagnosticDisposition: "NON_CURRENT_LIVE_TASK_CANDIDATES_RECEIVE_ONLY_LEDGER_BOUND_ALIGNMENT",
         assertions,
         checks,
         failures,
@@ -316,17 +327,18 @@
           whenInternalGoalIsCurrent: {
             taskGoalAlignment: internalGoalAlignmentForTask,
             internalGoalAlignment: internalGoalAlignmentForInternal,
-            taskContextAlignmentForTask,
-            taskContextAlignmentForInternal,
-            taskCompositeScore: internalContext["ticketed-user-task-anchor"].compositeScore,
-            internalCompositeScore: internalContext["internal-goal-anchor"].compositeScore
+            trustedTaskContextAlignment: trustedTaskRow.taskContextAlignment,
+            untrustedCopyTaskContextAlignment: forgedTaskRow.taskContextAlignment,
+            trustedTaskCompositeScore: trustedTaskRow.compositeScore,
+            untrustedCopyCompositeScore: forgedTaskRow.compositeScore,
+            currentInternalGoalCompositeScore: currentGoalRow.compositeScore
           },
           whenExplicitTaskIsCurrent: {
-            taskGoalAlignment: taskContext["ticketed-user-task-anchor"].goalAlignment,
-            internalGoalAlignment: taskContext["internal-goal-anchor"].goalAlignment,
-            taskContextAlignment: taskContext["ticketed-user-task-anchor"].taskContextAlignment,
-            taskCompositeScore: taskContext["ticketed-user-task-anchor"].compositeScore,
-            internalCompositeScore: taskContext["internal-goal-anchor"].compositeScore
+            taskGoalAlignment: taskContext[liveTaskCandidate.seed].goalAlignment,
+            internalGoalAlignment: taskContext[currentGoalCandidate.seed].goalAlignment,
+            taskContextAlignment: taskContext[liveTaskCandidate.seed].taskContextAlignment,
+            taskCompositeScore: taskContext[liveTaskCandidate.seed].compositeScore,
+            internalCompositeScore: taskContext[currentGoalCandidate.seed].compositeScore
           },
           taskMetadataOnly: {
             scoreWithTaskId: internalContext["ticketed-user-task-anchor"].compositeScore,
