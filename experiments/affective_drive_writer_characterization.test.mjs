@@ -6,6 +6,8 @@ import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { bindAffectiveDriveScalars } from "../src/agent/DriveStateBinding.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
+import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
+import { SDR } from "../src/core/structs.js";
 import { autobiographicalMemory } from "../src/memory/AutobiographicalMemory.js";
 import { RNG } from "../src/utils.js";
 
@@ -22,7 +24,7 @@ function makeAgent({ curiosity = 0.4, boredom = 0.25 } = {}) {
     fitness: 0.6,
     entropy: 0.4,
     state: "ONLINE",
-    graph: { nodes: { size: 12 }, dirtySet: new Set() },
+    graph: { nodes: new Map(), dirtySet: new Set() },
     swarm: { hasActivePeers: () => false },
     reasoning: null,
     metaprocess: {
@@ -39,7 +41,7 @@ function makeAgent({ curiosity = 0.4, boredom = 0.25 } = {}) {
   return { agent, emotions };
 }
 
-function observeWriter(label, agent, trace) {
+function observeWriter(label, agent, trace, selector) {
   const curiosity = agent.curiosity;
   const boredom = agent.boredom;
 
@@ -56,15 +58,26 @@ function observeWriter(label, agent, trace) {
     label + ": somatic boredom word must match the authoritative model",
   );
 
+  const selectorResults = selector.evaluateCandidateInquiries(
+    [{ seed: "characterization candidate" }],
+    { b: new Uint32Array(8) },
+  );
+  assert.equal(selectorResults.length, 1, label + ": selector should evaluate the fixture candidate");
+  const selectorCuriosityDrive = selectorResults[0].curiosityDrive;
+  assert.equal(selectorCuriosityDrive, curiosity, label + ": actual inquiry selector must read shared curiosity");
+  SDR.release(selectorResults[0].sdr);
+
+  const bias = agent.emotions.getBias();
+  assert.equal(bias.curiosity, curiosity, label + ": emotional bias must read shared curiosity");
+
   const snapshot = Object.freeze({
     writer: label,
     curiosity,
     boredom,
     somaticBoredomWord: agent.emotions.state.b[4],
-    selectorRead: {
-      curiosity: agent.curiosity,
-      boredom: agent.boredom,
-    },
+    selectorCuriosityDrive,
+    emotionalBiasCuriosity: bias.curiosity,
+    emotionalBiasExploration: bias.exploration,
   });
   trace.push(snapshot);
   return snapshot;
@@ -87,6 +100,7 @@ function makeCognitionManager(agent) {
 test("actual affective writers preserve one public/model/SDR state through a deterministic sequence", async () => {
   const { agent, emotions } = makeAgent();
   const trace = [];
+  const selector = new AutonomousThoughtSelector(agent);
   const originalNow = Date.now;
   const originalRandomNext = RNG.next;
   const originalPrune = autobiographicalMemory.prune;
@@ -104,13 +118,13 @@ test("actual affective writers preserve one public/model/SDR state through a det
     // 1. Run the real AgentCore autonomic writer at low and then high context entropy.
     agent.ctxSDR.entropy = () => 0.1;
     AgentCore.prototype._autonomic.call(agent);
-    const lowEntropy = observeWriter("AgentCore._autonomic / low entropy", agent, trace);
+    const lowEntropy = observeWriter("AgentCore._autonomic / low entropy", agent, trace, selector);
     assert.ok(Math.abs(lowEntropy.curiosity - 0.39) < 1e-12);
     assert.ok(Math.abs(lowEntropy.boredom - 0.35) < 1e-12);
 
     agent.ctxSDR.entropy = () => 0.8;
     AgentCore.prototype._autonomic.call(agent);
-    const highEntropy = observeWriter("AgentCore._autonomic / higher entropy", agent, trace);
+    const highEntropy = observeWriter("AgentCore._autonomic / higher entropy", agent, trace, selector);
     assert.ok(Math.abs(highEntropy.curiosity - 0.3905) < 1e-12);
     assert.ok(Math.abs(highEntropy.boredom - 0.3) < 1e-12);
     assert.equal(pruneCalls, 2);
@@ -124,7 +138,7 @@ test("actual affective writers preserve one public/model/SDR state through a det
     agent.fitness = 0.6;
     const cognition = makeCognitionManager(agent);
     cognition.metaReasoning();
-    const metaReasoning = observeWriter("CognitionManager.metaReasoning", agent, trace);
+    const metaReasoning = observeWriter("CognitionManager.metaReasoning", agent, trace, selector);
     assert.ok(Math.abs(metaReasoning.curiosity - 0.4445) < 1e-12);
     assert.ok(Math.abs(metaReasoning.boredom - 0.18) < 1e-12);
 
@@ -139,13 +153,13 @@ test("actual affective writers preserve one public/model/SDR state through a det
       entropyLow: 0.15,
     };
     metaprocess._tuneHyperparameters();
-    const lowNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / low novelty", agent, trace);
+    const lowNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / low novelty", agent, trace, selector);
     assert.ok(Math.abs(lowNoveltyTune.curiosity - 0.4945) < 1e-12);
     assert.equal(lowNoveltyTune.boredom, metaReasoning.boredom);
 
     metaprocess.metrics.novelty = 0.95;
     metaprocess._tuneHyperparameters();
-    const highNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / high novelty", agent, trace);
+    const highNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / high novelty", agent, trace, selector);
     assert.ok(Math.abs(highNoveltyTune.curiosity - 0.4445) < 1e-12);
 
     // 4. Exercise the actual stall-recovery writer at its strict >0.8 thresholds.
@@ -153,7 +167,7 @@ test("actual affective writers preserve one public/model/SDR state through a det
     agent.boredom = 0.9;
     console.warn = () => {};
     cognition.escapeStall("writer-characterization");
-    const stallRecovery = observeWriter("CognitionManager.escapeStall", agent, trace);
+    const stallRecovery = observeWriter("CognitionManager.escapeStall", agent, trace, selector);
     assert.equal(stallRecovery.curiosity, 0.5);
     assert.equal(stallRecovery.boredom, 0.2);
 
@@ -163,7 +177,7 @@ test("actual affective writers preserve one public/model/SDR state through a det
     agent.graph.nodes.size = 0;
     agent.graph.dirtySet.clear();
     await cognition.sleep();
-    const lightSleep = observeWriter("CognitionManager.sleep / light rest", agent, trace);
+    const lightSleep = observeWriter("CognitionManager.sleep / light rest", agent, trace, selector);
     assert.equal(lightSleep.curiosity, stallRecovery.curiosity);
     assert.equal(lightSleep.boredom, 0);
     assert.equal(agent.energy, 1);
@@ -186,6 +200,7 @@ test("actual affective writers preserve one public/model/SDR state through a det
     RNG.next = originalRandomNext;
     autobiographicalMemory.prune = originalPrune;
     console.warn = originalWarn;
+    selector.destroy();
     emotions.destroy();
   }
 });
