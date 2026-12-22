@@ -126,8 +126,13 @@
         concept: "active user task",
         type: "EMPIRICAL_GROUNDING"
       };
+      const taskAlignedSuggestion = {
+        seed: taskDescription,
+        concept: taskDescription,
+        type: "EMPIRICAL_GROUNDING"
+      };
       const candidates = selector.gatherCandidateInquiries({
-        suggestedNextInquiries: [taskSuggestion]
+        suggestedNextInquiries: [taskSuggestion, taskAlignedSuggestion]
       });
       const currentGoalCandidate = candidates.find(candidate =>
         candidate.seed.includes(internalDescription)
@@ -150,6 +155,9 @@
       const suggestionCandidate = candidates.find(candidate =>
         candidate.seed === taskSuggestion.seed
       );
+      const taskAlignedSuggestionCandidate = candidates.find(candidate =>
+        candidate.seed === taskAlignedSuggestion.seed
+      );
       const currentProvenance = currentGoalCandidate
         ? selector.getCandidateProvenance(currentGoalCandidate)
         : null;
@@ -162,6 +170,9 @@
       const suggestionProvenance = suggestionCandidate
         ? selector.getCandidateProvenance(suggestionCandidate)
         : null;
+      const taskAlignedSuggestionProvenance = taskAlignedSuggestionCandidate
+        ? selector.getCandidateProvenance(taskAlignedSuggestionCandidate)
+        : null;
       const gatheredRows = selector.evaluateCandidateInquiries(candidates);
       for (const row of gatheredRows) {
         if (row?.isTempSDR && row.sdr) temporaryCandidateSDRs.push(row.sdr);
@@ -170,6 +181,9 @@
       const trustedTaskRow = liveTaskCandidate ? gatheredBySeed[liveTaskCandidate.seed] : null;
       const secondTaskRow = secondLiveTaskCandidate ? gatheredBySeed[secondLiveTaskCandidate.seed] : null;
       const currentGoalRow = currentGoalCandidate ? gatheredBySeed[currentGoalCandidate.seed] : null;
+      const taskAlignedSuggestionRow = taskAlignedSuggestionCandidate
+        ? gatheredBySeed[taskAlignedSuggestionCandidate.seed]
+        : null;
       const forgedTaskCopy = liveTaskCandidate ? {
         ...liveTaskCandidate,
         taskId: taskOwnership.taskIds[0],
@@ -180,6 +194,41 @@
         ? selector.evaluateCandidateInquiries([forgedTaskCopy])
         : [];
       const forgedTaskRow = forgedTaskRows[0] || null;
+      const unmarkedTaskCopy = liveTaskCandidate ? { ...liveTaskCandidate } : null;
+      if (unmarkedTaskCopy) {
+        delete unmarkedTaskCopy.taskId;
+        delete unmarkedTaskCopy.taskIds;
+        delete unmarkedTaskCopy.taskGoalId;
+      }
+      const unmarkedTaskRows = unmarkedTaskCopy
+        ? selector.evaluateCandidateInquiries([unmarkedTaskCopy])
+        : [];
+      const unmarkedTaskRow = unmarkedTaskRows[0] || null;
+
+      const unrelatedForgedCandidate = {
+        seed: "Investigate peer gossip about interstellar algae",
+        concept: "interstellar algae",
+        type: "FRONTIER_EXPLORATION",
+        taskId: taskOwnership.taskIds[0],
+        taskIds: taskOwnership.taskIds,
+        taskGoalId: taskGoal.id
+      };
+      const unrelatedWithMetadataRows = selector.evaluateCandidateInquiries([unrelatedForgedCandidate]);
+      const unrelatedWithMetadataRow = unrelatedWithMetadataRows[0] || null;
+      const unrelatedWithoutMetadata = { ...unrelatedForgedCandidate };
+      delete unrelatedWithoutMetadata.taskId;
+      delete unrelatedWithoutMetadata.taskIds;
+      delete unrelatedWithoutMetadata.taskGoalId;
+      const unrelatedWithoutMetadataRows = selector.evaluateCandidateInquiries([unrelatedWithoutMetadata]);
+      const unrelatedWithoutMetadataRow = unrelatedWithoutMetadataRows[0] || null;
+      for (const row of [
+        ...forgedTaskRows,
+        ...unmarkedTaskRows,
+        ...unrelatedWithMetadataRows,
+        ...unrelatedWithoutMetadataRows
+      ]) {
+        if (row?.isTempSDR && row.sdr) temporaryCandidateSDRs.push(row.sdr);
+      }
 
       check(
         "primary candidate gathering emits the selected current goal",
@@ -265,10 +314,16 @@
           internalGoalAlignmentForTask + 0.15 < internalGoalAlignmentForInternal
       );
       check(
-        "only the selector-generated live-task candidate receives trusted task-context alignment",
+        "live user-task candidates receive strong semantic task-context alignment",
         Number.isFinite(trustedTaskRow?.taskContextAlignment) &&
           trustedTaskRow.taskContextAlignment >= 0.98 &&
-          currentGoalRow?.taskContextAlignment === 0
+          currentGoalRow?.taskContextAlignment + 0.15 < trustedTaskRow.taskContextAlignment
+      );
+      check(
+        "a semantically task-related thought-chain suggestion is relevant without task ownership",
+        taskAlignedSuggestionProvenance?.source === "THOUGHT_CHAIN" &&
+          taskAlignedSuggestionProvenance?.taskId === null &&
+          taskAlignedSuggestionRow?.taskContextAlignment >= 0.98
       );
       check(
         "the trusted live-task candidate outranks the higher-priority unrelated internal goal",
@@ -281,9 +336,18 @@
           secondTaskRow.compositeScore > currentGoalRow.compositeScore
       );
       check(
-        "copying the task candidate and forging taskId/taskIds/taskGoalId does not grant task-context alignment",
-        forgedTaskRow?.taskContextAlignment === 0 &&
-          forgedTaskRow?.compositeScore < trustedTaskRow.compositeScore
+        "raw taskId/taskIds/taskGoalId metadata does not change alignment or score for a semantically related candidate",
+        forgedTaskRow?.taskContextAlignment === unmarkedTaskRow?.taskContextAlignment &&
+          forgedTaskRow?.compositeScore === unmarkedTaskRow?.compositeScore
+      );
+      check(
+        "raw taskId/taskIds/taskGoalId metadata does not make an unrelated candidate task-relevant",
+        unrelatedWithMetadataRow?.taskContextAlignment <
+          trustedTaskRow.taskContextAlignment - 0.15 &&
+          unrelatedWithMetadataRow?.taskContextAlignment ===
+            unrelatedWithoutMetadataRow?.taskContextAlignment &&
+          unrelatedWithMetadataRow?.compositeScore ===
+            unrelatedWithoutMetadataRow?.compositeScore
       );
 
       const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
@@ -313,8 +377,10 @@
 
       const originalGetCurrentGoal = manager.getCurrentGoal;
       manager.getCurrentGoal = () => taskGoal;
+      secondTaskGoal.suspended = true;
       const taskContextRows = selector.evaluateCandidateInquiries([liveTaskCandidate, currentGoalCandidate]);
       const taskContext = Object.fromEntries(taskContextRows.map(row => [row.seed, row]));
+      secondTaskGoal.suspended = false;
       manager.getCurrentGoal = originalGetCurrentGoal;
 
       check(
@@ -336,12 +402,14 @@
       );
 
       taskGoal.suspended = true;
-      const suspendedRows = selector.evaluateCandidateInquiries([liveTaskCandidate]);
+      secondTaskGoal.suspended = true;
+      const suspendedRows = selector.evaluateCandidateInquiries([liveTaskCandidate, secondLiveTaskCandidate]);
       check(
         "suspended user-task goals stop contributing task-context alignment",
         suspendedRows.every(row => row.taskContextAlignment === 0)
       );
       taskGoal.suspended = false;
+      secondTaskGoal.suspended = false;
 
       manager.goals = manager.goals.filter(goal => goal !== taskGoal && goal !== secondTaskGoal);
       const removedRows = selector.evaluateCandidateInquiries([liveTaskCandidate, secondLiveTaskCandidate]);
@@ -353,7 +421,7 @@
 
       report = {
         status: failures.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
-        diagnosticDisposition: "NON_CURRENT_LIVE_TASK_CANDIDATES_RECEIVE_ONLY_LEDGER_BOUND_ALIGNMENT",
+        diagnosticDisposition: "TASK_CONTEXT_RELEVANCE_IS_SEMANTIC_AND_INDEPENDENT_OF_TASK_OWNERSHIP",
         assertions,
         checks,
         failures,
@@ -398,9 +466,11 @@
             taskGoalAlignment: internalGoalAlignmentForTask,
             internalGoalAlignment: internalGoalAlignmentForInternal,
             trustedTaskContextAlignment: trustedTaskRow.taskContextAlignment,
-            untrustedCopyTaskContextAlignment: forgedTaskRow.taskContextAlignment,
+            taskRelatedThoughtChainAlignment: taskAlignedSuggestionRow.taskContextAlignment,
+            unrelatedCandidateAlignment: unrelatedWithMetadataRow.taskContextAlignment,
+            forgedMetadataCompositeScore: unrelatedWithMetadataRow.compositeScore,
+            sameCandidateWithoutMetadataScore: unrelatedWithoutMetadataRow.compositeScore,
             trustedTaskCompositeScore: trustedTaskRow.compositeScore,
-            untrustedCopyCompositeScore: forgedTaskRow.compositeScore,
             currentInternalGoalCompositeScore: currentGoalRow.compositeScore
           },
           whenExplicitTaskIsCurrent: {
