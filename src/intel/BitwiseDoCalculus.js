@@ -244,7 +244,7 @@ export class BitwiseDoCalculus {
     // This is an internal graph simulation only. Do not crystallize its prediction
     // into the shared knowledge graph: model output is not independent evidence.
     const simulationSummary =
-      `Internal model simulation of do(${targetX} = requested state) predicts a model divergence of ${causalEffectScore.toFixed(3)} for [${outcomeY}]. No external treatment was applied and no external outcome was measured.`;
+      `Internal model simulation of do(${targetX} = requested state) predicts a model divergence of ${causalEffectScore.toFixed(3)} for [${outcomeY}]. No external intervention was performed and no external outcome was measured.`;
 
     bus.emit("SYS_LOG", {
       type: "CAUSAL_SIMULATION",
