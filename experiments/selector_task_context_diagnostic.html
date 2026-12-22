@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Primary selector task-context diagnostic</title>
+</head>
+<body data-status="RUNNING">
+  <h1>Primary selector task-context diagnostic</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    import { UserTaskLedger } from "/src/cognition/UserTaskLedger.js";
+    import { GoalManager } from "/src/cognition/GoalManager.js";
+    import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+
+    const failures = [];
+    const checks = [];
+    const pageErrors = [];
+    let assertions = 0;
+    addEventListener("error", event => pageErrors.push(String(event.message || "window error")));
+    addEventListener("unhandledrejection", event => {
+      pageErrors.push(String(event.reason?.stack || event.reason?.message || event.reason || "unhandled rejection"));
+    });
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message || "assertion failed");
+    }
+    function check(name, condition, message) {
+      assert(condition, message || name);
+      checks.push(name);
+      assertions++;
+    }
+
+    let selector = null;
+    let manager = null;
+    let report = null;
+
+    try {
+      const authority = Object.freeze(Object.create(null));
+      const ledger = new UserTaskLedger(authority);
+      manager = new GoalManager(null);
+      manager.requestSave = () => {};
+      assert(ledger.registerGoalManager(authority, manager), "ledger failed to register the real GoalManager");
+
+      const agent = {
+        userTaskLedger: ledger,
+        ctxSDR: null,
+        workingMemory: { contextSDR: null },
+        curiosity: 0.8,
+        thoughtChain: { learningDesires: [] },
+        graph: { nodes: new Map(), activeNodeSet: new Set() },
+        persistentHomology: { recentHoles: [] },
+        reasoning: { logicEngine: { unprovenHypotheses: [] } },
+        dialogue: { history: [] },
+        swarm: null,
+        curriculumEngine: null
+      };
+      manager.agent = agent;
+      agent.metaprocess = { goalManager: manager };
+
+      const taskDescription = "[TEST] user task: protect release pipeline";
+      const taskTicket = ledger.issueTicket(authority, manager.goals);
+      assert(taskTicket, "real user-task ticket was not issued");
+      const taskGoalId = await manager.addGoal(
+        taskDescription, 0.62, null, null, null, null, "OPEN_MINDED", null, taskTicket
+      );
+      const taskGoal = manager.goals.find(goal => goal.id === taskGoalId);
+      assert(taskGoal, "GoalManager did not retain the ticketed user task");
+      assert(ledger.finishTurn(taskTicket, manager.goals), "user-task ticket did not finish");
+
+      const internalDescription = "[TEST] internal goal: examine peer gossip";
+      const internalGoalId = await manager.addGoal(
+        internalDescription, 0.98, null, null, null, "internal_curiosity_gap", "OPEN_MINDED"
+      );
+      const internalGoal = manager.goals.find(goal => goal.id === internalGoalId);
+      assert(internalGoal, "GoalManager did not retain the internal goal");
+
+      const taskOwnership = ledger.getTaskProvenanceForGoal(taskGoal, manager.goals);
+      const currentGoal = manager.getCurrentGoal();
+
+      check(
+        "a live explicit user-task goal remains authenticated in UserTaskLedger",
+        taskGoal.isExplicitUserTask === true && taskOwnership.taskId !== null && taskOwnership.taskIds.length === 1
+      );
+      check(
+        "the higher-priority internal goal becomes GoalManager current goal in the no-context control",
+        currentGoal?.id === internalGoal.id && currentGoal?.isExplicitUserTask !== true
+      );
+
+      selector = new AutonomousThoughtSelector(agent);
+      selector.temporalEngine = { detectEpistemicBoundaryGaps: () => [] };
+
+      const taskSuggestion = {
+        seed: "Investigate the active user task",
+        concept: "active user task",
+        type: "EMPIRICAL_GROUNDING"
+      };
+      const candidates = selector.gatherCandidateInquiries({
+        suggestedNextInquiries: [taskSuggestion]
+      });
+      const currentGoalCandidate = candidates.find(candidate =>
+        candidate.seed.includes(internalDescription)
+      );
+      const suggestionCandidate = candidates.find(candidate =>
+        candidate.seed === taskSuggestion.seed
+      );
+      const currentProvenance = currentGoalCandidate
+        ? selector.getCandidateProvenance(currentGoalCandidate)
+        : null;
+      const suggestionProvenance = suggestionCandidate
+        ? selector.getCandidateProvenance(suggestionCandidate)
+        : null;
+
+      check(
+        "primary candidate gathering emits the selected current goal",
+        Boolean(currentGoalCandidate && currentProvenance?.producer === "ACTIVE_GOAL")
+      );
+      check(
+        "primary candidate gathering does not emit a separate candidate for the other live explicit user-task goal",
+        !candidates.some(candidate => candidate.concept === taskGoal.desc)
+      );
+      check(
+        "a task-related previous-output suggestion is not authenticated as the original user task",
+        Boolean(suggestionCandidate && suggestionProvenance?.source === "THOUGHT_CHAIN" &&
+          suggestionProvenance?.taskId === null)
+      );
+      check(
+        "the selected internal goal carries no user-task ownership",
+        currentProvenance?.taskId === null
+      );
+
+      const sharedNode = { fam: 128, blf: 0.5, curiosity: 0.8 };
+      const fixedCandidates = [
+        {
+          id: "ticketed-user-task-anchor",
+          seed: "Investigate the same shared concept",
+          concept: "shared concept",
+          type: "EMPIRICAL_GROUNDING",
+          sdr: taskGoal.sdr,
+          node: sharedNode,
+          taskId: taskOwnership.taskId,
+          taskIds: taskOwnership.taskIds
+        },
+        {
+          id: "internal-goal-anchor",
+          seed: "Investigate the same shared concept",
+          concept: "shared concept",
+          type: "EMPIRICAL_GROUNDING",
+          sdr: internalGoal.sdr,
+          node: sharedNode
+        }
+      ];
+
+      const internalContextRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      const internalContext = Object.fromEntries(internalContextRows.map(row => [row.id, row]));
+      const internalGoalAlignmentForTask = internalContext["ticketed-user-task-anchor"]?.goalAlignment;
+      const internalGoalAlignmentForInternal = internalContext["internal-goal-anchor"]?.goalAlignment;
+
+      check(
+        "with the internal goal selected, the selector aligns the internal candidate to that goal",
+        internalGoalAlignmentForInternal === 1 &&
+          internalGoalAlignmentForTask < internalGoalAlignmentForInternal
+      );
+
+      const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
+        ...candidate,
+        taskId: null,
+        taskIds: []
+      }));
+      const noTaskMetadataRows = selector.evaluateCandidateInquiries(taskIdMutatedCandidates);
+      const noTaskMetadata = Object.fromEntries(noTaskMetadataRows.map(row => [row.id, row]));
+      check(
+        "trusted taskId/taskIds metadata alone does not affect selector score",
+        internalContext["ticketed-user-task-anchor"].compositeScore ===
+          noTaskMetadata["ticketed-user-task-anchor"].compositeScore
+      );
+      check(
+        "trusted taskId/taskIds metadata does not alter epistemic uncertainty or expected evidence gain",
+        internalContext["ticketed-user-task-anchor"].epistemicUncertainty ===
+          noTaskMetadata["ticketed-user-task-anchor"].epistemicUncertainty &&
+          internalContext["ticketed-user-task-anchor"].expectedEvidenceGain ===
+          noTaskMetadata["ticketed-user-task-anchor"].expectedEvidenceGain
+      );
+
+      const originalGetCurrentGoal = manager.getCurrentGoal;
+      manager.getCurrentGoal = () => taskGoal;
+      const taskContextRows = selector.evaluateCandidateInquiries(fixedCandidates);
+      const taskContext = Object.fromEntries(taskContextRows.map(row => [row.id, row]));
+      manager.getCurrentGoal = originalGetCurrentGoal;
+
+      check(
+        "counterfactual task-goal selection reverses the goal-alignment anchor",
+        taskContext["ticketed-user-task-anchor"].goalAlignment === 1 &&
+          taskContext["internal-goal-anchor"].goalAlignment <
+            taskContext["ticketed-user-task-anchor"].goalAlignment
+      );
+      check(
+        "epistemic uncertainty and expected evidence gain remain independent of the selected motivation goal",
+        taskContext["ticketed-user-task-anchor"].epistemicUncertainty ===
+          internalContext["ticketed-user-task-anchor"].epistemicUncertainty &&
+          taskContext["ticketed-user-task-anchor"].expectedEvidenceGain ===
+          internalContext["ticketed-user-task-anchor"].expectedEvidenceGain
+      );
+
+      report = {
+        status: failures.length === 0 && pageErrors.length === 0 ? "PASS" : "FAIL",
+        diagnosticDisposition: "CURRENT_SELECTOR_USES_ONLY_SELECTED_GOAL_AS_ALIGNMENT_ANCHOR",
+        assertions,
+        checks,
+        failures,
+        pageErrors,
+        currentGoal: {
+          id: currentGoal.id,
+          desc: currentGoal.desc,
+          drive: currentGoal.drive || null,
+          priority: currentGoal.priority,
+          isExplicitUserTask: Boolean(currentGoal.isExplicitUserTask)
+        },
+        explicitUserTask: {
+          id: taskGoal.id,
+          desc: taskGoal.desc,
+          priority: taskGoal.priority,
+          isExplicitUserTask: taskGoal.isExplicitUserTask,
+          taskId: taskOwnership.taskId
+        },
+        candidates: candidates.map(candidate => {
+          const provenance = selector.getCandidateProvenance(candidate);
+          return {
+            seed: candidate.seed,
+            source: provenance?.source || null,
+            producer: provenance?.producer || null,
+            taskId: provenance?.taskId || null,
+            taskIds: provenance?.taskIds || []
+          };
+        }),
+        scoring: {
+          whenInternalGoalIsCurrent: {
+            taskGoalAlignment: internalGoalAlignmentForTask,
+            internalGoalAlignment: internalGoalAlignmentForInternal,
+            taskCompositeScore: internalContext["ticketed-user-task-anchor"].compositeScore,
+            internalCompositeScore: internalContext["internal-goal-anchor"].compositeScore
+          },
+          whenExplicitTaskIsCurrent: {
+            taskGoalAlignment: taskContext["ticketed-user-task-anchor"].goalAlignment,
+            internalGoalAlignment: taskContext["internal-goal-anchor"].goalAlignment,
+            taskCompositeScore: taskContext["ticketed-user-task-anchor"].compositeScore,
+            internalCompositeScore: taskContext["internal-goal-anchor"].compositeScore
+          },
+          taskMetadataOnly: {
+            scoreWithTaskId: internalContext["ticketed-user-task-anchor"].compositeScore,
+            scoreWithoutTaskId: noTaskMetadata["ticketed-user-task-anchor"].compositeScore
+          }
+        },
+        limitation: "This is a deterministic selector/GoalManager/ledger fixture. It proves which current production scoring inputs are used; it does not claim that a particular long-horizon browser output is caused solely by this mechanism."
+      };
+    } catch (error) {
+      failures.push({ name: "diagnostic harness", message: error?.stack || error?.message || String(error) });
+      report = {
+        status: "FAIL",
+        assertions,
+        checks,
+        failures,
+        pageErrors
+      };
+    } finally {
+      if (selector) selector.destroy();
+      if (manager) {
+        for (const goal of manager.goals) {
+          if (goal?.sdr) {
+            try { (await import("/src/core/structs.js")).SDR.release(goal.sdr); } catch {}
+          }
+        }
+        manager.goals.length = 0;
+      }
+    }
+
+    report = report || { status: "FAIL", failures: [{ name: "missing report", message: "No diagnostic report was produced." }] };
+    if (pageErrors.length || failures.length) report.status = "FAIL";
+    document.querySelector("#status").textContent = report.status + ": " + report.assertions + " assertions";
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(unescape(encodeURIComponent(JSON.stringify(report))));
+  </script>
+</body>
+</html>
