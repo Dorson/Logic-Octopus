@@ -149,10 +149,14 @@ try {
   const c = candidate.answers;
 
   const gates = {
-    baselineFallsBackForMissingLocator:
+    baselineCannotRecallTypedMeasurementUnit:
+      b[0]?.reply === "GENERAL_FALLBACK" &&
+      b[0]?.directAnswer === null,
+    baselineFallsBackForMissingPhysicalLocation:
       b[1]?.reply === "GENERAL_FALLBACK" &&
-      b[1]?.directAnswer === null &&
-      baseline.reasoningCalls === 1,
+      b[1]?.directAnswer === null,
+    baselineFallsBackForBothUnsupportedReads:
+      baseline.reasoningCalls === 2,
     candidateRecallsKnownMeasurementUnit:
       c[0]?.containsExpected === true &&
       normalize(c[0]?.reply).includes("zephyrite sensor") &&
