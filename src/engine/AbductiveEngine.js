@@ -4443,14 +4443,16 @@ export class AbductiveEngine {
       const harmonic = (2 * simT * simO) / (simT + simO);
 
       let graphBonus = 0;
-      // Directed causality: C is a common cause fork (C -> T and C -> Y)
+      // Existing directed edges provide a structural ranking hint only.
+      // Even a two-edge common-parent fork is not an executed intervention.
       const directsToT = hasNeighbor(node, tId);
       const directsToO = hasNeighbor(node, oId);
       if (directsToT) graphBonus += 0.45;
       if (directsToO) graphBonus += 0.45;
-      if (directsToT && directsToO) graphBonus += 0.80; // Common Cause Fork confirmed!
+      if (directsToT && directsToO) graphBonus += 0.80; // structural support only
 
-      // Causal antecedent priority: node has causal relations
+      // Existing causal relation metadata may rank an exploratory candidate;
+      // it does not independently validate the relationship.
       if (node.oRels && (node.oRels.includes("causes") || node.oRels.includes("assoc"))) {
         graphBonus += 0.20;
       }
