@@ -92,16 +92,25 @@ export function registerLogicTools(forge) {
         return "AbductiveEngine not available.";
       }
       const res = await engine.abductiveDisentangle(treatment, outcome, premise);
-      return `Abductive Disentanglement Result:\n` +
-             `- Treatment: [${treatment}]\n` +
-             `- Outcome: [${outcome}]\n` +
-             `- Verdict: ${res.verdict}\n` +
-             `- Abduced Confounder: ${res.abducedConfounder || "None"}\n` +
-             `- Causal Score: ${res.causalScore.toFixed(3)}\n` +
-             `- Living Memoir Theory Revised: ${res.theoryRevised ? "YES" : "NO"}\n` +
-             `- Explanation: ${res.explanation}`;
+      const rankingScore = Number.isFinite(res.causalScore) ? res.causalScore : 0;
+      const structuralSupport = res.structuralSupport || {};
+      return `Abductive Hypothesis Analysis (read-only; not causal validation):\\n` +
+             `- Treatment: [${treatment}]\\n` +
+             `- Outcome: [${outcome}]\\n` +
+             `- Verdict: ${res.verdict || "UNRESOLVED"}\\n` +
+             `- Evidence Status: ${res.evidenceStatus || "UNVERIFIED"}\\n` +
+             `- Candidate Confounder: ${res.abducedConfounder || "None identified"}\\n` +
+             `- Exploratory Ranking Score: ${rankingScore.toFixed(3)} (not a causal effect or probability)\\n` +
+             `- Structural C -> T support: ${structuralSupport.candidateToTreatment === true ? "YES" : "NO"}\\n` +
+             `- Structural C -> Y support: ${structuralSupport.candidateToOutcome === true ? "YES" : "NO"}\\n` +
+             `- Structural Common-Parent Fork: ${structuralSupport.commonParentFork === true ? "YES" : "NO"}\\n` +
+             `- Intervention Performed: ${res.interventionPerformed === true ? "YES" : "NO"}\\n` +
+             `- External Outcome Measured: NO\\n` +
+             `- Graph Mutated: ${res.graphMutated === true ? "YES" : "NO"}\\n` +
+             `- World Models Revised: ${res.theoryRevised === true ? "YES" : "NO"}\\n` +
+             `- Explanation: ${res.explanation || "No independent causal validation was performed."}`;
     },
-    "Evaluates deceptive premises and correlations between two variables using Pearl Level-2 virtual intervention and abductive confounder discovery.",
+    "Read-only exploratory confounder-hypothesis ranking from semantic and existing graph structure. It does not execute a Pearl do-intervention, mutate causal graph edges, independently validate real-world causality, or revise World Models.",
     [
       { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
       { name: "outcome", type: "string", desc: "The observed outcome." },
@@ -3132,13 +3141,23 @@ ${expectedLines.join("\n")}`;
       if (parts.length < 3) return "Usage: pearl_do_calculus_evaluate <targetX> | <interventionValue> | <outcomeY>";
       const [targetX, interventionVal, outcomeY] = parts;
       const res = doCalc.evaluateIntervention(targetX, interventionVal, outcomeY);
-      return `Pearl Do-Calculus Interventional Analysis:
-Intervention: do(${targetX} = "${interventionVal}") -> Outcome: ${outcomeY}
-Causal Impact Score: ${res.causalEffectScore.toFixed(3)}
-Backdoors Blocked: ${res.backdoorsBlocked}
-Poincaré Causal Distance: ${res.poincareDist !== undefined ? res.poincareDist.toFixed(3) : "N/A"}`;
+      if (res?.error) return `Pearl Model Simulation unavailable: ${res.error}`;
+      const modelScore = Number.isFinite(res?.modelDivergenceScore)
+        ? res.modelDivergenceScore
+        : (Number.isFinite(res?.causalEffectScore) ? res.causalEffectScore : 0);
+      return `Pearl Causal Model Simulation (not a real-world intervention):
+Result Type: MODEL_SIMULATION_ONLY
+Requested model clamp: do(${targetX} = "${interventionVal}") -> Predicted model outcome: ${outcomeY}
+Model Divergence Score: ${modelScore.toFixed(3)} (internal prediction only; not a measured causal effect)
+Internal Model Parent Paths Examined: ${Number.isFinite(res?.backdoorsBlocked) ? res.backdoorsBlocked : 0}
+Poincare Model Distance: ${Number.isFinite(res?.poincareDist) ? res.poincareDist.toFixed(3) : "N/A"}
+External Intervention Applied: NO
+External Outcome Measured: NO
+Independent Evidence Validated: NO
+Validation Receipt Issued: NO
+Shared Knowledge Graph Mutated: NO`;
     },
-    "Evaluates Pearl's Do-Calculus interventional causal effect P(Y | do(X = val)) by constructing a mutilated causal DAG model with severed parent backdoors.",
+    "Runs a model-only Pearl do-calculus simulation by clamping an internal variable and propagating a prediction through the in-memory causal graph. It does not apply a treatment to an external system, measure a real post-intervention outcome, validate causal truth, mutate the shared knowledge graph, or mint a validation receipt.",
   );
 
   forge._nat(
