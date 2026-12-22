@@ -1,0 +1,244 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
+import { CognitionManager } from "../src/agent/CognitionManager.js";
+import { SDR } from "../src/core/structs.js";
+
+function makeModel() {
+  const model = new BitwiseEmotionalModel();
+  return model;
+}
+
+function advanceObservedTick(model, metrics) {
+  // The production audit's SYS_METRICS intervals were 322–523 ms (median 402 ms).
+  // Use 400 ms deterministically so the fixture matches the observed update cadence
+  // without wall-clock sleeps or forcing dt to its one-second clamp.
+  model.lastTime = Date.now() - 400;
+  return model.update(metrics);
+}
+
+function releaseModel(model) {
+  if (model?.state) SDR.release(model.state);
+}
+
+test("one authenticated-progress pulse changes primary drives relative to no verified progress", () => {
+  const stagnant = makeModel();
+  const progressing = makeModel();
+
+  try {
+    const sharedMetrics = {
+      novelty: 0.0015,
+      predictionError: 0,
+      vmStress: 0,
+      coherence: 0.98,
+      success: 0.2, // Identical non-authoritative fitness-derived affect input.
+      energy: 1,
+    };
+
+    let stagnantState;
+    let progressingState;
+    for (let tick = 0; tick < 18; tick++) {
+      stagnantState = advanceObservedTick(stagnant, {
+        ...sharedMetrics,
+        verifiedProgress: 0,
+      });
+      progressingState = advanceObservedTick(progressing, {
+        ...sharedMetrics,
+        // One validated outcome creates one pulse; it is not replayed every tick.
+        verifiedProgress: tick === 0 ? 0.2 : 0,
+      });
+    }
+
+    assert.ok(
+      progressingState.curiosity > stagnantState.curiosity + 0.01 ||
+      progressingState.boredom < stagnantState.boredom - 0.01,
+      [
+        "A validated evidence-progress pulse must make the primary drive state distinguishable from an otherwise identical no-progress trajectory.",
+        "Observed stagnant=" + JSON.stringify({
+          curiosity: stagnantState.curiosity,
+          boredom: stagnantState.boredom,
+          valence: stagnantState.valence,
+        }),
+        "Observed progressing=" + JSON.stringify({
+          curiosity: progressingState.curiosity,
+          boredom: progressingState.boredom,
+          valence: progressingState.valence,
+        }),
+      ].join("\n"),
+    );
+  } finally {
+    releaseModel(stagnant);
+    releaseModel(progressing);
+  }
+});
+
+test("raw fitness-derived success may affect valence but does not itself reward primary drives", () => {
+  const noSuccess = makeModel();
+  const fitnessProxy = makeModel();
+
+  try {
+    const sharedMetrics = {
+      novelty: 0.0015,
+      predictionError: 0,
+      vmStress: 0,
+      coherence: 0.98,
+      verifiedProgress: 0,
+      energy: 1,
+    };
+
+    let noSuccessState;
+    let fitnessProxyState;
+    for (let tick = 0; tick < 18; tick++) {
+      noSuccessState = advanceObservedTick(noSuccess, { ...sharedMetrics, success: 0 });
+      fitnessProxyState = advanceObservedTick(fitnessProxy, { ...sharedMetrics, success: 0.2 });
+    }
+
+    assert.equal(fitnessProxyState.curiosity, noSuccessState.curiosity);
+    assert.equal(fitnessProxyState.boredom, noSuccessState.boredom);
+    assert.ok(fitnessProxyState.valence > noSuccessState.valence);
+  } finally {
+    releaseModel(noSuccess);
+    releaseModel(fitnessProxy);
+  }
+});
+
+test("CognitionManager queues evidence gain only from a new authenticated validation record", () => {
+  const acceptedRecords = new WeakSet();
+  const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
+  acceptedRecords.add(receipt);
+  const forgedRecord = Object.freeze({ validated: true, evidenceGain: 0.9 });
+
+  const cognition = Object.create(CognitionManager.prototype);
+  cognition.agent = {
+    epistemicEvidenceLedger: {
+      isValidationRecord: value => acceptedRecords.has(value),
+    },
+    knowledge: {
+      getStructuredConflictSummary: () => ({ totalConflicts: 0 }),
+    },
+    truthMaintenanceEngine: {
+      getActiveConflictMetrics: () => ({ activeExternalNogoodCount: 0 }),
+    },
+    entropy: 0.5,
+    coherence: 0.6,
+  };
+  cognition._appliedValidationRecords = new WeakSet();
+  cognition._pendingVerifiedDriveGain = 0;
+
+  const first = cognition.applyValidatedEvidenceDelta(receipt);
+  assert.equal(first.applied, true);
+  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+
+  const duplicate = cognition.applyValidatedEvidenceDelta(receipt);
+  assert.equal(duplicate.applied, false);
+  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+
+  const forged = cognition.applyValidatedEvidenceDelta(forgedRecord);
+  assert.equal(forged.applied, false);
+  assert.equal(cognition._pendingVerifiedDriveGain, 0.2);
+});
+
+test("metaReasoning consumes the pending verified-drive gain once and clears it after the emotional update", async () => {
+  const source = await readFile(
+    new URL("../src/agent/CognitionManager.js", import.meta.url),
+    "utf8",
+  );
+  const start = source.indexOf("  metaReasoning(options = {}) {");
+  assert.ok(start >= 0);
+  const block = source.slice(start, start + 2_000);
+  const emotionalUpdate = block.indexOf("a.emotions.update({");
+  const progressInput = block.indexOf("verifiedProgress:");
+  const clearPending = block.indexOf("this._pendingVerifiedDriveGain = 0");
+  assert.ok(emotionalUpdate >= 0);
+  assert.ok(progressInput > emotionalUpdate);
+  assert.ok(clearPending > progressInput);
+  assert.match(block, /_pendingVerifiedDriveGain\s*\|\|\s*0/);
+});
+
+test("sustained low novelty without progress still increases boredom", () => {
+  const model = makeModel();
+  try {
+    const before = model.boredom;
+    let state;
+    for (let tick = 0; tick < 10; tick++) {
+      state = advanceObservedTick(model, {
+        novelty: 0.0015,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        success: 0,
+        energy: 1,
+      });
+    }
+
+    assert.ok(state.boredom > before + 0.5);
+  } finally {
+    releaseModel(model);
+  }
+});
+
+test("genuine contextual novelty can recover boredom after a stagnant period", () => {
+  const model = makeModel();
+  try {
+    let state;
+    for (let tick = 0; tick < 18; tick++) {
+      state = advanceObservedTick(model, {
+        novelty: 0.0015,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        success: 0,
+        energy: 1,
+      });
+    }
+    const saturatedBoredom = state.boredom;
+    const depletedCuriosity = state.curiosity;
+
+    for (let tick = 0; tick < 3; tick++) {
+      state = advanceObservedTick(model, {
+        novelty: 0.30,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        success: 0.2,
+        energy: 1,
+      });
+    }
+
+    assert.ok(state.boredom < saturatedBoredom - 0.5);
+    assert.ok(state.curiosity > depletedCuriosity);
+  } finally {
+    releaseModel(model);
+  }
+});
+
+test("emotional-model output stays finite and bounded across measured novelty extremes", () => {
+  const model = makeModel();
+  try {
+    const samples = [
+      { novelty: 0, success: 0 },
+      { novelty: 0.0015, success: 0.2 },
+      { novelty: 0.15, success: 0.2 },
+      { novelty: 0.30, success: 0.2 },
+      { novelty: 1, success: 1 },
+    ];
+
+    for (const sample of samples) {
+      const state = advanceObservedTick(model, {
+        ...sample,
+        predictionError: 0,
+        vmStress: 0,
+        coherence: 0.98,
+        energy: 1,
+      });
+      for (const key of ["curiosity", "boredom", "stress", "coherence", "energy", "valence", "arousal", "dominance"]) {
+        assert.ok(Number.isFinite(state[key]), key + " must remain finite");
+      }
+      assert.ok(state.curiosity >= 0 && state.curiosity <= 1);
+      assert.ok(state.boredom >= 0 && state.boredom <= 1);
+    }
+  } finally {
+    releaseModel(model);
+  }
+});
