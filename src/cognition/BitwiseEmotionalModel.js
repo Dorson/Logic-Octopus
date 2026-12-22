@@ -93,13 +93,30 @@ export class BitwiseEmotionalModel {
   }
 
   /**
-   * Updates homeostatic emotional dynamics and continuous VAD phase space.
-   * verifiedProgress is intentionally not accepted as a caller-supplied metric;
-   * an opaque ledger validation record must be queued through the method above.
+   * Public affect update for ordinary metrics and tools. It has no access to the
+   * private verified-evidence pulse and cannot create or consume one.
    * @param {Object} metrics { novelty, predictionError, vmStress, coherence, success, energy, empathyDelta }
    * @returns {Object} Updated affective state snapshot
    */
   update(metrics = {}) {
+    return this.#updateWithProgress(metrics, 0);
+  }
+
+  /**
+   * Cognitive-cycle update. Only CognitionManager uses this path; the queued
+   * evidence pulse is private and is consumed exactly once by this call.
+   * @param {Object} metrics ordinary affect metrics
+   * @returns {Object} Updated affective state snapshot
+   */
+  updateFromCognition(metrics = {}) {
+    const verifiedProgress = this.#pendingVerifiedDriveGain;
+    this.#pendingVerifiedDriveGain = 0;
+    return this.#updateWithProgress(metrics, verifiedProgress);
+  }
+
+    // Consume a model-private, ledger-authenticated pulse only in the cognitive path.
+    // Ordinary public update(metrics) calls cannot consume or manufacture progress.
+  #updateWithProgress(metrics = {}, verifiedProgress = 0) {
     const now = Date.now();
     const dt = Math.min(1.0, Math.max(0.01, (now - this.lastTime) / 1000));
     this.lastTime = now;
@@ -109,10 +126,6 @@ export class BitwiseEmotionalModel {
     const vmStress = metrics.vmStress !== undefined ? metrics.vmStress : 0.0;
     const coherence = metrics.coherence !== undefined ? metrics.coherence : 0.8;
     const success = metrics.success !== undefined ? metrics.success : 0.0;
-    // Consume a model-private, ledger-authenticated pulse. Arbitrary tool/API
-    // metrics named "verifiedProgress" are deliberately ignored.
-    const verifiedProgress = this.#pendingVerifiedDriveGain;
-    this.#pendingVerifiedDriveGain = 0;
     const energy = metrics.energy !== undefined ? metrics.energy : this.energy;
 
     // 1. Update Continuous Affective Dimensions (Valence, Arousal, Dominance)
