@@ -350,6 +350,25 @@
             unrelatedWithoutMetadataRow?.compositeScore
       );
 
+      const originalTaskPriority = taskGoal.priority;
+      const originalGetCurrentGoal = manager.getCurrentGoal;
+      manager.getCurrentGoal = () => internalGoal;
+      taskGoal.priority = 0.05;
+      const lowPriorityRows = selector.evaluateCandidateInquiries([liveTaskCandidate, currentGoalCandidate]);
+      const lowPriorityBySeed = Object.fromEntries(lowPriorityRows.map(row => [row.seed, row]));
+      taskGoal.priority = 0.99;
+      const highPriorityRows = selector.evaluateCandidateInquiries([liveTaskCandidate, currentGoalCandidate]);
+      const highPriorityBySeed = Object.fromEntries(highPriorityRows.map(row => [row.seed, row]));
+      taskGoal.priority = originalTaskPriority;
+      manager.getCurrentGoal = originalGetCurrentGoal;
+      check(
+        "changing GoalManager task priority alone does not change semantic task-context relevance or selector score",
+        lowPriorityBySeed[liveTaskCandidate.seed].taskContextAlignment ===
+          highPriorityBySeed[liveTaskCandidate.seed].taskContextAlignment &&
+          lowPriorityBySeed[liveTaskCandidate.seed].compositeScore ===
+          highPriorityBySeed[liveTaskCandidate.seed].compositeScore
+      );
+
       const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
         ...candidate,
         taskId: null,
@@ -375,7 +394,6 @@
           noTaskMetadata["ticketed-user-task-anchor"].taskContextAlignment
       );
 
-      const originalGetCurrentGoal = manager.getCurrentGoal;
       manager.getCurrentGoal = () => taskGoal;
       secondTaskGoal.suspended = true;
       const taskContextRows = selector.evaluateCandidateInquiries([liveTaskCandidate, currentGoalCandidate]);
