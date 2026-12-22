@@ -6,7 +6,7 @@ import { CompositionalQAEngine } from "../src/cognition/CompositionalQAEngine.js
 import { BitwiseGrammarClassifier } from "../src/cognition/BitwiseGrammarClassifier.js";
 import { GraphManager } from "../src/memory/GraphManager.js";
 import { AgentCore } from "../src/agent/AgentCore.js";
-import { STRUCTURED_QUALIFIER_TYPE } from "../src/cognition/StructuredQualifier.js";
+import { classifyStructuredQualifier, STRUCTURED_QUALIFIER_TYPE } from "../src/cognition/StructuredQualifier.js";
 
 const originalSetInterval = globalThis.setInterval;
 globalThis.setInterval = (...args) => {
@@ -54,6 +54,57 @@ function prepareAgentCoreHarness(harness) {
   agent.userTaskLedger = { finishTurn: () => {} };
   return agent;
 }
+
+
+test("angular degree qualifiers are typed measurement units and never satisfy physical where queries", () => {
+  const h = createHarness();
+  try {
+    for (const value of ["degree", "degrees"]) {
+      assert.equal(
+        classifyStructuredQualifier(value, "in").type,
+        STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT,
+        `Expected ${value} to be recognized as an angular measurement unit.`,
+      );
+    }
+
+    const stored = h.knowledge.ingestStructuredAssertion(
+      "The zephyrite compass measures direction in degrees.",
+      0.8,
+    );
+    assert.equal(stored?.stored, true);
+    assert.equal(stored?.locatorType, STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT);
+
+    const subject = Array.from(h.graph.nodes.values()).find(
+      node => String(node.lbl || "").toLowerCase().trim() === "zephyrite compass"
+    );
+    assert.ok(subject, "the angular measurement subject should be stored");
+    const edgeIndex = subject.oRels.findIndex(
+      relation => relation === "measures_unit:direction"
+    );
+    assert.notEqual(edgeIndex, -1, "degrees must use the typed measurement-unit relation");
+    const qualifierNode = h.graph.nodes.get(subject.oIds[edgeIndex]);
+    assert.equal(
+      String(qualifierNode?.lbl || "").toLowerCase(),
+      "fact_locator:direction|degrees",
+    );
+
+    const unitRecall = h.knowledge.answerQuestionFromMemory(
+      "What does zephyrite compass measure?",
+    );
+    assert.equal(unitRecall?.measurementUnit, "degrees");
+    assert.match(unitRecall?.text || "", /degrees/i);
+
+    const where = h.knowledge.answerQuestionFromMemory(
+      "Where does zephyrite compass measure direction?",
+    );
+    assert.equal(where?.missingPhysicalLocation, true);
+    assert.match(where?.text || "", /No physical location is recorded/i);
+    assert.doesNotMatch(where?.text || "", /degrees/i);
+  } finally {
+    h.dialogue.destroy();
+    h.knowledge.destroy?.();
+  }
+});
 
 test("unit-only assertion remains recallable as a measurement but cannot answer a physical where question", () => {
   const h = createHarness();
