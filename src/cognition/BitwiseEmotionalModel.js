@@ -22,6 +22,9 @@ import { bus } from "../bus.js";
  *    Provides somatic congruence metrics (`evaluateSomaticCongruence`) and adaptive decision thresholds (`getBias`).
  */
 export class BitwiseEmotionalModel {
+  #pendingVerifiedDriveGain = 0;
+  #queuedEvidenceRecords = new WeakSet();
+
   constructor() {
     this.state = SDR.acquire(); // Emotional state SDR (256-bit somatic marker)
     
@@ -55,8 +58,45 @@ export class BitwiseEmotionalModel {
   }
 
   /**
+   * Queue one authenticated evidence-progress pulse for the next affect update.
+   * Raw numeric metrics cannot create or replay this signal.
+   * @param {object} evidenceValidation Opaque record issued by EpistemicEvidenceLedger
+   * @param {object} evidenceLedger The agent's authoritative evidence ledger
+   * @returns {boolean}
+   */
+  queueValidatedEvidenceProgress(evidenceValidation, evidenceLedger) {
+    if (
+      !evidenceValidation ||
+      typeof evidenceValidation !== "object" ||
+      !evidenceLedger ||
+      typeof evidenceLedger.isValidationRecord !== "function" ||
+      evidenceValidation.validated !== true ||
+      !Number.isFinite(evidenceValidation.evidenceGain) ||
+      evidenceValidation.evidenceGain <= 0 ||
+      this.#queuedEvidenceRecords.has(evidenceValidation)
+    ) {
+      return false;
+    }
+
+    let authenticated = false;
+    try {
+      authenticated = evidenceLedger.isValidationRecord(evidenceValidation) === true;
+    } catch {
+      authenticated = false;
+    }
+    if (!authenticated) return false;
+
+    this.#queuedEvidenceRecords.add(evidenceValidation);
+    const gain = Math.max(0, Math.min(1, evidenceValidation.evidenceGain));
+    this.#pendingVerifiedDriveGain = Math.min(1, this.#pendingVerifiedDriveGain + gain);
+    return true;
+  }
+
+  /**
    * Updates homeostatic emotional dynamics and continuous VAD phase space.
-   * @param {Object} metrics { novelty, predictionError, vmStress, coherence, success, verifiedProgress, energy, empathyDelta }
+   * verifiedProgress is intentionally not accepted as a caller-supplied metric;
+   * an opaque ledger validation record must be queued through the method above.
+   * @param {Object} metrics { novelty, predictionError, vmStress, coherence, success, energy, empathyDelta }
    * @returns {Object} Updated affective state snapshot
    */
   update(metrics = {}) {
@@ -69,11 +109,10 @@ export class BitwiseEmotionalModel {
     const vmStress = metrics.vmStress !== undefined ? metrics.vmStress : 0.0;
     const coherence = metrics.coherence !== undefined ? metrics.coherence : 0.8;
     const success = metrics.success !== undefined ? metrics.success : 0.0;
-    // This signal is supplied only by CognitionManager after an opaque,
-    // ledger-authenticated evidence receipt has been accepted exactly once.
-    const verifiedProgress = Number.isFinite(metrics.verifiedProgress)
-      ? Math.max(0, Math.min(1, metrics.verifiedProgress))
-      : 0;
+    // Consume a model-private, ledger-authenticated pulse. Arbitrary tool/API
+    // metrics named "verifiedProgress" are deliberately ignored.
+    const verifiedProgress = this.#pendingVerifiedDriveGain;
+    this.#pendingVerifiedDriveGain = 0;
     const energy = metrics.energy !== undefined ? metrics.energy : this.energy;
 
     // 1. Update Continuous Affective Dimensions (Valence, Arousal, Dominance)
