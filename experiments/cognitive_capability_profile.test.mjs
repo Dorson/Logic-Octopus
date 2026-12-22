@@ -545,6 +545,8 @@ test("manual capability workflow runs six exact five-minute paired trials with b
   assert.match(workflow, /Switch isolated preview ports to counterbalance baseline and candidate/);
   assert.match(workflow, /kill -- "-\$\(cat baseline-preview\.pgid\)"/);
   assert.match(workflow, /kill -- "-\$\(cat candidate-preview\.pgid\)"/);
+  assert.match(workflow, /Both preview ports are closed after stopping original server processes/);
+  assert.match(workflow, /Original preview process group still serving; refusing to reuse ports/);
   assert.match(workflow, /Preview ports are reversed: candidate on 4173, baseline on 4174/);
   assert.match(workflow, /PAGES_URL: http:\/\/127\.0\.0\.1:4173\//);
   assert.match(workflow, /PAGES_URL: http:\/\/127\.0\.0\.1:4174\//);
