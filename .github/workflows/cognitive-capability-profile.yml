@@ -223,7 +223,19 @@ jobs:
           set -euo pipefail
           kill -- "-$(cat baseline-preview.pgid)" || true
           kill -- "-$(cat candidate-preview.pgid)" || true
-          sleep 1
+          for attempt in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 && \
+               ! curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+              echo "Both preview ports are closed after stopping original server processes."
+              break
+            fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 || \
+             curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+            echo "Original preview process group still serving; refusing to reuse ports."
+            exit 1
+          fi
           setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4173 --strictPort > candidate-preview-reversed.log 2>&1 &
           echo $! > candidate-preview-reversed.pgid
           setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4174 --strictPort > baseline-preview-reversed.log 2>&1 &
