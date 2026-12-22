@@ -90,7 +90,7 @@ export class AutonomousThoughtSelector {
    * Candidate text or fields cannot create or override this record.
    *
    * @param {object} candidate
-   * @returns {Readonly<{candidateId:string,batchId:string,candidateIndex:number,source:string,producer:string,taskId:null}>|null}
+   * @returns {Readonly<{candidateId:string,batchId:string,candidateIndex:number,source:string,producer:string,taskId:string|null,taskIds:readonly string[],taskGoalId:string|null}>|null}
    */
   getCandidateProvenance(candidate) {
     if (!candidate || typeof candidate !== "object") return null;
@@ -187,8 +187,11 @@ export class AutonomousThoughtSelector {
     const activeGoalSDR = activeGoal?.sdr || null;
     // Do not double-count the currently selected explicit task: its alignment
     // is already represented by goalAlignment below.
-    const taskContextGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager)
-      .filter(goal => goal !== activeGoal);
+    const taskContextGoalsById = new Map(
+      getTrustedActiveUserTaskGoals(this.agent, goalManager)
+        .filter(goal => goal !== activeGoal)
+        .map(goal => [goal.id, goal])
+    );
 
     const evaluated = [];
 
@@ -336,18 +339,23 @@ export class AutonomousThoughtSelector {
         goalAlignment = 0.85;
       }
 
-      // 6b. Semantic fit to live, ledger-authenticated explicit user tasks.
-      // Similarity is a relevance signal only; it does not confer ownership,
-      // consent, truth, safety approval, or permission to interrupt.
+      // 6b. Fit to the exact live user-task goal that produced this candidate.
+      // Only this selector's private WeakMap provenance can identify that goal;
+      // candidate text or caller-supplied taskId/taskGoalId fields are ignored.
+      // The score is a relevance signal only, never ownership or action authority.
       let taskContextAlignment = 0;
-      for (const taskGoal of taskContextGoals) {
-        try {
-          const similarity = Bitwise.cosine(candSDR.b, taskGoal.sdr.b);
-          if (Number.isFinite(similarity) && similarity > taskContextAlignment) {
-            taskContextAlignment = similarity;
+      const candidateProvenance = this.#candidateProvenance.get(cand) || null;
+      if (candidateProvenance?.producer === "LIVE_USER_TASK" &&
+          Array.isArray(candidateProvenance.taskIds) &&
+          candidateProvenance.taskIds.length > 0) {
+        const taskGoal = taskContextGoalsById.get(candidateProvenance.taskGoalId);
+        if (taskGoal?.sdr?.b) {
+          try {
+            const similarity = Bitwise.cosine(candSDR.b, taskGoal.sdr.b);
+            if (Number.isFinite(similarity)) taskContextAlignment = similarity;
+          } catch {
+            // A malformed/stale anchor contributes no task-context score.
           }
-        } catch {
-          // A malformed/stale anchor contributes no task-context score.
         }
       }
 
@@ -467,6 +475,7 @@ export class AutonomousThoughtSelector {
           // Multiple owners remain ambiguous rather than choosing an arbitrary task.
           taskId: taskProvenance.taskId,
           taskIds: Object.freeze(taskIds),
+          taskGoalId: taskGoal && typeof taskGoal.id === "string" ? taskGoal.id : null,
         }));
         candidates.push(cand);
       }
