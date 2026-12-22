@@ -12,6 +12,7 @@
     import { UserTaskLedger } from "/src/cognition/UserTaskLedger.js";
     import { GoalManager } from "/src/cognition/GoalManager.js";
     import { AutonomousThoughtSelector } from "/src/cognition/AutonomousThoughtSelector.js";
+    import { SDR } from "/src/core/structs.js";
 
     const failures = [];
     const checks = [];
@@ -267,7 +268,7 @@
       if (manager) {
         for (const goal of manager.goals) {
           if (goal?.sdr) {
-            try { (await import("/src/core/structs.js")).SDR.release(goal.sdr); } catch {}
+            try { SDR.release(goal.sdr); } catch {}
           }
         }
         manager.goals.length = 0;
