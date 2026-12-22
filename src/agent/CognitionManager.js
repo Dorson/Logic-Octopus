@@ -307,7 +307,7 @@ export class CognitionManager {
 
     // Step 119: Update Bitwise Emotional Model using real-time dynamic metaprocess metrics
     const mpMetrics = a.metaprocess ? a.metaprocess.metrics : null;
-    const emotionalState = a.emotions.update({
+    const emotionalState = a.emotions.updateFromCognition({
       novelty: mpMetrics ? mpMetrics.novelty : (a.curiosity > 0.5 ? 0.2 : 0.05),
       predictionError: mpMetrics ? mpMetrics.surprise : (VM.stress > 0.5 ? 0.3 : 0.1),
       vmStress: VM.stress,
