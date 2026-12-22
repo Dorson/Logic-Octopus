@@ -2,7 +2,7 @@
 
 ## Current workflow topology
 
-The repository currently has **nine workflow definitions**. Their triggers are intentionally different; not every workflow runs for every pull request.
+The repository currently has **eleven workflow definitions**. Their triggers are intentionally different; not every workflow runs for every pull request.
 
 ### Pull-request workflows (path-filtered)
 
@@ -13,11 +13,13 @@ The repository currently has **nine workflow definitions**. Their triggers are i
 5. **Proactive action admission backoff browser verification** (`proactive-action-backoff-browser.yml`): targeted action/goal-admission changes, compared on pinned production builds.
 6. **Structured memory typed locator browser verification** (`structured-memory-locator-browser.yml`): targeted structured-memory and qualifier changes, compared on pinned production builds.
 7. **Swarm dashboard wiring browser verification** (`swarm-dashboard-browser.yml`): targeted Swarm/Process Monitor changes, exercised in production Chromium.
+8. **Primary selector task-context diagnostic** (`selector-task-context-diagnostic.yml`): targeted PR Chromium diagnostic when selector, UserTaskLedger, GoalManager, thought-chain call path, or its harness changes. It exercises real selector scoring and task ownership in a deterministic fixture. A passing result means the current gap was reproduced; it is not evidence that a production correction has been integrated.
 
 ### Main-branch and manual workflows
 
-8. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` and by manual dispatch. It validates the production bundle, Pages deployment/assets, browser smoke behavior, and a read-only live cognitive-feed audit.
-9. **Sequential selector/fact-locator A/B reference suite** (`fact-locator-pairing.yml`): manual-only, resource-intensive browser experiments and dependency-parity checks. It is a reference/investigation workflow, not an automatic check for every PR.
+9. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` and by manual dispatch. It validates the production bundle, Pages deployment/assets, browser smoke behavior, and a read-only live cognitive-feed audit.
+10. **Sequential selector/fact-locator A/B reference suite** (`fact-locator-pairing.yml`): manual-only, resource-intensive browser experiments and dependency-parity checks. It is a reference/investigation workflow, not an automatic check for every PR.
+11. **Repeated cognitive capability profile A/A and A/B** (`cognitive-capability-profile.yml`): manual-only, resource-intensive twelve-session production-build experiment (six matched pairs). It counterbalances baseline/candidate preview ports: each arm runs three pairs on port 4173 and three on port 4174. Exact baseline/candidate SHAs and cognitive test modes must be pinned; execute it from a dedicated test branch, never from `main`.
 
 Path filters are deliberate efficiency controls, but they create an obligation to inspect the changed-file list and ensure the relevant workflow actually triggered. A missing workflow is not a pass. When a source change adds a new path or subsystem, update the corresponding path filters and verify the workflow on a PR that touches those paths.
 
