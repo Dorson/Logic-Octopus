@@ -776,6 +776,7 @@ test("CognitionManager curiosity-gap writer pulses only after GoalManager admiss
   const admitted = [];
   const goalManager = {
     goals: [],
+    getCurrentGoal: () => null,
     addGoal(description, priority, metadata) {
       admitted.push({ description, priority, metadata });
       this.goals.push({ desc: description });
@@ -817,6 +818,7 @@ test("CognitionManager curiosity-gap writer pulses only after GoalManager admiss
     rejected.agent.graph.activeNodeSet = new Set([rejectedNode.id]);
     rejected.agent.metaprocess.goalManager = {
       goals: [],
+      getCurrentGoal: () => null,
       addGoal: () => Promise.resolve(null),
     };
     rejectedCognition._getCuriosityGapContextSimilarity = () => 0.9;
