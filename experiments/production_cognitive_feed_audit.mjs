@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { assessAffectiveDriveParity } from "./affective_drive_parity_contract.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
@@ -718,6 +719,7 @@ try {
 
   const lastSample = liveFeed.scalarSeries.at(-1) || {};
   const firstSample = liveFeed.scalarSeries[0] || {};
+  const affectiveDriveParity = assessAffectiveDriveParity(liveFeed.scalarSeries);
   const gates = {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
@@ -759,6 +761,7 @@ try {
       liveFeed.adjacencyIntegrity?.asymmetricUndirectedArcCount === 0 &&
       liveFeed.adjacencyIntegrity?.undirectedSelfLoopCount === 0 &&
       Number.isSafeInteger(liveFeed.adjacencyIntegrity?.logicalUndirectedEdges),
+    affectiveDriveStateSynchronized: affectiveDriveParity.passed,
     automatedActionCounterConsistent: liveFeed.scalarSeries.length > 0 &&
       liveFeed.scalarSeries.every((sample) => {
         const agentCount = sample.actionCounterDiagnostics?.agentAutoActCount;
@@ -792,6 +795,7 @@ try {
     requestFailures,
     badResponses,
     gates,
+    affectiveDriveParity,
     observationMode: "read-only-multichannel",
     liveFeed,
     deltas: {

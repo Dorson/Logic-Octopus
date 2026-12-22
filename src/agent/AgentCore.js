@@ -42,6 +42,7 @@ import { VFS } from "../vfs.js";
 import { bus } from "../bus.js";
 import { MetaprocessController } from "../cognition/MetaprocessManager.js";
 import { BitwiseEmotionalModel } from "../cognition/BitwiseEmotionalModel.js";
+import { bindAffectiveDriveScalars } from "./DriveStateBinding.js";
 import { DialogueManager } from "../cognition/DialogueManager.js";
 import { AnalogyEngine } from "../cognition/AnalogyEngine.js";
 import { Autobiographer } from "../cognition/Autobiographer.js";
@@ -679,10 +680,13 @@ export class AgentCore {
     this.isIngesting = false;
     this.ctxWindow = [];
     this.ctxSDR = SDR.acquire();
-    this.curiosity = 0.8;
+    // Preserve the model's initial SDR projection while aligning the initial
+    // scalar values; subsequent legacy writes use the synchronized setter.
+    this.emotions.curiosity = 0.8;
+    this.emotions.boredom = 0;
+    bindAffectiveDriveScalars(this);
     this.coherence = 0.5;
     this.preservation = 0;
-    this.boredom = 0;
     // Keep passive sensory telemetry bounded and prevent overlapping sweeps.
     this._sensorySweepInFlight = false;
     this._lastSensorySweepAt = 0;

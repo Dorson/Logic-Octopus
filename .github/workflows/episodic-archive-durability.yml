@@ -5,6 +5,13 @@ on:
     branches: [main]
     paths:
       - "src/agent/AgentCore.js"
+      - "src/agent/DriveStateBinding.js"
+      - "src/cognition/BitwiseEmotionalModel.js"
+      - "experiments/affective_drive_parity_contract.mjs"
+      - "experiments/affective_drive_parity_contract.test.mjs"
+      - "experiments/affective_drive_state_binding.test.mjs"
+      - "experiments/production_cognitive_feed_audit.mjs"
+      - "experiments/production_cognitive_feed_audit.test.mjs"
       - "src/agent/CognitionManager.js"
       - "src/intel/MemoryOrchestrator.js"
       - "src/intel/reflectionAdmission.js"
