@@ -3157,7 +3157,7 @@ Independent Evidence Validated: NO
 Validation Receipt Issued: NO
 Shared Knowledge Graph Mutated: NO`;
     },
-    "Runs a model-only Pearl do-calculus simulation by clamping an internal variable and propagating a prediction through the in-memory causal graph. It does not apply a treatment to an external system or measure a real post-intervention outcome. It does not independently validate real-world causal truth, mutate the shared knowledge graph, or mint a validation receipt.",
+    "Runs a model-only Pearl do-calculus simulation by clamping an internal variable and propagating a prediction through the in-memory causal graph. It does not apply a treatment to an external system or measure a real post-intervention outcome. It does not independently validate real-world causal truth or mutate the shared knowledge graph. It does not mint a validation receipt.",
   );
 
   forge._nat(
