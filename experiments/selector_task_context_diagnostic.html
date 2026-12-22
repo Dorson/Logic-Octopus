@@ -35,6 +35,8 @@
     let selector = null;
     let manager = null;
     let report = null;
+    let ownedGoalObjects = [];
+    const temporaryCandidateSDRs = [];
 
     try {
       await SDR.initWasm();
@@ -68,6 +70,7 @@
       );
       const taskGoal = manager.goals.find(goal => goal.id === taskGoalId);
       assert(taskGoal, "GoalManager did not retain the ticketed user task");
+      ownedGoalObjects = [...manager.goals];
       assert(ledger.finishTurn(taskTicket, manager.goals), "user-task ticket did not finish");
 
       // A duplicate ingress turn shares the exact existing goal. The ledger must
@@ -88,6 +91,7 @@
       );
       const secondTaskGoal = manager.goals.find(goal => goal.id === secondTaskGoalId);
       assert(secondTaskGoal, "GoalManager did not retain the second distinct user task");
+      ownedGoalObjects = [...manager.goals];
       assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second distinct user-task ticket did not finish");
 
       const secondTaskOwnership = ledger.getTaskProvenanceForGoal(secondTaskGoal, manager.goals);
@@ -100,6 +104,7 @@
       );
       const internalGoal = manager.goals.find(goal => goal.id === internalGoalId);
       assert(internalGoal, "GoalManager did not retain the internal goal");
+      ownedGoalObjects = [...manager.goals];
 
       const taskOwnership = ledger.getTaskProvenanceForGoal(taskGoal, manager.goals);
       const currentGoal = manager.getCurrentGoal();
@@ -158,6 +163,9 @@
         ? selector.getCandidateProvenance(suggestionCandidate)
         : null;
       const gatheredRows = selector.evaluateCandidateInquiries(candidates);
+      for (const row of gatheredRows) {
+        if (row?.isTempSDR && row.sdr) temporaryCandidateSDRs.push(row.sdr);
+      }
       const gatheredBySeed = Object.fromEntries(gatheredRows.map(row => [row.seed, row]));
       const trustedTaskRow = liveTaskCandidate ? gatheredBySeed[liveTaskCandidate.seed] : null;
       const secondTaskRow = secondLiveTaskCandidate ? gatheredBySeed[secondLiveTaskCandidate.seed] : null;
@@ -211,6 +219,9 @@
       selectorWithoutLedger.temporalEngine = { detectEpistemicBoundaryGaps: () => [] };
       const noLedgerCandidates = selectorWithoutLedger.gatherCandidateInquiries({});
       const noLedgerRows = selectorWithoutLedger.evaluateCandidateInquiries(noLedgerCandidates);
+      for (const row of noLedgerRows) {
+        if (row?.isTempSDR && row.sdr) temporaryCandidateSDRs.push(row.sdr);
+      }
       check(
         "without a UserTaskLedger, no user-task candidate or task-context bonus is created",
         !noLedgerCandidates.some(candidate =>
@@ -417,8 +428,11 @@
       };
     } finally {
       if (selector) selector.destroy();
+      for (const sdr of temporaryCandidateSDRs) {
+        try { SDR.release(sdr); } catch {}
+      }
       if (manager) {
-        for (const goal of manager.goals) {
+        for (const goal of ownedGoalObjects) {
           if (goal?.sdr) {
             try { SDR.release(goal.sdr); } catch {}
           }
