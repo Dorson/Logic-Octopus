@@ -230,9 +230,18 @@ async function runArm(browser, arm, url, trialId) {
       let evaluatedRows = [];
       const originalEvaluate = selector.evaluateCandidateInquiries.bind(selector);
       selector.evaluateCandidateInquiries = function(candidates, contextSDR) {
+        // The selector stores trusted provenance against the original generated
+        // candidate object in a private WeakMap. Capture it before evaluation
+        // creates scored row copies, then correlate by the unique candidate seed.
+        const provenanceBySeed = new Map(
+          candidates.map(candidate => [
+            String(candidate?.seed || candidate?.concept || candidate?.text || "").trim(),
+            selector.getCandidateProvenance(candidate),
+          ])
+        );
         const rows = originalEvaluate(candidates, contextSDR);
         evaluatedRows = rows.map(row => {
-          const provenance = selector.getCandidateProvenance(row);
+          const provenance = provenanceBySeed.get(String(row.seed || "").trim()) || null;
           let semanticTaskSimilarity = null;
           try {
             semanticTaskSimilarity = taskGoal.sdr?.cosine?.(row.sdr) ?? null;
