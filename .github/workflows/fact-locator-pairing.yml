@@ -1,4 +1,4 @@
-name: Reference: Sequential selector and fact-locator browser A/B
+name: "Reference: Sequential selector and fact-locator browser A/B"
 on:
   workflow_dispatch:
 concurrency:
