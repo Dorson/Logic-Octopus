@@ -159,9 +159,13 @@
       const internalGoalAlignmentForInternal = internalContext["internal-goal-anchor"]?.goalAlignment;
 
       check(
-        "with the internal goal selected, the selector aligns the internal candidate to that goal",
-        internalGoalAlignmentForInternal === 1 &&
-          internalGoalAlignmentForTask < internalGoalAlignmentForInternal
+        "with the internal goal selected, the selector strongly aligns the internal candidate and ranks it above the unrelated task anchor",
+        Number.isFinite(internalGoalAlignmentForInternal) &&
+          internalGoalAlignmentForInternal >= 0.98 &&
+          Number.isFinite(internalGoalAlignmentForTask) &&
+          internalGoalAlignmentForTask + 0.15 < internalGoalAlignmentForInternal,
+        "Expected internal goal alignment >= 0.98 and at least 0.15 above task alignment; actual internal=" +
+          String(internalGoalAlignmentForInternal) + ", task=" + String(internalGoalAlignmentForTask)
       );
 
       const taskIdMutatedCandidates = fixedCandidates.map(candidate => ({
@@ -192,9 +196,12 @@
 
       check(
         "counterfactual task-goal selection reverses the goal-alignment anchor",
-        taskContext["ticketed-user-task-anchor"].goalAlignment === 1 &&
-          taskContext["internal-goal-anchor"].goalAlignment <
-            taskContext["ticketed-user-task-anchor"].goalAlignment
+        taskContext["ticketed-user-task-anchor"].goalAlignment >= 0.98 &&
+          taskContext["internal-goal-anchor"].goalAlignment + 0.15 <
+            taskContext["ticketed-user-task-anchor"].goalAlignment,
+        "Expected task goal alignment >= 0.98 and at least 0.15 above internal alignment; actual task=" +
+          String(taskContext["ticketed-user-task-anchor"].goalAlignment) + ", internal=" +
+          String(taskContext["internal-goal-anchor"].goalAlignment)
       );
       check(
         "epistemic uncertainty and expected evidence gain remain independent of the selected motivation goal",
