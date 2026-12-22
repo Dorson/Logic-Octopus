@@ -438,10 +438,11 @@ test("profile separates observable capability dimensions and labels selector val
 });
 
 test("live Dialogue report and existing reflection A/B workflow record exact source SHA and trial identity", async () => {
-  const [runner, comparator, workflow] = await Promise.all([
+  const [runner, comparator, workflow, profile] = await Promise.all([
     readFile(new URL("./live_cognitive_output_test.mjs", import.meta.url), "utf8"),
     readFile(new URL("./compare_reflection_gate_ab.mjs", import.meta.url), "utf8"),
     readFile(new URL("../.github/workflows/episodic-archive-durability.yml", import.meta.url), "utf8"),
+    readFile(new URL("./cognitive_capability_profile.mjs", import.meta.url), "utf8"),
   ]);
   assert.match(runner, /sourceSha:\s*process\.env\.COGNITIVE_SOURCE_SHA/);
   assert.match(runner, /trialId:\s*process\.env\.COGNITIVE_TRIAL_ID/);
@@ -449,8 +450,8 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(runner, /EXPECTED_PROMPT_SET_SHA256/);
   assert.match(runner, /promptSetSha256/);
   assert.match(runner, /promptSetVersion: PROMPT_SET_VERSION/);
-  assert.match(comparator, /CANONICAL_PROMPT_SET_VERSION/);
-  assert.match(comparator, /CANONICAL_PROMPT_SET_SHA256/);
+  assert.match(profile, /CANONICAL_PROMPT_SET_VERSION/);
+  assert.match(profile, /CANONICAL_PROMPT_SET_SHA256/);
   assert.match(runner, /browserVersion:\s*browser\.version\(\)/);
   assert.match(runner, /COGNITIVE_DEPENDENCY_LOCK_SHA256/);
   assert.match(comparator, /baseline\.sourceSha/);
