@@ -8,6 +8,8 @@ import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js
 import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import { WorkingMemory } from "../src/memory/WorkingMemory.js";
 import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
+import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
+import { ToolForge } from "../src/ToolForge.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -334,6 +336,46 @@ test("CognitiveGovernor state reset clamps the shared drive and selector sees th
     assert.equal(selected[0].curiosityDrive, 0.3);
     SDR.release(selected[0].sdr);
   } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("successful KnowledgeManager forage satiates the shared curiosity drive", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.6, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalUse = ToolForge.use;
+  let callCount = 0;
+  let requestedConcept = null;
+
+  agent.ingest = () => {};
+  const manager = Object.create(KnowledgeManager.prototype);
+  manager.agent = agent;
+  ToolForge.use = async (tool, concept) => {
+    callCount += 1;
+    requestedConcept = concept;
+    return "A successful web-search result with sourced explanatory evidence about the concept.";
+  };
+
+  try {
+    manager.autonomousWebForage("quantization");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(callCount, 1);
+    assert.equal(requestedConcept, "quantization");
+    assert.ok(Math.abs(agent.curiosity - 0.4) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.coherence, 0.9);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "forage satiation candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, agent.curiosity);
+    SDR.release(selected[0].sdr);
+  } finally {
+    ToolForge.use = originalUse;
     selector.destroy();
     emotions.destroy();
   }
