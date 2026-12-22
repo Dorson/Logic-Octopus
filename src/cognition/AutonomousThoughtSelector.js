@@ -146,7 +146,7 @@ export class AutonomousThoughtSelector {
       evidenceGain: 1.45,       // High weight on actual information gain / entropy drop
       verificationYield: 1.20,  // Reward patterns that reliably yield verified truths
       goalAlignment: 0.75,      // Synergy with the currently selected operational goal
-      taskContextAlignment: 0.90, // Separate relevance anchor for ledger-verified live user tasks
+      taskContextAlignment: 0.90, // Semantic fit to ledger-verified live user-task context
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
       complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
@@ -800,7 +800,7 @@ export class AutonomousThoughtSelector {
 
     bus.emit("SYS_LOG", {
       type: "THK_SELECT",
-      msg: `[Autonomous Thought Selector] Selected worthwhile inquiry (EFE: ${mdlComp.efe.toFixed(2)}, MDL Red: ${mdlComp.compressionRatioPct.toFixed(1)}%): "${finalizedSeed}" [${topCandidate.type}] (Task fit: ${topCandidate.taskContextAlignment.toFixed(2)}, Expected Evidence Gain: ${topCandidate.expectedEvidenceGain.toFixed(2)}, Score: ${topCandidate.compositeScore.toFixed(2)}).`
+      msg: `[Autonomous Thought Selector] Selected worthwhile inquiry (EFE: ${mdlComp.efe.toFixed(2)}, MDL Red: ${mdlComp.compressionRatioPct.toFixed(1)}%): "${finalizedSeed}" [${topCandidate.type}] (Goal fit: ${topCandidate.goalAlignment.toFixed(2)}, additional task-context fit: ${topCandidate.taskContextAlignment.toFixed(2)}, Expected Evidence Gain: ${topCandidate.expectedEvidenceGain.toFixed(2)}, Score: ${topCandidate.compositeScore.toFixed(2)}).`
     });
 
     return {
