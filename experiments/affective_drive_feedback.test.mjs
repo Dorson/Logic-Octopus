@@ -31,9 +31,12 @@ test("one ledger-authenticated progress pulse changes primary drives without bei
   const stagnant = makeModel();
   const progressing = makeModel();
   const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
+  const forgedRecord = Object.freeze({ validated: true, evidenceGain: 1 });
   const ledger = { isValidationRecord: value => value === receipt };
 
   try {
+    assert.equal(progressing.queueValidatedEvidenceProgress(forgedRecord, ledger), false,
+      "a caller-created object cannot manufacture a validation record");
     assert.equal(progressing.queueValidatedEvidenceProgress(receipt, ledger), true);
     assert.equal(progressing.queueValidatedEvidenceProgress(receipt, ledger), false,
       "the same receipt cannot queue a second pulse");
