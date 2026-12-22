@@ -1,4 +1,4 @@
-name: Cognitive observer capture completeness (isolated test branch)
+name: Cognitive observer capture completeness (isolated test branch) # pinned-harness-SHA and copy-source validation
 
 on:
   push:
@@ -8,6 +8,8 @@ on:
       - experiments/live_cognitive_output_test.mjs
       - experiments/cognitive_capability_profile.mjs
       - experiments/cognitive_capability_profile.test.mjs
+      - experiments/compare_cognitive_capability_profile.mjs
+      - .github/workflows/cognitive-capability-profile.yml
       - .github/workflows/cognitive-observer-capture-gate.yml
 
 permissions:
