@@ -1,5 +1,5 @@
 name: Sequential PR quality gate
-# Isolated test-branch push trigger runs the latest affective writer characterization fixture (ponder decay path).
+# Isolated test-branch push trigger runs the latest affective writer characterization fixture (async proposal outcomes).
 
 on:
   pull_request:
