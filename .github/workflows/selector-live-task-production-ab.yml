@@ -1,0 +1,92 @@
+name: Selector live-task production-build A/B
+
+on:
+  push:
+    branches:
+      - test/selector-live-task-production-ab-20261222
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selector-live-task-production-ab-20261222
+  cancel-in-progress: false
+
+jobs:
+  selector-live-task-production-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      BASELINE_SHA: e8dafaae2304ad4a2ae1dff0da5bef0ee7f6a678
+      CANDIDATE_SHA: 9718a398399694de186d3af6b6cd5b2b9075bfe9
+      BASELINE_DIR: baseline
+      CANDIDATE_DIR: candidate
+      SELECTOR_LIVE_TASK_TIMEOUT_MS: "120000"
+    steps:
+      - name: Checkout isolated experiment runner branch
+        uses: actions/checkout@v7.0.1
+
+      - name: Checkout exact main baseline
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+
+      - name: Checkout exact selector candidate
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install exact baseline dependencies
+        timeout-minutes: 6
+        run: npm ci --prefix baseline --no-audit --no-fund
+
+      - name: Install exact candidate dependencies
+        timeout-minutes: 6
+        run: npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Require identical locked dependency trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_LOCK="$(sha256sum baseline/package-lock.json | cut -d' ' -f1)"
+          CANDIDATE_LOCK="$(sha256sum candidate/package-lock.json | cut -d' ' -f1)"
+          echo "Baseline package-lock SHA256: $BASELINE_LOCK"
+          echo "Candidate package-lock SHA256: $CANDIDATE_LOCK"
+          test "$BASELINE_LOCK" = "$CANDIDATE_LOCK"
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 8
+        run: npm --prefix baseline run build
+
+      - name: Build exact candidate production bundle
+        timeout-minutes: 8
+        run: npm --prefix candidate run build
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Run four matched task-ingress selector pairs on exact production builds
+        timeout-minutes: 18
+        run: node experiments/selector_live_task_production_ab.mjs
+
+      - name: Upload full task-ingress and selector A/B report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: selector-live-task-production-ab
+          path: artifacts/selector-live-task/production-ab.json
+          if-no-files-found: warn
+          retention-days: 30
