@@ -180,8 +180,19 @@ async function captureAbductionEvents(callback) {
   }
 }
 
-function createMemoirFixture() {
-  const manager = new LivingMemoirManager(null);
+function createMemoirFixture({ authorized = false } = {}) {
+  const validationRecord = Object.freeze({ opaqueTestReceipt: Symbol("causal-intervention") });
+  const manager = new LivingMemoirManager({
+    causalInterventionVerifier: {
+      async isValidatedIntervention(record, scope) {
+        return authorized &&
+          record === validationRecord &&
+          scope?.treatment === TREATMENT &&
+          scope?.outcome === OUTCOME &&
+          scope?.confounder === CONFOUNDER;
+      }
+    }
+  });
   manager.data = {
     chapters: {
       WORLD_MODELS: {
@@ -195,7 +206,7 @@ function createMemoirFixture() {
     totalRevisions: 0,
     lastUpdated: null
   };
-  return manager;
+  return { manager, validationRecord };
 }
 
 test("premise-only confounder remains an unverified hypothesis and does not rewire the graph", async () => {
@@ -446,8 +457,42 @@ test("unvalidated CAUSAL_LOGIC steps cannot be promoted to PROVEN by internal en
   assert.equal(result.revisedSteps[0].polarity, "[NEUTRAL]");
 });
 
+
+test("World Models writer refuses unvalidated candidates and rejects replayed causal-intervention receipts", async () => {
+  const fixture = createMemoirFixture({ authorized: false });
+  const originalWrite = VFS.write;
+  let writes = 0;
+  let theoryEvents = 0;
+  const unsubscribe = bus.on("SYS_LOG", event => {
+    if (event?.type === "THEORY_REVISED") theoryEvents += 1;
+  });
+  VFS.write = async () => {
+    writes += 1;
+    return true;
+  };
+
+  try {
+    const noReceipt = await fixture.manager.recordScientificRevision(
+      TREATMENT, OUTCOME, CONFOUNDER, "Unverified candidate."
+    );
+    const rejectedReceipt = await fixture.manager.recordScientificRevision(
+      TREATMENT, OUTCOME, CONFOUNDER, "Unverified candidate.", fixture.validationRecord
+    );
+
+    assert.equal(noReceipt, false);
+    assert.equal(rejectedReceipt, false);
+    assert.equal(writes, 0);
+    assert.equal(fixture.manager.data.chapters.WORLD_MODELS.entries.length, 0);
+    assert.equal(fixture.manager.data.chapters.WORLD_MODELS.revisionCount, 0);
+    assert.equal(theoryEvents, 0);
+  } finally {
+    VFS.write = originalWrite;
+    unsubscribe();
+  }
+});
+
 test("World Models revision rolls back when canonical JSON persistence fails", async () => {
-  const manager = createMemoirFixture();
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
   const originalWrite = VFS.write;
   const writeAttempts = [];
   const events = [];
@@ -462,7 +507,8 @@ test("World Models revision rolls back when canonical JSON persistence fails", a
       TREATMENT,
       OUTCOME,
       CONFOUNDER,
-      "Validated test-only scientific revision."
+      "Validated test-only scientific revision.",
+      validationRecord
     );
 
     assert.equal(result, false);
@@ -479,7 +525,7 @@ test("World Models revision rolls back when canonical JSON persistence fails", a
 });
 
 test("World Models revision remains durable when only the Markdown projection fails", async () => {
-  const manager = createMemoirFixture();
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
   const originalWrite = VFS.write;
   const writeAttempts = [];
   const events = [];
@@ -499,7 +545,8 @@ test("World Models revision remains durable when only the Markdown projection fa
       TREATMENT,
       OUTCOME,
       CONFOUNDER,
-      "Validated test-only scientific revision."
+      "Validated test-only scientific revision.",
+      validationRecord
     );
 
     assert.equal(result, true);
@@ -512,6 +559,16 @@ test("World Models revision remains durable when only the Markdown projection fa
     assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
     assert.equal(events.some(event => event?.type === "THEORY_REVISED"), true);
     assert.equal(events.some(event => event?.type === "ERR"), true);
+    const repeated = await manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "Same validated receipt must not replay.",
+      validationRecord
+    );
+    assert.equal(repeated, false);
+    assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 1);
+    assert.equal(manager.data.totalRevisions, 1);
   } finally {
     VFS.write = originalWrite;
     unsubscribe();
