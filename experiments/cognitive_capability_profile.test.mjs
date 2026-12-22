@@ -293,6 +293,7 @@ test("legacy-mode baseline reports require legacy QA checks while candidate repo
     sourceSha: "base-sha",
     trialId: "trial-" + (index + 1),
     selectedBestScoringCandidateRate: [0.8, 0.81, 0.79][index],
+    bootTimeMs: [800, 810, 790][index],
     expectedNarrativeQASkip: false,
     expectedReflectionGate: false,
   }));
