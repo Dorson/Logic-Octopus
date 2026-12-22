@@ -16,7 +16,7 @@ import { BitIntel } from "../src/BitIntel.js";
 import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
 import { BitwiseSemanticCloud } from "../src/intel/BitwiseSemanticCloud.js";
 import { VFS } from "../src/vfs.js";
-import { Sys } from "../src/core/utils.js";
+import { Sys, Bitwise } from "../src/core/utils.js";
 import { DB } from "../src/memory.js";
 import { DataIngestor } from "../src/DataIngestor.js";
 import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
@@ -838,6 +838,149 @@ test("CognitionManager curiosity-gap writer pulses only after GoalManager admiss
     rejected.emotions.destroy();
   } finally {
     NaturalLanguageSynthesizer._isValidNominalConcept = originalNominalCheck;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager hypothesis transitivity writer applies its curiosity pulse", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = { id: "n1", lbl: "photosynthesis", blf: 0.8, oIds: ["pivot"], sdr: SDR.simHash("photosynthesis") };
+  const n2 = { id: "n2", lbl: "chlorophyll", blf: 0.8, oIds: [], sdr: SDR.simHash("chlorophyll") };
+  const pivot = { id: "pivot", lbl: "plant biology", blf: 0.8, oIds: ["n1", "n2"], sdr: SDR.simHash("plant biology") };
+  n1.sdr.hybridSimilarity = () => 0.1; // deterministic fallback to the only candidate
+  n1.sdr.tversky = () => 0;
+  n1.sdr.blendMut = () => {};
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.shifts = 0;
+  const logic = {
+    deduce: () => "Cannot deduce",
+    addPremise: () => {},
+  };
+  agent.reasoning = { logicEngine: logic };
+  const cognition = makeCognitionManager(agent);
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => {
+    output.fill(0);
+    output[0] = 0xffffffff;
+    output[1] = 0xffffffff;
+    output[2] = 0xffffffff; // 96/256 = 0.375 transitivity density
+  };
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  try {
+    cognition._generateHypothesis();
+
+    assert.ok(Math.abs(agent.curiosity - 0.55) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "hypothesis transitivity candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.55);
+    SDR.release(selected[0].sdr);
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("CognitionManager proven-hypothesis fallback writes one curiosity pulse without interplay engine", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = { id: "n1", lbl: "photosynthesis", blf: 0.8, oIds: ["pivot"], sdr: SDR.simHash("photosynthesis") };
+  const n2 = { id: "n2", lbl: "chlorophyll", blf: 0.8, oIds: [], sdr: SDR.simHash("chlorophyll") };
+  const pivot = { id: "pivot", lbl: "plant biology", blf: 0.8, oIds: ["n1", "n2"], sdr: SDR.simHash("plant biology") };
+  n1.sdr.hybridSimilarity = () => 0.1;
+  n1.sdr.tversky = () => 0;
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.shifts = 0;
+  let premiseCount = 0;
+  agent.reasoning = {
+    logicEngine: {
+      deduce: () => "A proof was derived with certainty from the supplied premises.",
+      addPremise: () => { premiseCount += 1; },
+    },
+  };
+  const cognition = makeCognitionManager(agent);
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  try {
+    cognition._generateHypothesis();
+
+    assert.equal(premiseCount, 1);
+    assert.equal(agent.shifts, 1);
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "proven hypothesis candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
     selector.destroy();
     emotions.destroy();
   }
