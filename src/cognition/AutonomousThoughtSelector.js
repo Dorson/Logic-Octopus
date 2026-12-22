@@ -9,6 +9,63 @@ const VALIDATED_OUTCOME_STATUSES = new Set([
   "PROVEN", "VERIFIED", "REVISED", "TENSION_RESOLVED", "DISPROVEN"
 ]);
 
+const MAX_ACTIVE_USER_TASK_GOAL_ANCHORS = 32;
+
+/**
+ * Return only ready explicit-task goals that still have an exact, live ledger
+ * association with this GoalManager snapshot. The goal flag alone is not trust.
+ * @param {object} agent
+ * @param {object} goalManager
+ * @returns {Array<object>}
+ */
+function getTrustedActiveUserTaskGoals(agent, goalManager) {
+  const activeGoals = Array.isArray(goalManager?.goals) ? goalManager.goals : null;
+  const ledger = agent?.userTaskLedger;
+  if (!activeGoals || !ledger ||
+      typeof ledger.sweep !== "function" ||
+      typeof ledger.getTaskProvenanceForGoal !== "function") {
+    return [];
+  }
+
+  try {
+    // Reconcile removed/replaced goal objects before reading any task anchor.
+    ledger.sweep(activeGoals);
+  } catch {
+    return [];
+  }
+
+  const activeGoalIds = new Set(
+    activeGoals.map(goal => goal?.id).filter(id => typeof id === "string" && id.length > 0)
+  );
+  const trustedGoals = [];
+
+  for (const goal of activeGoals) {
+    if (!goal || goal.isExplicitUserTask !== true || goal.suspended === true || !goal.sdr?.b) {
+      continue;
+    }
+    // Mirror GoalManager's dependency readiness rule without mutating its goal state.
+    if (goal.dependsOn && activeGoalIds.has(goal.dependsOn)) continue;
+
+    let provenance = null;
+    try {
+      provenance = ledger.getTaskProvenanceForGoal(goal, activeGoals);
+    } catch {
+      continue;
+    }
+    if (Array.isArray(provenance?.taskIds) && provenance.taskIds.length > 0) {
+      trustedGoals.push(goal);
+    }
+  }
+
+  // This is a semantic-context set, not a priority queue. Use stable IDs only;
+  // GoalManager's selected current goal remains the sole operational priority path.
+  trustedGoals.sort((left, right) => String(left.id).localeCompare(String(right.id)));
+
+  // GoalManager itself caps this list at 32 by default. Keep the selector's
+  // extra context work bounded even if a custom manager raises that limit.
+  return trustedGoals.slice(0, MAX_ACTIVE_USER_TASK_GOAL_ANCHORS);
+}
+
 /**
  * AutonomousThoughtSelector
  * 
@@ -31,7 +88,7 @@ export class AutonomousThoughtSelector {
    * Candidate text or fields cannot create or override this record.
    *
    * @param {object} candidate
-   * @returns {Readonly<{candidateId:string,batchId:string,candidateIndex:number,source:string,producer:string,taskId:null}>|null}
+   * @returns {Readonly<{candidateId:string,batchId:string,candidateIndex:number,source:string,producer:string,taskId:string|null,taskIds:readonly string[],taskGoalId:string|null}>|null}
    */
   getCandidateProvenance(candidate) {
     if (!candidate || typeof candidate !== "object") return null;
@@ -86,7 +143,8 @@ export class AutonomousThoughtSelector {
     this.weights = {
       evidenceGain: 1.45,       // High weight on actual information gain / entropy drop
       verificationYield: 1.20,  // Reward patterns that reliably yield verified truths
-      goalAlignment: 0.75,      // Synergy with active operational goals
+      goalAlignment: 0.75,      // Synergy with the currently selected operational goal
+      taskContextAlignment: 0.90, // Semantic fit to ledger-verified live user-task context
       circularityPenalty: 2.40, // Strong damping against repetitive loops and rumination
       superficialPenalty: 1.80, // Heavy discount for surface associations lacking uncertainty
       complexityCost: 0.30,     // Minor penalty for over-convoluted inquiries
@@ -122,8 +180,15 @@ export class AutonomousThoughtSelector {
 
     const ctx = activeContextSDR || this.agent?.ctxSDR || null;
     const ctxEntropy = ctx ? this.calculateEntropy(ctx) : 0.5;
-    const activeGoal = this.agent?.metaprocess?.goalManager?.getCurrentGoal() || null;
+    const goalManager = this.agent?.metaprocess?.goalManager || this.agent?.goalManager || null;
+    const activeGoal = goalManager?.getCurrentGoal() || null;
     const activeGoalSDR = activeGoal?.sdr || null;
+    // Do not double-count the currently selected explicit task: its alignment
+    // is already represented by goalAlignment below.
+    // The verified live task goals are semantic context anchors, not ownership
+    // credentials. Their ledger IDs never enter candidate scoring.
+    const taskContextGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager)
+      .filter(goal => goal !== activeGoal);
 
     const evaluated = [];
 
@@ -271,6 +336,23 @@ export class AutonomousThoughtSelector {
         goalAlignment = 0.85;
       }
 
+      // 6b. Semantic relevance to verified, live user-task context.
+      // Ownership metadata is attribution only: neither private task IDs nor
+      // caller-supplied taskId/taskGoalId fields affect this score.
+      // Any candidate can be relevant by semantic fit; task IDs confer no priority.
+      let taskContextAlignment = 0;
+      for (const taskGoal of taskContextGoals) {
+        if (!taskGoal?.sdr?.b) continue;
+        try {
+          const similarity = Bitwise.cosine(candSDR.b, taskGoal.sdr.b);
+          if (Number.isFinite(similarity) && similarity > taskContextAlignment) {
+            taskContextAlignment = similarity;
+          }
+        } catch {
+          // A malformed/stale anchor contributes no task-context score.
+        }
+      }
+
       // 7. Complexity / Execution Cost
       const wordCount = seedText.split(/\s+/).length;
       const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
@@ -297,6 +379,7 @@ export class AutonomousThoughtSelector {
         explorationBonus +
         (epistemicInfoGain * 0.5) +
         (this.weights.goalAlignment * goalAlignment) +
+        (this.weights.taskContextAlignment * taskContextAlignment) +
         (this.weights.curiosityDrive * curiosityDrive) +
         gapBonus +
         mdlReward -
@@ -323,6 +406,7 @@ export class AutonomousThoughtSelector {
         circularityPenalty,
         orthogonalOverlapPenalty,
         goalAlignment,
+        taskContextAlignment,
         mdlEval,
         isMerelyInterestingAssociation,
         associationQualityNote,
@@ -352,7 +436,7 @@ export class AutonomousThoughtSelector {
   gatherCandidateInquiries(previousOutputParams = null) {
     const candidates = [];
     const seenSeeds = new Set();
-    const goalManager = this.agent?.metaprocess?.goalManager;
+    const goalManager = this.agent?.metaprocess?.goalManager || this.agent?.goalManager;
     const activeGoals = Array.isArray(goalManager?.goals) ? goalManager.goals : null;
     const taskLedger = this.agent?.userTaskLedger;
     if (activeGoals) taskLedger?.sweep(activeGoals);
@@ -385,6 +469,7 @@ export class AutonomousThoughtSelector {
           // Multiple owners remain ambiguous rather than choosing an arbitrary task.
           taskId: taskProvenance.taskId,
           taskIds: Object.freeze(taskIds),
+          taskGoalId: taskGoal && typeof taskGoal.id === "string" ? taskGoal.id : null,
         }));
         candidates.push(cand);
       }
@@ -430,6 +515,19 @@ export class AutonomousThoughtSelector {
         type: "EMPIRICAL_GROUNDING",
         sdr: currentGoal.sdr
       }, "AUTONOMOUS", "ACTIVE_GOAL", currentGoal);
+    }
+
+    // Keep every ready, non-current explicit user task on the bounded selector
+    // agenda. The ledger, not the persisted goal flag or candidate text, proves
+    // that each goal still belongs to a live user-ingress ticket.
+    for (const taskGoal of getTrustedActiveUserTaskGoals(this.agent, goalManager)) {
+      if (taskGoal === currentGoal || !taskGoal.desc) continue;
+      addCand({
+        seed: `Continue explicit user task: ${taskGoal.desc}`,
+        concept: taskGoal.desc,
+        type: "EMPIRICAL_GROUNDING",
+        sdr: taskGoal.sdr
+      }, "AUTONOMOUS", "LIVE_USER_TASK", taskGoal);
     }
 
     // 4. Topological Betti-1 Structural Voids
@@ -676,6 +774,7 @@ export class AutonomousThoughtSelector {
       inquiryType: topCandidate.type,
       targetConcept: topCandidate.concept || finalizedSeed,
       expectedEvidenceGain: topCandidate.expectedEvidenceGain,
+      taskContextAlignment: topCandidate.taskContextAlignment,
       verificationYield: topCandidate.verificationYield,
       epistemicUncertainty: topCandidate.epistemicUncertainty,
       activeInferenceEFE: mdlComp.efe,
@@ -690,6 +789,7 @@ export class AutonomousThoughtSelector {
       type: topCandidate.type,
       concept: topCandidate.concept,
       expectedEvidenceGain: topCandidate.expectedEvidenceGain,
+      taskContextAlignment: topCandidate.taskContextAlignment,
       compositeScore: topCandidate.compositeScore,
       inputParams,
       sdr: topCandidate.sdr,
@@ -698,7 +798,7 @@ export class AutonomousThoughtSelector {
 
     bus.emit("SYS_LOG", {
       type: "THK_SELECT",
-      msg: `[Autonomous Thought Selector] Selected worthwhile inquiry (EFE: ${mdlComp.efe.toFixed(2)}, MDL Red: ${mdlComp.compressionRatioPct.toFixed(1)}%): "${finalizedSeed}" [${topCandidate.type}] (Expected Evidence Gain: ${topCandidate.expectedEvidenceGain.toFixed(2)}, Score: ${topCandidate.compositeScore.toFixed(2)}).`
+      msg: `[Autonomous Thought Selector] Selected worthwhile inquiry (EFE: ${mdlComp.efe.toFixed(2)}, MDL Red: ${mdlComp.compressionRatioPct.toFixed(1)}%): "${finalizedSeed}" [${topCandidate.type}] (Goal fit: ${topCandidate.goalAlignment.toFixed(2)}, additional task-context fit: ${topCandidate.taskContextAlignment.toFixed(2)}, Expected Evidence Gain: ${topCandidate.expectedEvidenceGain.toFixed(2)}, Score: ${topCandidate.compositeScore.toFixed(2)}).`
     });
 
     return {
