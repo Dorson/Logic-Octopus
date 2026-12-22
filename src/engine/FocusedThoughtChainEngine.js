@@ -583,10 +583,18 @@ export class FocusedThoughtChainEngine {
       }
 
       case "CAUSAL_LOGIC": {
-        let validity = Math.min(0.9, (step.entailment || 0.5) + 0.2);
-        let note = "Causal directionality verified via empirical transition model";
-        let isSpurious = false;
+        // Observational abduction can rank hypotheses, but it does not validate
+        // directionality or execute a do(T) intervention. Keep branch confidence
+        // below the internal-support threshold until a separate evidence receipt
+        // validates an actual causal transition.
+        let validity = 0.49;
+        let note = "Causal relation remains unresolved; no intervention or independent causal validation was performed.";
         let abducedConfounder = null;
+        let structuralSupport = {
+          candidateToTreatment: false,
+          candidateToOutcome: false,
+          commonParentFork: false
+        };
 
         const engine = this.agent?.reasoning?.abductiveEngine || this.agent?.abductiveEngine;
         if (engine && typeof engine.abductiveDisentangle === "function") {
@@ -603,24 +611,32 @@ export class FocusedThoughtChainEngine {
 
             if (treatment && outcome && treatment !== outcome) {
               const res = await engine.abductiveDisentangle(treatment, outcome, clean);
-              if (res.verdict === "SPURIOUS_CORRELATION_REJECTED") {
-                isSpurious = true;
-                abducedConfounder = res.abducedConfounder;
-                validity = res.causalScore || 0.10;
-                note = `Abductive Refutation: Spurious link. Confounded by latent cause '${abducedConfounder}'. Theory revised in World Models.`;
-              } else {
-                validity = 0.92;
-                note = `Level-2 do-calculus intervention do(${treatment}) confirmed invariant direct causality.`;
-              }
+              abducedConfounder = res?.abducedConfounder || null;
+              structuralSupport = res?.structuralSupport || structuralSupport;
+              const candidateScore = Number.isFinite(res?.causalScore) ? res.causalScore : 0.49;
+              validity = Math.min(0.49, Math.max(0, candidateScore));
+              note = res?.explanation ||
+                "Causal relation remains unresolved; no intervention or independent causal validation was performed.";
             }
-          } catch (e) {}
+          } catch (_) {
+            note = "Causal analysis failed; no intervention or independent causal validation was performed.";
+            validity = 0.25;
+          }
         }
 
         return {
           resultText: `${clean} [${note}]`,
           validity: Number(validity.toFixed(2)),
           method,
-          meta: { causalDirection: "forward", isSpurious, abducedConfounder }
+          meta: {
+            causalDirection: "forward",
+            isSpurious: false,
+            abducedConfounder,
+            evidenceStatus: "UNVERIFIED",
+            structuralSupport,
+            interventionPerformed: false,
+            theoryRevised: false
+          }
         };
       }
 
@@ -920,7 +936,16 @@ export class FocusedThoughtChainEngine {
       }
       SDR.release(sdr);
 
-      const compositeScore = Number((execRes.validity * 0.7 + b.prior * 0.2 + contextBonus).toFixed(3));
+      let compositeScore = Number((execRes.validity * 0.7 + b.prior * 0.2 + contextBonus).toFixed(3));
+      const unvalidatedCausalBranch =
+        selectedMethod === "CAUSAL_LOGIC" &&
+        (execRes.meta?.evidenceStatus !== "VALIDATED" ||
+          execRes.meta?.interventionPerformed !== true);
+      if (unvalidatedCausalBranch) {
+        // Priors and semantic-context similarity cannot inflate an unvalidated
+        // causal hypothesis back above the MAYBE/UNVERIFIED confidence boundary.
+        compositeScore = Math.min(0.49, compositeScore);
+      }
       evaluatedBranches.push({
         ...b,
         score: compositeScore,
@@ -1033,7 +1058,17 @@ export class FocusedThoughtChainEngine {
             verificationScore = 0.7 * verificationScore + 0.3 * ctxSim;
           }
 
-          if (step.stage === "AXIOM" || verificationScore >= 0.65) {
+          const unvalidatedCausalStep =
+            step.selectedMethod === "CAUSAL_LOGIC" &&
+            (step.causalEvidenceStatus !== "VALIDATED" || step.causalInterventionPerformed !== true);
+
+          if (unvalidatedCausalStep) {
+            // Similarity, graph structure and internal entailment cannot substitute
+            // for an independently validated intervention outcome.
+            if (step.tag !== "[MAYBE]" || step.polarity !== "[NEUTRAL]") passChanges++;
+            step.tag = "[MAYBE]";
+            step.polarity = "[NEUTRAL]";
+          } else if (step.stage === "AXIOM" || verificationScore >= 0.65) {
             if (step.tag !== "[PROVEN]") {
               step.tag = "[PROVEN]";
               step.polarity = "[POSITIVE]";
@@ -1852,6 +1887,11 @@ export class FocusedThoughtChainEngine {
       step.branchDecision = branchRes.decision;
       step.selectedMethod = branchRes.method;
       step.branchScore = branchRes.winningBranch?.score || 0.7;
+      if (step.selectedMethod === "CAUSAL_LOGIC") {
+        step.causalEvidenceStatus = branchRes.winningBranch?.meta?.evidenceStatus || "UNVERIFIED";
+        step.causalInterventionPerformed = branchRes.winningBranch?.meta?.interventionPerformed === true;
+        step.causalStructuralSupport = branchRes.winningBranch?.meta?.structuralSupport || null;
+      }
       branchDecisions.push(branchRes);
     }
 

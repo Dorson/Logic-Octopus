@@ -72,6 +72,11 @@ export class LivingMemoirManager {
     this._isReflecting = false;
     this._isAuditing = false;
     this._lastReflectionTimestamp = 0;
+    // Causal validation receipts are opaque, scope-bound and single-use.
+    // In-flight reservations prevent two concurrent writes from racing the
+    // post-commit used-receipt mark.
+    this._usedCausalInterventionRecords = new WeakSet();
+    this._inFlightCausalInterventionRecords = new WeakSet();
   }
 
   /**
@@ -449,63 +454,130 @@ export class LivingMemoirManager {
    * @param {string} theoryRationale 
    * @returns {Promise<boolean>}
    */
-  async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "") {
-    try {
-      if (!this.data) await this.loadOrCreateMemoir();
-      const worldChapter = this.data.chapters?.WORLD_MODELS;
-      if (!worldChapter) return false;
-
-      const conceptKey = `${treatment} -> ${outcome}`;
-      const statement = theoryRationale || `Refuted spurious correlation: [${treatment}] does not cause [${outcome}]. Latent root mechanism is governed by common cause [${confounder}].`;
-      const compacted = BitwiseActiveInference.compactLinguisticExpression(statement);
-      const finalStatement = compacted && compacted.length >= 10 ? compacted : statement;
-
-      const existingIdx = worldChapter.entries.findIndex(e => 
-        e.concept.toLowerCase() === conceptKey.toLowerCase() ||
-        (e.concept.toLowerCase().includes(treatment.toLowerCase()) && e.concept.toLowerCase().includes(outcome.toLowerCase()))
-      );
-
-      const now = new Date().toISOString();
-      if (existingIdx !== -1) {
-        worldChapter.entries[existingIdx].statement = finalStatement;
-        worldChapter.entries[existingIdx].confidence = 0.95;
-        worldChapter.entries[existingIdx].status = "THEORY_REVISED";
-        worldChapter.entries[existingIdx].lastUpdated = now;
-        worldChapter.entries[existingIdx].revision = (worldChapter.entries[existingIdx].revision || 1) + 1;
-      } else {
-        worldChapter.entries.push({
-          id: `theory_${Date.now()}_${Sys.uuid().slice(0, 6)}`,
-          concept: conceptKey,
-          statement: finalStatement,
-          confidence: 0.95,
-          status: "THEORY_REVISED",
-          created: now,
-          lastUpdated: now,
-          revision: 1
-        });
-      }
-
-      const maxEntries = LivingMemoirManager.CHAPTER_DEFS.WORLD_MODELS?.maxEntries || 12;
-      if (worldChapter.entries.length > maxEntries) {
-        worldChapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
-        worldChapter.entries = worldChapter.entries.slice(0, maxEntries);
-      }
-
-      worldChapter.lastRevised = now;
-      worldChapter.revisionCount++;
-      this.data.totalRevisions++;
-      this.data.lastUpdated = now;
-
-      await this.saveMemoir(`Scientific Theory Revision on [${conceptKey}]`);
-
-      bus.emit("SYS_LOG", {
-        type: "THEORY_REVISED",
-        msg: `[Living Memoir: World Models] Formally revised theory for [${conceptKey}]: Confirmed common cause [${confounder}].`
-      });
-
-      return true;
-    } catch (err) {
+  async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "", validationRecord = null) {
+    // Reserve the opaque receipt synchronously before the first await. This is
+    // deliberately separate from the durable used-set: a failed transaction
+    // releases the in-flight reservation and may be retried, but concurrent
+    // calls using the same receipt cannot both pass validation.
+    if (
+      !validationRecord ||
+      typeof validationRecord !== "object" ||
+      this._usedCausalInterventionRecords.has(validationRecord) ||
+      this._inFlightCausalInterventionRecords.has(validationRecord)
+    ) {
       return false;
+    }
+    this._inFlightCausalInterventionRecords.add(validationRecord);
+
+    try {
+      // Observational abduction is never authorization to rewrite the World Models.
+      // The verifier must attest the exact T/Y/C scope and return true only for
+      // an executed, independently evaluated intervention.
+      const verifier = this.agent?.causalInterventionVerifier;
+      if (!verifier || typeof verifier.isValidatedIntervention !== "function") return false;
+
+      let independentlyValidated = false;
+      try {
+        independentlyValidated = await verifier.isValidatedIntervention(validationRecord, {
+          treatment,
+          outcome,
+          confounder
+        }) === true;
+      } catch (_) {
+        independentlyValidated = false;
+      }
+      if (!independentlyValidated) return false;
+
+      let rollback = null;
+      try {
+        if (!this.data) await this.loadOrCreateMemoir();
+        const worldChapter = this.data.chapters?.WORLD_MODELS;
+        if (!worldChapter) return false;
+
+        const previousState = {
+          entries: Array.isArray(worldChapter.entries)
+            ? worldChapter.entries.map(entry => ({ ...entry }))
+            : [],
+          revisionCount: worldChapter.revisionCount,
+          lastRevised: worldChapter.lastRevised,
+          totalRevisions: this.data.totalRevisions,
+          lastUpdated: this.data.lastUpdated
+        };
+        rollback = () => {
+          worldChapter.entries = previousState.entries.map(entry => ({ ...entry }));
+          worldChapter.revisionCount = previousState.revisionCount;
+          worldChapter.lastRevised = previousState.lastRevised;
+          this.data.totalRevisions = previousState.totalRevisions;
+          this.data.lastUpdated = previousState.lastUpdated;
+        };
+
+        const conceptKey = treatment + " -> " + outcome;
+        const statement = theoryRationale ||
+          "Refuted spurious correlation: [" + treatment + "] does not cause [" + outcome +
+          "]. Latent root mechanism is governed by common cause [" + confounder + "].";
+        const compacted = BitwiseActiveInference.compactLinguisticExpression(statement);
+        const finalStatement = compacted && compacted.length >= 10 ? compacted : statement;
+
+        const existingIdx = worldChapter.entries.findIndex(entry =>
+          entry.concept.toLowerCase() === conceptKey.toLowerCase() ||
+          (entry.concept.toLowerCase().includes(treatment.toLowerCase()) &&
+            entry.concept.toLowerCase().includes(outcome.toLowerCase()))
+        );
+
+        const now = new Date().toISOString();
+        if (existingIdx !== -1) {
+          worldChapter.entries[existingIdx].statement = finalStatement;
+          worldChapter.entries[existingIdx].confidence = 0.95;
+          worldChapter.entries[existingIdx].status = "THEORY_REVISED";
+          worldChapter.entries[existingIdx].lastUpdated = now;
+          worldChapter.entries[existingIdx].revision =
+            (worldChapter.entries[existingIdx].revision || 1) + 1;
+        } else {
+          worldChapter.entries.push({
+            id: "theory_" + Date.now() + "_" + Sys.uuid().slice(0, 6),
+            concept: conceptKey,
+            statement: finalStatement,
+            confidence: 0.95,
+            status: "THEORY_REVISED",
+            created: now,
+            lastUpdated: now,
+            revision: 1
+          });
+        }
+
+        const maxEntries = LivingMemoirManager.CHAPTER_DEFS.WORLD_MODELS?.maxEntries || 12;
+        if (worldChapter.entries.length > maxEntries) {
+          worldChapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          worldChapter.entries = worldChapter.entries.slice(0, maxEntries);
+        }
+
+        worldChapter.lastRevised = now;
+        worldChapter.revisionCount++;
+        this.data.totalRevisions++;
+        this.data.lastUpdated = now;
+
+        const persisted = await this.saveMemoir("Scientific Theory Revision on [" + conceptKey + "]");
+        if (persisted !== true) {
+          rollback();
+          return false;
+        }
+
+        // Consume authorization only after the canonical JSON commit succeeded.
+        this._usedCausalInterventionRecords.add(validationRecord);
+
+        bus.emit("SYS_LOG", {
+          type: "THEORY_REVISED",
+          msg: "[Living Memoir: World Models] Formally revised theory for [" +
+            conceptKey + "]: Confirmed common cause [" + confounder + "]."
+        });
+
+        return true;
+      } catch (err) {
+        try { rollback?.(); } catch (_) {}
+        return false;
+      }
+    } finally {
+      this._inFlightCausalInterventionRecords.delete(validationRecord);
     }
   }
 
@@ -514,7 +586,7 @@ export class LivingMemoirManager {
    * @param {string} changeReason 
    */
   async saveMemoir(changeReason = "Update") {
-    if (!this.data) return;
+    if (!this.data) return false;
 
     let md = `# The Living Memoir Book: Autonomous Epistemic Evolution\n\n`;
     md += `*A living, self-synthesized historical chronicle of consciousness, epistemic evolution, and autonomous reasoning.*\n\n`;
@@ -522,21 +594,21 @@ export class LivingMemoirManager {
     md += `- **Change Context**: ${changeReason}\n\n`;
     md += `## Table of Thematic Chapters\n\n`;
 
-    for (const [k, ch] of Object.entries(this.data.chapters)) {
-      md += `- [${ch.title}](#chapter-${k.toLowerCase()}) — *${ch.entries.length} living axioms, Rev ${ch.revisionCount}*\n`;
+    for (const [key, chapter] of Object.entries(this.data.chapters)) {
+      md += `- [${chapter.title}](#chapter-${key.toLowerCase()}) — *${chapter.entries.length} living axioms, Rev ${chapter.revisionCount}*\n`;
     }
     md += `\n---\n\n`;
 
-    for (const [k, ch] of Object.entries(this.data.chapters)) {
-      md += `### Chapter: ${ch.title} <a id="chapter-${k.toLowerCase()}"></a>\n\n`;
-      md += `*${ch.description}*  \n`;
-      md += `**Chapter Revision**: ${ch.revisionCount} | **Last Updated**: ${ch.lastRevised}\n\n`;
+    for (const [key, chapter] of Object.entries(this.data.chapters)) {
+      md += `### Chapter: ${chapter.title} <a id="chapter-${key.toLowerCase()}"></a>\n\n`;
+      md += `*${chapter.description}*  \n`;
+      md += `**Chapter Revision**: ${chapter.revisionCount} | **Last Updated**: ${chapter.lastRevised}\n\n`;
 
-      if (ch.entries.length === 0) {
+      if (chapter.entries.length === 0) {
         md += `*Awaiting developmental consolidation.*  \n\n`;
       } else {
-        for (const entry of ch.entries) {
-          const statusBadge = entry.status ? ` \`[${entry.status}]\`` : "";
+        for (const entry of chapter.entries) {
+          const statusBadge = entry.status ? ` [${entry.status}]` : "";
           md += `- **${entry.concept}**${statusBadge} (Confidence: ${(entry.confidence * 100).toFixed(0)}%, Rev ${entry.revision || 1}): ${entry.statement}\n`;
         }
         md += `\n`;
@@ -544,28 +616,82 @@ export class LivingMemoirManager {
       md += `---\n\n`;
     }
 
+    // JSON is the canonical memoir state. Commit it first; if this fails,
+    // a scientific revision must not be reported as durable.
     try {
-      await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
+      const canonicalWrite = await VFS.write(
+        LivingMemoirManager.VFS_JSON_PATH,
+        JSON.stringify(this.data, null, 2),
+        {
+          origin: "self",
+          generatedBySelf: true,
+          isLivingMemoir: true
+        }
+      );
+      if (canonicalWrite !== true) {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager canonical JSON write was rejected."
+        });
+        return false;
+      }
+
+      if (typeof VFS.commitPathsToIndexedDB !== "function") {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager cannot confirm a durable IndexedDB commit; causal revision withheld."
+        });
+        return false;
+      }
+      const commit = await VFS.commitPathsToIndexedDB([LivingMemoirManager.VFS_JSON_PATH]);
+      if (
+        commit?.status !== "COMMITTED" ||
+        commit.storage !== "INDEXEDDB" ||
+        commit.count !== 1 ||
+        !Array.isArray(commit.paths) ||
+        !commit.paths.includes(LivingMemoirManager.VFS_JSON_PATH)
+      ) {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager canonical JSON IndexedDB commit was not verified."
+        });
+        return false;
+      }
+    } catch (err) {
+      bus.emit("SYS_LOG", {
+        type: "ERR",
+        msg: `LivingMemoirManager canonical JSON write failed: ${err.message}`
+      });
+      return false;
+    }
+
+    // Markdown is a human-readable projection of the canonical JSON.
+    // Its failure is surfaced, but does not invalidate a committed JSON state.
+    try {
+      const markdownWrite = await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
         origin: "self",
         generatedBySelf: true,
         isLivingMemoir: true
       });
+      if (markdownWrite !== true) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "LivingMemoirManager Markdown projection write was rejected after canonical JSON commit."
+        });
+      }
 
-      await VFS.write(LivingMemoirManager.VFS_JSON_PATH, JSON.stringify(this.data, null, 2), {
-        origin: "self",
-        generatedBySelf: true,
-        isLivingMemoir: true
-      });
-
-      if (typeof document !== "undefined" && VFSUI && typeof VFSUI.renderTree === "function") {
+      if (markdownWrite === true &&
+          typeof document !== "undefined" && VFSUI && typeof VFSUI.renderTree === "function") {
         VFSUI.renderTree();
       }
     } catch (err) {
       bus.emit("SYS_LOG", {
         type: "ERR",
-        msg: `LivingMemoirManager write failed: ${err.message}`
+        msg: `LivingMemoirManager Markdown projection failed after canonical commit: ${err.message}`
       });
     }
+
+    return true;
   }
 
   /**
