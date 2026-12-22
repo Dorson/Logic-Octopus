@@ -10,6 +10,13 @@ import { WorkingMemory } from "../src/memory/WorkingMemory.js";
 import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
 import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
 import { ToolForge } from "../src/ToolForge.js";
+import { PersistenceManager } from "../src/agent/PersistenceManager.js";
+import { BinaryPacker } from "../src/core/BinaryPacker.js";
+import { BitIntel } from "../src/BitIntel.js";
+import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
+import { BitwiseSemanticCloud } from "../src/intel/BitwiseSemanticCloud.js";
+import { VFS } from "../src/vfs.js";
+import { Sys } from "../src/core/utils.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -376,6 +383,221 @@ test("successful KnowledgeManager forage satiates the shared curiosity drive", a
     SDR.release(selected[0].sdr);
   } finally {
     ToolForge.use = originalUse;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+function buildAffectiveBinaryState({ curiosity, boredom }) {
+  const packer = new BinaryPacker(256);
+  packer.writeUint32(4);
+  packer.writeFloat64(curiosity);
+  packer.writeFloat64(0.7); // coherence
+  packer.writeFloat64(0.2); // preservation
+  packer.writeFloat64(boredom);
+  packer.writeFloat64(0.4); // entropy
+  packer.writeFloat64(0.1); // shifts
+  packer.writeUint32(4); // generation
+  packer.writeUint32(2); // mutations
+  packer.writeFloat64(0.8); // fitness
+  packer.writeUint32(0); // graph nodes
+
+  // The adjacency and causal subformats are orthogonal to this affective metadata
+  // fixture; their import methods are stubbed and the causal JSON is empty.
+  packer.writeString("{}");
+
+  const sdm = BitIntel.sdm;
+  const addrs = new Uint8Array(
+    sdm.addrs.buffer,
+    sdm.addrs.byteOffset,
+    sdm.addrs.byteLength,
+  ).slice();
+  const counters = new Uint8Array(
+    sdm.counters.buffer,
+    sdm.counters.byteOffset,
+    sdm.counters.byteLength,
+  ).slice();
+
+  return new Blob([packer.getBuffer(), addrs, counters], {
+    type: "application/octet-stream",
+  });
+}
+
+test("binary persistence import restores both authoritative affective drives and selector state", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalAdjImport = BitIntel.adjMatrix.importBinary;
+  const originalInferenceImport = BitIntel.inference.import;
+  const originalConsoleError = console.error;
+  let rebuildCalls = 0;
+
+  agent.graph.clearNodes = () => agent.graph.nodes.clear();
+  agent.graph.rebuildLSH = async () => { rebuildCalls += 1; };
+
+  BitIntel.adjMatrix.importBinary = () => {};
+  BitIntel.inference.import = () => {};
+  console.error = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.importState(buildAffectiveBinaryState({
+      curiosity: 0.73,
+      boredom: 0.46,
+    }));
+
+    assert.equal(agent.curiosity, 0.73);
+    assert.equal(agent.boredom, 0.46);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 15);
+    assert.equal(agent.generation, 4);
+    assert.equal(rebuildCalls, 1);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "binary restored candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.73);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.adjMatrix.importBinary = originalAdjImport;
+    BitIntel.inference.import = originalInferenceImport;
+    console.error = originalConsoleError;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("binary persistence rejects non-finite restored boredom but can leave earlier imported fields applied", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const originalAdjImport = BitIntel.adjMatrix.importBinary;
+  const originalInferenceImport = BitIntel.inference.import;
+  const originalConsoleError = console.error;
+  agent.graph.clearNodes = () => agent.graph.nodes.clear();
+  agent.graph.rebuildLSH = async () => {};
+
+  BitIntel.adjMatrix.importBinary = () => {};
+  BitIntel.inference.import = () => {};
+  console.error = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.importState(buildAffectiveBinaryState({
+      curiosity: 0.91,
+      boredom: Number.NaN,
+    }));
+
+    // Current import ordering writes curiosity before the boredom setter rejects NaN.
+    // The failed import is logged, but the earlier scalar has already been committed.
+    assert.equal(agent.curiosity, 0.91);
+    assert.equal(agent.emotions.curiosity, 0.91);
+    assert.equal(agent.boredom, 0.1);
+    assert.equal(agent.emotions.boredom, 0.1);
+  } finally {
+    BitIntel.adjMatrix.importBinary = originalAdjImport;
+    BitIntel.inference.import = originalInferenceImport;
+    console.error = originalConsoleError;
+    emotions.destroy();
+  }
+});
+
+test("SyntaxFlywheel correction path updates shared curiosity consumed by the selector", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const graphNodes = agent.graph.nodes;
+  const flywheel = new SyntaxFlywheel(agent);
+  const originalSemanticEntries = [...VFS.semanticIndex.entries()];
+  const grammar = BitIntel.grammar;
+  const originals = {
+    tokenize: Sys.tokenize,
+    isNaturalLanguageToken: Sys.isNaturalLanguageToken,
+    yield: Sys.yield,
+    extractConstructionFrame: grammar.extractConstructionFrame,
+    extractDependencyTree: grammar.extractDependencyTree,
+    getPOS: grammar.getPOS,
+    getPOSTransitionScore: grammar.getPOSTransitionScore,
+    predict: agent.episodicMemory?.sequenceMemory?.predict,
+    learn: BitIntel.temporal?.learn,
+    art: BitIntel.art,
+    transformerLearn: BitIntel.transformer?.learn,
+    buildCloudForNode: BitwiseSemanticCloud.buildCloudForNode,
+    buildSentenceCloud: BitwiseSemanticCloud.buildSentenceCloud,
+    realizeTokenStream: NaturalLanguageSynthesizer.realizeTokenStream,
+  };
+
+  const sequenceMemory = {
+    predict: () => SDR.acquire(), // zero SDR => MLM similarity below correction threshold
+  };
+  const nsr = {
+    learnDPO: () => {},
+    getRelationVector: () => null,
+    learnRule: () => {},
+  };
+  agent.reasoning = { logicEngine: { nsr } };
+  agent.episodicMemory = { sequenceMemory };
+
+  try {
+    VFS.semanticIndex.clear();
+    VFS.semanticIndex.set("/writer-fixture/syntax.txt", [{
+      text: "quantum lattice captures semantic memory patterns reliably",
+    }]);
+
+    Sys.tokenize = () => ["quantum", "lattice", "captures", "semantic", "memory"];
+    Sys.isNaturalLanguageToken = () => true;
+    Sys.yield = async () => {};
+
+    grammar.extractConstructionFrame = () => null;
+    grammar.extractDependencyTree = () => null;
+    grammar.getPOS = () => "NOUN";
+    grammar.getPOSTransitionScore = () => 0;
+
+    BitIntel.temporal.learn = () => {};
+    BitIntel.art = null;
+    if (BitIntel.transformer) BitIntel.transformer.learn = () => {};
+
+    BitwiseSemanticCloud.buildCloudForNode = () => ({ superposedSDR: null, layers: [] });
+    BitwiseSemanticCloud.buildSentenceCloud = () => null;
+    NaturalLanguageSynthesizer.realizeTokenStream = () => "Quantum lattice captures semantic memory.";
+
+    await flywheel.runSyntaxFlywheelCycle();
+
+    assert.equal(flywheel.reconstructionAttempts, 1);
+    assert.ok(flywheel.correctedErrors > 0, "zero sequence predictions should produce MLM corrections");
+    assert.ok(Math.abs(agent.curiosity - 0.45) < 1e-12);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "syntax correction candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.45);
+    SDR.release(selected[0].sdr);
+  } finally {
+    for (const node of graphNodes.values()) {
+      if (node?.sdr) SDR.release(node.sdr);
+    }
+    graphNodes.clear();
+    VFS.semanticIndex.clear();
+    for (const [path, chunks] of originalSemanticEntries) VFS.semanticIndex.set(path, chunks);
+
+    Sys.tokenize = originals.tokenize;
+    Sys.isNaturalLanguageToken = originals.isNaturalLanguageToken;
+    Sys.yield = originals.yield;
+    grammar.extractConstructionFrame = originals.extractConstructionFrame;
+    grammar.extractDependencyTree = originals.extractDependencyTree;
+    grammar.getPOS = originals.getPOS;
+    grammar.getPOSTransitionScore = originals.getPOSTransitionScore;
+    if (BitIntel.temporal && originals.learn) BitIntel.temporal.learn = originals.learn;
+    BitIntel.art = originals.art;
+    if (BitIntel.transformer && originals.transformerLearn) {
+      BitIntel.transformer.learn = originals.transformerLearn;
+    }
+    BitwiseSemanticCloud.buildCloudForNode = originals.buildCloudForNode;
+    BitwiseSemanticCloud.buildSentenceCloud = originals.buildSentenceCloud;
+    NaturalLanguageSynthesizer.realizeTokenStream = originals.realizeTokenStream;
+
+    flywheel.destroy();
     selector.destroy();
     emotions.destroy();
   }
