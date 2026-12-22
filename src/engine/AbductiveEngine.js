@@ -4311,11 +4311,19 @@ export class AbductiveEngine {
   async abductiveDisentangle(treatment, outcome, premise = "") {
     if (!this.agent || !this.agent.graph) {
       return {
-        verdict: "ACCEPTED_AS_CAUSAL",
+        verdict: "UNRESOLVED",
         abducedConfounder: null,
-        causalScore: 0.5,
-        explanation: "Graph unavailable for abductive causal evaluation.",
-        theoryRevised: false
+        causalScore: 0.49,
+        explanation: "Causal analysis is unresolved because the graph is unavailable. This does not establish direct causality; no intervention or independent causal validation was performed.",
+        theoryRevised: false,
+        evidenceStatus: "UNVERIFIED",
+        structuralSupport: {
+          candidateToTreatment: false,
+          candidateToOutcome: false,
+          commonParentFork: false
+        },
+        interventionPerformed: false,
+        graphMutated: false
       };
     }
 
