@@ -110,7 +110,7 @@ export function registerLogicTools(forge) {
              `- World Models Revised: ${res.theoryRevised === true ? "YES" : "NO"}\n` +
              `- Explanation: ${res.explanation || "No independent causal validation was performed."}`;
     },
-    "Read-only exploratory confounder-hypothesis ranking from semantic and existing graph structure. It does not execute a Pearl do-intervention, mutate causal graph edges, independently validate real-world causality, or revise World Models.",
+    "Read-only exploratory confounder-hypothesis ranking from semantic and existing graph structure. It does not perform an intervention or mutate causal graph edges. It does not independently validate real-world causal truth or revise World Models.",
     [
       { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
       { name: "outcome", type: "string", desc: "The observed outcome." },
@@ -3157,7 +3157,7 @@ Independent Evidence Validated: NO
 Validation Receipt Issued: NO
 Shared Knowledge Graph Mutated: NO`;
     },
-    "Runs a model-only Pearl do-calculus simulation by clamping an internal variable and propagating a prediction through the in-memory causal graph. It does not apply a treatment to an external system, measure a real post-intervention outcome, validate causal truth, mutate the shared knowledge graph, or mint a validation receipt.",
+    "Runs a model-only Pearl do-calculus simulation by clamping an internal variable and propagating a prediction through the in-memory causal graph. It does not apply a treatment to an external system or measure a real post-intervention outcome. It does not independently validate real-world causal truth, mutate the shared knowledge graph, or mint a validation receipt.",
   );
 
   forge._nat(
