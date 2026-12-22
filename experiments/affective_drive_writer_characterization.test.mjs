@@ -1439,6 +1439,7 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
         },
       };
       agent.metaprocess.goalManager = {
+        getCurrentGoal: () => null,
         addGoal: (description, priority, ...rest) => {
           assert.ok(description.startsWith("Empirically test hypothesis:"));
           assert.equal(priority, 0.65);
