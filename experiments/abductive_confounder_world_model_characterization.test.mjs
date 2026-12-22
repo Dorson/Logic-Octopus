@@ -491,6 +491,32 @@ test("World Models writer refuses unvalidated candidates and rejects replayed ca
   }
 });
 
+test("causal intervention validation cannot be reused for a different T/Y/C scope", async () => {
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
+  const originalWrite = VFS.write;
+  let writes = 0;
+  VFS.write = async () => {
+    writes += 1;
+    return true;
+  };
+
+  try {
+    const mismatchedScope = await manager.recordScientificRevision(
+      "different treatment",
+      OUTCOME,
+      CONFOUNDER,
+      "A validation receipt for another claim must not authorize this one.",
+      validationRecord
+    );
+    assert.equal(mismatchedScope, false);
+    assert.equal(writes, 0);
+    assert.equal(manager.data.chapters.WORLD_MODELS.entries.length, 0);
+    assert.equal(manager.data.totalRevisions, 0);
+  } finally {
+    VFS.write = originalWrite;
+  }
+});
+
 test("World Models revision rolls back when canonical JSON persistence fails", async () => {
   const { manager, validationRecord } = createMemoirFixture({ authorized: true });
   const originalWrite = VFS.write;
