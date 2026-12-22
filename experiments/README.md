@@ -49,6 +49,22 @@ Its retained report is `artifacts/selector/graph-scan-fairness-browser-ab.json`.
 
 For both examples, use immutable baseline commits, alternate baseline/candidate order, record browser errors and exact acceptance gates, and inspect measurements rather than relying only on a green status.
 
+## Diagnostic: primary selector task-context binding
+
+`selector_task_context_diagnostic.html` and `selector_task_context_diagnostic_browser.mjs` exercise the real `GoalManager`, `UserTaskLedger`, and `AutonomousThoughtSelector` together. The fixture creates a trusted user-task ticket and an unrelated higher-priority internal goal, then records which goal becomes current, which candidates receive trusted task provenance, and how the selector's goal-alignment scores change when the selected goal is switched.
+
+This is a **diagnostic**, not a production fix. A successful `PASS` means the fixture reproduced the current selection-input boundary: the primary selector uses the single current goal as its soft alignment anchor, while task ownership metadata alone does not affect the composite score. It does not show that a production patch has fixed task relevance, and it does not exercise the complete long-horizon AgentCore loop or integrate the isolated Contextual Motivation Field.
+
+Run after installing Playwright and Chromium:
+
+```bash
+npm install --no-save --package-lock=false playwright@1.65.1
+npx playwright install chromium
+node experiments/selector_task_context_diagnostic_browser.mjs
+```
+
+The report is written to `artifacts/selector-task-context/selector-task-context-diagnostic.json`. Inspect the current-goal identity, explicit-task ticket, candidate provenance, score/alignment counterfactual, and all browser errors. The targeted GitHub Actions workflow runs only when the selector, task-ledger, GoalManager, thought-chain caller, or diagnostic harness changes.
+
 ## Browser and production workflows
 
 The repository has one sequential deterministic PR gate, multiple path-filtered production Chromium/integration workflows, a main-branch production Pages/cognitive audit, and a manual-only resource-intensive A/B reference workflow. The complete current workflow list, trigger scope, and responsibilities are maintained in [CI signal efficiency](../docs/CI_SIGNAL_EFFICIENCY.md). Always inspect the changed-file list and confirm the relevant path-filtered workflow actually ran; a workflow that did not trigger is not a pass.
