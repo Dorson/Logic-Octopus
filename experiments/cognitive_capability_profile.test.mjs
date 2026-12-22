@@ -303,6 +303,19 @@ test("legacy-mode baseline reports require legacy QA checks while candidate repo
   assert.equal(result.candidate.profiles[0].runtime.sourceSha, "candidate-sha");
 });
 
+test("a rejected or timed-out application boot promise invalidates its timing sample", () => {
+  for (const bootPromiseState of ["rejected", "timed-out"]) {
+    const input = arms();
+    input.candidateReports[0].bootPromiseState = bootPromiseState;
+    const result = compare(input);
+
+    assert.equal(result.status, "FAIL");
+    assert.ok(result.failures.some(message =>
+      /candidate report application boot promise did not settle cleanly/i.test(message)
+    ));
+  }
+});
+
 test("critical Q&A quality-check regression is a hard failure", () => {
   const input = arms();
   input.candidateReports[1] = makeReport({
