@@ -11,6 +11,7 @@ import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
 import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
 import { ToolForge } from "../src/ToolForge.js";
 import { PersistenceManager } from "../src/agent/PersistenceManager.js";
+import { DriveEngine } from "../src/engine/DriveEngine.js";
 import { BinaryPacker } from "../src/core/BinaryPacker.js";
 import { BitIntel } from "../src/BitIntel.js";
 import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
@@ -1566,6 +1567,139 @@ test("PersistenceManager clearState resets both authoritative drives and selecto
     for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
     if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
     selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("DriveEngine maintains a distinct intrinsic curiosity field from the affective scalar", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  agent.metaprocess.metrics = { novelty: 0.1, entropy: 0.9 };
+  const driveEngine = new DriveEngine(agent);
+  agent.drives = driveEngine;
+  const initialIntrinsicCuriosity = driveEngine.drives.curiosity;
+
+  try {
+    driveEngine.update();
+
+    assert.notEqual(driveEngine.drives.curiosity, initialIntrinsicCuriosity);
+    assert.equal(agent.curiosity, 0.4);
+    assert.equal(emotions.curiosity, 0.4);
+    assert.equal(agent.boredom, 0.25);
+
+    // Intrinsic goal generation consumes the independent DriveEngine value,
+    // while the actual inquiry selector consumes the affective AgentCore value.
+    driveEngine.drives.curiosity = 0.95;
+    const goal = driveEngine.generateIntrinsicGoal();
+    assert.equal(goal.drive, "curiosity");
+    assert.ok(goal.priority >= 0.95);
+    assert.equal(agent.curiosity, 0.4);
+    assert.equal(emotions.curiosity, 0.4);
+
+    const selected = new AutonomousThoughtSelector(agent);
+    const candidate = selected.evaluateCandidateInquiries(
+      [{ seed: "separate intrinsic and affective curiosity candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(candidate[0].curiosityDrive, 0.4);
+    SDR.release(candidate[0].sdr);
+    selected.destroy();
+  } finally {
+    driveEngine.destroy();
+    emotions.destroy();
+  }
+});
+
+test("PersistenceManager clearState currently leaves the independent intrinsic drive store intact", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const driveEngine = new DriveEngine(agent);
+  agent.drives = driveEngine;
+  Object.assign(driveEngine.drives, {
+    curiosity: 0.93,
+    social: 0.77,
+    preservation: 0.88,
+    order: 0.66,
+  });
+  driveEngine.pid.curiosity.integral = 0.73;
+  driveEngine.history.push({ curiosity: 0.93, timestamp: 123 });
+
+  const original = {
+    bitIntelClear: BitIntel.clear,
+    toolForgeInit: ToolForge.init,
+    dbClear: DB.clear,
+    mathSeedNumbers: MathEngine.seedNumbers,
+    compassionSeed: CompassionEngine.seedCompassion,
+  };
+  const originalToolEntries = Array.from(ToolForge.registry.entries());
+
+  agent.graph = {
+    nodes: new Map([["stale", { id: "stale" }]]),
+    dirtySet: new Set(["stale"]),
+    persistenceDirtySet: new Set(["stale"]),
+    persistenceDeleteSet: new Set(["deleted"]),
+    dirtyLSH: true,
+    clearNodes() { this.nodes.clear(); },
+  };
+  agent.hierarchical = { sentenceBuffer: ["stale"], wordBuffer: ["stale"] };
+  agent.optimizer = {
+    history: [1, 2, 3],
+    lastAction: "OLD",
+    lastStress: 0.9,
+  };
+  agent.metaprocess.goalManager = {
+    goals: [{ desc: "stale goal" }],
+    taskQueue: [{ tool: "stale" }],
+    getCurrentGoal: () => null,
+  };
+  agent.semanticDataLoader = { forceReload: async () => {} };
+
+  BitIntel.clear = () => {};
+  ToolForge.init = () => {};
+  ToolForge.registry.clear();
+  DB.clear = async () => {};
+  MathEngine.seedNumbers = () => {};
+  CompassionEngine.seedCompassion = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.clearState();
+
+    // The affective state is reset, but intrinsic motivation state survives.
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(driveEngine.drives.curiosity, 0.93);
+    assert.equal(driveEngine.drives.social, 0.77);
+    assert.equal(driveEngine.drives.preservation, 0.88);
+    assert.equal(driveEngine.drives.order, 0.66);
+    assert.equal(driveEngine.pid.curiosity.integral, 0.73);
+    assert.equal(driveEngine.history.length, 1);
+
+    // Goal generation still sees the pre-clear intrinsic curiosity.
+    const goal = driveEngine.generateIntrinsicGoal();
+    assert.equal(goal.drive, "curiosity");
+    assert.equal(goal.priority, 0.93);
+
+    // The ordinary inquiry selector sees the fresh affective curiosity instead.
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "post clear intrinsic versus affective curiosity" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.clear = original.bitIntelClear;
+    ToolForge.init = original.toolForgeInit;
+    DB.clear = original.dbClear;
+    MathEngine.seedNumbers = original.mathSeedNumbers;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    ToolForge.registry.clear();
+    for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
+    if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
+    selector.destroy();
+    driveEngine.destroy();
     emotions.destroy();
   }
 });
