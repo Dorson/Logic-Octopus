@@ -1,0 +1,63 @@
+name: Primary selector task-context diagnostic
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/cognition/UserTaskLedger.js"
+      - "src/cognition/GoalManager.js"
+      - "src/engine/FocusedThoughtChainEngine.js"
+      - "experiments/selector_task_context_diagnostic.html"
+      - "experiments/selector_task_context_diagnostic_browser.mjs"
+      - ".github/workflows/selector-task-context-diagnostic.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selector-task-context-diagnostic-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  selector-task-context-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 4
+        run: npx playwright install --with-deps chromium
+
+      - name: Run real selector, GoalManager and task-ledger diagnostic
+        timeout-minutes: 2
+        env:
+          SELECTOR_TASK_CONTEXT_TIMEOUT_MS: "60000"
+        run: node experiments/selector_task_context_diagnostic_browser.mjs
+
+      - name: Upload selector task-context diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: selector-task-context-diagnostic
+          path: artifacts/selector-task-context/selector-task-context-diagnostic.json
+          if-no-files-found: warn
+          retention-days: 30
