@@ -436,7 +436,7 @@ test("CAUSAL_LOGIC thought-chain branches propagate unverified status and bounde
     { concept: "rainfall", premise: "Rainfall causes erosion", node: { oNames: [OUTCOME] }, entailment: 0.99 },
     null
   );
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 4);
   assert.equal(branchSet.method, "CAUSAL_LOGIC");
   assert.equal(branchSet.alternatives.length, 2);
   assert.equal(branchSet.winningBranch.meta.evidenceStatus, "UNVERIFIED");
@@ -736,4 +736,24 @@ test("real three-branch CAUSAL_LOGIC exploration remains read-only and unverifie
     assert.deepEqual(snapshotEdges(fixture.nodes), before);
     assert.equal(fixture.memoirCalls.length, 0);
   });
+});
+
+
+test("abduction returns unresolved, not accepted causal, when the graph is unavailable", async () => {
+  const engine = new AbductiveEngine({ graph: null });
+  const result = await engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+
+  assert.equal(result.verdict, "UNRESOLVED");
+  assert.equal(result.abducedConfounder, null);
+  assert.equal(result.evidenceStatus, "UNVERIFIED");
+  assert.equal(result.theoryRevised, false);
+  assert.equal(result.interventionPerformed, false);
+  assert.equal(result.graphMutated, false);
+  assert.deepEqual(result.structuralSupport, {
+    candidateToTreatment: false,
+    candidateToOutcome: false,
+    commonParentFork: false
+  });
+  assert.match(result.explanation, /graph is unavailable/i);
+  assert.match(result.explanation, /does not establish direct causality/i);
 });
