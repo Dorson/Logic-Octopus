@@ -195,6 +195,24 @@ function observerCaptureIssue(report) {
   return null;
 }
 
+function observerHarnessIssue(report, expectedSha) {
+  if (typeof expectedSha !== "string" || !/^[0-9a-f]{40}$/.test(expectedSha)) {
+    return {
+      reason: "expected_observer_harness_sha_missing_or_malformed",
+      expectedSha: expectedSha ?? null,
+      actualSha: report?.observerHarnessSha ?? null,
+    };
+  }
+  if (report?.observerHarnessSha !== expectedSha) {
+    return {
+      reason: "observer_harness_sha_missing_or_mismatched",
+      expectedSha,
+      actualSha: report?.observerHarnessSha ?? null,
+    };
+  }
+  return null;
+}
+
 function overflowCount(report) {
   const overflow = report?.telemetry?.overflow;
   if (!isRecord(overflow) ||
@@ -533,6 +551,7 @@ export function buildCognitiveCapabilityProfile(report) {
       observationWindowMs: report?.observationWindowMs ?? null,
       bootTimeMs: finite(report?.bootTimeMs) ? report.bootTimeMs : null,
       bootPromiseState: report?.bootPromiseState ?? null,
+      observerHarnessSha: report?.observerHarnessSha ?? null,
       graphNodeGrowth: finite(initialGraphNodeCount) && finite(finalGraphNodeCount)
         ? finalGraphNodeCount - initialGraphNodeCount : null,
       finalGraphNodeCount: finite(finalGraphNodeCount) ? finalGraphNodeCount : null,
@@ -582,6 +601,7 @@ export function compareCognitiveCapabilityRuns({
   candidateReports,
   expectedBaselineSha,
   expectedCandidateSha,
+  expectedObserverHarnessSha,
   minimumObservationMs = MIN_OBSERVATION_MS,
 } = {}) {
   const baselineCount = Array.isArray(baselineReports) ? baselineReports.length : 0;
@@ -611,20 +631,21 @@ export function compareCognitiveCapabilityRuns({
   failures.push(...validateArm(candidateReports, expectedCandidateSha, "candidate", expectedObservationMs));
 
   const observerCaptureIssues = [];
+  const observerHarnessIssues = [];
   for (const [arm, reports] of [
     ["baseline", baselineReports],
     ["candidate", candidateReports],
   ]) {
     reports.forEach((report, index) => {
-      const issue = observerCaptureIssue(report);
-      if (issue) {
-        observerCaptureIssues.push({
-          arm,
-          trialIndex: index,
-          trialId: report?.trialId ?? null,
-          ...issue,
-        });
-      }
+      const identity = {
+        arm,
+        trialIndex: index,
+        trialId: report?.trialId ?? null,
+      };
+      const captureIssue = observerCaptureIssue(report);
+      if (captureIssue) observerCaptureIssues.push({ ...identity, ...captureIssue });
+      const harnessIssue = observerHarnessIssue(report, expectedObserverHarnessSha);
+      if (harnessIssue) observerHarnessIssues.push({ ...identity, ...harnessIssue });
     });
   }
 
@@ -664,20 +685,26 @@ export function compareCognitiveCapabilityRuns({
       expectedCandidateSha,
     };
   }
-  if (observerCaptureIssues.length > 0) {
+  if (observerCaptureIssues.length > 0 || observerHarnessIssues.length > 0) {
     return {
       schema: "logic-octopus.cognitive-capability-comparison",
       schemaVersion: 1,
       status: "INCONCLUSIVE",
-      reason: "One or more trial reports have incomplete or dropped cognitive-policy observer events; the product outcome cannot be classified from incomplete observation.",
+      reason: "At least one trial has incomplete observer capture or was produced by a different/unidentified observer harness; the product outcome cannot be classified from mixed or incomplete measurement.",
       baselineSampleCount: baselineCount,
       candidateSampleCount: candidateCount,
       expectedBaselineSha,
       expectedCandidateSha,
       observerCapture: {
-        complete: false,
-        policy: "Every observer stream must expose a valid count and zero dropped events. Positive drops or missing/malformed counters invalidate the observation, not the product.",
+        complete: observerCaptureIssues.length === 0,
+        policy: "Every observer stream must expose valid counts and zero dropped events. Positive drops or missing/malformed counters invalidate the observation, not the product.",
         issues: observerCaptureIssues,
+      },
+      observerHarness: {
+        complete: observerHarnessIssues.length === 0,
+        expectedSha: expectedObserverHarnessSha ?? null,
+        policy: "Every baseline and candidate report must identify the same exact, pinned 40-character observer-harness commit.",
+        issues: observerHarnessIssues,
       },
     };
   }
@@ -721,6 +748,10 @@ export function compareCognitiveCapabilityRuns({
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
     status,
+    observerHarness: {
+      sha: expectedObserverHarnessSha,
+      complete: true,
+    },
     baseline: {
       sourceSha: expectedBaselineSha,
       sampleCount: baselineCount,
