@@ -757,3 +757,86 @@ test("abduction returns unresolved, not accepted causal, when the graph is unava
   assert.match(result.explanation, /graph is unavailable/i);
   assert.match(result.explanation, /does not establish direct causality/i);
 });
+
+
+test("World Models writer reserves a causal validation receipt against concurrent replay", async () => {
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
+  let verifierCalls = 0;
+  let saveCalls = 0;
+  manager.agent.causalInterventionVerifier.isValidatedIntervention = async (record, scope) => {
+    verifierCalls += 1;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return record === validationRecord &&
+      scope?.treatment === TREATMENT &&
+      scope?.outcome === OUTCOME &&
+      scope?.confounder === CONFOUNDER;
+  };
+  manager.saveMemoir = async () => {
+    saveCalls += 1;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    return true;
+  };
+
+  const outcomes = await Promise.all([
+    manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "First concurrent revision attempt.",
+      validationRecord
+    ),
+    manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "Concurrent receipt replay attempt.",
+      validationRecord
+    )
+  ]);
+
+  assert.equal(outcomes.filter(Boolean).length, 1);
+  assert.equal(outcomes.filter(value => value === false).length, 1);
+  assert.equal(verifierCalls, 1);
+  assert.equal(saveCalls, 1);
+  assert.equal(manager.data.chapters.WORLD_MODELS.entries.length, 1);
+  assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 1);
+  assert.equal(manager.data.totalRevisions, 1);
+  assert.equal(manager._usedCausalInterventionRecords.has(validationRecord), true);
+  assert.equal(manager._inFlightCausalInterventionRecords.has(validationRecord), false);
+});
+
+test("World Models writer releases the in-flight reservation after verifier rejection", async () => {
+  const { manager, validationRecord } = createMemoirFixture({ authorized: false });
+  let authorized = false;
+  manager.agent.causalInterventionVerifier.isValidatedIntervention = async () => authorized;
+  let saveCalls = 0;
+  manager.saveMemoir = async () => {
+    saveCalls += 1;
+    return true;
+  };
+
+  const rejected = await manager.recordScientificRevision(
+    TREATMENT,
+    OUTCOME,
+    CONFOUNDER,
+    "Initially unvalidated revision.",
+    validationRecord
+  );
+  assert.equal(rejected, false);
+  assert.equal(manager._inFlightCausalInterventionRecords.has(validationRecord), false);
+  assert.equal(manager._usedCausalInterventionRecords.has(validationRecord), false);
+  assert.equal(saveCalls, 0);
+
+  authorized = true;
+  const retried = await manager.recordScientificRevision(
+    TREATMENT,
+    OUTCOME,
+    CONFOUNDER,
+    "Retry after independent validation becomes available.",
+    validationRecord
+  );
+  assert.equal(retried, true);
+  assert.equal(manager._inFlightCausalInterventionRecords.has(validationRecord), false);
+  assert.equal(manager._usedCausalInterventionRecords.has(validationRecord), true);
+  assert.equal(saveCalls, 1);
+});
