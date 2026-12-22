@@ -7,6 +7,7 @@ import { bindAffectiveDriveScalars } from "../src/agent/DriveStateBinding.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
 import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import { WorkingMemory } from "../src/memory/WorkingMemory.js";
+import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -292,5 +293,48 @@ test("WorkingMemory novelty-cloud pulse updates the shared drive only above its 
     }
     selector.destroy();
     high.emotions.destroy();
+  }
+});
+
+
+test("CognitiveGovernor state reset clamps the shared drive and selector sees the result", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.25, boredom: 0.75 });
+  const selector = new AutonomousThoughtSelector(agent);
+  let yielded = 0;
+  agent.cognition = { escapeStall: () => {} };
+  agent.metaprocess._isExecuting = true;
+  agent.metaprocess.currentState = "EXPLORE";
+
+  const governor = Object.create(CognitiveGovernor.prototype);
+  Object.assign(governor, {
+    agent,
+    totalStateResetsInjected: 0,
+    consecutiveLowRatioStreak: 2,
+    lastGovernorActionTimestamp: 0,
+    calculateIYR: () => 0.5,
+    _recordHistory: () => {},
+    recordYield: () => { yielded += 1; },
+  });
+
+  try {
+    await governor.injectStateReset("writer-characterization");
+
+    assert.equal(agent.curiosity, 0.3, "governor should apply the lower curiosity recovery bound");
+    assert.equal(agent.boredom, 0.5, "governor should cap boredom at 0.5");
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 31, "five active boredom bits should be encoded");
+    assert.equal(agent.metaprocess.currentState, "EXPLOIT");
+    assert.equal(yielded, 1);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "governor reset candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.3);
+    SDR.release(selected[0].sdr);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
   }
 });
