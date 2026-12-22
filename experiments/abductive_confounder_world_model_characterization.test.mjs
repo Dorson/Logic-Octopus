@@ -42,8 +42,8 @@ function makeNode(id, lbl, similarities = [0.01, 0.01]) {
 function addInitialEdge(nodes, sourceId, targetId, relation = "causes") {
   const source = nodes.get(sourceId);
   const target = nodes.get(targetId);
-  assert.ok(source, \`missing source node \${sourceId}\`);
-  assert.ok(target, \`missing target node \${targetId}\`);
+  assert.ok(source, `missing source node ${sourceId}`);
+  assert.ok(target, `missing target node ${targetId}`);
   source.oIds.push(targetId);
   source.oNames.push(target.lbl);
   source.oRels.push(relation);
@@ -78,7 +78,7 @@ function snapshotEdges(nodes) {
 
 function createFixture({
   similarity = [0.1, 0.1],
-  premise = \`Possible latent explanation: \${CONFOUNDER}\`,
+  premise = `Possible latent explanation: ${CONFOUNDER}`,
   treatmentEdges = [{ target: OUTCOME, relation: "causes" }],
   confounderEdges = [],
   confounderRelations = null,
@@ -93,10 +93,10 @@ function createFixture({
   ]);
 
   for (const edge of treatmentEdges) {
-    addInitialEdge(nodes, "treatment-id", \`\${edge.target}-id\`, edge.relation);
+    addInitialEdge(nodes, "treatment-id", `${edge.target}-id`, edge.relation);
   }
   for (const edge of confounderEdges) {
-    addInitialEdge(nodes, "grounds-id", \`\${edge.target}-id\`, edge.relation);
+    addInitialEdge(nodes, "grounds-id", `${edge.target}-id`, edge.relation);
   }
   if (confounderRelations) {
     nodes.get("grounds-id").oRels = [...confounderRelations];
