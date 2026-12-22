@@ -1359,3 +1359,129 @@ test("CognitionManager async hypothesis proposal distinguishes consensus, no-con
     Bitwise.bitwiseHDCResolution = original.resolution;
   }
 });
+
+
+test("CognitionManager analogy may pulse curiosity but an unproven hypothesis goal does not", () => {
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  const scenarios = [
+    {
+      name: "analogy",
+      secondDeduction: "Photosynthesis is analogous to chlorophyll.",
+      expectedCuriosity: 0.45,
+      expectedGoals: 0,
+    },
+    {
+      name: "unproven-hypothesis",
+      secondDeduction: "Cannot deduce",
+      expectedCuriosity: 0.4,
+      expectedGoals: 1,
+    },
+  ];
+
+  try {
+    for (const scenario of scenarios) {
+      const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const selector = new AutonomousThoughtSelector(agent);
+      const n1 = {
+        id: "n1",
+        lbl: "photosynthesis",
+        blf: 0.8,
+        oIds: ["pivot"],
+        sdr: SDR.simHash("photosynthesis"),
+      };
+      const n2 = {
+        id: "n2",
+        lbl: "chlorophyll",
+        blf: 0.8,
+        oIds: [],
+        sdr: SDR.simHash("chlorophyll"),
+      };
+      const pivot = {
+        id: "pivot",
+        lbl: "plant biology",
+        blf: 0.8,
+        oIds: ["n1", "n2"],
+        sdr: SDR.simHash("plant biology"),
+      };
+      n1.sdr.hybridSimilarity = () => 0.1;
+      n1.sdr.tversky = () => 0;
+      agent.graph.nodes.set(n1.id, n1);
+      agent.graph.nodes.set(n2.id, n2);
+      agent.graph.nodes.set(pivot.id, pivot);
+      agent.graph.activeNodeSet = new Set([n1.id]);
+      agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+
+      let deductionCalls = 0;
+      let empiricalGoals = 0;
+      agent.reasoning = {
+        logicEngine: {
+          deduce: () => {
+            deductionCalls += 1;
+            return deductionCalls === 1 ? "Cannot deduce" : scenario.secondDeduction;
+          },
+          addPremise: () => {},
+        },
+      };
+      agent.metaprocess.goalManager = {
+        addGoal: (description, priority, ...rest) => {
+          assert.ok(description.startsWith("Empirically test hypothesis:"));
+          assert.equal(priority, 0.65);
+          empiricalGoals += 1;
+          return "empirical-goal-id";
+        },
+      };
+      agent.actionStream = {};
+
+      try {
+        makeCognitionManager(agent)._generateHypothesis();
+
+        assert.equal(deductionCalls, 2, scenario.name + ": expected initial proof and analogy probes");
+        assert.equal(empiricalGoals, scenario.expectedGoals, scenario.name + ": empirical goal count");
+        assert.ok(
+          Math.abs(agent.curiosity - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": drive change",
+        );
+        assert.equal(agent.curiosity, emotions.curiosity);
+        assert.equal(agent.boredom, 0.25);
+
+        const selected = selector.evaluateCandidateInquiries(
+          [{ seed: scenario.name + " hypothesis outcome selector candidate" }],
+          { b: new Uint32Array(8) },
+        );
+        assert.ok(
+          Math.abs(selected[0].curiosityDrive - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": selector must consume final drive value",
+        );
+        SDR.release(selected[0].sdr);
+      } finally {
+        for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+        selector.destroy();
+        emotions.destroy();
+      }
+    }
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+  }
+});
