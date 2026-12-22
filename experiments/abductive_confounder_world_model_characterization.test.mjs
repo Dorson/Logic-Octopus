@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { AbductiveEngine } from "../src/engine/AbductiveEngine.js";
+import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
 import { LivingMemoirManager } from "../src/cognition/LivingMemoirManager.js";
 import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 import { VFS } from "../src/vfs.js";
@@ -42,8 +43,8 @@ function makeNode(id, lbl, similarities = [0.01, 0.01]) {
 function addInitialEdge(nodes, sourceId, targetId, relation = "causes") {
   const source = nodes.get(sourceId);
   const target = nodes.get(targetId);
-  assert.ok(source, `missing source node ${sourceId}`);
-  assert.ok(target, `missing target node ${targetId}`);
+  assert.ok(source, "missing source node " + sourceId);
+  assert.ok(target, "missing target node " + targetId);
   source.oIds.push(targetId);
   source.oNames.push(target.lbl);
   source.oRels.push(relation);
@@ -78,12 +79,9 @@ function snapshotEdges(nodes) {
 
 function createFixture({
   similarity = [0.1, 0.1],
-  premise = `Possible latent explanation: ${CONFOUNDER}`,
+  premise = "Possible latent explanation: grounds",
   treatmentEdges = [{ target: OUTCOME, relation: "causes" }],
-  confounderEdges = [],
-  confounderRelations = null,
-  memoirResult = true,
-  memoirThrows = false
+  confounderEdges = []
 } = {}) {
   const nodes = new Map([
     ["treatment-id", makeNode("treatment-id", TREATMENT)],
@@ -93,13 +91,10 @@ function createFixture({
   ]);
 
   for (const edge of treatmentEdges) {
-    addInitialEdge(nodes, "treatment-id", `${edge.target}-id`, edge.relation);
+    addInitialEdge(nodes, "treatment-id", edge.target + "-id", edge.relation);
   }
   for (const edge of confounderEdges) {
-    addInitialEdge(nodes, "grounds-id", `${edge.target}-id`, edge.relation);
-  }
-  if (confounderRelations) {
-    nodes.get("grounds-id").oRels = [...confounderRelations];
+    addInitialEdge(nodes, "grounds-id", edge.target + "-id", edge.relation);
   }
 
   const graph = {
@@ -145,17 +140,11 @@ function createFixture({
   const livingMemoir = {
     async recordScientificRevision(...args) {
       memoirCalls.push(args);
-      if (memoirThrows) throw new Error("synthetic memoir persistence failure");
-      return memoirResult;
+      return true;
     }
   };
 
-  const agent = {
-    graph,
-    livingMemoir,
-    interventionCalls: 0
-  };
-
+  const agent = { graph, livingMemoir };
   return {
     agent,
     graph,
@@ -180,7 +169,9 @@ async function withScratchpadStub(callback) {
 async function captureAbductionEvents(callback) {
   const events = [];
   const unsubscribe = bus.on("SYS_LOG", event => {
-    if (event?.type === "ABDUCTION") events.push(event);
+    if (event?.type === "ABDUCTION_HYPOTHESIS" || event?.type === "ABDUCTION") {
+      events.push(event);
+    }
   });
   try {
     return { result: await callback(), events };
@@ -189,188 +180,7 @@ async function captureAbductionEvents(callback) {
   }
 }
 
-test("red baseline: premise mention alone promotes a zero-edge confounder and rewires the graph", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: "grounds is a possible explanation",
-      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
-      confounderEdges: []
-    });
-    const before = snapshotEdges(fixture.nodes);
-    const { result, events } = await captureAbductionEvents(() =>
-      fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, fixture.premise)
-    );
-
-    assert.deepEqual(before, fixture.initialEdges);
-    assert.equal(result.verdict, "SPURIOUS_CORRELATION_REJECTED");
-    assert.equal(result.abducedConfounder, CONFOUNDER);
-    assert.equal(result.theoryRevised, true);
-    assert.match(result.explanation, /Virtual intervention do\(treatment\)/i);
-
-    // Unsafe baseline behavior: the direct claim is removed, then the supposed
-    // common-parent fork is created by the same inference that "confirmed" it.
-    assert.equal(edgeExists(fixture.nodes, TREATMENT, OUTCOME), false);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-    assert.equal(fixture.graph.removeCalls, 1);
-    assert.equal(fixture.graph.addCalls, 2);
-    assert.equal(fixture.memoirCalls.length, 1);
-    assert.equal(fixture.agent.interventionCalls, 0);
-    assert.equal(events.length, 1);
-    assert.match(events[0].msg, /True common cause: grounds/i);
-  });
-});
-
-test("red baseline: generic causes metadata on an unrelated edge is enough to promote a candidate", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: "",
-      treatmentEdges: [
-        { target: CONFOUNDER, relation: "associated_with" },
-        { target: OUTCOME, relation: "causes" }
-      ],
-      confounderEdges: [{ target: "background", relation: "causes" }]
-    });
-
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT), false);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME), false);
-
-    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, "");
-
-    assert.equal(result.verdict, "SPURIOUS_CORRELATION_REJECTED");
-    assert.equal(result.abducedConfounder, CONFOUNDER);
-    assert.equal(result.theoryRevised, true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-    assert.equal(fixture.memoirCalls.length, 1);
-  });
-});
-
-test("red baseline: one pre-existing common-parent edge is promoted into a two-edge fork", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: CONFOUNDER,
-      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
-      confounderEdges: [{ target: TREATMENT, relation: "causes" }]
-    });
-
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME), false);
-
-    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
-
-    assert.equal(result.verdict, "SPURIOUS_CORRELATION_REJECTED");
-    assert.equal(result.theoryRevised, true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-    assert.equal(fixture.graph.addCalls, 1);
-    assert.equal(fixture.memoirCalls.length, 1);
-  });
-});
-
-test("red baseline: a two-edge common-parent fork is reported as an executed intervention without one", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.2, 0.2],
-      premise: CONFOUNDER,
-      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
-      confounderEdges: [
-        { target: TREATMENT, relation: "causes" },
-        { target: OUTCOME, relation: "causes" }
-      ]
-    });
-
-    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
-
-    assert.equal(result.verdict, "SPURIOUS_CORRELATION_REJECTED");
-    assert.match(result.explanation, /Virtual intervention do\(treatment\)/i);
-    assert.equal(fixture.agent.interventionCalls, 0);
-    assert.equal(fixture.memoirCalls.length, 1);
-    assert.equal(result.theoryRevised, true);
-  });
-});
-
-test("red baseline: high semantic similarity alone can rewrite causal structure without a common-parent fork", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.8, 0.8],
-      premise: "",
-      treatmentEdges: [
-        { target: CONFOUNDER, relation: "associated_with" },
-        { target: OUTCOME, relation: "causes" }
-      ],
-      confounderEdges: []
-    });
-
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT), false);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME), false);
-
-    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, "");
-
-    assert.equal(result.verdict, "SPURIOUS_CORRELATION_REJECTED");
-    assert.equal(result.theoryRevised, true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-    assert.equal(fixture.memoirCalls.length, 1);
-  });
-});
-
-test("red baseline: a false memoir persistence result is reported as a successful theory revision", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: CONFOUNDER,
-      memoirResult: false
-    });
-
-    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
-
-    assert.equal(fixture.memoirCalls.length, 1);
-    assert.equal(result.theoryRevised, true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-  });
-});
-
-test("red baseline: a thrown memoir persistence error leaves causal rewrites in place", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: CONFOUNDER,
-      memoirThrows: true
-    });
-
-    await assert.rejects(
-      fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER),
-      /synthetic memoir persistence failure/
-    );
-
-    assert.equal(edgeExists(fixture.nodes, TREATMENT, OUTCOME), false);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, TREATMENT, "causes"), true);
-    assert.equal(edgeExists(fixture.nodes, CONFOUNDER, OUTCOME, "causes"), true);
-  });
-});
-
-test("red baseline: repeated evaluation of the same pair writes another scientific revision", async () => {
-  await withScratchpadStub(async () => {
-    const fixture = createFixture({
-      similarity: [0.1, 0.1],
-      premise: CONFOUNDER
-    });
-
-    const first = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
-    const second = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
-
-    assert.equal(first.theoryRevised, true);
-    assert.equal(second.theoryRevised, true);
-    assert.equal(fixture.memoirCalls.length, 2);
-    assert.equal(fixture.graph.addCalls, 2);
-  });
-});
-
-test("red baseline: LivingMemoirManager reports success and emits THEORY_REVISED when VFS persistence fails", async () => {
+function createMemoirFixture() {
   const manager = new LivingMemoirManager(null);
   manager.data = {
     chapters: {
@@ -385,16 +195,267 @@ test("red baseline: LivingMemoirManager reports success and emits THEORY_REVISED
     totalRevisions: 0,
     lastUpdated: null
   };
+  return manager;
+}
 
+test("premise-only confounder remains an unverified hypothesis and does not rewire the graph", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.1, 0.1],
+      premise: "grounds is a possible explanation",
+      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
+      confounderEdges: []
+    });
+    const before = snapshotEdges(fixture.nodes);
+    const { result, events } = await captureAbductionEvents(() =>
+      fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, fixture.premise)
+    );
+
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(result.verdict, "UNVERIFIED_HYPOTHESIS");
+    assert.equal(result.abducedConfounder, CONFOUNDER);
+    assert.equal(result.evidenceStatus, "UNVERIFIED");
+    assert.equal(result.theoryRevised, false);
+    assert.equal(result.interventionPerformed, false);
+    assert.equal(result.graphMutated, false);
+    assert.deepEqual(result.structuralSupport, {
+      candidateToTreatment: false,
+      candidateToOutcome: false,
+      commonParentFork: false
+    });
+    assert.match(result.explanation, /no graph edges were changed/i);
+    assert.match(result.explanation, /no World Models revision was written/i);
+    assert.equal(fixture.memoirCalls.length, 0);
+    assert.equal(fixture.graph.addCalls, 0);
+    assert.equal(fixture.graph.removeCalls, 0);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].type, "ABDUCTION_HYPOTHESIS");
+    assert.match(events[0].msg, /Unverified/i);
+  });
+});
+
+test("generic causes metadata on an unrelated edge is reported as metadata, not a common-parent fork", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.1, 0.1],
+      premise: "",
+      treatmentEdges: [
+        { target: CONFOUNDER, relation: "associated_with" },
+        { target: OUTCOME, relation: "causes" }
+      ],
+      confounderEdges: [{ target: "background", relation: "causes" }]
+    });
+    const before = snapshotEdges(fixture.nodes);
+
+    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, "");
+
+    assert.equal(result.verdict, "UNVERIFIED_HYPOTHESIS");
+    assert.equal(result.abducedConfounder, CONFOUNDER);
+    assert.equal(result.structuralSupport.commonParentFork, false);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
+
+test("one pre-existing common-parent edge is reported as incomplete structural support", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.1, 0.1],
+      premise: CONFOUNDER,
+      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
+      confounderEdges: [{ target: TREATMENT, relation: "causes" }]
+    });
+    const before = snapshotEdges(fixture.nodes);
+
+    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+
+    assert.equal(result.verdict, "UNVERIFIED_HYPOTHESIS");
+    assert.deepEqual(result.structuralSupport, {
+      candidateToTreatment: true,
+      candidateToOutcome: false,
+      commonParentFork: false
+    });
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.graph.addCalls, 0);
+    assert.equal(fixture.graph.removeCalls, 0);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
+
+test("a two-edge common-parent fork remains structural support, not intervention proof", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.2, 0.2],
+      premise: CONFOUNDER,
+      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
+      confounderEdges: [
+        { target: TREATMENT, relation: "causes" },
+        { target: OUTCOME, relation: "causes" }
+      ]
+    });
+    const before = snapshotEdges(fixture.nodes);
+
+    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+
+    assert.equal(result.verdict, "UNVERIFIED_HYPOTHESIS");
+    assert.deepEqual(result.structuralSupport, {
+      candidateToTreatment: true,
+      candidateToOutcome: true,
+      commonParentFork: true
+    });
+    assert.equal(result.interventionPerformed, false);
+    assert.equal(result.theoryRevised, false);
+    assert.match(result.explanation, /not an executed do\(treatment\) intervention/i);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
+
+test("high semantic similarity without directed common-parent edges cannot rewrite the graph", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.8, 0.8],
+      premise: "",
+      treatmentEdges: [
+        { target: CONFOUNDER, relation: "associated_with" },
+        { target: OUTCOME, relation: "causes" }
+      ],
+      confounderEdges: []
+    });
+    const before = snapshotEdges(fixture.nodes);
+
+    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, "");
+
+    assert.equal(result.verdict, "UNVERIFIED_HYPOTHESIS");
+    assert.equal(result.abducedConfounder, CONFOUNDER);
+    assert.equal(result.structuralSupport.commonParentFork, false);
+    assert.equal(result.causalScore <= 0.49, true);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
+
+test("absence of a confounder candidate does not become an acceptance of direct causality", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      premise: "",
+      treatmentEdges: [{ target: OUTCOME, relation: "causes" }],
+      confounderEdges: []
+    });
+    const before = snapshotEdges(fixture.nodes);
+
+    const result = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, "");
+
+    assert.equal(result.verdict, "UNRESOLVED");
+    assert.equal(result.abducedConfounder, null);
+    assert.equal(result.evidenceStatus, "UNVERIFIED");
+    assert.equal(result.theoryRevised, false);
+    assert.equal(result.interventionPerformed, false);
+    assert.match(result.explanation, /does not establish direct causality/i);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
+
+test("repeated calls across thought branches do not create repeated World Models revisions", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({ premise: CONFOUNDER });
+    const before = snapshotEdges(fixture.nodes);
+
+    const first = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+    const second = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+    const third = await fixture.engine.abductiveDisentangle(TREATMENT, OUTCOME, CONFOUNDER);
+
+    assert.deepEqual(
+      [first.verdict, second.verdict, third.verdict],
+      ["UNVERIFIED_HYPOTHESIS", "UNVERIFIED_HYPOTHESIS", "UNVERIFIED_HYPOTHESIS"]
+    );
+    assert.equal(fixture.memoirCalls.length, 0);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+  });
+});
+
+test("CAUSAL_LOGIC thought-chain branches propagate unverified status and bounded score", async () => {
+  const calls = [];
+  const chain = Object.create(FocusedThoughtChainEngine.prototype);
+  chain.agent = {
+    abductiveEngine: {
+      async abductiveDisentangle(treatment, outcome, premise) {
+        calls.push({ treatment, outcome, premise });
+        return {
+          verdict: "UNVERIFIED_HYPOTHESIS",
+          abducedConfounder: CONFOUNDER,
+          causalScore: 0.2,
+          explanation: "Unverified candidate; no intervention was executed.",
+          evidenceStatus: "UNVERIFIED",
+          structuralSupport: {
+            candidateToTreatment: false,
+            candidateToOutcome: false,
+            commonParentFork: false
+          },
+          interventionPerformed: false,
+          theoryRevised: false
+        };
+      }
+    }
+  };
+
+  const singleBranch = await chain.executeCognitiveMethod(
+    "CAUSAL_LOGIC",
+    "Rainfall causes erosion",
+    { concept: "rainfall", node: { oNames: [OUTCOME] }, entailment: 0.99 }
+  );
+  assert.equal(singleBranch.validity, 0.2);
+  assert.equal(singleBranch.meta.evidenceStatus, "UNVERIFIED");
+  assert.equal(singleBranch.meta.abducedConfounder, CONFOUNDER);
+  assert.equal(singleBranch.meta.interventionPerformed, false);
+  assert.equal(singleBranch.meta.theoryRevised, false);
+  assert.match(singleBranch.resultText, /no intervention was executed/i);
+  assert.doesNotMatch(singleBranch.resultText, /confirmed invariant|theory revised/i);
+
+  chain.detectDataType = () => ({ CAUSAL_LOGIC: 1 });
+  chain.probabilisticSelectMethod = () => "CAUSAL_LOGIC";
+  const branchSet = await chain.exploreThoughtBranches(
+    { concept: "rainfall", premise: "Rainfall causes erosion", node: { oNames: [OUTCOME] }, entailment: 0.99 },
+    null
+  );
+  assert.equal(calls.length, 4);
+  assert.equal(branchSet.method, "CAUSAL_LOGIC");
+  assert.equal(branchSet.alternatives.length, 2);
+  assert.equal(branchSet.winningBranch.meta.evidenceStatus, "UNVERIFIED");
+  assert.equal(branchSet.winningBranch.meta.interventionPerformed, false);
+});
+
+test("unvalidated CAUSAL_LOGIC steps cannot be promoted to PROVEN by internal entailment alone", () => {
+  const chain = Object.create(FocusedThoughtChainEngine.prototype);
+  chain.totalRevisionsExecuted = 0;
+  chain.totalMindChanges = 0;
+  const result = chain.executeMultiPassRevisions([{
+    concept: "rainfall",
+    premise: "Rainfall causes erosion",
+    stage: "AXIOM",
+    selectedMethod: "CAUSAL_LOGIC",
+    causalEvidenceStatus: "UNVERIFIED",
+    causalInterventionPerformed: false,
+    entailment: 0.99,
+    tag: "[PROVEN]",
+    polarity: "[POSITIVE]"
+  }], null, 4);
+
+  assert.equal(result.revisedSteps[0].tag, "[MAYBE]");
+  assert.equal(result.revisedSteps[0].polarity, "[NEUTRAL]");
+  assert.equal(result.revisedSteps[0].calibratedConfidence, 0.5);
+});
+
+test("World Models revision rolls back when canonical JSON persistence fails", async () => {
+  const manager = createMemoirFixture();
   const originalWrite = VFS.write;
   const writeAttempts = [];
   const events = [];
-  const unsubscribe = bus.on("SYS_LOG", event => {
-    if (event?.type === "THEORY_REVISED" || event?.type === "ERR") events.push(event);
-  });
-  VFS.write = async (path, ...args) => {
-    writeAttempts.push(path);
-    throw new Error("synthetic VFS persistence failure");
+  const unsubscribe = bus.on("SYS_LOG", event => events.push(event));
+  VFS.write = async (path, payload) => {
+    writeAttempts.push({ path, payload });
+    throw new Error("synthetic canonical VFS persistence failure");
   };
 
   try {
@@ -402,17 +463,56 @@ test("red baseline: LivingMemoirManager reports success and emits THEORY_REVISED
       TREATMENT,
       OUTCOME,
       CONFOUNDER,
-      "Test-only unvalidated causal revision."
+      "Validated test-only scientific revision."
+    );
+
+    assert.equal(result, false);
+    assert.deepEqual(writeAttempts.map(item => item.path), [LivingMemoirManager.VFS_JSON_PATH]);
+    assert.deepEqual(manager.data.chapters.WORLD_MODELS.entries, []);
+    assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 0);
+    assert.equal(manager.data.totalRevisions, 0);
+    assert.equal(events.some(event => event?.type === "THEORY_REVISED"), false);
+    assert.equal(events.some(event => event?.type === "ERR"), true);
+  } finally {
+    VFS.write = originalWrite;
+    unsubscribe();
+  }
+});
+
+test("World Models revision remains durable when only the Markdown projection fails", async () => {
+  const manager = createMemoirFixture();
+  const originalWrite = VFS.write;
+  const writeAttempts = [];
+  const events = [];
+  let canonicalJson = null;
+  const unsubscribe = bus.on("SYS_LOG", event => events.push(event));
+  VFS.write = async (path, payload) => {
+    writeAttempts.push(path);
+    if (path === LivingMemoirManager.VFS_JSON_PATH) {
+      canonicalJson = payload;
+      return true;
+    }
+    throw new Error("synthetic Markdown projection failure");
+  };
+
+  try {
+    const result = await manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "Validated test-only scientific revision."
     );
 
     assert.equal(result, true);
-    assert.deepEqual(writeAttempts, [LivingMemoirManager.VFS_MD_PATH]);
-    assert.equal(manager.data.chapters.WORLD_MODELS.entries.length, 1);
-    assert.equal(manager.data.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
-    assert.equal(manager.data.chapters.WORLD_MODELS.entries[0].status, "THEORY_REVISED");
-    assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 1);
-    assert.ok(events.some(event => event.type === "THEORY_REVISED"));
-    assert.ok(events.some(event => event.type === "ERR"));
+    assert.deepEqual(writeAttempts, [
+      LivingMemoirManager.VFS_JSON_PATH,
+      LivingMemoirManager.VFS_MD_PATH
+    ]);
+    const persisted = JSON.parse(canonicalJson);
+    assert.equal(persisted.chapters.WORLD_MODELS.entries.length, 1);
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
+    assert.equal(events.some(event => event?.type === "THEORY_REVISED"), true);
+    assert.equal(events.some(event => event?.type === "ERR"), true);
   } finally {
     VFS.write = originalWrite;
     unsubscribe();
