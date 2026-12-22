@@ -73,7 +73,10 @@ export class LivingMemoirManager {
     this._isAuditing = false;
     this._lastReflectionTimestamp = 0;
     // Causal validation receipts are opaque, scope-bound and single-use.
+    // In-flight reservations prevent two concurrent writes from racing the
+    // post-commit used-receipt mark.
     this._usedCausalInterventionRecords = new WeakSet();
+    this._inFlightCausalInterventionRecords = new WeakSet();
   }
 
   /**
@@ -452,116 +455,129 @@ export class LivingMemoirManager {
    * @returns {Promise<boolean>}
    */
   async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "", validationRecord = null) {
-    // Observational abduction is never authorization to rewrite the World Models.
-    // Until a separately tested causal-intervention verifier is installed, this
-    // API fails closed. The verifier must attest the exact T/Y/C scope and return
-    // true only for an executed, independently evaluated intervention.
+    // Reserve the opaque receipt synchronously before the first await. This is
+    // deliberately separate from the durable used-set: a failed transaction
+    // releases the in-flight reservation and may be retried, but concurrent
+    // calls using the same receipt cannot both pass validation.
     if (
       !validationRecord ||
       typeof validationRecord !== "object" ||
-      this._usedCausalInterventionRecords.has(validationRecord)
+      this._usedCausalInterventionRecords.has(validationRecord) ||
+      this._inFlightCausalInterventionRecords.has(validationRecord)
     ) {
       return false;
     }
+    this._inFlightCausalInterventionRecords.add(validationRecord);
 
-    const verifier = this.agent?.causalInterventionVerifier;
-    if (!verifier || typeof verifier.isValidatedIntervention !== "function") return false;
-    let independentlyValidated = false;
     try {
-      independentlyValidated = await verifier.isValidatedIntervention(validationRecord, {
-        treatment,
-        outcome,
-        confounder
-      }) === true;
-    } catch (_) {
-      independentlyValidated = false;
-    }
-    if (!independentlyValidated) return false;
+      // Observational abduction is never authorization to rewrite the World Models.
+      // The verifier must attest the exact T/Y/C scope and return true only for
+      // an executed, independently evaluated intervention.
+      const verifier = this.agent?.causalInterventionVerifier;
+      if (!verifier || typeof verifier.isValidatedIntervention !== "function") return false;
 
-    let rollback = null;
-    try {
-      if (!this.data) await this.loadOrCreateMemoir();
-      const worldChapter = this.data.chapters?.WORLD_MODELS;
-      if (!worldChapter) return false;
+      let independentlyValidated = false;
+      try {
+        independentlyValidated = await verifier.isValidatedIntervention(validationRecord, {
+          treatment,
+          outcome,
+          confounder
+        }) === true;
+      } catch (_) {
+        independentlyValidated = false;
+      }
+      if (!independentlyValidated) return false;
 
-      const previousState = {
-        entries: Array.isArray(worldChapter.entries)
-          ? worldChapter.entries.map(entry => ({ ...entry }))
-          : [],
-        revisionCount: worldChapter.revisionCount,
-        lastRevised: worldChapter.lastRevised,
-        totalRevisions: this.data.totalRevisions,
-        lastUpdated: this.data.lastUpdated
-      };
-      rollback = () => {
-        worldChapter.entries = previousState.entries.map(entry => ({ ...entry }));
-        worldChapter.revisionCount = previousState.revisionCount;
-        worldChapter.lastRevised = previousState.lastRevised;
-        this.data.totalRevisions = previousState.totalRevisions;
-        this.data.lastUpdated = previousState.lastUpdated;
-      };
+      let rollback = null;
+      try {
+        if (!this.data) await this.loadOrCreateMemoir();
+        const worldChapter = this.data.chapters?.WORLD_MODELS;
+        if (!worldChapter) return false;
 
-      const conceptKey = `${treatment} -> ${outcome}`;
-      const statement = theoryRationale || `Refuted spurious correlation: [${treatment}] does not cause [${outcome}]. Latent root mechanism is governed by common cause [${confounder}].`;
-      const compacted = BitwiseActiveInference.compactLinguisticExpression(statement);
-      const finalStatement = compacted && compacted.length >= 10 ? compacted : statement;
+        const previousState = {
+          entries: Array.isArray(worldChapter.entries)
+            ? worldChapter.entries.map(entry => ({ ...entry }))
+            : [],
+          revisionCount: worldChapter.revisionCount,
+          lastRevised: worldChapter.lastRevised,
+          totalRevisions: this.data.totalRevisions,
+          lastUpdated: this.data.lastUpdated
+        };
+        rollback = () => {
+          worldChapter.entries = previousState.entries.map(entry => ({ ...entry }));
+          worldChapter.revisionCount = previousState.revisionCount;
+          worldChapter.lastRevised = previousState.lastRevised;
+          this.data.totalRevisions = previousState.totalRevisions;
+          this.data.lastUpdated = previousState.lastUpdated;
+        };
 
-      const existingIdx = worldChapter.entries.findIndex(entry =>
-        entry.concept.toLowerCase() === conceptKey.toLowerCase() ||
-        (entry.concept.toLowerCase().includes(treatment.toLowerCase()) &&
-          entry.concept.toLowerCase().includes(outcome.toLowerCase()))
-      );
+        const conceptKey = treatment + " -> " + outcome;
+        const statement = theoryRationale ||
+          "Refuted spurious correlation: [" + treatment + "] does not cause [" + outcome +
+          "]. Latent root mechanism is governed by common cause [" + confounder + "].";
+        const compacted = BitwiseActiveInference.compactLinguisticExpression(statement);
+        const finalStatement = compacted && compacted.length >= 10 ? compacted : statement;
 
-      const now = new Date().toISOString();
-      if (existingIdx !== -1) {
-        worldChapter.entries[existingIdx].statement = finalStatement;
-        worldChapter.entries[existingIdx].confidence = 0.95;
-        worldChapter.entries[existingIdx].status = "THEORY_REVISED";
-        worldChapter.entries[existingIdx].lastUpdated = now;
-        worldChapter.entries[existingIdx].revision =
-          (worldChapter.entries[existingIdx].revision || 1) + 1;
-      } else {
-        worldChapter.entries.push({
-          id: `theory_${Date.now()}_${Sys.uuid().slice(0, 6)}`,
-          concept: conceptKey,
-          statement: finalStatement,
-          confidence: 0.95,
-          status: "THEORY_REVISED",
-          created: now,
-          lastUpdated: now,
-          revision: 1
+        const existingIdx = worldChapter.entries.findIndex(entry =>
+          entry.concept.toLowerCase() === conceptKey.toLowerCase() ||
+          (entry.concept.toLowerCase().includes(treatment.toLowerCase()) &&
+            entry.concept.toLowerCase().includes(outcome.toLowerCase()))
+        );
+
+        const now = new Date().toISOString();
+        if (existingIdx !== -1) {
+          worldChapter.entries[existingIdx].statement = finalStatement;
+          worldChapter.entries[existingIdx].confidence = 0.95;
+          worldChapter.entries[existingIdx].status = "THEORY_REVISED";
+          worldChapter.entries[existingIdx].lastUpdated = now;
+          worldChapter.entries[existingIdx].revision =
+            (worldChapter.entries[existingIdx].revision || 1) + 1;
+        } else {
+          worldChapter.entries.push({
+            id: "theory_" + Date.now() + "_" + Sys.uuid().slice(0, 6),
+            concept: conceptKey,
+            statement: finalStatement,
+            confidence: 0.95,
+            status: "THEORY_REVISED",
+            created: now,
+            lastUpdated: now,
+            revision: 1
+          });
+        }
+
+        const maxEntries = LivingMemoirManager.CHAPTER_DEFS.WORLD_MODELS?.maxEntries || 12;
+        if (worldChapter.entries.length > maxEntries) {
+          worldChapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          worldChapter.entries = worldChapter.entries.slice(0, maxEntries);
+        }
+
+        worldChapter.lastRevised = now;
+        worldChapter.revisionCount++;
+        this.data.totalRevisions++;
+        this.data.lastUpdated = now;
+
+        const persisted = await this.saveMemoir("Scientific Theory Revision on [" + conceptKey + "]");
+        if (persisted !== true) {
+          rollback();
+          return false;
+        }
+
+        // Consume authorization only after the canonical JSON commit succeeded.
+        this._usedCausalInterventionRecords.add(validationRecord);
+
+        bus.emit("SYS_LOG", {
+          type: "THEORY_REVISED",
+          msg: "[Living Memoir: World Models] Formally revised theory for [" +
+            conceptKey + "]: Confirmed common cause [" + confounder + "]."
         });
-      }
 
-      const maxEntries = LivingMemoirManager.CHAPTER_DEFS.WORLD_MODELS?.maxEntries || 12;
-      if (worldChapter.entries.length > maxEntries) {
-        worldChapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
-        worldChapter.entries = worldChapter.entries.slice(0, maxEntries);
-      }
-
-      worldChapter.lastRevised = now;
-      worldChapter.revisionCount++;
-      this.data.totalRevisions++;
-      this.data.lastUpdated = now;
-
-      const persisted = await this.saveMemoir(`Scientific Theory Revision on [${conceptKey}]`);
-      if (persisted !== true) {
-        rollback();
+        return true;
+      } catch (err) {
+        try { rollback?.(); } catch (_) {}
         return false;
       }
-
-      // Consume authorization only after the canonical JSON commit succeeded.
-      this._usedCausalInterventionRecords.add(validationRecord);
-
-      bus.emit("SYS_LOG", {
-        type: "THEORY_REVISED",
-        msg: `[Living Memoir: World Models] Formally revised theory for [${conceptKey}]: Confirmed common cause [${confounder}].`
-      });
-
-      return true;
-    } catch (err) {
-      try { rollback?.(); } catch (_) {}
-      return false;
+    } finally {
+      this._inFlightCausalInterventionRecords.delete(validationRecord);
     }
   }
 
