@@ -1083,7 +1083,6 @@ try {
     sourceSha: process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null,
     trialId: process.env.COGNITIVE_TRIAL_ID || null,
     observerHarnessSha: process.env.COGNITIVE_OBSERVER_HARNESS_SHA || null,
-    observerHarnessSha: process.env.COGNITIVE_OBSERVER_HARNESS_SHA || null,
     environment: {
       nodeVersion: process.version,
       platform: process.platform,
