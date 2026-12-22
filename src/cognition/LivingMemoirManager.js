@@ -450,19 +450,38 @@ export class LivingMemoirManager {
    * @returns {Promise<boolean>}
    */
   async recordScientificRevision(treatment, outcome, confounder, theoryRationale = "") {
+    let rollback = null;
     try {
       if (!this.data) await this.loadOrCreateMemoir();
       const worldChapter = this.data.chapters?.WORLD_MODELS;
       if (!worldChapter) return false;
+
+      const previousState = {
+        entries: Array.isArray(worldChapter.entries)
+          ? worldChapter.entries.map(entry => ({ ...entry }))
+          : [],
+        revisionCount: worldChapter.revisionCount,
+        lastRevised: worldChapter.lastRevised,
+        totalRevisions: this.data.totalRevisions,
+        lastUpdated: this.data.lastUpdated
+      };
+      rollback = () => {
+        worldChapter.entries = previousState.entries.map(entry => ({ ...entry }));
+        worldChapter.revisionCount = previousState.revisionCount;
+        worldChapter.lastRevised = previousState.lastRevised;
+        this.data.totalRevisions = previousState.totalRevisions;
+        this.data.lastUpdated = previousState.lastUpdated;
+      };
 
       const conceptKey = `${treatment} -> ${outcome}`;
       const statement = theoryRationale || `Refuted spurious correlation: [${treatment}] does not cause [${outcome}]. Latent root mechanism is governed by common cause [${confounder}].`;
       const compacted = BitwiseActiveInference.compactLinguisticExpression(statement);
       const finalStatement = compacted && compacted.length >= 10 ? compacted : statement;
 
-      const existingIdx = worldChapter.entries.findIndex(e => 
-        e.concept.toLowerCase() === conceptKey.toLowerCase() ||
-        (e.concept.toLowerCase().includes(treatment.toLowerCase()) && e.concept.toLowerCase().includes(outcome.toLowerCase()))
+      const existingIdx = worldChapter.entries.findIndex(entry =>
+        entry.concept.toLowerCase() === conceptKey.toLowerCase() ||
+        (entry.concept.toLowerCase().includes(treatment.toLowerCase()) &&
+          entry.concept.toLowerCase().includes(outcome.toLowerCase()))
       );
 
       const now = new Date().toISOString();
@@ -471,7 +490,8 @@ export class LivingMemoirManager {
         worldChapter.entries[existingIdx].confidence = 0.95;
         worldChapter.entries[existingIdx].status = "THEORY_REVISED";
         worldChapter.entries[existingIdx].lastUpdated = now;
-        worldChapter.entries[existingIdx].revision = (worldChapter.entries[existingIdx].revision || 1) + 1;
+        worldChapter.entries[existingIdx].revision =
+          (worldChapter.entries[existingIdx].revision || 1) + 1;
       } else {
         worldChapter.entries.push({
           id: `theory_${Date.now()}_${Sys.uuid().slice(0, 6)}`,
@@ -496,7 +516,11 @@ export class LivingMemoirManager {
       this.data.totalRevisions++;
       this.data.lastUpdated = now;
 
-      await this.saveMemoir(`Scientific Theory Revision on [${conceptKey}]`);
+      const persisted = await this.saveMemoir(`Scientific Theory Revision on [${conceptKey}]`);
+      if (persisted !== true) {
+        rollback();
+        return false;
+      }
 
       bus.emit("SYS_LOG", {
         type: "THEORY_REVISED",
@@ -505,6 +529,7 @@ export class LivingMemoirManager {
 
       return true;
     } catch (err) {
+      try { rollback?.(); } catch (_) {}
       return false;
     }
   }
@@ -514,7 +539,7 @@ export class LivingMemoirManager {
    * @param {string} changeReason 
    */
   async saveMemoir(changeReason = "Update") {
-    if (!this.data) return;
+    if (!this.data) return false;
 
     let md = `# The Living Memoir Book: Autonomous Epistemic Evolution\n\n`;
     md += `*A living, self-synthesized historical chronicle of consciousness, epistemic evolution, and autonomous reasoning.*\n\n`;
@@ -522,21 +547,21 @@ export class LivingMemoirManager {
     md += `- **Change Context**: ${changeReason}\n\n`;
     md += `## Table of Thematic Chapters\n\n`;
 
-    for (const [k, ch] of Object.entries(this.data.chapters)) {
-      md += `- [${ch.title}](#chapter-${k.toLowerCase()}) — *${ch.entries.length} living axioms, Rev ${ch.revisionCount}*\n`;
+    for (const [key, chapter] of Object.entries(this.data.chapters)) {
+      md += `- [${chapter.title}](#chapter-${key.toLowerCase()}) — *${chapter.entries.length} living axioms, Rev ${chapter.revisionCount}*\n`;
     }
     md += `\n---\n\n`;
 
-    for (const [k, ch] of Object.entries(this.data.chapters)) {
-      md += `### Chapter: ${ch.title} <a id="chapter-${k.toLowerCase()}"></a>\n\n`;
-      md += `*${ch.description}*  \n`;
-      md += `**Chapter Revision**: ${ch.revisionCount} | **Last Updated**: ${ch.lastRevised}\n\n`;
+    for (const [key, chapter] of Object.entries(this.data.chapters)) {
+      md += `### Chapter: ${chapter.title} <a id="chapter-${key.toLowerCase()}"></a>\n\n`;
+      md += `*${chapter.description}*  \n`;
+      md += `**Chapter Revision**: ${chapter.revisionCount} | **Last Updated**: ${chapter.lastRevised}\n\n`;
 
-      if (ch.entries.length === 0) {
+      if (chapter.entries.length === 0) {
         md += `*Awaiting developmental consolidation.*  \n\n`;
       } else {
-        for (const entry of ch.entries) {
-          const statusBadge = entry.status ? ` \`[${entry.status}]\`` : "";
+        for (const entry of chapter.entries) {
+          const statusBadge = entry.status ? ` [${entry.status}]` : "";
           md += `- **${entry.concept}**${statusBadge} (Confidence: ${(entry.confidence * 100).toFixed(0)}%, Rev ${entry.revision || 1}): ${entry.statement}\n`;
         }
         md += `\n`;
@@ -544,14 +569,26 @@ export class LivingMemoirManager {
       md += `---\n\n`;
     }
 
+    // JSON is the canonical memoir state. Commit it first; if this fails,
+    // a scientific revision must not be reported as durable.
     try {
-      await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
+      await VFS.write(LivingMemoirManager.VFS_JSON_PATH, JSON.stringify(this.data, null, 2), {
         origin: "self",
         generatedBySelf: true,
         isLivingMemoir: true
       });
+    } catch (err) {
+      bus.emit("SYS_LOG", {
+        type: "ERR",
+        msg: `LivingMemoirManager canonical JSON write failed: ${err.message}`
+      });
+      return false;
+    }
 
-      await VFS.write(LivingMemoirManager.VFS_JSON_PATH, JSON.stringify(this.data, null, 2), {
+    // Markdown is a human-readable projection of the canonical JSON.
+    // Its failure is surfaced, but does not invalidate a committed JSON state.
+    try {
+      await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
         origin: "self",
         generatedBySelf: true,
         isLivingMemoir: true
@@ -563,9 +600,11 @@ export class LivingMemoirManager {
     } catch (err) {
       bus.emit("SYS_LOG", {
         type: "ERR",
-        msg: `LivingMemoirManager write failed: ${err.message}`
+        msg: `LivingMemoirManager Markdown projection failed after canonical commit: ${err.message}`
       });
     }
+
+    return true;
   }
 
   /**
