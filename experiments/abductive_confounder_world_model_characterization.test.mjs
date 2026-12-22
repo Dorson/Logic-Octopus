@@ -583,13 +583,63 @@ test("World Models revision rolls back when canonical JSON VFS write returns fal
   }
 });
 
+
+test("World Models revision rolls back when IndexedDB commit or read-back verification fails", async () => {
+  const { manager, validationRecord } = createMemoirFixture({ authorized: true });
+  const originalWrite = VFS.write;
+  const originalCommit = VFS.commitPathsToIndexedDB;
+  const writes = [];
+  const events = [];
+  const unsubscribe = bus.on("SYS_LOG", event => events.push(event));
+  VFS.write = async (path, payload) => {
+    writes.push(path);
+    return true;
+  };
+  VFS.commitPathsToIndexedDB = async paths => {
+    assert.deepEqual(paths, [LivingMemoirManager.VFS_JSON_PATH]);
+    throw new Error("synthetic IndexedDB commit/read-back failure");
+  };
+
+  try {
+    const result = await manager.recordScientificRevision(
+      TREATMENT,
+      OUTCOME,
+      CONFOUNDER,
+      "Validated test-only scientific revision.",
+      validationRecord
+    );
+    assert.equal(result, false);
+    assert.deepEqual(writes, [LivingMemoirManager.VFS_JSON_PATH]);
+    assert.deepEqual(manager.data.chapters.WORLD_MODELS.entries, []);
+    assert.equal(manager.data.chapters.WORLD_MODELS.revisionCount, 0);
+    assert.equal(manager.data.totalRevisions, 0);
+    assert.equal(events.some(event => event?.type === "THEORY_REVISED"), false);
+    assert.equal(events.some(event => event?.type === "ERR"), true);
+  } finally {
+    VFS.write = originalWrite;
+    VFS.commitPathsToIndexedDB = originalCommit;
+    unsubscribe();
+  }
+});
+
 test("World Models revision remains durable when only the Markdown projection fails", async () => {
   const { manager, validationRecord } = createMemoirFixture({ authorized: true });
   const originalWrite = VFS.write;
+  const originalCommit = VFS.commitPathsToIndexedDB;
   const writeAttempts = [];
+  const commitAttempts = [];
   const events = [];
   let canonicalJson = null;
   const unsubscribe = bus.on("SYS_LOG", event => events.push(event));
+  VFS.commitPathsToIndexedDB = async paths => {
+    commitAttempts.push(paths);
+    return {
+      status: "COMMITTED",
+      storage: "INDEXEDDB",
+      paths: [...paths],
+      count: paths.length
+    };
+  };
   VFS.write = async (path, payload) => {
     writeAttempts.push(path);
     if (path === LivingMemoirManager.VFS_JSON_PATH) {
@@ -613,6 +663,7 @@ test("World Models revision remains durable when only the Markdown projection fa
       LivingMemoirManager.VFS_JSON_PATH,
       LivingMemoirManager.VFS_MD_PATH
     ]);
+    assert.deepEqual(commitAttempts, [[LivingMemoirManager.VFS_JSON_PATH]]);
     const persisted = JSON.parse(canonicalJson);
     assert.equal(persisted.chapters.WORLD_MODELS.entries.length, 1);
     assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
@@ -630,6 +681,7 @@ test("World Models revision remains durable when only the Markdown projection fa
     assert.equal(manager.data.totalRevisions, 1);
   } finally {
     VFS.write = originalWrite;
+    VFS.commitPathsToIndexedDB = originalCommit;
     unsubscribe();
   }
 });
