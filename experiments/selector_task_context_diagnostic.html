@@ -37,6 +37,7 @@
     let report = null;
 
     try {
+      await SDR.initWasm();
       const authority = Object.freeze(Object.create(null));
       const ledger = new UserTaskLedger(authority);
       manager = new GoalManager(null);
