@@ -10,17 +10,26 @@ function makeModel() {
   return model;
 }
 
-function advanceObservedTick(model, metrics) {
+function withObservedCadence(model, updateMethod, metrics) {
   // The production audit's SYS_METRICS intervals were 322–523 ms (median 402 ms).
-  // Use 400 ms deterministically so the fixture matches the observed update cadence
-  // without wall-clock sleeps or forcing dt to its one-second clamp.
-  model.lastTime = Date.now() - 400;
-  return model.update(metrics);
+  // Freeze Date.now within this synchronous update so paired controls receive
+  // exactly the same 400 ms delta without wall-clock sleeps.
+  const realNow = Date.now;
+  try {
+    Date.now = () => 1_000_000;
+    model.lastTime = 999_600;
+    return updateMethod.call(model, metrics);
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+function advanceObservedTick(model, metrics) {
+  return withObservedCadence(model, model.update, metrics);
 }
 
 function advanceCognitiveTick(model, metrics) {
-  model.lastTime = Date.now() - 400;
-  return model.updateFromCognition(metrics);
+  return withObservedCadence(model, model.updateFromCognition, metrics);
 }
 
 function releaseModel(model) {
