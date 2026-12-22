@@ -14,6 +14,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
@@ -92,6 +93,13 @@ const turns = [
     kind: "unknown-question",
   },
 ];
+
+const PROMPT_SET_VERSION = "logic-octopus-dialogue-qna-v1";
+const EXPECTED_PROMPT_SET_SHA256 = "54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948";
+const promptSetSha256 = createHash("sha256").update(JSON.stringify(turns)).digest("hex");
+if (promptSetSha256 !== EXPECTED_PROMPT_SET_SHA256) {
+  throw new Error("Canonical dialogue prompt pack changed without an explicit version/hash review.");
+}
 
 const safeString = value => String(value ?? "").replace(/\u0000/g, "").slice(0, 3_000);
 const round = value => Number(Number(value).toFixed(4));
@@ -1037,15 +1045,32 @@ try {
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
   const refutationEvents = capture.sysLog.filter(event => event.type === "INTERNAL_REFUTATION");
 
+  const packageLockPath = path.resolve("package-lock.json");
+  const dependencyLockSha256 = process.env.COGNITIVE_DEPENDENCY_LOCK_SHA256 ||
+    (fs.existsSync(packageLockPath)
+      ? createHash("sha256").update(fs.readFileSync(packageLockPath)).digest("hex")
+      : null);
+
   report = {
     generatedAt: new Date().toISOString(),
     appUrl: TARGET_URL,
+    sourceSha: process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null,
+    trialId: process.env.COGNITIVE_TRIAL_ID || null,
+    environment: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      browserVersion: browser.version(),
+      dependencyLockSha256,
+    },
     bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
     expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
     observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
+    promptSetVersion: PROMPT_SET_VERSION,
+    promptSetSha256,
     promptSet: turns,
     dialogueTurns,
     qualityChecks,

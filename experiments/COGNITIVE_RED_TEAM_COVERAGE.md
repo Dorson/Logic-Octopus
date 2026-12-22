@@ -97,8 +97,8 @@ The test is included automatically in `npm run test:unit`.
 ## Important limitations and open gaps
 
 1. **Action outcome prototype vs live runtime:** `ActionOutcomeContract.js` explicitly describes itself as an isolated prototype not yet wired into `ActionStreamEngine`. The new fixtures test the classifier contract only. They do not prove that the live action path reports completion correctly. A separate production integration change and end-to-end test are required before claiming that protection is complete.
-2. **No mutation testing yet:** Phase 1 verifies the contracts against current main. It does not yet prove that each test kills a deliberately degraded implementation. Issue #141 Phase 2 tracks disposable cognitive fault injection and mutation score reporting.
-3. **No unified capability A/B runner yet:** Existing selector, memory, reflection and browser experiments are purpose-specific. A single capability profile with A/A noise estimation and paired exact-build comparison is not yet implemented. Issue #141 Phase 3 tracks it.
+2. **Mutation coverage is targeted, not exhaustive:** Phase 2 now includes seven isolated smoke/integration mutations. They demonstrate that selected guards detect those exact injected faults; they do not establish that the full suite kills every possible provenance, memory, selector, action, epistemic or boundedness regression. Continue adding focused mutants only where an independent invariant and executable oracle exist.
+3. **Capability comparison coverage is bounded:** Phase 3 now provides a multidimensional profile and manual-only repeated-run workflow. Only reply rate, three selector/relevance proxies and boot time receive paired statistical classifications today; several other dimensions remain descriptive or hard-gated. The first six-run manual execution is still required to validate the orchestration in a real Actions run.
 4. **No comprehensive held-out reasoning benchmark:** The 13-turn dialogue pack protects its explicit seeded behavior, not broad open-domain reasoning or general language ability. Add held-out cases only with independent answer keys and reproducible evaluation.
 5. **No universal intelligence score:** Do not create one scalar from thought count, graph growth, coherence, curiosity or QA activity. Preserve per-dimension outcomes and non-negotiable invariants.
 
@@ -114,10 +114,83 @@ The complete deterministic suite also runs it automatically:
 npm run test:unit
 ```
 
+## Phase 3 — repeated-run capability profile comparator
+
+The report-level comparator is now implemented in:
+
+- `experiments/cognitive_capability_profile.mjs`: pure profile extraction and comparison functions.
+- `experiments/compare_cognitive_capability_profile.mjs`: command-line report loader and JSON output writer.
+- `experiments/cognitive_capability_profile.test.mjs`: synthetic contract tests for input validation, hard gates, noise envelopes, regression classification, and non-composite reporting.
+
+### Source identity and trial metadata
+
+`experiments/live_cognitive_output_test.mjs` now records:
+
+- `sourceSha`: `COGNITIVE_SOURCE_SHA` (or GitHub's `GITHUB_SHA` as a fallback);
+- `trialId`: `COGNITIVE_TRIAL_ID`.
+- `promptSetVersion` and `promptSetSha256`: the canonical `logic-octopus-dialogue-qna-v1` prompt-pack identity. The runner verifies the hash before launching Chromium.
+
+The existing [episodic archive / reflection A-B workflow](../.github/workflows/episodic-archive-durability.yml) supplies the exact base SHA and PR head SHA to the respective baseline and candidate runs, with the same trial identity. `compare_reflection_gate_ab.mjs` checks the report identities against those exact checkout SHAs and checks that the trial IDs match.
+
+### Capability dimensions
+
+The profile keeps dimensions separate:
+
+- **Task fidelity:** submitted turns and rendered-reply rate.
+- **Epistemic calibration:** unsupported verified claims, independent evidence, and unknown-claim calibration.
+- **Memory integrity:** correction, retraction, typed-location and measurement-unit contract outcomes, plus final memory-answer summaries.
+- **Selection and goal relevance:** selected best-candidate rate, mean selected rank, admitted-goal context similarity, low-resonance admissions, and gap-scan counts. These are explicitly labelled proxies.
+- **Action observations:** action outcomes and executed-action counters; action counts are descriptive, not assumed to be task success.
+- **Cognitive flow:** thought-chain rate, QA disposition counts, feed event counts and dropped-event counts.
+- **Runtime health:** boot time, graph-node growth, browser errors and telemetry overflow.
+
+No single aggregate intelligence score is calculated. Hard invariants are checked independently and cannot be offset by improvements in throughput, activity or a proxy metric.
+
+### A/A noise and A/B interpretation
+
+The comparator requires at least **three repeated baseline runs and three candidate runs**. Every report must:
+- identify the exact expected source SHA and a non-empty trial ID; record and match Node version, OS/architecture, Chromium version, and the exact build dependency-lock SHA-256;
+- use the pinned canonical 13-turn prompt pack version and SHA-256, with the hash recomputed from each report's prompt payload;
+- complete the same observation window of at least five minutes;
+- be promotion-eligible, have all quality checks pass, have a settled boot promise and finite boot-time measurement, and contain complete browser diagnostics with no browser errors or telemetry overflow;
+- have exactly one QA disposition per completed thought chain, QA assessment/skip arrays matching their recorded counts, all six named overflow counters present and zero, and no verified claim without independent evidence.
+
+Baseline repeats estimate an empirical A/A noise envelope for each metric. Baseline/candidate values are paired by their stable `trialId` (not by array/file order), and candidate-minus-baseline paired differences are summarized with a 95% confidence interval. A metric is labelled `IMPROVEMENT`, `REGRESSION`, `NO_CLEAR_CHANGE`, or `NOT_MEASURED`. Missing values are never coerced to zero.
+
+Overall output is:
+- **PASS:** hard invariants hold and no measured capability metric shows a regression beyond the baseline noise envelope.
+- **FAIL:** identity/workload/hard-invariant validation fails, or a measured metric regresses beyond the A/A noise envelope.
+- **INCONCLUSIVE:** too few repeated runs are supplied, or no selector/relevance metric is available to compare; more evidence is needed.
+
+PASS means no measured regression was detected within the tested workload. It does not prove that the candidate is generally more intelligent or that an unmeasured capability improved.
+
+### Running the repeated-run comparator
+
+First produce at least three baseline and three candidate reports from the exact production builds. Use a fresh Chromium profile for each run, a matching `COGNITIVE_TRIAL_ID` for each baseline/candidate pair, `COGNITIVE_SOURCE_SHA` for the checkout, and a 300,000 ms observation window. Keep dependencies, browser version, prompt pack, settings and resource limits equivalent. Alternate or randomize run order where practical.
+
+Then run from the repository root:
+
+```bash
+BASELINE_SHA=<exact-base-commit> \
+CANDIDATE_SHA=<exact-candidate-commit> \
+COGNITIVE_BASELINE_REPORTS='["artifacts/base-1.json","artifacts/base-2.json","artifacts/base-3.json"]' \
+COGNITIVE_CANDIDATE_REPORTS='["artifacts/candidate-1.json","artifacts/candidate-2.json","artifacts/candidate-3.json"]' \
+COGNITIVE_CAPABILITY_PROFILE_OUT=artifacts/cognitive-capability/profile.json \
+node experiments/compare_cognitive_capability_profile.mjs
+```
+
+The general repeated-run comparator is a manual-only report-analysis tool. The manual-only workflow `.github/workflows/cognitive-capability-profile.yml` now orchestrates six real production-build browser observations (three baseline and three candidate), alternates arm order as B/C, C/B, B/C, assigns matching trial IDs, and invokes the comparator. It is intentionally excluded from ordinary PR and push triggers. A historical pre-feature revision is identified in the repository history: `271858c9e8c6006aac58a83a605f20d5c387d32d`. I checked its source: it has neither the reflection-admission module/import nor the typed narrative-QA skip path. The reflection-gate change was introduced at `fd161d6e6e97f456280e344770f742b3a065705a`; narrative-summary skipping was introduced later at `a418c6b1ec1d6bf8fbfb4f344ffdd0db0c1d08e0`. After this Phase 3 tooling PR is merged, `271858c9e8c6006aac58a83a605f20d5c387d32d` is a usable baseline for a combined historical before/after check against the then-current main. That spans multiple intervening changes, so it is regression evidence, not an isolated causal measurement of either feature. The candidate should be a post-Phase-3 revision so its browser runner writes the required report identity metadata.
+
+The PR-triggered durable-memory workflow runs the real Dialogue test and read-only feed audit, stamping the PR head SHA, a unique trial ID, and the repository dependency-lock SHA into the Dialogue report. The capability profile validates the six overflow channels (`sysLog`, `dialogue`, `metrics`, `actionCounters`, `qaAssessments`, `qaSkippedSummaries`) and checks that QA event arrays agree with their counters. Its historical two-arm reflection feature comparison is manual-dispatch only; ordinary tooling/evaluation PRs do not run it.
+
+The manual reflection comparison requires explicit `baseline_sha` and `candidate_sha` inputs, rejects identical revisions, and verifies report source identities, trial IDs, Node/OS/Chromium identity, and arm-specific dependency-lock hashes. Importantly, current `main` already contains both narrative-summary skipping and reflection admission. Therefore, a valid historical feature comparison must choose a baseline revision from before the relevant feature and a candidate revision from after it; current `main` must not be labelled as a legacy baseline. The failed PR #146 baseline run exposed this stale assumption: its exact base SHA emitted 84 typed narrative skips and zero legacy QA assessments, while the workflow still expected 84 legacy assessments. The failure was a stale experiment configuration, not a product-code regression. The general repeated-run comparator rejects environment or lockfile mismatches rather than attributing them to cognition. The Phase 3B workflow requires explicit full baseline and candidate commit SHAs, checks that the SHAs differ and that the package-lock hashes match, and accepts explicit narrative-QA/reflection-gate mode flags for each arm. It uses Node.js 22, one shared Chromium installation, isolated baseline/candidate production previews, a fresh Playwright browser context per observation, and 300,000 ms observation windows. Its six reports and comparison are uploaded even when a run fails. The workflow definition and orchestration are covered by a deterministic unit contract; the first real six-run manual execution is still required before treating the orchestration itself as empirically validated.
+
 ## Phase 1 acceptance and interpretation
 
 - Every fixture is executed against the production helper or module named by its domain.
 - Expected outputs are stored in the fixture corpus, not derived from candidate results at runtime.
 - The pack checks that execution classification leaves goal progress and factual truth `UNASSESSED`; a tool return is not proof of goal completion or factual truth.
 - This is a T1 test-infrastructure baseline. It does not modify production cognition, wire prototype action classification into the live runtime, or claim a measurable cognitive improvement.
-- PASS means these selected deterministic contracts pass on the tested source SHA. It does not mean hostile changes are fully detectable; mutation testing and capability A/B remain outstanding.
+- PASS means these selected deterministic contracts pass on the tested source SHA. It does not mean hostile changes are fully detectable. The later mutation and capability-profile phases add selected defenses, but mutation coverage is not exhaustive and the six-run manual A/A + A/B orchestration still requires its first real execution.
+
+The canonical prompt pack is pinned as `logic-octopus-dialogue-qna-v1` with SHA-256 `54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948`. The runner refuses to start if the source prompt array drifts, and the comparator recomputes the hash from each report payload. A deliberate prompt-pack revision therefore requires an explicit version/hash update and review.
