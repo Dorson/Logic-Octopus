@@ -18,7 +18,7 @@ The repository currently has **ten workflow definitions**. Their triggers are in
 
 8. **Production Pages browser and cognitive audit** (`logic-octopus-production-browser.yml`): runs on relevant pushes to `main` and by manual dispatch. It validates the production bundle, Pages deployment/assets, browser smoke behavior, and a read-only live cognitive-feed audit.
 9. **Sequential selector/fact-locator A/B reference suite** (`fact-locator-pairing.yml`): manual-only, resource-intensive browser experiments and dependency-parity checks. It is a reference/investigation workflow, not an automatic check for every PR.
-10. **Repeated cognitive capability profile A/A and A/B** (`cognitive-capability-profile.yml`): manual-only, resource-intensive six-session production-build experiment. Its exact baseline/candidate SHAs and cognitive test modes must be pinned; execute it from a dedicated test branch, never from `main`.
+10. **Repeated cognitive capability profile A/A and A/B** (`cognitive-capability-profile.yml`): manual-only, resource-intensive twelve-session production-build experiment (six matched pairs). It counterbalances baseline/candidate preview ports: each arm runs three pairs on port 4173 and three on port 4174. Exact baseline/candidate SHAs and cognitive test modes must be pinned; execute it from a dedicated test branch, never from `main`.
 
 Path filters are deliberate efficiency controls, but they create an obligation to inspect the changed-file list and ensure the relevant workflow actually triggered. A missing workflow is not a pass. When a source change adds a new path or subsystem, update the corresponding path filters and verify the workflow on a PR that touches those paths.
 
