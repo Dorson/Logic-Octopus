@@ -80,6 +80,20 @@
       assert(duplicateTaskGoalId === taskGoal.id, "duplicate task ingress did not attach to the same exact GoalManager goal");
       assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second user-task ticket did not finish");
 
+      const secondTaskDescription = "[TEST] user task: audit episodic memory archive";
+      const secondTaskTicket = ledger.issueTicket(authority, manager.goals);
+      assert(secondTaskTicket, "second distinct user-task ticket was not issued");
+      const secondTaskGoalId = await manager.addGoal(
+        secondTaskDescription, 0.44, null, null, null, null, "OPEN_MINDED", null, secondTaskTicket
+      );
+      const secondTaskGoal = manager.goals.find(goal => goal.id === secondTaskGoalId);
+      assert(secondTaskGoal, "GoalManager did not retain the second distinct user task");
+      assert(ledger.finishTurn(secondTaskTicket, manager.goals), "second distinct user-task ticket did not finish");
+
+      const secondTaskOwnership = ledger.getTaskProvenanceForGoal(secondTaskGoal, manager.goals);
+      assert(secondTaskOwnership.taskId && secondTaskOwnership.taskIds.length === 1,
+        "distinct second user task did not retain its own single-owner identity");
+
       const internalDescription = "[TEST] internal goal: examine peer gossip";
       const internalGoalId = await manager.addGoal(
         internalDescription, 0.98, null, null, null, "internal_curiosity_gap", "OPEN_MINDED"
@@ -116,9 +130,17 @@
       const liveTaskCandidate = candidates.find(candidate => {
         const provenance = selector.getCandidateProvenance(candidate);
         return provenance?.producer === "LIVE_USER_TASK" &&
+          provenance.taskGoalId === taskGoal.id &&
           provenance.taskIds?.length === 2 &&
           provenance.taskIds.includes(taskOwnership.taskIds[0]) &&
           provenance.taskIds.includes(taskOwnership.taskIds[1]);
+      });
+      const secondLiveTaskCandidate = candidates.find(candidate => {
+        const provenance = selector.getCandidateProvenance(candidate);
+        return provenance?.producer === "LIVE_USER_TASK" &&
+          provenance.taskGoalId === secondTaskGoal.id &&
+          provenance.taskIds?.length === 1 &&
+          provenance.taskIds[0] === secondTaskOwnership.taskId;
       });
       const suggestionCandidate = candidates.find(candidate =>
         candidate.seed === taskSuggestion.seed
@@ -128,6 +150,9 @@
         : null;
       const liveTaskProvenance = liveTaskCandidate
         ? selector.getCandidateProvenance(liveTaskCandidate)
+        : null;
+      const secondLiveTaskProvenance = secondLiveTaskCandidate
+        ? selector.getCandidateProvenance(secondLiveTaskCandidate)
         : null;
       const suggestionProvenance = suggestionCandidate
         ? selector.getCandidateProvenance(suggestionCandidate)
@@ -170,6 +195,28 @@
         "duplicate task owners remain ambiguous on the generated selector candidate",
         liveTaskProvenance?.taskId === null && liveTaskProvenance?.taskIds.length === 2
       );
+      check(
+        "a second distinct live user task is emitted with its own single-owner provenance",
+        Boolean(secondLiveTaskCandidate &&
+          secondLiveTaskProvenance?.taskId === secondTaskOwnership.taskId &&
+          secondLiveTaskProvenance?.taskIds.length === 1 &&
+          secondLiveTaskProvenance.taskIds[0] !== liveTaskProvenance.taskIds[0])
+      );
+
+      const selectorWithoutLedger = new AutonomousThoughtSelector({
+        ...agent,
+        userTaskLedger: null
+      });
+      selectorWithoutLedger.temporalEngine = { detectEpistemicBoundaryGaps: () => [] };
+      const noLedgerCandidates = selectorWithoutLedger.gatherCandidateInquiries({});
+      const noLedgerRows = selectorWithoutLedger.evaluateCandidateInquiries(noLedgerCandidates);
+      check(
+        "without a UserTaskLedger, no user-task candidate or task-context bonus is created",
+        !noLedgerCandidates.some(candidate =>
+          selectorWithoutLedger.getCandidateProvenance(candidate)?.producer === "LIVE_USER_TASK"
+        ) && noLedgerRows.every(row => row.taskContextAlignment === 0)
+      );
+      selectorWithoutLedger.destroy();
 
       const sharedNode = { fam: 128, blf: 0.5, curiosity: 0.8 };
       const fixedCandidates = [
@@ -278,8 +325,8 @@
       );
       taskGoal.suspended = false;
 
-      manager.goals = manager.goals.filter(goal => goal !== taskGoal);
-      const removedRows = selector.evaluateCandidateInquiries([liveTaskCandidate]);
+      manager.goals = manager.goals.filter(goal => goal !== taskGoal && goal !== secondTaskGoal);
+      const removedRows = selector.evaluateCandidateInquiries([liveTaskCandidate, secondLiveTaskCandidate]);
       check(
         "removed or reconciled user-task goals stop contributing task-context alignment",
         removedRows.every(row => row.taskContextAlignment === 0) &&
@@ -312,6 +359,11 @@
           producer: liveTaskProvenance.producer,
           taskId: liveTaskProvenance.taskId,
           taskIds: liveTaskProvenance.taskIds
+        } : null,
+        secondLiveTaskCandidate: secondLiveTaskProvenance ? {
+          producer: secondLiveTaskProvenance.producer,
+          taskId: secondLiveTaskProvenance.taskId,
+          taskIds: secondLiveTaskProvenance.taskIds
         } : null,
         candidates: candidates.map(candidate => {
           const provenance = selector.getCandidateProvenance(candidate);
