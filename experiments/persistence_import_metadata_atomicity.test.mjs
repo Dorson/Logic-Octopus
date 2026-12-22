@@ -4,13 +4,10 @@ import assert from "node:assert/strict";
 import { PersistenceManager } from "../src/agent/PersistenceManager.js";
 import { BinaryPacker } from "../src/core/BinaryPacker.js";
 import { BitIntel } from "../src/BitIntel.js";
-import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
-import { bindAffectiveDriveScalars } from "../src/agent/DriveStateBinding.js";
 
 function makeAgent() {
-  const emotions = new BitwiseEmotionalModel();
-  emotions.setDriveScalar("curiosity", 0.2);
-  emotions.setDriveScalar("boredom", 0.1);
+  // Plain fixture: the persistence contract must not depend on another PR.
+  const emotions = { curiosity: 0.2, boredom: 0.1 };
 
   const nodes = new Map([["preserve-me", { id: "preserve-me" }]]);
   let clearCalls = 0;
@@ -36,7 +33,18 @@ function makeAgent() {
       },
     },
   };
-  bindAffectiveDriveScalars(agent);
+  for (const field of ["curiosity", "boredom"]) {
+    Object.defineProperty(agent, field, {
+      enumerable: true,
+      configurable: false,
+      get() {
+        return emotions[field];
+      },
+      set(value) {
+        emotions[field] = value;
+      },
+    });
+  }
   return {
     agent,
     emotions,
@@ -156,7 +164,7 @@ test("v4 import rejects invalid affective metadata before changing any agent met
         assert.equal(fixture.rebuildCalls, 0, "invalid metadata must not trigger graph rebuilding");
         assert.equal(fixture.nodes.has("preserve-me"), true, "existing graph state must be preserved");
       } finally {
-        fixture.emotions.destroy();
+        // Plain fixture; no pooled runtime state to release.
       }
     }
   });
@@ -190,7 +198,7 @@ test("v4 import rejects a malformed later scalar before applying valid earlier d
       assert.equal(fixture.clearCalls, 0);
       assert.equal(fixture.nodes.has("preserve-me"), true);
     } finally {
-      fixture.emotions.destroy();
+      // Plain fixture; no pooled runtime state to release.
     }
   });
 });
@@ -217,7 +225,7 @@ test("v4 import still commits a complete valid metadata block and continues to g
       assert.equal(fixture.rebuildCalls, 1);
       assert.equal(fixture.nodes.size, 0);
     } finally {
-      fixture.emotions.destroy();
+      // Plain fixture; no pooled runtime state to release.
     }
   });
 });
