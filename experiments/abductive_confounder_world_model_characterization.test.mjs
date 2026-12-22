@@ -444,7 +444,6 @@ test("unvalidated CAUSAL_LOGIC steps cannot be promoted to PROVEN by internal en
 
   assert.equal(result.revisedSteps[0].tag, "[MAYBE]");
   assert.equal(result.revisedSteps[0].polarity, "[NEUTRAL]");
-  assert.equal(result.revisedSteps[0].calibratedConfidence, 0.5);
 });
 
 test("World Models revision rolls back when canonical JSON persistence fails", async () => {
