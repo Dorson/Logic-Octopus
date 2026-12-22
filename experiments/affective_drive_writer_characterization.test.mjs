@@ -174,7 +174,7 @@ test("actual affective writers preserve one public/model/SDR state through a det
     // 5. Exercise the real light-sleep branch, which clears boredom but preserves curiosity.
     cognition._isSleeping = false;
     cognition.lastDeepConsolidationTime = Date.now();
-    agent.graph.nodes.size = 0;
+    agent.graph.nodes.clear();
     agent.graph.dirtySet.clear();
     await cognition.sleep();
     const lightSleep = observeWriter("CognitionManager.sleep / light rest", agent, trace, selector);
