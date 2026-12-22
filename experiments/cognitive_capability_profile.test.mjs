@@ -216,6 +216,37 @@ test("paired deltas are matched by trialId even when report arrays arrive in dif
   assert.deepEqual(result.baseline.trialIds, result.candidate.trialIds);
 });
 
+test("uncertain intervals that still permit material degradation are inconclusive, not passing", () => {
+  const result = compare(arms({
+    baselineMetric: [0.8, 0.81, 0.79],
+    candidateMetric: [0.7, 0.8, 0.9],
+  }));
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(metric.status, "INCONCLUSIVE");
+  assert.ok(metric.confidenceInterval95.lower < -metric.baselineAANoiseEnvelope95);
+  assert.ok(metric.confidenceInterval95.upper >= -metric.baselineAANoiseEnvelope95);
+  assert.equal(result.status, "INCONCLUSIVE");
+  assert.deepEqual(result.evidenceCoverage.inconclusiveMetricKeys, [
+    "selector.selectedBestScoringCandidateRate",
+  ]);
+});
+
+test("a wide interval may pass only when its lower bound rules out regression beyond A/A noise", () => {
+  const result = compare(arms({
+    baselineMetric: [0.8, 0.81, 0.79],
+    candidateMetric: [0.82, 0.85, 0.85],
+  }));
+  const metric = result.pairedMetrics.find(item =>
+    item.key === "selector.selectedBestScoringCandidateRate"
+  );
+  assert.equal(metric.status, "NO_MATERIAL_REGRESSION");
+  assert.ok(metric.confidenceInterval95.lower >= -metric.baselineAANoiseEnvelope95);
+  assert.ok(metric.confidenceInterval95.upper > metric.baselineAANoiseEnvelope95);
+  assert.equal(result.status, "PASS");
+});
+
 test("a material selector-proxy regression beyond baseline A/A noise fails the comparison", () => {
   const result = compare(arms({
     baselineMetric: [0.90, 0.91, 0.89],
