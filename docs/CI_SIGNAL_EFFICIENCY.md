@@ -25,6 +25,14 @@ Path filters are deliberate efficiency controls, but they create an obligation t
 
 The workflow files are authoritative for exact trigger paths and commands. This summary must be refreshed whenever workflows are added, removed, or repurposed.
 
+## Isolated execution rule for long cognitive profiles
+
+The repeated cognitive capability profile is manual-only on the default branch. Do not start a resource-intensive or stochastic multi-minute cognitive profile against `main`. Use a dedicated temporary `test/` branch with immutable baseline and candidate SHAs, identical lockfile hashes, fixed workload/settings, and an artifact upload that retains every trial report and comparator output.
+
+When manual dispatch is unavailable or unreliable, add a narrowly branch-scoped `push` trigger only on that temporary execution branch. Pin the SHAs and test-mode inputs in the temporary branch workflow. Never merge that trigger into `main` or the PR under evaluation. Run one profile at a time; do not dispatch duplicate runs or poll continuously. Once the run has completed, inspect all reports and `comparison.json`, record the evidence on the relevant issue/PR, and only then remove the temporary execution branch.
+
+The completed balanced profile (six matched pairs, twelve five-minute observations) is retained as harness evidence. A comparator `PASS` means no measured material regression was found within that workload; it does not demonstrate a cognitive improvement. See [the cognitive red-team coverage map](../experiments/COGNITIVE_RED_TEAM_COVERAGE.md) for the actual result and limitations.
+
 ## Standard local gate
 
 Use Node.js 22 and these commands from a clean checkout:
