@@ -17,6 +17,11 @@ import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
 import { BitwiseSemanticCloud } from "../src/intel/BitwiseSemanticCloud.js";
 import { VFS } from "../src/vfs.js";
 import { Sys } from "../src/core/utils.js";
+import { DB } from "../src/memory.js";
+import { DataIngestor } from "../src/DataIngestor.js";
+import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
+import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
+import { QuineEngine, CompassionEngine } from "../src/engine.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -600,6 +605,111 @@ test("SyntaxFlywheel correction path updates shared curiosity consumed by the se
 
     flywheel.destroy();
     selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("AgentCore boot hydrates __APP_META__ through the shared affective model", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const original = {
+    dbInit: DB.init,
+    dbLoad: DB.load,
+    vfsInit: VFS.init,
+    toolForgeInit: ToolForge.init,
+    dataIngestorInit: DataIngestor.init,
+    quineExtractMemory: QuineEngine.extractMemory,
+    compassionSeed: CompassionEngine.seedCompassion,
+    semanticLoadAll: SemanticDataLoader.prototype.loadAll,
+    workerInit: CognitionWorkerBridge.prototype.initComputeBridge,
+    workerStart: CognitionWorkerBridge.prototype.start,
+    bitIntelTrackConcept: BitIntel.trackConcept,
+    bitIntelRebuildLSH: BitIntel.rebuildLSH,
+  };
+  const expectedMeta = {
+    id: "__APP_META__",
+    curiosity: 0.76,
+    boredom: 0.64,
+    generation: 7,
+    mutations: 3,
+    fitness: 0.9,
+    coherence: 0.82,
+    preservation: 0.1,
+    entropy: 0.42,
+    shifts: 0.05,
+  };
+
+  Object.assign(agent, {
+    _booted: false,
+    _bootingPromise: null,
+    _destroyed: false,
+    _metabolicPaused: false,
+    graph: {
+      nodes: new Map(),
+      dirtySet: new Set(),
+      persistenceDirtySet: new Set(),
+      clearNodes() { this.nodes.clear(); },
+      setNode(id, node) { this.nodes.set(id, node); },
+      cleanupPollution() { return 0; },
+      async rebuildLSH() {},
+    },
+    metaprocess: {
+      metrics: { novelty: 0.2, surprise: 0.1, coherence: 0.82 },
+      async init() {},
+    },
+    livingMemoir: null,
+    hierarchicalPlanner: null,
+    episodicMemory: null,
+    scheduler: null,
+    governor: null,
+    cognition: null,
+    flywheelEngine: null,
+  });
+
+  DB.init = async () => true;
+  DB.load = async () => [
+    { id: "fixture-node", lbl: "fixture concept", oIds: [], oNames: [], oRels: [] },
+    expectedMeta,
+  ];
+  VFS.init = async () => {};
+  ToolForge.init = () => {};
+  DataIngestor.init = () => {};
+  QuineEngine.extractMemory = async () => null;
+  CompassionEngine.seedCompassion = () => {};
+  SemanticDataLoader.prototype.loadAll = async () => {};
+  CognitionWorkerBridge.prototype.initComputeBridge = () => {};
+  CognitionWorkerBridge.prototype.start = () => {};
+  BitIntel.trackConcept = () => {};
+  BitIntel.rebuildLSH = () => {};
+
+  try {
+    await AgentCore.prototype.boot.call(agent);
+
+    assert.equal(agent.curiosity, expectedMeta.curiosity);
+    assert.equal(agent.boredom, expectedMeta.boredom);
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 63);
+    assert.equal(agent.generation, expectedMeta.generation);
+    assert.equal(agent.mutations, expectedMeta.mutations);
+    assert.equal(agent.graph.nodes.has("fixture-node"), true);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(agent._booted, true);
+  } finally {
+    if (typeof agent._sysLogUnsub === "function") agent._sysLogUnsub();
+    agent.workerBridge?.destroy?.();
+    DB.init = original.dbInit;
+    DB.load = original.dbLoad;
+    VFS.init = original.vfsInit;
+    ToolForge.init = original.toolForgeInit;
+    DataIngestor.init = original.dataIngestorInit;
+    QuineEngine.extractMemory = original.quineExtractMemory;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    SemanticDataLoader.prototype.loadAll = original.semanticLoadAll;
+    CognitionWorkerBridge.prototype.initComputeBridge = original.workerInit;
+    CognitionWorkerBridge.prototype.start = original.workerStart;
+    BitIntel.trackConcept = original.bitIntelTrackConcept;
+    BitIntel.rebuildLSH = original.bitIntelRebuildLSH;
     emotions.destroy();
   }
 });
