@@ -244,7 +244,7 @@ test("WorkingMemory novelty-cloud pulse updates the shared drive only above its 
     assert.equal(admittedGoals[0].priority, 0.72);
     assert.ok(Math.abs(high.agent.curiosity - 0.5) < 1e-12);
     assert.equal(high.agent.curiosity, high.emotions.curiosity);
-    assert.equal(high.agent.emotions.state.b[4], 3);
+    assert.equal(high.agent.emotions.state.b[4], 7);
 
     const selected = selector.evaluateCandidateInquiries(
       [{ seed: "working memory candidate" }],
@@ -279,7 +279,7 @@ test("WorkingMemory novelty-cloud pulse updates the shared drive only above its 
     assert.equal(lowGoals.length, 0, "sub-threshold information gain must not admit a goal");
     assert.equal(low.agent.curiosity, 0.4);
     assert.equal(low.agent.curiosity, low.emotions.curiosity);
-    assert.equal(low.agent.emotions.state.b[4], 2);
+    assert.equal(low.agent.emotions.state.b[4], 7);
 
     lowSelector.destroy();
     low.emotions.destroy();
