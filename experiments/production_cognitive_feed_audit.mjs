@@ -20,7 +20,8 @@ import { chromium } from "playwright";
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
 const OUT_PATH = process.env.COGNITIVE_FEED_AUDIT_OUT || "artifacts/flywheel/production-cognitive-feed-audit.json";
-const HEAD_SHA = process.env.GITHUB_SHA || null;
+const HEAD_SHA = process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null;
+const WORKFLOW_SHA = process.env.GITHUB_SHA || null;
 const EVENT_LIMIT = 20_000;
 
 function safeString(value) {
@@ -783,6 +784,7 @@ try {
     generatedAt: new Date().toISOString(),
     appUrl: TARGET_URL,
     commitSha: HEAD_SHA,
+    workflowSha: WORKFLOW_SHA,
     auditDurationMs: AUDIT_MS,
     bootTimeMs,
     bootPromiseState,

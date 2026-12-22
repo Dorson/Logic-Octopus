@@ -303,6 +303,19 @@ test("legacy-mode baseline reports require legacy QA checks while candidate repo
   assert.equal(result.candidate.profiles[0].runtime.sourceSha, "candidate-sha");
 });
 
+test("a rejected or timed-out application boot promise invalidates its timing sample", () => {
+  for (const bootPromiseState of ["rejected", "timed-out"]) {
+    const input = arms();
+    input.candidateReports[0].bootPromiseState = bootPromiseState;
+    const result = compare(input);
+
+    assert.equal(result.status, "FAIL");
+    assert.ok(result.failures.some(message =>
+      /candidate trial \d+ application boot promise did not settle cleanly/i.test(message)
+    ));
+  }
+});
+
 test("critical Q&A quality-check regression is a hard failure", () => {
   const input = arms();
   input.candidateReports[1] = makeReport({
@@ -509,7 +522,7 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
 });
 
 
-test("manual capability workflow runs three exact five-minute paired trials without joining ordinary PR CI", async () => {
+test("manual capability workflow runs six exact five-minute paired trials with balanced preview ports and no ordinary PR trigger", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/cognitive-capability-profile.yml", import.meta.url),
     "utf8",
@@ -520,16 +533,28 @@ test("manual capability workflow runs three exact five-minute paired trials with
   assert.match(workflow, /ref: \$\{\{ inputs\.baseline_sha \}\}/);
   assert.match(workflow, /ref: \$\{\{ inputs\.candidate_sha \}\}/);
   assert.match(workflow, /BASELINE_LOCK.*CANDIDATE_LOCK/);
-  assert.equal((workflow.match(/COGNITIVE_OUTPUT_AUDIT_MS: "300000"/g) || []).length, 6);
-  assert.equal((workflow.match(/run: node experiments\/live_cognitive_output_test\.mjs/g) || []).length, 6);
-  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-1/);
-  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-2/);
-  assert.match(workflow, /COGNITIVE_TRIAL_ID: capability-pair-3/);
+  assert.equal((workflow.match(/COGNITIVE_OUTPUT_AUDIT_MS: "300000"/g) || []).length, 12);
+  assert.equal((workflow.match(/run: node experiments\/live_cognitive_output_test\.mjs/g) || []).length, 12);
+  for (let trial = 1; trial <= 6; trial++) {
+    assert.match(workflow, new RegExp("COGNITIVE_TRIAL_ID: capability-pair-" + trial));
+    assert.match(workflow, new RegExp("baseline-" + trial + "\\.json"));
+    assert.match(workflow, new RegExp("candidate-" + trial + "\\.json"));
+  }
+  assert.match(workflow, /setsid npm run preview --prefix baseline .*--port 4173/);
+  assert.match(workflow, /setsid npm run preview --prefix candidate .*--port 4174/);
+  assert.match(workflow, /Switch isolated preview ports to counterbalance baseline and candidate/);
+  assert.match(workflow, /kill -- "-\$\(cat baseline-preview\.pgid\)"/);
+  assert.match(workflow, /kill -- "-\$\(cat candidate-preview\.pgid\)"/);
+  assert.match(workflow, /Both preview ports are closed after stopping original server processes/);
+  assert.match(workflow, /Original preview process group still serving; refusing to reuse ports/);
+  assert.match(workflow, /Preview ports are reversed: candidate on 4173, baseline on 4174/);
+  assert.match(workflow, /PAGES_URL: http:\/\/127\.0\.0\.1:4173\//);
+  assert.match(workflow, /PAGES_URL: http:\/\/127\.0\.0\.1:4174\//);
   assert.match(workflow, /COGNITIVE_BASELINE_REPORTS:/);
   assert.match(workflow, /COGNITIVE_CANDIDATE_REPORTS:/);
   assert.match(workflow, /node experiments\/compare_cognitive_capability_profile\.mjs/);
   assert.match(workflow, /cancel-in-progress: false/);
-  assert.match(workflow, /Upload all six reports, comparison and preview logs/);
+  assert.match(workflow, /Upload all twelve reports, comparison and preview logs/);
 });
 
 

@@ -94,6 +94,17 @@ test("production cognitive feed audit is observational and cannot mutate live co
 });
 
 
+test("production feed report separates exact tested source SHA from workflow merge SHA", async () => {
+  const source = await readFile(
+    new URL("./production_cognitive_feed_audit.mjs", import.meta.url),
+    "utf8"
+  );
+  assert.match(source, /const HEAD_SHA = process\.env\.COGNITIVE_SOURCE_SHA \|\| process\.env\.GITHUB_SHA \|\| null/);
+  assert.match(source, /const WORKFLOW_SHA = process\.env\.GITHUB_SHA \|\| null/);
+  assert.match(source, /commitSha:\s*HEAD_SHA/);
+  assert.match(source, /workflowSha:\s*WORKFLOW_SHA/);
+});
+
 test("all action-count producers use the canonical event-emitting counter helper", async () => {
   const [counter, stream, reasoning, commands] = await Promise.all([
     readFile(new URL("../src/agent/AutomatedActionCounter.js", import.meta.url), "utf8"),
