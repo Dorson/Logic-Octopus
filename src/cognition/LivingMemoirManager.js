@@ -603,11 +603,22 @@ export class LivingMemoirManager {
     // JSON is the canonical memoir state. Commit it first; if this fails,
     // a scientific revision must not be reported as durable.
     try {
-      await VFS.write(LivingMemoirManager.VFS_JSON_PATH, JSON.stringify(this.data, null, 2), {
-        origin: "self",
-        generatedBySelf: true,
-        isLivingMemoir: true
-      });
+      const canonicalWrite = await VFS.write(
+        LivingMemoirManager.VFS_JSON_PATH,
+        JSON.stringify(this.data, null, 2),
+        {
+          origin: "self",
+          generatedBySelf: true,
+          isLivingMemoir: true
+        }
+      );
+      if (canonicalWrite !== true) {
+        bus.emit("SYS_LOG", {
+          type: "ERR",
+          msg: "LivingMemoirManager canonical JSON write was rejected."
+        });
+        return false;
+      }
     } catch (err) {
       bus.emit("SYS_LOG", {
         type: "ERR",
@@ -619,13 +630,20 @@ export class LivingMemoirManager {
     // Markdown is a human-readable projection of the canonical JSON.
     // Its failure is surfaced, but does not invalidate a committed JSON state.
     try {
-      await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
+      const markdownWrite = await VFS.write(LivingMemoirManager.VFS_MD_PATH, md, {
         origin: "self",
         generatedBySelf: true,
         isLivingMemoir: true
       });
+      if (markdownWrite !== true) {
+        bus.emit("SYS_LOG", {
+          type: "WARN",
+          msg: "LivingMemoirManager Markdown projection write was rejected after canonical JSON commit."
+        });
+      }
 
-      if (typeof document !== "undefined" && VFSUI && typeof VFSUI.renderTree === "function") {
+      if (markdownWrite === true &&
+          typeof document !== "undefined" && VFSUI && typeof VFSUI.renderTree === "function") {
         VFSUI.renderTree();
       }
     } catch (err) {
