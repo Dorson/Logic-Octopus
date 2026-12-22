@@ -518,3 +518,47 @@ test("World Models revision remains durable when only the Markdown projection fa
     unsubscribe();
   }
 });
+
+
+test("real three-branch CAUSAL_LOGIC exploration remains read-only and unverified", async () => {
+  await withScratchpadStub(async () => {
+    const fixture = createFixture({
+      similarity: [0.2, 0.2],
+      premise: "",
+      treatmentEdges: [
+        { target: CONFOUNDER, relation: "associated_with" },
+        { target: OUTCOME, relation: "causes" }
+      ],
+      confounderEdges: []
+    });
+    const before = snapshotEdges(fixture.nodes);
+    const originalAnalyze = fixture.engine.abductiveDisentangle.bind(fixture.engine);
+    let analysisCalls = 0;
+    fixture.engine.abductiveDisentangle = async (...args) => {
+      analysisCalls += 1;
+      return originalAnalyze(...args);
+    };
+
+    const chain = Object.create(FocusedThoughtChainEngine.prototype);
+    chain.agent = { abductiveEngine: fixture.engine };
+    chain.detectDataType = () => ({ CAUSAL_LOGIC: 1 });
+    chain.probabilisticSelectMethod = () => "CAUSAL_LOGIC";
+
+    const branches = await chain.exploreThoughtBranches({
+      concept: TREATMENT,
+      premise: TREATMENT + " causes " + OUTCOME,
+      node: { oNames: [OUTCOME] },
+      entailment: 0.99
+    }, null);
+
+    assert.equal(branches.method, "CAUSAL_LOGIC");
+    assert.equal(analysisCalls, 3);
+    assert.equal(branches.alternatives.length, 2);
+    assert.equal(branches.winningBranch.meta.evidenceStatus, "UNVERIFIED");
+    assert.equal(branches.winningBranch.meta.interventionPerformed, false);
+    assert.equal(branches.winningBranch.meta.theoryRevised, false);
+    assert.doesNotMatch(branches.winningBranch.resultText, /confirmed invariant|theory revised/i);
+    assert.deepEqual(snapshotEdges(fixture.nodes), before);
+    assert.equal(fixture.memoirCalls.length, 0);
+  });
+});
