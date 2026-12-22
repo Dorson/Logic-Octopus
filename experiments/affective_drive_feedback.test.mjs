@@ -18,6 +18,11 @@ function advanceObservedTick(model, metrics) {
   return model.update(metrics);
 }
 
+function advanceCognitiveTick(model, metrics) {
+  model.lastTime = Date.now() - 400;
+  return model.updateFromCognition(metrics);
+}
+
 function releaseModel(model) {
   if (model?.state) SDR.release(model.state);
 }
@@ -45,8 +50,8 @@ test("one ledger-authenticated progress pulse changes primary drives without bei
     let stagnantState;
     let progressingState;
     for (let tick = 0; tick < 8; tick++) {
-      stagnantState = advanceObservedTick(stagnant, sharedMetrics);
-      progressingState = advanceObservedTick(progressing, sharedMetrics);
+      stagnantState = advanceCognitiveTick(stagnant, sharedMetrics);
+      progressingState = advanceCognitiveTick(progressing, sharedMetrics);
     }
 
     assert.ok(
@@ -151,14 +156,14 @@ test("CognitionManager forwards only authenticated receipts; the model caps and 
       success: 0.2,
       energy: 1,
     };
-    const afterFirst = advanceObservedTick(emotions, metrics);
-    const expectedFirst = advanceObservedTick(expectedMax, metrics);
+    const afterFirst = advanceCognitiveTick(emotions, metrics);
+    const expectedFirst = advanceCognitiveTick(expectedMax, metrics);
     assert.equal(afterFirst.curiosity, expectedFirst.curiosity);
     assert.equal(afterFirst.boredom, expectedFirst.boredom,
       "two valid receipts saturate at the same bounded pulse as evidenceGain 1");
 
-    const afterSecond = advanceObservedTick(emotions, metrics);
-    const expectedSecond = advanceObservedTick(expectedMax, metrics);
+    const afterSecond = advanceCognitiveTick(emotions, metrics);
+    const expectedSecond = advanceCognitiveTick(expectedMax, metrics);
     assert.equal(afterSecond.curiosity, expectedSecond.curiosity);
     assert.equal(afterSecond.boredom, expectedSecond.boredom,
       "the queued evidence pulse is consumed once and is not replayed on the next update");
@@ -168,7 +173,7 @@ test("CognitionManager forwards only authenticated receipts; the model caps and 
   }
 });
 
-test("CognitionManager passes opaque validation records to the private model queue, not numeric metrics", async () => {
+test("CognitionManager passes opaque records to the private queue and consumes it only on the cognitive path", async () => {
   const managerSource = await readFile(
     new URL("../src/agent/CognitionManager.js", import.meta.url),
     "utf8",
@@ -180,7 +185,7 @@ test("CognitionManager passes opaque validation records to the private model que
   const metaBlock = managerSource.slice(metaStart, metaStart + 2_000);
 
   assert.match(applyBlock, /queueValidatedEvidenceProgress\(evidenceValidation, ledger\)/);
-  assert.ok(metaBlock.includes("a.emotions.update({"));
+  assert.ok(metaBlock.includes("a.emotions.updateFromCognition({"));
   assert.doesNotMatch(metaBlock, /verifiedProgress:/);
   assert.doesNotMatch(metaBlock, /pendingVerifiedDriveGain/);
 
@@ -190,36 +195,41 @@ test("CognitionManager passes opaque validation records to the private model que
   );
   assert.match(modelSource, /#pendingVerifiedDriveGain/);
   assert.match(modelSource, /queueValidatedEvidenceProgress\(evidenceValidation, evidenceLedger\)/);
+  assert.match(modelSource, /updateFromCognition\(metrics = \{\}\)/);
+  assert.match(modelSource, /return this\.#updateWithProgress\(metrics, 0\)/);
   assert.doesNotMatch(modelSource, /metrics\.verifiedProgress/);
 });
 
-test("public numeric affect metrics cannot forge verified progress", () => {
+test("public numeric affect metrics cannot forge or consume verified progress", () => {
   const control = makeModel();
   const spoofed = makeModel();
+  const receipt = Object.freeze({ validated: true, evidenceGain: 0.2 });
+  const ledger = { isValidationRecord: value => value === receipt };
   try {
-    let controlState;
-    let spoofedState;
-    for (let tick = 0; tick < 8; tick++) {
-      controlState = advanceObservedTick(control, {
-        novelty: 0.0015,
-        predictionError: 0,
-        vmStress: 0,
-        coherence: 0.98,
-        success: 0.2,
-        energy: 1,
-      });
-      spoofedState = advanceObservedTick(spoofed, {
-        novelty: 0.0015,
-        predictionError: 0,
-        vmStress: 0,
-        coherence: 0.98,
-        success: 0.2,
-        verifiedProgress: 1,
-        energy: 1,
-      });
-    }
-    assert.equal(spoofedState.curiosity, controlState.curiosity);
-    assert.equal(spoofedState.boredom, controlState.boredom);
+    assert.equal(spoofed.queueValidatedEvidenceProgress(receipt, ledger), true);
+
+    // Public/tool update accepts ordinary metrics but cannot inject or consume credit.
+    const controlPublic = advanceObservedTick(control, {
+      novelty: 0.0015, predictionError: 0, vmStress: 0,
+      coherence: 0.98, success: 0.2, energy: 1,
+    });
+    const spoofedPublic = advanceObservedTick(spoofed, {
+      novelty: 0.0015, predictionError: 0, vmStress: 0,
+      coherence: 0.98, success: 0.2, verifiedProgress: 1, energy: 1,
+    });
+    assert.equal(spoofedPublic.curiosity, controlPublic.curiosity);
+    assert.equal(spoofedPublic.boredom, controlPublic.boredom);
+
+    // Only the cognitive update consumes the previously queued, authenticated pulse.
+    const controlCognitive = advanceCognitiveTick(control, {
+      novelty: 0.0015, predictionError: 0, vmStress: 0,
+      coherence: 0.98, success: 0.2, energy: 1,
+    });
+    const spoofedCognitive = advanceCognitiveTick(spoofed, {
+      novelty: 0.0015, predictionError: 0, vmStress: 0,
+      coherence: 0.98, success: 0.2, verifiedProgress: 1, energy: 1,
+    });
+    assert.ok(spoofedCognitive.curiosity > controlCognitive.curiosity + 0.01);
   } finally {
     releaseModel(control);
     releaseModel(spoofed);
