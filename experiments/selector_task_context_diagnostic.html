@@ -160,6 +160,7 @@
       const gatheredRows = selector.evaluateCandidateInquiries(candidates);
       const gatheredBySeed = Object.fromEntries(gatheredRows.map(row => [row.seed, row]));
       const trustedTaskRow = liveTaskCandidate ? gatheredBySeed[liveTaskCandidate.seed] : null;
+      const secondTaskRow = secondLiveTaskCandidate ? gatheredBySeed[secondLiveTaskCandidate.seed] : null;
       const currentGoalRow = currentGoalCandidate ? gatheredBySeed[currentGoalCandidate.seed] : null;
       const forgedTaskCopy = liveTaskCandidate ? {
         ...liveTaskCandidate,
@@ -261,6 +262,12 @@
       check(
         "the trusted live-task candidate outranks the higher-priority unrelated internal goal",
         trustedTaskRow.compositeScore > currentGoalRow.compositeScore
+      );
+      check(
+        "a second distinct live task receives its own task-context alignment",
+        Number.isFinite(secondTaskRow?.taskContextAlignment) &&
+          secondTaskRow.taskContextAlignment >= 0.98 &&
+          secondTaskRow.compositeScore > currentGoalRow.compositeScore
       );
       check(
         "copying the task candidate and forging taskId/taskIds/taskGoalId does not grant task-context alignment",
