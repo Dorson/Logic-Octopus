@@ -22,6 +22,7 @@ import { DataIngestor } from "../src/DataIngestor.js";
 import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
 import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
 import { QuineEngine, CompassionEngine } from "../src/engine.js";
+import { ErrorHandler } from "../src/utils/ErrorHandler.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
@@ -710,6 +711,50 @@ test("AgentCore boot hydrates __APP_META__ through the shared affective model", 
     CognitionWorkerBridge.prototype.start = original.workerStart;
     BitIntel.trackConcept = original.bitIntelTrackConcept;
     BitIntel.rebuildLSH = original.bitIntelRebuildLSH;
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager deep-sleep recovery clears boredom through the authoritative model", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.42, boredom: 0.9 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const cognition = makeCognitionManager(agent);
+  const originalForget = BitIntel.adjMatrix.forget;
+  const originalHandleError = ErrorHandler.handleError;
+
+  // Force the heavy consolidation path, then make its first maintenance action fail.
+  // The actual sleep method must still execute its finally-based metabolic restoration.
+  agent.graph.dirtySet.add("fixture-dirty-node");
+  cognition.lastDeepConsolidationTime = Date.now() - 120_000;
+  cognition._computeConflictFloor = () => 0;
+  cognition._collectConflictState = () => ({ unresolvedCount: 0 });
+  BitIntel.adjMatrix.forget = () => {
+    throw new Error("intentional deep-sleep fixture interruption");
+  };
+  ErrorHandler.handleError = () => {};
+
+  try {
+    await cognition.sleep();
+
+    assert.equal(agent.boredom, 0);
+    assert.equal(emotions.boredom, 0);
+    assert.equal(emotions.state.b[4], 0);
+    assert.equal(agent.curiosity, 0.42);
+    assert.equal(agent.energy, 1);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(cognition._isSleeping, false);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "deep sleep recovery candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.42);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.adjMatrix.forget = originalForget;
+    ErrorHandler.handleError = originalHandleError;
+    selector.destroy();
     emotions.destroy();
   }
 });
