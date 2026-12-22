@@ -57,11 +57,9 @@ function getTrustedActiveUserTaskGoals(agent, goalManager) {
     }
   }
 
-  trustedGoals.sort((left, right) => {
-    const leftPriority = Number.isFinite(left.priority) ? left.priority : 0.5;
-    const rightPriority = Number.isFinite(right.priority) ? right.priority : 0.5;
-    return rightPriority - leftPriority || String(left.id).localeCompare(String(right.id));
-  });
+  // This is a semantic-context set, not a priority queue. Use stable IDs only;
+  // GoalManager's selected current goal remains the sole operational priority path.
+  trustedGoals.sort((left, right) => String(left.id).localeCompare(String(right.id)));
 
   // GoalManager itself caps this list at 32 by default. Keep the selector's
   // extra context work bounded even if a custom manager raises that limit.
