@@ -117,7 +117,9 @@ export class OperationalDriveController {
    * Callers cannot supply source labels, timestamps, sequence values or bounds.
    */
   apply(reason, requestedValue) {
-    const policy = OPERATION_POLICIES[reason];
+    const policy = Object.prototype.hasOwnProperty.call(OPERATION_POLICIES, reason)
+      ? OPERATION_POLICIES[reason]
+      : null;
     if (!policy) {
       throw new RangeError("Unknown operational drive reason: " + String(reason));
     }
