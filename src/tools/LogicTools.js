@@ -82,7 +82,7 @@ export function registerLogicTools(forge) {
     "abductive_disentangle",
     async (args) => {
       if (!forge.agent) return "Agent unavailable for abductive disentanglement.";
-      let parts = args.split("|").map(s => s.trim());
+      const parts = args.split("|").map(s => s.trim());
       if (parts.length < 2) {
         return "Usage: abductive_disentangle <treatment> | <outcome> [| <premise>]";
       }
@@ -92,16 +92,26 @@ export function registerLogicTools(forge) {
         return "AbductiveEngine not available.";
       }
       const res = await engine.abductiveDisentangle(treatment, outcome, premise);
-      return `Abductive Disentanglement Result:\n` +
-             `- Treatment: [${treatment}]\n` +
-             `- Outcome: [${outcome}]\n` +
-             `- Verdict: ${res.verdict}\n` +
-             `- Abduced Confounder: ${res.abducedConfounder || "None"}\n` +
-             `- Causal Score: ${res.causalScore.toFixed(3)}\n` +
-             `- Living Memoir Theory Revised: ${res.theoryRevised ? "YES" : "NO"}\n` +
-             `- Explanation: ${res.explanation}`;
+      const rankingScore = Number.isFinite(res?.causalScore) ? res.causalScore.toFixed(3) : "N/A";
+      const evidenceStatus = typeof res?.evidenceStatus === "string" ? res.evidenceStatus : "UNVERIFIED";
+      const commonParentFork = res?.structuralSupport?.commonParentFork === true;
+      return [
+        "Abductive Disentanglement Result:",
+        "- Treatment: [" + treatment + "]",
+        "- Outcome: [" + outcome + "]",
+        "- Verdict: " + (res?.verdict || "UNRESOLVED"),
+        "- Abduced Confounder: " + (res?.abducedConfounder || "None"),
+        "- Evidence Status: " + evidenceStatus,
+        "- Exploratory Ranking Score: " + rankingScore,
+        "- Structural Common-Parent Fork: " + (commonParentFork ? "YES" : "NO"),
+        "- Intervention Performed: " + (res?.interventionPerformed === true ? "YES" : "NO"),
+        "- External Outcome Measured: " + (res?.externalOutcomeMeasured === true ? "YES" : "NO"),
+        "- Graph Mutated: " + (res?.graphMutated === true ? "YES" : "NO"),
+        "- World Models Revised: " + (res?.theoryRevised === true ? "YES" : "NO"),
+        "- Explanation: " + (res?.explanation || "No explanation supplied.")
+      ].join("\n");
     },
-    "Evaluates deceptive premises and correlations between two variables using Pearl Level-2 virtual intervention and abductive confounder discovery.",
+    "Read-only exploratory confounder-hypothesis ranking based on semantic similarity and existing graph structure. Results are unverified and the score is not a causal effect or probability. It does not perform an intervention. It does not measure an external outcome. It does not independently validate real-world causal truth. It does not mutate causal graph edges. It does not revise World Models.",
     [
       { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
       { name: "outcome", type: "string", desc: "The observed outcome." },
