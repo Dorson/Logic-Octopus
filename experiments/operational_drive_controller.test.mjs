@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 
 import { AgentCore } from "../src/agent/AgentCore.js";
 import {
+  createOperationalDriveController,
+  installOperationalDriveAccessor,
   installOperationalDriveController,
   OperationalDriveController,
 } from "../src/cognition/OperationalDriveController.js";
@@ -194,4 +196,30 @@ test("AgentCore autonomic cycle uses the controller without changing the emotion
     autobiographicalMemory.prune = originalPrune;
     RNG.next = originalRandomNext;
   }
+});
+
+
+test("AgentCore staged accessors preserve the original enumerable property insertion order", () => {
+  const agent = {};
+  const controller = createOperationalDriveController(agent);
+
+  assert.deepEqual(Object.keys(agent), []);
+  assert.equal(agent.curiosity, undefined);
+  assert.equal(agent.boredom, undefined);
+
+  controller.apply("AGENTCORE_CONSTRUCTOR_CURIOSITY");
+  installOperationalDriveAccessor(agent, "curiosity");
+  assert.deepEqual(Object.keys(agent), ["curiosity"]);
+
+  agent.coherence = 0.5;
+  agent.preservation = 0;
+  controller.apply("AGENTCORE_CONSTRUCTOR_BOREDOM");
+  installOperationalDriveAccessor(agent, "boredom");
+
+  assert.deepEqual(Object.keys(agent), ["curiosity", "coherence", "preservation", "boredom"]);
+  assert.equal(agent.curiosity, 0.8);
+  assert.equal(agent.coherence, 0.5);
+  assert.equal(agent.preservation, 0);
+  assert.equal(agent.boredom, 0);
+  assert.equal(JSON.stringify(agent), '{"curiosity":0.8,"coherence":0.5,"preservation":0,"boredom":0}');
 });
