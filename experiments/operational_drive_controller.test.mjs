@@ -1345,7 +1345,7 @@ test("KnowledgeManager successful web forage records external side effects befor
     coherence: 0.6,
   });
   const originalUse = ToolForge.use;
-  const response = "[Search Results for quantum]\\nQuantum mechanics describes the behavior of matter and energy at atomic scales.";
+  const response = "[Search Results for quantum]\nQuantum mechanics describes the behavior of matter and energy at atomic scales.";
   let toolCalls = 0;
   ToolForge.use = async (name, args) => {
     toolCalls += 1;
@@ -1402,7 +1402,7 @@ test("KnowledgeManager successful web forage preserves the curiosity zero floor 
     includeActionStream: false,
   });
   const originalUse = ToolForge.use;
-  ToolForge.use = async () => "[Search Results for quantum]\\nQuantum mechanics describes a physical theory.";
+  ToolForge.use = async () => "[Search Results for quantum]\nQuantum mechanics describes a physical theory.";
 
   try {
     fixture.manager.autonomousWebForage("quantum");
@@ -1498,7 +1498,7 @@ test("KnowledgeManager successful web forage retains the controller-free legacy 
     useController: false,
   });
   const originalUse = ToolForge.use;
-  ToolForge.use = async () => "[Search Results for quantum]\\nQuantum mechanics describes a physical theory.";
+  ToolForge.use = async () => "[Search Results for quantum]\nQuantum mechanics describes a physical theory.";
 
   try {
     fixture.manager.autonomousWebForage("quantum");
