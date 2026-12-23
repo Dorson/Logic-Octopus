@@ -226,6 +226,48 @@ export class OperationalDriveController {
     return accepted;
   }
 
+  /**
+   * Explicit, synchronous replacement bridge from the affective model into
+   * the separate operational selector/scheduler domain.
+   *
+   * Both source values are validated before either operational scalar changes.
+   * This method never calls or mutates the emotional model.
+   */
+  syncAffectiveSnapshot(snapshot) {
+    if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+      throw new TypeError("An affective curiosity/boredom snapshot is required");
+    }
+
+    const curiosity = snapshot.curiosity;
+    const boredom = snapshot.boredom;
+    if (!isDriveValue(curiosity) || !isDriveValue(boredom)) {
+      throw new RangeError("Affective snapshot curiosity and boredom must be finite numbers in [0, 1]");
+    }
+
+    const before = Object.freeze({
+      curiosity: this.#values.curiosity,
+      boredom: this.#values.boredom,
+    });
+    const requestedValue = Object.freeze({ curiosity, boredom });
+    const after = Object.freeze({ curiosity, boredom });
+
+    // No asynchronous boundary exists between validation and this paired commit.
+    this.#values.curiosity = curiosity;
+    this.#values.boredom = boredom;
+    this.#explicitWrites += 1;
+    this.#record({
+      drive: "curiosity+boredom",
+      source: "CognitionManager.metaReasoning",
+      reason: "AFFECTIVE_STATE_SYNC",
+      operation: "snapshot_replace",
+      requestedValue,
+      before,
+      after,
+      status: "accepted",
+    });
+    return after;
+  }
+
   getDiagnostics() {
     return {
       current: { ...this.#values },
