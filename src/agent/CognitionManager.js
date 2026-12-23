@@ -1819,7 +1819,13 @@ export class CognitionManager {
             "ACT",
             `Context-aligned curiosity goal: ${selectedGoal} (Gap score: ${selectedGap.score.toFixed(2)}, context resonance: ${selectedContextSimilarity.toFixed(3)}).`,
           );
-          a.curiosity = Math.min(1, a.curiosity + 0.1);
+          const driveController = a.operationalDriveController;
+          if (typeof driveController?.apply === "function") {
+            driveController.apply("COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE");
+          } else {
+            // Preserve the plain-agent fallback used by isolated manager doubles.
+            a.curiosity = Math.min(1, a.curiosity + 0.1);
+          }
         }).catch(() => {});
       }
     }

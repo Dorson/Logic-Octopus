@@ -132,6 +132,48 @@ test("CognitionManager light-rest and deep-sleep reset policies are separately a
   assert.equal(controller.get("curiosity"), 0.62, "sleep reset must not change curiosity");
 });
 
+test("CognitionManager admitted logical-gap goal pulse is source-owned and bounded", () => {
+  const ordinary = new OperationalDriveController({
+    initialValues: { curiosity: 0.4, boredom: 0.25 },
+  });
+  assert.equal(ordinary.apply("COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE"), 0.5);
+
+  const zero = new OperationalDriveController({
+    initialValues: { curiosity: 0, boredom: 0.25 },
+  });
+  assert.equal(zero.apply("COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE"), 0.1);
+
+  const ceiling = new OperationalDriveController({
+    initialValues: { curiosity: 0.97, boredom: 0.25 },
+  });
+  assert.equal(ceiling.apply("COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE"), 1);
+
+  const event = ordinary.getDiagnostics().recentEvents[0];
+  assert.deepEqual(
+    {
+      drive: event.drive,
+      source: event.source,
+      reason: event.reason,
+      operation: event.operation,
+      requestedValue: event.requestedValue,
+      before: event.before,
+      after: event.after,
+      status: event.status,
+    },
+    {
+      drive: "curiosity",
+      source: "CognitionManager.identifyLogicalGaps.goal-admitted",
+      reason: "COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE",
+      operation: "delta",
+      requestedValue: 0.1,
+      before: 0.4,
+      after: 0.5,
+      status: "accepted",
+    },
+  );
+  assert.equal(ordinary.get("boredom"), 0.25, "goal admission pulse must not change boredom");
+});
+
 test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
   const ordinary = new OperationalDriveController({
     initialValues: { curiosity: 0.4, boredom: 0.25 },

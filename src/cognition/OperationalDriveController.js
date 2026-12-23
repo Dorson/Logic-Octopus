@@ -165,6 +165,14 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.identifyLogicalGaps.goal-admitted",
+    operation: "delta",
+    delta: 0.1,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
