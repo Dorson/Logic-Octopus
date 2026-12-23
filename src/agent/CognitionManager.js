@@ -265,8 +265,19 @@ export class CognitionManager {
     this._ponderContinuationScheduled = false;
     this._isExecutingTask = false;
     if (this.agent) {
-      if (this.agent.curiosity > 0.8) this.agent.curiosity = 0.5;
-      if (this.agent.boredom > 0.8) this.agent.boredom = 0.2;
+      const driveController = this.agent.operationalDriveController;
+      if (typeof driveController?.apply === "function") {
+        if (this.agent.curiosity > 0.8) {
+          driveController.apply("COGNITIONMANAGER_ESCAPE_STALL_CURIOSITY");
+        }
+        if (this.agent.boredom > 0.8) {
+          driveController.apply("COGNITIONMANAGER_ESCAPE_STALL_BOREDOM");
+        }
+      } else {
+        // Preserve the plain-object fallback used by isolated manager doubles.
+        if (this.agent.curiosity > 0.8) this.agent.curiosity = 0.5;
+        if (this.agent.boredom > 0.8) this.agent.boredom = 0.2;
+      }
     }
     const mem = typeof Profiler !== "undefined" && Profiler.getMemStats ? Profiler.getMemStats() : null;
     console.warn(

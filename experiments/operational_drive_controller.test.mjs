@@ -409,3 +409,108 @@ test("CognitionManager metaReasoning performs one affective update then one oper
     emotions.destroy();
   }
 });
+
+
+test("CognitionManager.escapeStall uses typed reset policies without touching affective state", () => {
+  const originalWarn = console.warn;
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = 0.61;
+  emotions.boredom = 0.74;
+  emotions._encodeSomaticSDR(0);
+  const affectiveBefore = {
+    curiosity: emotions.curiosity,
+    boredom: emotions.boredom,
+    somatic: Array.from(emotions.state.b),
+  };
+  const agent = {
+    curiosity: 0.95,
+    boredom: 0.92,
+    emotions,
+  };
+  const controller = installOperationalDriveController(agent);
+  const manager = Object.create(CognitionManager.prototype);
+  Object.assign(manager, {
+    agent,
+    _ponderIterator: { index: 3 },
+    _isPondering: true,
+    _ponderStartTime: 123,
+    _ponderContinuationScheduled: true,
+    _isExecutingTask: true,
+  });
+  console.warn = () => {};
+
+  try {
+    manager.escapeStall("controller-contract");
+
+    assert.equal(agent.curiosity, 0.5);
+    assert.equal(agent.boredom, 0.2);
+    assert.equal(emotions.curiosity, affectiveBefore.curiosity);
+    assert.equal(emotions.boredom, affectiveBefore.boredom);
+    assert.deepEqual(Array.from(emotions.state.b), affectiveBefore.somatic);
+
+    assert.equal(manager._ponderIterator, null);
+    assert.equal(manager._isPondering, false);
+    assert.equal(manager._ponderStartTime, null);
+    assert.equal(manager._ponderContinuationScheduled, false);
+    assert.equal(manager._isExecutingTask, false);
+
+    const events = controller.getDiagnostics().recentEvents;
+    assert.equal(events.length, 2);
+    assert.deepEqual(events.map((event) => event.reason), [
+      "COGNITIONMANAGER_ESCAPE_STALL_CURIOSITY",
+      "COGNITIONMANAGER_ESCAPE_STALL_BOREDOM",
+    ]);
+    assert.ok(events.every((event) => event.source === "CognitionManager.escapeStall"));
+    assert.deepEqual(events.map((event) => event.operation), ["set", "set"]);
+    assert.deepEqual(events.map((event) => event.after), [0.5, 0.2]);
+    assert.equal(controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+  } finally {
+    console.warn = originalWarn;
+    emotions.destroy();
+  }
+});
+
+test("CognitionManager.escapeStall preserves strict greater-than thresholds and independent drive conditions", () => {
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const atThreshold = { curiosity: 0.8, boredom: 0.8 };
+    const atThresholdController = installOperationalDriveController(atThreshold);
+    const atThresholdManager = Object.create(CognitionManager.prototype);
+    atThresholdManager.agent = atThreshold;
+    atThresholdManager.escapeStall("exact-threshold");
+
+    assert.equal(atThreshold.curiosity, 0.8);
+    assert.equal(atThreshold.boredom, 0.8);
+    assert.equal(atThresholdController.getDiagnostics().sequence, 0);
+
+    const partial = { curiosity: 0.800001, boredom: 0.8 };
+    const partialController = installOperationalDriveController(partial);
+    const partialManager = Object.create(CognitionManager.prototype);
+    partialManager.agent = partial;
+    partialManager.escapeStall("curiosity-only");
+
+    assert.equal(partial.curiosity, 0.5);
+    assert.equal(partial.boredom, 0.8);
+    const events = partialController.getDiagnostics().recentEvents;
+    assert.equal(events.length, 1);
+    assert.equal(events[0].reason, "COGNITIONMANAGER_ESCAPE_STALL_CURIOSITY");
+  } finally {
+    console.warn = originalWarn;
+  }
+});
+
+test("CognitionManager.escapeStall retains its plain-agent compatibility fallback", () => {
+  const originalWarn = console.warn;
+  console.warn = () => {};
+  try {
+    const agent = { curiosity: 0.91, boredom: 0.88 };
+    const manager = Object.create(CognitionManager.prototype);
+    manager.agent = agent;
+    manager.escapeStall("plain-agent-test");
+    assert.equal(agent.curiosity, 0.5);
+    assert.equal(agent.boredom, 0.2);
+  } finally {
+    console.warn = originalWarn;
+  }
+});

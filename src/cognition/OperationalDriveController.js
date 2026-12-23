@@ -44,6 +44,22 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_ESCAPE_STALL_CURIOSITY: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.escapeStall",
+    operation: "set",
+    value: 0.5,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_ESCAPE_STALL_BOREDOM: Object.freeze({
+    drive: "boredom",
+    source: "CognitionManager.escapeStall",
+    operation: "set",
+    value: 0.2,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
