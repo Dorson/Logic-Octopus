@@ -619,8 +619,15 @@ export class CognitionManager {
         type: "EXPLORE_AUTONOMIC",
         score: state.boredom * 1.2 + state.curiosity * 0.5 + (1 - state.energy) * 0.3,
         action: async () => {
-          a.curiosity = Math.min(1, a.curiosity + 0.3);
-          a.boredom = Math.max(0, a.boredom - 0.4);
+          const driveController = a.operationalDriveController;
+          if (typeof driveController?.apply === "function") {
+            driveController.apply("COGNITIONMANAGER_EXPLORE_AUTONOMIC_CURIOSITY_PULSE");
+            driveController.apply("COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION");
+          } else {
+            // Preserve the plain-agent fallback used by isolated manager doubles.
+            a.curiosity = Math.min(1, a.curiosity + 0.3);
+            a.boredom = Math.max(0, a.boredom - 0.4);
+          }
           a.state = "EXPLORING";
           try {
             await a._autonomic();
