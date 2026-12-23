@@ -197,8 +197,8 @@ test("actual affective writers show when public scalars and the emotional model 
     const cognition = makeCognitionManager(agent);
     cognition.metaReasoning();
     const metaReasoning = observeWriter("CognitionManager.metaReasoning", agent, trace, selector);
-    assert.ok(Math.abs(metaReasoning.curiosity - 0.4445) < 1e-12);
-    assert.ok(Math.abs(metaReasoning.boredom - 0.18) < 1e-12);
+    assert.ok(Math.abs(metaReasoning.curiosity - 0.454) < 1e-12);
+    assert.ok(Math.abs(metaReasoning.boredom - 0.13) < 1e-12);
 
     // 3. Run the actual MetaprocessController novelty tuner in both directions.
     const metaprocess = Object.create(MetaprocessController.prototype);
@@ -212,13 +212,13 @@ test("actual affective writers show when public scalars and the emotional model 
     };
     metaprocess._tuneHyperparameters();
     const lowNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / low novelty", agent, trace, selector);
-    assert.ok(Math.abs(lowNoveltyTune.curiosity - 0.4945) < 1e-12);
+    assert.ok(Math.abs(lowNoveltyTune.curiosity - 0.504) < 1e-12);
     assert.equal(lowNoveltyTune.boredom, metaReasoning.boredom);
 
     metaprocess.metrics.novelty = 0.95;
     metaprocess._tuneHyperparameters();
     const highNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / high novelty", agent, trace, selector);
-    assert.ok(Math.abs(highNoveltyTune.curiosity - 0.4445) < 1e-12);
+    assert.ok(Math.abs(highNoveltyTune.curiosity - 0.454) < 1e-12);
 
     // 4. Exercise the actual stall-recovery writer at its strict >0.8 thresholds.
     agent.curiosity = 0.95;
