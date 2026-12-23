@@ -514,3 +514,217 @@ test("CognitionManager.escapeStall retains its plain-agent compatibility fallbac
     console.warn = originalWarn;
   }
 });
+
+
+function captureLearnSyntaxTask({
+  curiosity = 0.6,
+  boredom = 0.7,
+  successfulReconstructions = 5,
+  successIncrement = 1,
+  includeSyntaxFlywheel = true,
+  useController = true,
+} = {}) {
+  let emotionalUpdateCalls = 0;
+  let selectedTask = null;
+  let syntaxRuns = 0;
+
+  const agent = {
+    curiosity: 0.4,
+    boredom: 0.8,
+    emotions: {
+      update() {
+        emotionalUpdateCalls += 1;
+        return { curiosity, boredom, energy: 0.9 };
+      },
+    },
+    metaprocess: null,
+    coherence: 0.8,
+    preservation: 0,
+    energy: 0.9,
+    fitness: 0.6,
+    entropy: 0.4,
+    state: "ONLINE",
+    graph: { nodes: new Map(), dirtySet: new Set() },
+    knowledge: null,
+    truthMaintenanceEngine: null,
+    reasoning: null,
+    drives: null,
+    goalManager: null,
+  };
+
+  if (includeSyntaxFlywheel) {
+    agent.syntaxFlywheel = {
+      _lastCycleTime: 0,
+      successfulReconstructions,
+      async runSyntaxFlywheelCycle() {
+        syntaxRuns += 1;
+        this.successfulReconstructions += successIncrement;
+      },
+    };
+  }
+
+  const controller = useController
+    ? installOperationalDriveController(agent)
+    : null;
+  const manager = Object.create(CognitionManager.prototype);
+  Object.assign(manager, {
+    agent,
+    _preConflictEntropy: null,
+    _lastUnresolvedConflicts: 0,
+    _lastGapScanTime: Infinity,
+    _lastPlasticityTime: Infinity,
+    _isExecutingTask: false,
+    _lastTaskExecutionTime: -Infinity,
+    _appliedValidationRecords: new WeakSet(),
+    _lastPathSphereAbstainAt: -Infinity,
+    _lastPathSphereCtxWords: null,
+    lastTaskType: "LEARN_SYNTAX",
+    expectedROI: 0,
+    metrics: { taskPerformance: new Map(), history: [] },
+    rl: {
+      evaluatePolicy(_state, tasks) {
+        selectedTask = tasks.find((task) => task.type === "LEARN_SYNTAX") || null;
+        return "LEARN_SYNTAX";
+      },
+    },
+  });
+  manager._executeCognitiveTask = (task) => {
+    selectedTask = task;
+  };
+
+  const originalAdjustWindowSize = BitIntel.attention.adjustWindowSize;
+  const originalRandomNext = RNG.next;
+  const originalStress = VM.stress;
+  try {
+    BitIntel.attention.adjustWindowSize = () => {};
+    RNG.next = () => 1;
+    VM.stress = 0;
+    manager.metaReasoning();
+  } finally {
+    BitIntel.attention.adjustWindowSize = originalAdjustWindowSize;
+    RNG.next = originalRandomNext;
+    VM.stress = originalStress;
+  }
+
+  return {
+    agent,
+    controller,
+    manager,
+    task: selectedTask,
+    get emotionalUpdateCalls() { return emotionalUpdateCalls; },
+    get syntaxRuns() { return syntaxRuns; },
+  };
+}
+
+test("successful LEARN_SYNTAX outcome applies the two source-owned bounded drive deltas", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    successfulReconstructions: 5,
+    successIncrement: 1,
+  });
+  assert.equal(fixture.task?.type, "LEARN_SYNTAX");
+  assert.equal(fixture.emotionalUpdateCalls, 1);
+  assert.equal(fixture.agent.curiosity, 0.6);
+  assert.equal(fixture.agent.boredom, 0.7);
+
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { hasProducedOutput: true });
+  assert.equal(fixture.syntaxRuns, 1);
+  assert.equal(fixture.agent.state, "ONLINE");
+  assert.ok(Math.abs(fixture.agent.curiosity - 0.45) < 1e-12);
+  assert.ok(Math.abs(fixture.agent.boredom - 0.3) < 1e-12);
+
+  const events = fixture.controller.getDiagnostics().recentEvents;
+  assert.equal(events.length, 3);
+  assert.equal(events[0].reason, "AFFECTIVE_STATE_SYNC");
+  assert.deepEqual(events.slice(1).map((event) => event.reason), [
+    "COGNITIONMANAGER_LEARN_SYNTAX_BOREDOM_SATIATION",
+    "COGNITIONMANAGER_LEARN_SYNTAX_CURIOSITY_SATIATION",
+  ]);
+  assert.ok(events.slice(1).every((event) =>
+    event.source === "CognitionManager.metaReasoning.LEARN_SYNTAX"
+  ));
+  assert.deepEqual(events.slice(1).map((event) => event.operation), ["delta", "delta"]);
+  assert.deepEqual(events.slice(1).map((event) => event.requestedValue), [-0.4, -0.15]);
+  assert.ok(Math.abs(events[1].before - 0.7) < 1e-12);
+  assert.ok(Math.abs(events[1].after - 0.3) < 1e-12);
+  assert.ok(Math.abs(events[2].before - 0.6) < 1e-12);
+  assert.ok(Math.abs(events[2].after - 0.45) < 1e-12);
+  assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+});
+
+test("successful LEARN_SYNTAX outcome floors both operational drives at zero", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.1,
+    boredom: 0.2,
+    successfulReconstructions: 0,
+    successIncrement: 1,
+  });
+  assert.equal(fixture.task?.type, "LEARN_SYNTAX");
+
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { hasProducedOutput: true });
+  assert.equal(fixture.agent.curiosity, 0);
+  assert.equal(fixture.agent.boredom, 0);
+  const events = fixture.controller.getDiagnostics().recentEvents.slice(1);
+  assert.deepEqual(events.map((event) => event.after), [0, 0]);
+  assert.deepEqual(events.map((event) => event.before), [0.2, 0.1]);
+});
+
+test("LEARN_SYNTAX does not satiate either drive unless the success counter increases", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    successfulReconstructions: 5,
+    successIncrement: 0,
+  });
+  assert.equal(fixture.task?.type, "LEARN_SYNTAX");
+
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { homeostatic: true, deferred: true });
+  assert.equal(fixture.syntaxRuns, 1);
+  assert.equal(fixture.agent.curiosity, 0.6);
+  assert.equal(fixture.agent.boredom, 0.7);
+  const events = fixture.controller.getDiagnostics().recentEvents;
+  assert.equal(events.length, 1, "only the pre-task affective sync may be recorded");
+  assert.equal(events[0].reason, "AFFECTIVE_STATE_SYNC");
+  assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+  assert.equal(fixture.agent.state, "ONLINE");
+});
+
+test("LEARN_SYNTAX without a callable SyntaxFlywheel defers without changing drives", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    includeSyntaxFlywheel: false,
+  });
+  assert.equal(fixture.task?.type, "LEARN_SYNTAX");
+
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { homeostatic: true, deferred: true });
+  assert.equal(fixture.agent.curiosity, 0.6);
+  assert.equal(fixture.agent.boredom, 0.7);
+  assert.equal(fixture.controller.getDiagnostics().recentEvents.length, 1);
+  assert.equal(fixture.agent.state, "ONLINE");
+});
+
+test("LEARN_SYNTAX keeps the bounded plain-agent fallback for controller-free test doubles", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    useController: false,
+  });
+  assert.equal(fixture.task?.type, "LEARN_SYNTAX");
+
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { hasProducedOutput: true });
+  assert.ok(Math.abs(fixture.agent.curiosity - 0.45) < 1e-12);
+  assert.ok(Math.abs(fixture.agent.boredom - 0.3) < 1e-12);
+  assert.equal(fixture.agent.state, "ONLINE");
+});

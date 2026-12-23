@@ -597,8 +597,15 @@ export class CognitionManager {
                 (a.syntaxFlywheel.successfulReconstructions || 0) >
                 prevSuccessful
               ) {
-                a.boredom = Math.max(0, a.boredom - 0.4);
-                a.curiosity = Math.max(0, a.curiosity - 0.15);
+                const driveController = a.operationalDriveController;
+                if (typeof driveController?.apply === "function") {
+                  driveController.apply("COGNITIONMANAGER_LEARN_SYNTAX_BOREDOM_SATIATION");
+                  driveController.apply("COGNITIONMANAGER_LEARN_SYNTAX_CURIOSITY_SATIATION");
+                } else {
+                  // Preserve the plain-agent fallback used by isolated manager doubles.
+                  a.boredom = Math.max(0, a.boredom - 0.4);
+                  a.curiosity = Math.max(0, a.curiosity - 0.15);
+                }
                 return { hasProducedOutput: true };
               }
             }
