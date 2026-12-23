@@ -20,8 +20,9 @@ import { BinaryPacker } from "../src/core/BinaryPacker.js";
 import { BitIntel } from "../src/BitIntel.js";
 import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
 import { BitwiseSemanticCloud } from "../src/intel/BitwiseSemanticCloud.js";
+import { HierarchicalBinder } from "../src/HierarchicalBinder.js";
 import { VFS } from "../src/vfs.js";
-import { Sys, Bitwise } from "../src/core/utils.js";
+import { Sys, Bitwise, Profiler } from "../src/core/utils.js";
 import { DB } from "../src/memory.js";
 import { DataIngestor } from "../src/DataIngestor.js";
 import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
@@ -289,6 +290,184 @@ test("actual affective writers show when public scalars and the emotional model 
   }
 });
 
+
+test("CognitionManager light-rest and deep-sleep finally resets are source-owned and preserve recovery semantics", async () => {
+  const originals = {
+    sysYield: Sys.yield,
+    profilerStart: Profiler.start,
+    profilerSetDetail: Profiler.setDetail,
+    profilerEnd: Profiler.end,
+    forget: BitIntel.adjMatrix?.forget,
+    stepPageRank: BitIntel.adjMatrix?.stepPageRank,
+    consolidateGraphAsync: BitIntel.consolidateGraphAsync,
+    synthesizeHierarchicalLayers: HierarchicalBinder.synthesizeHierarchicalLayers,
+    reclaimMemory: BitIntel.ramGovernor?.reclaimMemory,
+    inferenceDecay: BitIntel.inference?.decay,
+    handleError: ErrorHandler.handleError,
+  };
+  const errorRecords = [];
+  let light;
+  let deep;
+  let failed;
+  let deepReplayCalls = 0;
+  let rebuildCalls = 0;
+  let profilerEndCalls = 0;
+
+  const makeSleepFixture = ({ curiosity = 0.62, boredom = 0.9, modelBoredom = 0.2, controller = true } = {}) => {
+    const fixture = makeAgent({ curiosity, boredom });
+    fixture.emotions.boredom = modelBoredom;
+    fixture.emotions._encodeSomaticSDR(0);
+    const driveController = controller ? installOperationalDriveController(fixture.agent) : null;
+    fixture.agent.graph = {
+      nodes: new Map(),
+      dirtySet: new Set(),
+      dirtyLSH: false,
+      rebuildLSH: async () => { rebuildCalls += 1; },
+      healTopology: async () => 0,
+    };
+    fixture.agent.sleepManager = {
+      enterDeepSleep: async () => { deepReplayCalls += 1; },
+    };
+    const cognition = makeCognitionManager(fixture.agent);
+    cognition._isSleeping = false;
+    return { ...fixture, driveController, cognition };
+  };
+
+  try {
+    Sys.yield = async () => {};
+    Profiler.start = () => {};
+    Profiler.setDetail = () => {};
+    Profiler.end = () => { profilerEndCalls += 1; };
+    if (BitIntel.adjMatrix) {
+      BitIntel.adjMatrix.forget = () => {};
+      BitIntel.adjMatrix.stepPageRank = () => {};
+    }
+    BitIntel.consolidateGraphAsync = async () => "fixture graph consolidation complete";
+    HierarchicalBinder.synthesizeHierarchicalLayers = async () => ({ l0: 0, l1: 0, l2: 0, l3: 0 });
+    if (BitIntel.ramGovernor) BitIntel.ramGovernor.reclaimMemory = () => {};
+    if (BitIntel.inference) BitIntel.inference.decay = () => {};
+    ErrorHandler.handleError = (moduleName, error) => {
+      errorRecords.push({ moduleName, message: error?.message || String(error) });
+    };
+
+    // Light rest: preserve the existing no-consolidation branch and source attribution.
+    light = makeSleepFixture({ boredom: 0.88, modelBoredom: 0.22 });
+    light.cognition.lastDeepConsolidationTime = Date.now();
+    light.agent.energy = 0.3;
+    light.agent.state = "RESTING";
+    light.agent.graph.dirtySet.clear();
+    await light.cognition.sleep();
+
+    assert.equal(light.agent.boredom, 0);
+    assert.deepEqual(
+      light.driveController.getDiagnostics().recentEvents.map(({ reason, source, operation, before, after }) => ({
+        reason, source, operation, before, after,
+      })),
+      [{
+        reason: "COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET",
+        source: "CognitionManager.sleep.light-rest",
+        operation: "set",
+        before: 0.88,
+        after: 0,
+      }],
+    );
+    assert.equal(light.driveController.getDiagnostics().counters.acceptedLegacyWrites, 0);
+    assert.equal(light.agent.curiosity, 0.62);
+    assert.equal(light.emotions.boredom, 0.22);
+    assert.equal(light.emotions.state.b[4], boredomMask(0.22));
+    assert.equal(light.agent.energy, 1);
+    assert.equal(light.agent.state, "ONLINE");
+    assert.equal(light.cognition._isSleeping, false);
+
+    // Deep sleep success: the reset remains in the finally block after all
+    // consolidation, replay, reindexing and topology phases have completed.
+    deep = makeSleepFixture({ boredom: 0.93, modelBoredom: 0.31 });
+    deep.cognition.lastDeepConsolidationTime = 0;
+    deep.agent.energy = 0.25;
+    deep.agent.state = "SLEEPING";
+    deep.agent.graph.dirtySet.add("changed-node");
+    await deep.cognition.sleep();
+
+    assert.equal(deep.agent.boredom, 0);
+    assert.deepEqual(
+      deep.driveController.getDiagnostics().recentEvents.map(({ reason, source, operation, before, after }) => ({
+        reason, source, operation, before, after,
+      })),
+      [{
+        reason: "COGNITIONMANAGER_DEEP_SLEEP_BOREDOM_RESET",
+        source: "CognitionManager.sleep.deep-sleep-finally",
+        operation: "set",
+        before: 0.93,
+        after: 0,
+      }],
+    );
+    assert.equal(deep.driveController.getDiagnostics().counters.acceptedLegacyWrites, 0);
+    assert.equal(deep.agent.curiosity, 0.62);
+    assert.equal(deep.emotions.boredom, 0.31);
+    assert.equal(deep.emotions.state.b[4], boredomMask(0.31));
+    assert.equal(deep.agent.energy, 1);
+    assert.equal(deep.agent.state, "ONLINE");
+    assert.equal(deep.cognition._isSleeping, false);
+    assert.equal(deep.agent.graph.dirtySet.size, 0);
+    assert.equal(deepReplayCalls, 1);
+    assert.equal(rebuildCalls, 1);
+    assert.equal(errorRecords.length, 0);
+
+    // Deep sleep failure: the catch records the failure, but finally must
+    // still reset boredom and restore energy/state for a controller-free agent.
+    failed = makeSleepFixture({ boredom: 0.97, modelBoredom: 0.18, controller: false });
+    failed.cognition.lastDeepConsolidationTime = 0;
+    failed.agent.energy = 0.1;
+    failed.agent.state = "SLEEPING";
+    failed.agent.graph.dirtySet.add("retained-after-failure");
+    BitIntel.consolidateGraphAsync = async () => {
+      throw new Error("synthetic deep consolidation failure");
+    };
+
+    await failed.cognition.sleep();
+
+    assert.equal(failed.agent.boredom, 0, "plain-object deep-sleep fallback must run in finally after a caught failure");
+    assert.deepEqual(
+      failed.agent.__affectiveDriveWriteTrace.slice(-1).map(({ field, previousValue, nextValue }) => ({
+        field, previousValue, nextValue,
+      })),
+      [{ field: "boredom", previousValue: 0.97, nextValue: 0 }],
+    );
+    assert.equal(failed.agent.curiosity, 0.62);
+    assert.equal(failed.emotions.boredom, 0.18);
+    assert.equal(failed.emotions.state.b[4], boredomMask(0.18));
+    assert.equal(failed.agent.energy, 1);
+    assert.equal(failed.agent.state, "ONLINE");
+    assert.equal(failed.cognition._isSleeping, false);
+    assert.equal(failed.agent.graph.dirtySet.has("retained-after-failure"), true);
+    assert.deepEqual(errorRecords, [{
+      moduleName: "CognitionManager.sleep",
+      message: "synthetic deep consolidation failure",
+    }]);
+    assert.equal(profilerEndCalls, 2, "Profiler.end must run for deep success and deep failure; light rest never starts the profiler");
+  } finally {
+    Sys.yield = originals.sysYield;
+    Profiler.start = originals.profilerStart;
+    Profiler.setDetail = originals.profilerSetDetail;
+    Profiler.end = originals.profilerEnd;
+    if (BitIntel.adjMatrix) {
+      if (originals.forget) BitIntel.adjMatrix.forget = originals.forget;
+      if (originals.stepPageRank) BitIntel.adjMatrix.stepPageRank = originals.stepPageRank;
+    }
+    BitIntel.consolidateGraphAsync = originals.consolidateGraphAsync;
+    HierarchicalBinder.synthesizeHierarchicalLayers = originals.synthesizeHierarchicalLayers;
+    if (BitIntel.ramGovernor && originals.reclaimMemory) {
+      BitIntel.ramGovernor.reclaimMemory = originals.reclaimMemory;
+    }
+    if (BitIntel.inference && originals.inferenceDecay) {
+      BitIntel.inference.decay = originals.inferenceDecay;
+    }
+    ErrorHandler.handleError = originals.handleError;
+    light?.emotions?.destroy?.();
+    deep?.emotions?.destroy?.();
+    failed?.emotions?.destroy?.();
+  }
+});
 
 test("selector and scheduler consume public curiosity while emotional bias and SDR consume model state", () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.8, boredom: 0.0 });

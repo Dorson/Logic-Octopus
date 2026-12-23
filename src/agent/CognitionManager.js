@@ -2631,7 +2631,13 @@ export class CognitionManager {
         } else {
           a.entropy = Math.max(minFloor, a.entropy);
         }
-        a.boredom = 0;
+        const driveController = a.operationalDriveController;
+        if (typeof driveController?.apply === "function") {
+          driveController.apply("COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET");
+        } else {
+          // Preserve plain-object sleep fixtures without a controller.
+          a.boredom = 0;
+        }
       } finally {
         a.state = "ONLINE";
         this._isSleeping = false;
@@ -2755,7 +2761,13 @@ export class CognitionManager {
       } else {
         a.entropy = Math.max(minFloor, a.entropy);
       }
-      a.boredom = 0;
+      const driveController = a.operationalDriveController;
+      if (typeof driveController?.apply === "function") {
+        driveController.apply("COGNITIONMANAGER_DEEP_SLEEP_BOREDOM_RESET");
+      } else {
+        // Keep the deep-sleep finally reset unconditional for plain-object agents.
+        a.boredom = 0;
+      }
       a.state = "ONLINE";
       this._isSleeping = false;
 
