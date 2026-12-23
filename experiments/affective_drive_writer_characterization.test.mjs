@@ -341,7 +341,6 @@ test("AgentCore constructor starts with distinct public and emotional-model curi
   assert.ok(modelCuriosity > modelConstructor);
   assert.ok(modelBoredom > modelCuriosity);
   assert.notEqual(0.8, 0.6, "public AgentCore curiosity default differs from model default");
-  assert.equal(0, 0, "public and model boredom defaults happen to begin equal");
 });
 test("WorkingMemory novelty-cloud pulse changes only public curiosity above its info-gain threshold", () => {
   const high = makeAgent({ curiosity: 0.4, boredom: 0.25 });
