@@ -61,6 +61,12 @@ function clamp(value, minimum, maximum) {
   return Math.max(minimum, Math.min(maximum, value));
 }
 
+function diagnosticValue(value) {
+  if (value === null || typeof value === "boolean" || typeof value === "number") return value;
+  if (typeof value === "string") return value.slice(0, 128);
+  return typeof value;
+}
+
 function legacyOrigin() {
   const frames = String(new Error().stack || "").split("\n").slice(1);
   const caller = frames.find((frame) =>
@@ -80,21 +86,29 @@ function legacyOrigin() {
  * unconverted call sites through a bounded, explicitly unclassified ledger.
  */
 export class OperationalDriveController {
+  #values;
+  #events;
+  #maxEvents;
+  #sequence;
+  #acceptedLegacyWrites;
+  #rejectedLegacyWrites;
+  #explicitWrites;
+
   constructor({ initialValues = {}, maxEvents = DEFAULT_EVENT_LIMIT } = {}) {
     if (!Number.isInteger(maxEvents) || maxEvents < 1 || maxEvents > 1024) {
       throw new RangeError("maxEvents must be an integer between 1 and 1024");
     }
 
-    this._values = {
+    this.#values = {
       curiosity: undefined,
       boredom: undefined,
     };
-    this._events = [];
-    this._maxEvents = maxEvents;
-    this._sequence = 0;
-    this._acceptedLegacyWrites = 0;
-    this._rejectedLegacyWrites = 0;
-    this._explicitWrites = 0;
+    this.#events = [];
+    this.#maxEvents = maxEvents;
+    this.#sequence = 0;
+    this.#acceptedLegacyWrites = 0;
+    this.#rejectedLegacyWrites = 0;
+    this.#explicitWrites = 0;
 
     for (const drive of DRIVE_NAMES) {
       const initialValue = initialValues[drive];
@@ -102,14 +116,14 @@ export class OperationalDriveController {
         if (!isDriveValue(initialValue)) {
           throw new RangeError("Initial " + drive + " must be a finite number in [0, 1]");
         }
-        this._values[drive] = initialValue;
+        this.#values[drive] = initialValue;
       }
     }
   }
 
   get(drive) {
     this._assertDrive(drive);
-    return this._values[drive];
+    return this.#values[drive];
   }
 
   /**
@@ -124,7 +138,7 @@ export class OperationalDriveController {
       throw new RangeError("Unknown operational drive reason: " + String(reason));
     }
 
-    const before = this._values[policy.drive];
+    const before = this.#values[policy.drive];
     let requested = requestedValue;
     let after;
 
@@ -165,8 +179,8 @@ export class OperationalDriveController {
         throw new Error("Unsupported operational drive operation: " + policy.operation);
     }
 
-    this._values[policy.drive] = after;
-    this._explicitWrites += 1;
+    this.#values[policy.drive] = after;
+    this.#explicitWrites += 1;
     this._record({
       drive: policy.drive,
       source: policy.source,
@@ -186,15 +200,15 @@ export class OperationalDriveController {
    */
   recordLegacyAssignment(drive, requestedValue) {
     this._assertDrive(drive);
-    const before = this._values[drive];
+    const before = this.#values[drive];
     const accepted = isDriveValue(requestedValue);
     const after = accepted ? requestedValue : before;
 
     if (accepted) {
-      this._values[drive] = requestedValue;
-      this._acceptedLegacyWrites += 1;
+      this.#values[drive] = requestedValue;
+      this.#acceptedLegacyWrites += 1;
     } else {
-      this._rejectedLegacyWrites += 1;
+      this.#rejectedLegacyWrites += 1;
     }
 
     this._record({
@@ -202,7 +216,7 @@ export class OperationalDriveController {
       source: "LEGACY_COMPATIBILITY_SETTER",
       reason: "LEGACY_DIRECT_ASSIGNMENT",
       operation: "set",
-      requestedValue,
+      requestedValue: diagnosticValue(requestedValue),
       before,
       after,
       status: accepted ? "accepted" : "rejected",
@@ -213,15 +227,15 @@ export class OperationalDriveController {
 
   getDiagnostics() {
     return {
-      current: { ...this._values },
-      sequence: this._sequence,
+      current: { ...this.#values },
+      sequence: this.#sequence,
       counters: {
-        explicitWrites: this._explicitWrites,
-        acceptedLegacyWrites: this._acceptedLegacyWrites,
-        rejectedLegacyWrites: this._rejectedLegacyWrites,
+        explicitWrites: this.#explicitWrites,
+        acceptedLegacyWrites: this.#acceptedLegacyWrites,
+        rejectedLegacyWrites: this.#rejectedLegacyWrites,
       },
-      recentEvents: this._events.map((event) => ({ ...event })),
-      maxEvents: this._maxEvents,
+      recentEvents: this.#events.map((event) => ({ ...event })),
+      maxEvents: this.#maxEvents,
     };
   }
 
@@ -233,12 +247,12 @@ export class OperationalDriveController {
 
   _record(event) {
     const record = Object.freeze({
-      sequence: ++this._sequence,
+      sequence: ++this.#sequence,
       timestamp: Date.now(),
       ...event,
     });
-    this._events.push(record);
-    if (this._events.length > this._maxEvents) this._events.shift();
+    this.#events.push(record);
+    if (this.#events.length > this.#maxEvents) this.#events.shift();
     return record;
   }
 }
