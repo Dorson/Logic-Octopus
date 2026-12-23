@@ -47,24 +47,25 @@ test("explicit autonomic policies preserve the existing EWMA and boredom transit
 
   // The target has a floor of 0.2, but the result does not: the old EWMA
   // smoothly lifts low operational curiosity instead of snapping it to 0.2.
-  agent.curiosity = 0.1;
-  const lowCuriosityRecovery = controller.apply("AGENTCORE_AUTONOMIC_CURIOSITY_EWMA", 0.2);
-  assert.ok(Math.abs(lowCuriosityRecovery - 0.105) < 1e-12);
+  const lowDriveController = new OperationalDriveController({
+    initialValues: { curiosity: 0.1 },
+  });
+  assert.ok(Math.abs(
+    lowDriveController.apply("AGENTCORE_AUTONOMIC_CURIOSITY_EWMA", 0.2) - 0.105,
+  ) < 1e-12);
 
   const events = controller.getDiagnostics().recentEvents;
-  assert.deepEqual(events.slice(-4).map((event) => event.reason), [
+  assert.deepEqual(events.slice(-3).map((event) => event.reason), [
     "AGENTCORE_AUTONOMIC_CURIOSITY_EWMA",
     "AGENTCORE_AUTONOMIC_BOREDOM_BUILD",
     "AGENTCORE_AUTONOMIC_BOREDOM_DECAY",
-    "AGENTCORE_AUTONOMIC_CURIOSITY_EWMA",
   ]);
-  assert.deepEqual(events.slice(-4).map((event) => event.source), [
-    "AgentCore._autonomic",
+  assert.deepEqual(events.slice(-3).map((event) => event.source), [
     "AgentCore._autonomic",
     "AgentCore._autonomic",
     "AgentCore._autonomic",
   ]);
-  assert.deepEqual(events.slice(-4).map((event) => event.operation), ["ewma", "delta", "delta", "ewma"]);
+  assert.deepEqual(events.slice(-3).map((event) => event.operation), ["ewma", "delta", "delta"]);
 });
 
 test("operational policy boundaries retain their original per-writer floors and ceilings", () => {
