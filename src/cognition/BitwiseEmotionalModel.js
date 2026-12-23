@@ -121,6 +121,23 @@ export class BitwiseEmotionalModel {
   }
 
   /**
+   * Updates one primary homeostatic drive and refreshes the somatic projection.
+   * Legacy AgentCore scalar aliases use this method so numeric and SDR state stay aligned.
+   */
+  setDriveScalar(field, value) {
+    if (field !== "curiosity" && field !== "boredom") {
+      throw new TypeError("Unsupported affective drive field: " + field);
+    }
+    if (!Number.isFinite(value)) {
+      throw new TypeError("Affective drive value must be finite");
+    }
+
+    this[field] = Math.max(0, Math.min(1, value));
+    this._encodeSomaticSDR(0);
+    return this[field];
+  }
+
+  /**
    * Deterministically projects the continuous affective state into 256-bit SDR words.
    */
   _encodeSomaticSDR(dt) {
