@@ -10,6 +10,7 @@ import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js
 import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import { WorkingMemory } from "../src/memory/WorkingMemory.js";
 import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
+import { installOperationalDriveController } from "../src/cognition/OperationalDriveController.js";
 import { AutonomousScheduler } from "../src/agent/AutonomousScheduler.js";
 import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
 import { ToolForge } from "../src/ToolForge.js";
@@ -433,6 +434,7 @@ test("WorkingMemory novelty-cloud pulse changes only public curiosity above its 
 
 test("CognitiveGovernor clamps public drives while emotional-model state remains independent", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.25, boredom: 0.75 });
+  const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
   let yielded = 0;
   agent.cognition = { escapeStall: () => {} };
@@ -460,6 +462,14 @@ test("CognitiveGovernor clamps public drives while emotional-model state remains
     assert.notEqual(agent.curiosity, emotions.curiosity);
     assert.notEqual(agent.boredom, emotions.boredom);
     assert.equal(emotions.state.b[4], 255, "somatic boredom word must represent model boredom 0.75");
+
+    const driveEvents = driveController.getDiagnostics().recentEvents;
+    assert.deepEqual(driveEvents.map((event) => event.reason), [
+      "COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY",
+      "COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM",
+    ]);
+    assert.deepEqual(driveEvents.map((event) => event.operation), ["clamp", "clamp"]);
+    assert.equal(driveController.getDiagnostics().counters.acceptedLegacyWrites, 0);
     assert.equal(agent.metaprocess.currentState, "EXPLOIT");
     assert.equal(yielded, 1);
 
