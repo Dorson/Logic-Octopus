@@ -5,6 +5,8 @@ import { AgentCore } from "../src/agent/AgentCore.js";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { WorkingMemory } from "../src/memory/WorkingMemory.js";
+import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
+import { ToolForge } from "../src/ToolForge.js";
 import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
 import { SDR } from "../src/structs.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
@@ -1271,6 +1273,244 @@ test("WorkingMemory novelty pulse retains the controller-free legacy fallback", 
     NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesize;
     if (originalWindowPresent) globalThis.window = originalWindow;
     else delete globalThis.window;
+    fixture.emotions.destroy();
+  }
+});
+
+
+function makeKnowledgeWebForageFixture({
+  curiosity = 0.6,
+  boredom = 0.23,
+  coherence = 0.6,
+  graphSize = 100,
+  useController = true,
+  includeActionStream = true,
+} = {}) {
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = 0.63;
+  emotions.boredom = 0.41;
+  emotions.stress = 0.12;
+  emotions._encodeSomaticSDR(0);
+  const emotionalSnapshot = {
+    curiosity: emotions.curiosity,
+    boredom: emotions.boredom,
+    stress: emotions.stress,
+    somatic: Array.from(emotions.state.b),
+  };
+  const events = [];
+  const agent = {
+    curiosity,
+    boredom,
+    coherence,
+    emotions,
+    graph: { nodes: { size: graphSize } },
+    ingest(...args) {
+      events.push({
+        type: "ingest",
+        args,
+        curiosity: this.curiosity,
+        sequence: this.operationalDriveController?.getDiagnostics().sequence ?? null,
+      });
+    },
+  };
+  if (includeActionStream) {
+    agent.actionStream = {
+      _ingestEmpiricalActionOutcome(...args) {
+        events.push({
+          type: "action-outcome",
+          args,
+          curiosity: agent.curiosity,
+          sequence: agent.operationalDriveController?.getDiagnostics().sequence ?? null,
+        });
+      },
+    };
+  }
+  const controller = useController
+    ? installOperationalDriveController(agent)
+    : null;
+  const manager = Object.create(KnowledgeManager.prototype);
+  manager.agent = agent;
+  return { agent, emotions, controller, manager, events, emotionalSnapshot };
+}
+
+async function flushKnowledgeForageMicrotask() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
+test("KnowledgeManager successful web forage records external side effects before one operational satiation event", async () => {
+  const fixture = makeKnowledgeWebForageFixture({
+    curiosity: 0.6,
+    boredom: 0.23,
+    coherence: 0.6,
+  });
+  const originalUse = ToolForge.use;
+  const response = "[Search Results for quantum]\nQuantum mechanics describes the behavior of matter and energy at atomic scales.";
+  let toolCalls = 0;
+  ToolForge.use = async (name, args) => {
+    toolCalls += 1;
+    assert.equal(name, "web_search");
+    assert.equal(args, "quantum");
+    return response;
+  };
+
+  try {
+    fixture.manager.autonomousWebForage("quantum");
+    await flushKnowledgeForageMicrotask();
+
+    assert.equal(toolCalls, 1);
+    assert.deepEqual(fixture.events.map((event) => event.type), ["ingest", "action-outcome"]);
+    assert.ok(fixture.events.every((event) => event.sequence === 0),
+      "world-fact ingestion and action feedback must precede the satiation policy");
+    assert.ok(fixture.events.every((event) => event.curiosity === 0.6));
+    assert.ok(fixture.events[0].args[0].includes("Quantum mechanics describes"));
+    assert.equal(fixture.events[0].args[1], 0.85);
+    assert.equal(fixture.events[0].args[2], 0);
+    assert.equal(fixture.events[0].args[3].provenance, "world_fact");
+    assert.equal(fixture.events[1].args[0].tool, "web_search");
+    assert.equal(fixture.events[1].args[0].args, "quantum");
+    assert.equal(fixture.events[1].args[2], true);
+
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.4) < 1e-12);
+    assert.ok(Math.abs(fixture.agent.coherence - 0.7) < 1e-12);
+    assert.equal(fixture.agent.boredom, 0.23);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.equal(fixture.emotions.boredom, fixture.emotionalSnapshot.boredom);
+    assert.equal(fixture.emotions.stress, fixture.emotionalSnapshot.stress);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+
+    const diagnostics = fixture.controller.getDiagnostics();
+    assert.equal(diagnostics.sequence, 1);
+    assert.equal(diagnostics.counters.explicitWrites, 1);
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0);
+    assert.equal(diagnostics.recentEvents[0].reason, "KNOWLEDGE_MANAGER_WEB_FORAGE_CURIOSITY_SATIATION");
+    assert.equal(diagnostics.recentEvents[0].source, "KnowledgeManager.autonomousWebForage");
+    assert.equal(diagnostics.recentEvents[0].operation, "delta");
+    assert.equal(diagnostics.recentEvents[0].requestedValue, -0.2);
+    assert.equal(diagnostics.recentEvents[0].before, 0.6);
+    assert.ok(Math.abs(diagnostics.recentEvents[0].after - 0.4) < 1e-12);
+  } finally {
+    ToolForge.use = originalUse;
+    fixture.emotions.destroy();
+  }
+});
+
+test("KnowledgeManager successful web forage preserves the curiosity zero floor and coherence ceiling", async () => {
+  const fixture = makeKnowledgeWebForageFixture({
+    curiosity: 0.1,
+    coherence: 0.95,
+    includeActionStream: false,
+  });
+  const originalUse = ToolForge.use;
+  ToolForge.use = async () => "[Search Results for quantum]\nQuantum mechanics describes a physical theory.";
+
+  try {
+    fixture.manager.autonomousWebForage("quantum");
+    await flushKnowledgeForageMicrotask();
+
+    assert.equal(fixture.agent.curiosity, 0);
+    assert.equal(fixture.agent.coherence, 1);
+    const event = fixture.controller.getDiagnostics().recentEvents[0];
+    assert.equal(event.reason, "KNOWLEDGE_MANAGER_WEB_FORAGE_CURIOSITY_SATIATION");
+    assert.equal(event.before, 0.1);
+    assert.equal(event.after, 0);
+    assert.equal(event.requestedValue, -0.2);
+  } finally {
+    ToolForge.use = originalUse;
+    fixture.emotions.destroy();
+  }
+});
+
+test("KnowledgeManager fault, short and non-string search responses do not satiate curiosity", async () => {
+  const responses = [
+    "Fault: provider unavailable",
+    "short",
+    null,
+    { result: "not a string" },
+  ];
+  const originalUse = ToolForge.use;
+  try {
+    for (const response of responses) {
+      const fixture = makeKnowledgeWebForageFixture({
+        curiosity: 0.6,
+        coherence: 0.6,
+      });
+      ToolForge.use = async () => response;
+
+      fixture.manager.autonomousWebForage("quantum");
+      await flushKnowledgeForageMicrotask();
+
+      assert.equal(fixture.agent.curiosity, 0.6);
+      assert.equal(fixture.agent.coherence, 0.6);
+      assert.equal(fixture.controller.getDiagnostics().sequence, 0);
+      assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+      assert.equal(fixture.events.length, 0);
+      assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+      assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+      fixture.emotions.destroy();
+    }
+  } finally {
+    ToolForge.use = originalUse;
+  }
+});
+
+test("KnowledgeManager topic and graph guards still reject web forage before tool use", () => {
+  const originalUse = ToolForge.use;
+  let toolCalls = 0;
+  ToolForge.use = async () => {
+    toolCalls += 1;
+    return "[Search Results] valid response longer than ten characters";
+  };
+  const fixtures = [
+    { topic: "quantum.js", graphSize: 10 },
+    { topic: "quantum mechanics", graphSize: 10 },
+    { topic: "bad{topic}", graphSize: 10 },
+    { topic: "quantum", graphSize: 15001 },
+    { topic: "the", graphSize: 10 },
+  ];
+  const made = [];
+  try {
+    for (const item of fixtures) {
+      const fixture = makeKnowledgeWebForageFixture({
+        curiosity: 0.6,
+        coherence: 0.6,
+        graphSize: item.graphSize,
+      });
+      made.push(fixture);
+      fixture.manager.autonomousWebForage(item.topic);
+    }
+    assert.equal(toolCalls, 0);
+    for (const fixture of made) {
+      assert.equal(fixture.agent.curiosity, 0.6);
+      assert.equal(fixture.agent.coherence, 0.6);
+      assert.equal(fixture.controller.getDiagnostics().sequence, 0);
+    }
+  } finally {
+    ToolForge.use = originalUse;
+    for (const fixture of made) fixture.emotions.destroy();
+  }
+});
+
+test("KnowledgeManager successful web forage retains the controller-free legacy fallback", async () => {
+  const fixture = makeKnowledgeWebForageFixture({
+    curiosity: 0.6,
+    coherence: 0.6,
+    useController: false,
+  });
+  const originalUse = ToolForge.use;
+  ToolForge.use = async () => "[Search Results for quantum]\nQuantum mechanics describes a physical theory.";
+
+  try {
+    fixture.manager.autonomousWebForage("quantum");
+    await flushKnowledgeForageMicrotask();
+
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.4) < 1e-12);
+    assert.ok(Math.abs(fixture.agent.coherence - 0.7) < 1e-12);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.equal(fixture.emotions.boredom, fixture.emotionalSnapshot.boredom);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+  } finally {
+    ToolForge.use = originalUse;
     fixture.emotions.destroy();
   }
 });

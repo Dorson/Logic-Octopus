@@ -119,6 +119,14 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  KNOWLEDGE_MANAGER_WEB_FORAGE_CURIOSITY_SATIATION: Object.freeze({
+    drive: "curiosity",
+    source: "KnowledgeManager.autonomousWebForage",
+    operation: "delta",
+    delta: -0.2,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {

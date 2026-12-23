@@ -2443,7 +2443,13 @@ export class KnowledgeManager {
         if (a.actionStream && typeof a.actionStream._ingestEmpiricalActionOutcome === "function") {
           a.actionStream._ingestEmpiricalActionOutcome({ tool: "web_search", args: searchConcept, desc: `Web search for ${searchConcept}` }, res, true, null);
         }
-        a.curiosity = Math.max(0, a.curiosity - 0.2); // satiated curiosity via internal loop
+        const driveController = a.operationalDriveController;
+        if (typeof driveController?.apply === "function") {
+          driveController.apply("KNOWLEDGE_MANAGER_WEB_FORAGE_CURIOSITY_SATIATION");
+        } else {
+          // Preserve the plain-agent fallback and its zero floor.
+          a.curiosity = Math.max(0, a.curiosity - 0.2);
+        }
         a.coherence = Math.min(1, a.coherence + 0.1);
       }
     });

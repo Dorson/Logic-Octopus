@@ -6,6 +6,7 @@ on:
     paths:
       - "src/agent/AgentCore.js"
       - "src/agent/CognitionManager.js"
+      - "src/agent/KnowledgeManager.js"
       - "src/cognition/MetaprocessManager.js"
       - "src/cognition/OperationalDriveController.js"
       - "src/intel/MemoryOrchestrator.js"
