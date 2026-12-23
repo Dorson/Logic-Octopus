@@ -97,6 +97,35 @@ test("operational policy boundaries retain their original per-writer floors and 
   assert.equal(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_DECAY"), 0);
 });
 
+test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
+  const ordinary = new OperationalDriveController({
+    initialValues: { curiosity: 0.4, boredom: 0.25 },
+  });
+  assert.equal(ordinary.apply("SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE"), 0.45);
+
+  const ordinaryEvent = ordinary.getDiagnostics().recentEvents[0];
+  assert.equal(ordinaryEvent.source, "SyntaxFlywheel.runSyntaxFlywheelCycle");
+  assert.equal(ordinaryEvent.reason, "SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE");
+  assert.equal(ordinaryEvent.operation, "delta");
+  assert.equal(ordinaryEvent.requestedValue, 0.05);
+  assert.equal(ordinaryEvent.before, 0.4);
+  assert.equal(ordinaryEvent.after, 0.45);
+
+  const zero = new OperationalDriveController({
+    initialValues: { curiosity: 0, boredom: 0.25 },
+  });
+  assert.equal(
+    zero.apply("SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE"),
+    0.05,
+    "zero curiosity must remain the calculation base; unlike other writers it has no 0.5 fallback",
+  );
+
+  const nearCeiling = new OperationalDriveController({
+    initialValues: { curiosity: 0.98, boredom: 0.25 },
+  });
+  assert.equal(nearCeiling.apply("SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE"), 1);
+});
+
 test("source-owned clamp policies preserve CognitiveGovernor state-reset bounds", () => {
   const controller = new OperationalDriveController({
     initialValues: { curiosity: 0.25, boredom: 0.75 },

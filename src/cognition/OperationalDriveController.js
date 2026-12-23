@@ -141,6 +141,14 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: 0.5,
   }),
+  SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "SyntaxFlywheel.runSyntaxFlywheelCycle",
+    operation: "delta",
+    delta: 0.05,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {

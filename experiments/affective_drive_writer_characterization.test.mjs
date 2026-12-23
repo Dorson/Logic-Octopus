@@ -688,7 +688,7 @@ test("binary persistence rejects malformed affective metadata before applying an
   }
 });
 
-test("SyntaxFlywheel correction updates public curiosity while model curiosity remains unchanged", async () => {
+test("SyntaxFlywheel correction uses its typed policy and preserves the plain-object fallback", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
   const graphNodes = agent.graph.nodes;
@@ -747,19 +747,64 @@ test("SyntaxFlywheel correction updates public curiosity while model curiosity r
     BitwiseSemanticCloud.buildSentenceCloud = () => null;
     NaturalLanguageSynthesizer.realizeTokenStream = () => "Quantum lattice captures semantic memory.";
 
+    const fallbackTraceStart = agent.__affectiveDriveWriteTrace.length;
     await flywheel.runSyntaxFlywheelCycle();
 
     assert.equal(flywheel.reconstructionAttempts, 1);
     assert.ok(flywheel.correctedErrors > 0, "zero sequence predictions should produce MLM corrections");
     assert.ok(Math.abs(agent.curiosity - 0.45) < 1e-12);
+    assert.deepEqual(
+      agent.__affectiveDriveWriteTrace.slice(fallbackTraceStart).map(({ field, previousValue, nextValue }) => ({
+        field,
+        previousValue,
+        nextValue,
+      })),
+      [{ field: "curiosity", previousValue: 0.4, nextValue: 0.45 }],
+      "controller-free flywheel doubles should retain the original +0.05 fallback write",
+    );
+
+    // Re-run the same real correction path with the operational controller
+    // installed. The time guard is reset explicitly so the second invocation
+    // tests the same writer family rather than the three-second scheduler.
+    const driveController = installOperationalDriveController(agent);
+    flywheel._lastCycleTime = 0;
+    await flywheel.runSyntaxFlywheelCycle();
+
+    assert.equal(flywheel.reconstructionAttempts, 2);
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
     assert.equal(emotions.curiosity, 0.4, "SyntaxFlywheel correction must not mutate model curiosity");
     assert.notEqual(agent.curiosity, emotions.curiosity);
     assert.equal(agent.boredom, 0.25);
+    assert.equal(emotions.boredom, 0.25);
+    assert.equal(emotions.state.b[4], boredomMask(0.25), "somatic boredom projection must remain affective-only");
+
+    const diagnostics = driveController.getDiagnostics();
+    assert.equal(diagnostics.recentEvents.length, 1, "the second correction should create exactly one explicit event");
+    assert.deepEqual(
+      diagnostics.recentEvents.map(({ reason, source, operation, requestedValue, before, after }) => ({
+        reason, source, operation, requestedValue, before, after,
+      })),
+      [{
+        reason: "SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE",
+        source: "SyntaxFlywheel.runSyntaxFlywheelCycle",
+        operation: "delta",
+        requestedValue: 0.05,
+        before: 0.45,
+        after: 0.5,
+      }],
+    );
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0);
+    assert.equal(
+      agent.__affectiveDriveWriteTrace.length,
+      fallbackTraceStart + 1,
+      "controller-backed correction must not fall through to a legacy direct write",
+    );
+
     const selected = selector.evaluateCandidateInquiries(
       [{ seed: "syntax correction candidate" }],
       { b: new Uint32Array(8) },
     );
-    assert.equal(selected[0].curiosityDrive, 0.45);
+    assert.equal(selected[0].curiosityDrive, 0.5);
     SDR.release(selected[0].sdr);
   } finally {
     for (const node of graphNodes.values()) {

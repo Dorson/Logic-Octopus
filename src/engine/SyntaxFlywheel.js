@@ -443,7 +443,13 @@ export class SyntaxFlywheel {
         });
     } else {
         this.correctedErrors += totalErrors;
-        this.agent.curiosity = Math.min(1.0, this.agent.curiosity + 0.05);
+        const driveController = this.agent.operationalDriveController;
+        if (typeof driveController?.apply === "function") {
+          driveController.apply("SYNTAX_FLYWHEEL_CORRECTION_CURIOSITY_PULSE");
+        } else {
+          // Preserve the plain-object fallback used by isolated flywheel doubles.
+          this.agent.curiosity = Math.min(1.0, this.agent.curiosity + 0.05);
+        }
         
         bus.emit("SYS_LOG", {
             type: "META",
