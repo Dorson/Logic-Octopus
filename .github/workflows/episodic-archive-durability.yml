@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "src/agent/AgentCore.js"
+      - "src/agent/CognitiveGovernor.js"
       - "src/agent/CognitionManager.js"
       - "src/agent/KnowledgeManager.js"
       - "src/cognition/MetaprocessManager.js"

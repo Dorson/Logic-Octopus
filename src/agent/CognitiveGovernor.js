@@ -250,10 +250,17 @@ export class CognitiveGovernor {
         }
       }
 
-      // 4. Rebalance emotional drives
+      // 4. Rebalance the separate operational drives without mutating affective state.
       if (agent.emotions) {
-        agent.curiosity = Math.min(0.8, Math.max(0.3, agent.curiosity));
-        agent.boredom = Math.min(0.5, agent.boredom);
+        const driveController = agent.operationalDriveController;
+        if (typeof driveController?.apply === "function") {
+          driveController.apply("COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY");
+          driveController.apply("COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM");
+        } else {
+          // Preserve the plain-object fallback used by isolated governor doubles.
+          agent.curiosity = Math.min(0.8, Math.max(0.3, agent.curiosity));
+          agent.boredom = Math.min(0.5, agent.boredom);
+        }
       }
     }
 
