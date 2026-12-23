@@ -174,6 +174,78 @@ test("CognitionManager admitted logical-gap goal pulse is source-owned and bound
   assert.equal(ordinary.get("boredom"), 0.25, "goal admission pulse must not change boredom");
 });
 
+test("CognitionManager hypothesis pulse policies preserve distinct source deltas and bounds", () => {
+  const cases = [
+    {
+      reason: "COGNITIONMANAGER_HYPOTHESIS_TRANSITIVITY_PULSE",
+      source: "CognitionManager.generateHypothesis.transitivity-discovered",
+      delta: 0.15,
+    },
+    {
+      reason: "COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_CONSENSUS_PULSE",
+      source: "CognitionManager.generateHypothesis.interplay-consensus",
+      delta: 0.1,
+    },
+    {
+      reason: "COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_REJECTION_FALLBACK_PULSE",
+      source: "CognitionManager.generateHypothesis.interplay-rejection-fallback",
+      delta: 0.05,
+    },
+    {
+      reason: "COGNITIONMANAGER_HYPOTHESIS_PROVEN_NO_INTERPLAY_PULSE",
+      source: "CognitionManager.generateHypothesis.proven-no-interplay",
+      delta: 0.1,
+    },
+    {
+      reason: "COGNITIONMANAGER_HYPOTHESIS_ANALOGY_PULSE",
+      source: "CognitionManager.generateHypothesis.analogy",
+      delta: 0.05,
+    },
+  ];
+
+  for (const policy of cases) {
+    const controller = new OperationalDriveController({
+      initialValues: { curiosity: 0.4, boredom: 0.25 },
+    });
+    assert.equal(controller.apply(policy.reason), 0.4 + policy.delta, policy.reason + ": exact additive delta");
+
+    const event = controller.getDiagnostics().recentEvents[0];
+    assert.deepEqual(
+      {
+        drive: event.drive,
+        source: event.source,
+        reason: event.reason,
+        operation: event.operation,
+        requestedValue: event.requestedValue,
+        before: event.before,
+        after: event.after,
+        status: event.status,
+      },
+      {
+        drive: "curiosity",
+        source: policy.source,
+        reason: policy.reason,
+        operation: "delta",
+        requestedValue: policy.delta,
+        before: 0.4,
+        after: 0.4 + policy.delta,
+        status: "accepted",
+      },
+      policy.reason + ": source attribution",
+    );
+
+    const lower = new OperationalDriveController({
+      initialValues: { curiosity: 0, boredom: 0.25 },
+    });
+    assert.equal(lower.apply(policy.reason), policy.delta, policy.reason + ": zero floor");
+
+    const upper = new OperationalDriveController({
+      initialValues: { curiosity: 0.97, boredom: 0.25 },
+    });
+    assert.equal(upper.apply(policy.reason), 1, policy.reason + ": upper cap");
+  }
+});
+
 test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
   const ordinary = new OperationalDriveController({
     initialValues: { curiosity: 0.4, boredom: 0.25 },
