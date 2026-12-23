@@ -155,6 +155,7 @@ test("explicit policy API rejects unknown reasons, invalid targets and uninitial
   assert.throws(() => controller.apply("UNKNOWN_REASON"), /Unknown operational drive reason/);
   assert.throws(() => controller.apply("constructor"), /Unknown operational drive reason/);
   assert.throws(() => controller.apply("__proto__"), /Unknown operational drive reason/);
+  assert.throws(() => controller.apply({ toString: () => "AGENTCORE_CONSTRUCTOR_CURIOSITY" }), /Unknown operational drive reason/);
   assert.throws(() => controller.apply("AGENTCORE_AUTONOMIC_CURIOSITY_EWMA", NaN), /EWMA target/);
   assert.throws(() => controller.apply("AGENTCORE_AUTONOMIC_CURIOSITY_EWMA", 1.2), /EWMA target/);
   assert.throws(() => controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_BUILD"), /before boredom is initialized/);
@@ -240,6 +241,8 @@ test("controller internals cannot be mutated outside the owner API and rejected 
     "_acceptedLegacyWrites",
     "_rejectedLegacyWrites",
     "_explicitWrites",
+    "_assertDrive",
+    "_record",
   ]) {
     assert.equal(controller[field], undefined, field + " must not expose controller internals");
   }
