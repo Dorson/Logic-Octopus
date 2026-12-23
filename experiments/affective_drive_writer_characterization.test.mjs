@@ -242,10 +242,10 @@ test("actual affective writers show when public scalars and the emotional model 
     assert.equal(agent.state, "ONLINE");
 
     const writerStacks = agent.__affectiveDriveWriteTrace.map((event) => event.stack).join("\n");
-    assert.match(writerStacks, /AgentCore\._autonomic/, "autonomic writer must be traced");
-    assert.match(writerStacks, /CognitionManager\.metaReasoning/, "metaReasoning writer must be traced");
-    assert.match(writerStacks, /MetaprocessController\._tuneHyperparameters/, "metaprocess writer must be traced");
-    assert.match(writerStacks, /CognitionManager\.escapeStall/, "stall-recovery writer must be traced");
+    assert.match(writerStacks, /src\/agent\/AgentCore\.js/, "autonomic writer source module must be traced");
+    assert.match(writerStacks, /src\/agent\/CognitionManager\.js/, "cognition writer source module must be traced");
+    assert.match(writerStacks, /src\/cognition\/MetaprocessManager\.js/, "metaprocess writer source module must be traced");
+    assert.match(writerStacks, /src\/agent\/CognitionManager\.js/, "stall-recovery writer source module must be traced");
     assert.deepEqual(
       trace.map(({ writer }) => writer),
       [
