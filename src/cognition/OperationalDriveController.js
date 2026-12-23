@@ -127,6 +127,20 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY: Object.freeze({
+    drive: "curiosity",
+    source: "CognitiveGovernor.injectStateReset",
+    operation: "clamp",
+    minimum: 0.3,
+    maximum: 0.8,
+  }),
+  COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM: Object.freeze({
+    drive: "boredom",
+    source: "CognitiveGovernor.injectStateReset",
+    operation: "clamp",
+    minimum: MIN_DRIVE_VALUE,
+    maximum: 0.5,
+  }),
 });
 
 function isDriveName(value) {
@@ -265,6 +279,27 @@ export class OperationalDriveController {
         }
         requested = policy.delta;
         after = clamp(calculationBase + policy.delta, policy.minimum, policy.maximum);
+        break;
+      }
+      case "clamp": {
+        if (requestedValue !== undefined) {
+          throw new RangeError("The " + reason + " policy has fixed bounds");
+        }
+        if (!isDriveValue(before)) {
+          throw new Error("Cannot apply " + reason + " before " + policy.drive + " is initialized");
+        }
+        if (
+          !isDriveValue(policy.minimum) ||
+          !isDriveValue(policy.maximum) ||
+          policy.minimum > policy.maximum
+        ) {
+          throw new RangeError("The " + reason + " policy has invalid clamp bounds");
+        }
+        requested = Object.freeze({
+          minimum: policy.minimum,
+          maximum: policy.maximum,
+        });
+        after = clamp(before, policy.minimum, policy.maximum);
         break;
       }
       default:
