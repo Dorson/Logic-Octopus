@@ -122,7 +122,7 @@ export class OperationalDriveController {
   }
 
   get(drive) {
-    this._assertDrive(drive);
+    this.#assertDrive(drive);
     return this.#values[drive];
   }
 
@@ -131,7 +131,8 @@ export class OperationalDriveController {
    * Callers cannot supply source labels, timestamps, sequence values or bounds.
    */
   apply(reason, requestedValue) {
-    const policy = Object.prototype.hasOwnProperty.call(OPERATION_POLICIES, reason)
+    const policy = typeof reason === "string" &&
+      Object.prototype.hasOwnProperty.call(OPERATION_POLICIES, reason)
       ? OPERATION_POLICIES[reason]
       : null;
     if (!policy) {
@@ -181,7 +182,7 @@ export class OperationalDriveController {
 
     this.#values[policy.drive] = after;
     this.#explicitWrites += 1;
-    this._record({
+    this.#record({
       drive: policy.drive,
       source: policy.source,
       reason,
@@ -199,7 +200,7 @@ export class OperationalDriveController {
    * Invalid values are rejected without throwing into legacy call sites.
    */
   recordLegacyAssignment(drive, requestedValue) {
-    this._assertDrive(drive);
+    this.#assertDrive(drive);
     const before = this.#values[drive];
     const accepted = isDriveValue(requestedValue);
     const after = accepted ? requestedValue : before;
@@ -211,7 +212,7 @@ export class OperationalDriveController {
       this.#rejectedLegacyWrites += 1;
     }
 
-    this._record({
+    this.#record({
       drive,
       source: "LEGACY_COMPATIBILITY_SETTER",
       reason: "LEGACY_DIRECT_ASSIGNMENT",
@@ -239,13 +240,13 @@ export class OperationalDriveController {
     };
   }
 
-  _assertDrive(drive) {
+  #assertDrive(drive) {
     if (!isDriveName(drive)) {
       throw new RangeError("Unknown operational drive: " + String(drive));
     }
   }
 
-  _record(event) {
+  #record(event) {
     const record = Object.freeze({
       sequence: ++this.#sequence,
       timestamp: Date.now(),
