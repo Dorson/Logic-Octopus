@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { AgentCore } from "../src/agent/AgentCore.js";
+import { CognitionManager } from "../src/agent/CognitionManager.js";
+import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
+import { BitIntel } from "../src/BitIntel.js";
+import { VM } from "../src/VM.js";
 import {
   createOperationalDriveController,
   installOperationalDriveAccessor,
@@ -265,4 +269,143 @@ test("controller internals cannot be mutated outside the owner API and rejected 
   assert.equal(event.requestedValue, "object");
   assert.notEqual(event.requestedValue, rejectedPayload);
   assert.equal(agent.curiosity, 0.4);
+});
+
+
+test("affective snapshot replacement is atomic, source-owned and fail-closed", () => {
+  const agent = { curiosity: 0.2, boredom: 0.8 };
+  const controller = installOperationalDriveController(agent);
+
+  const applied = controller.syncAffectiveSnapshot({ curiosity: 0.63, boredom: 0.14 });
+  assert.deepEqual(applied, { curiosity: 0.63, boredom: 0.14 });
+  assert.equal(agent.curiosity, 0.63);
+  assert.equal(agent.boredom, 0.14);
+
+  const afterValid = controller.getDiagnostics();
+  assert.equal(afterValid.sequence, 1);
+  assert.equal(afterValid.counters.explicitWrites, 1);
+  assert.equal(afterValid.counters.acceptedLegacyWrites, 0);
+  assert.equal(afterValid.recentEvents.length, 1);
+  const event = afterValid.recentEvents[0];
+  assert.equal(event.source, "CognitionManager.metaReasoning");
+  assert.equal(event.reason, "AFFECTIVE_STATE_SYNC");
+  assert.equal(event.operation, "snapshot_replace");
+  assert.deepEqual(event.before, { curiosity: 0.2, boredom: 0.8 });
+  assert.deepEqual(event.after, { curiosity: 0.63, boredom: 0.14 });
+  assert.deepEqual(event.requestedValue, { curiosity: 0.63, boredom: 0.14 });
+  assert.ok(Object.isFrozen(event.before));
+  assert.ok(Object.isFrozen(event.after));
+  assert.ok(Object.isFrozen(event.requestedValue));
+
+  for (const invalid of [
+    null,
+    undefined,
+    [],
+    {},
+    { curiosity: 0.7 },
+    { curiosity: 0.7, boredom: NaN },
+    { curiosity: Infinity, boredom: 0.3 },
+    { curiosity: -0.01, boredom: 0.3 },
+    { curiosity: 0.3, boredom: 1.01 },
+  ]) {
+    assert.throws(() => controller.syncAffectiveSnapshot(invalid));
+    assert.equal(agent.curiosity, 0.63, "invalid snapshots must not partially update curiosity");
+    assert.equal(agent.boredom, 0.14, "invalid snapshots must not partially update boredom");
+  }
+
+  const afterInvalid = controller.getDiagnostics();
+  assert.equal(afterInvalid.sequence, 1, "rejected snapshots must not append accepted ledger events");
+  assert.equal(afterInvalid.counters.explicitWrites, 1);
+  assert.equal(afterInvalid.recentEvents.length, 1);
+});
+
+test("CognitionManager metaReasoning performs one affective update then one operational snapshot bridge", () => {
+  const originalNow = Date.now;
+  const originalRandomNext = RNG.next;
+  const originalStress = VM.stress;
+  const attention = BitIntel.attention;
+  const originalAdjustWindowSize = attention.adjustWindowSize;
+
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = 0.3;
+  emotions.boredom = 0.8;
+  emotions.lastTime = 10_000;
+  emotions._encodeSomaticSDR(0);
+  const initialSomaticBoredom = emotions.state.b[4];
+
+  const agent = {
+    curiosity: 0.11,
+    boredom: 0.93,
+    emotions,
+    metaprocess: { metrics: { novelty: 0.2, surprise: 0, coherence: 0.8 } },
+    coherence: 0.8,
+    energy: 0.9,
+    fitness: 0.6,
+    entropy: 0.4,
+    state: "ONLINE",
+    graph: { nodes: new Map(), dirtySet: new Set() },
+    knowledge: null,
+    truthMaintenanceEngine: null,
+    reasoning: null,
+    drives: null,
+  };
+  const controller = installOperationalDriveController(agent);
+  const originalUpdate = emotions.update.bind(emotions);
+  const originalEncode = emotions._encodeSomaticSDR.bind(emotions);
+  let updateCalls = 0;
+  let encodeCalls = 0;
+
+  emotions.update = (metrics) => {
+    updateCalls += 1;
+    return originalUpdate(metrics);
+  };
+  emotions._encodeSomaticSDR = (dt) => {
+    encodeCalls += 1;
+    return originalEncode(dt);
+  };
+  attention.adjustWindowSize = () => {};
+  Date.now = () => 10_200;
+  RNG.next = () => 1;
+  VM.stress = 0;
+
+  const manager = Object.create(CognitionManager.prototype);
+  Object.assign(manager, {
+    agent,
+    _preConflictEntropy: null,
+    _lastUnresolvedConflicts: 0,
+    _lastGapScanTime: Infinity,
+    _lastPlasticityTime: Infinity,
+    _isExecutingTask: true,
+    _lastTaskExecutionTime: performance.now(),
+  });
+
+  try {
+    manager.metaReasoning();
+
+    assert.equal(updateCalls, 1, "metaReasoning must update the emotional model exactly once");
+    assert.equal(encodeCalls, 1, "only the emotional-model update may re-encode somatic SDR");
+    assert.notEqual(emotions.state.b[4], initialSomaticBoredom, "the one affective update should change somatic boredom encoding");
+
+    assert.equal(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, emotions.boredom);
+    assert.equal(agent.energy, emotions.energy, "energy remains on its existing non-drive scalar path");
+
+    const diagnostics = controller.getDiagnostics();
+    assert.equal(diagnostics.sequence, 1, "the two scalar replacements should be one atomic bridge event");
+    assert.equal(diagnostics.counters.explicitWrites, 1);
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0, "metaReasoning must not use legacy setters");
+    assert.equal(diagnostics.recentEvents.length, 1);
+    assert.equal(diagnostics.recentEvents[0].reason, "AFFECTIVE_STATE_SYNC");
+    assert.equal(diagnostics.recentEvents[0].source, "CognitionManager.metaReasoning");
+    assert.deepEqual(diagnostics.recentEvents[0].after, {
+      curiosity: emotions.curiosity,
+      boredom: emotions.boredom,
+    });
+  } finally {
+    Date.now = originalNow;
+    RNG.next = originalRandomNext;
+    VM.stress = originalStress;
+    attention.adjustWindowSize = originalAdjustWindowSize;
+    emotions.destroy();
+  }
 });

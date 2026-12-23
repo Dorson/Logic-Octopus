@@ -310,9 +310,18 @@ export class CognitionManager {
       energy: a.energy,
     });
 
-    // Sync legacy scalars
-    a.curiosity = emotionalState.curiosity;
-    a.boredom = emotionalState.boredom;
+    // Explicitly bridge the affective snapshot into the separate operational
+    // selector/scheduler domain. Test doubles without the controller retain
+    // the legacy scalar fallback; real AgentCore instances always use the bridge.
+    if (typeof a.operationalDriveController?.syncAffectiveSnapshot === "function") {
+      a.operationalDriveController.syncAffectiveSnapshot({
+        curiosity: emotionalState.curiosity,
+        boredom: emotionalState.boredom,
+      });
+    } else {
+      a.curiosity = emotionalState.curiosity;
+      a.boredom = emotionalState.boredom;
+    }
     a.energy = emotionalState.energy;
 
     // Adjust attention window size dynamically based on stress
