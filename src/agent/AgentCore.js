@@ -42,6 +42,7 @@ import { VFS } from "../vfs.js";
 import { bus } from "../bus.js";
 import { MetaprocessController } from "../cognition/MetaprocessManager.js";
 import { BitwiseEmotionalModel } from "../cognition/BitwiseEmotionalModel.js";
+import { installOperationalDriveController } from "../cognition/OperationalDriveController.js";
 import { DialogueManager } from "../cognition/DialogueManager.js";
 import { AnalogyEngine } from "../cognition/AnalogyEngine.js";
 import { Autobiographer } from "../cognition/Autobiographer.js";
@@ -211,6 +212,7 @@ const userTaskStateByAgent = new WeakMap();
 
 export class AgentCore {
   constructor() {
+    installOperationalDriveController(this);
     const userTaskIngressAuthority = Object.freeze(Object.create(null));
     this.userTaskLedger = new UserTaskLedger(userTaskIngressAuthority);
     userTaskStateByAgent.set(this, {
@@ -679,10 +681,10 @@ export class AgentCore {
     this.isIngesting = false;
     this.ctxWindow = [];
     this.ctxSDR = SDR.acquire();
-    this.curiosity = 0.8;
+    this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_CURIOSITY");
     this.coherence = 0.5;
     this.preservation = 0;
-    this.boredom = 0;
+    this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_BOREDOM");
     // Keep passive sensory telemetry bounded and prevent overlapping sweeps.
     this._sensorySweepInFlight = false;
     this._lastSensorySweepAt = 0;
@@ -1943,15 +1945,23 @@ export class AgentCore {
     const entropyDelta = Math.abs(currentEntropy - 0.5);
     const optimalCuriosity = Math.max(0.2, 1.0 - (entropyDelta * 2.0));
     
-    // Smooth EWMA transition
-    this.curiosity = this.curiosity * 0.95 + optimalCuriosity * 0.05;
-
-    // FLYWHEEL INTEGRATION: Boredom-Driven Foraging
-    // If entropy is very low (predictable), boredom increases rapidly.
-    if (currentEntropy < 0.2) {
-      this.boredom = Math.min(1.0, this.boredom + 0.1);
+    // Smooth EWMA transition and bounded boredom update.
+    // Test doubles without the installed controller retain the legacy behavior;
+    // every live AgentCore instance uses the explicit operational policy path.
+    if (this.operationalDriveController) {
+      this.operationalDriveController.apply("AGENTCORE_AUTONOMIC_CURIOSITY_EWMA", optimalCuriosity);
+      this.operationalDriveController.apply(
+        currentEntropy < 0.2
+          ? "AGENTCORE_AUTONOMIC_BOREDOM_BUILD"
+          : "AGENTCORE_AUTONOMIC_BOREDOM_DECAY",
+      );
     } else {
-      this.boredom = Math.max(0.0, this.boredom - 0.05);
+      this.curiosity = this.curiosity * 0.95 + optimalCuriosity * 0.05;
+      if (currentEntropy < 0.2) {
+        this.boredom = Math.min(1.0, this.boredom + 0.1);
+      } else {
+        this.boredom = Math.max(0.0, this.boredom - 0.05);
+      }
     }
 
     // Trigger a bounded, observational sweep when exploration drive is high.
