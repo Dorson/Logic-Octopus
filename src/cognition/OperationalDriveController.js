@@ -76,6 +76,22 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_EXPLORE_AUTONOMIC_CURIOSITY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.metaReasoning.EXPLORE_AUTONOMIC",
+    operation: "delta",
+    delta: 0.3,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION: Object.freeze({
+    drive: "boredom",
+    source: "CognitionManager.metaReasoning.EXPLORE_AUTONOMIC",
+    operation: "delta",
+    delta: -0.4,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
