@@ -81,7 +81,7 @@ export function registerLogicTools(forge) {
   forge._nat(
     "abductive_disentangle",
     async (args) => {
-      if (!forge.agent) return "Agent unavailable for abductive disentanglement."; 
+      if (!forge.agent) return "Agent unavailable for abductive disentanglement.";
       const parts = args.split("|").map(s => s.trim());
       if (parts.length < 2) {
         return "Usage: abductive_disentangle <treatment> | <outcome> [| <premise>]";
@@ -89,7 +89,7 @@ export function registerLogicTools(forge) {
       const [treatment, outcome, premise = ""] = parts;
       const engine = forge.agent.reasoning?.abductiveEngine || forge.agent.abductiveEngine;
       if (!engine || typeof engine.abductiveDisentangle !== "function") {
-        return "AbductiveEngine not available."; 
+        return "AbductiveEngine not available.";
       }
       const res = await engine.abductiveDisentangle(treatment, outcome, premise);
       const rankingScore = Number.isFinite(res?.causalScore) ? res.causalScore.toFixed(3) : "N/A";
@@ -111,7 +111,7 @@ export function registerLogicTools(forge) {
         "- Explanation: " + (res?.explanation || "No explanation supplied.")
       ].join("\n");
     },
-    "Read-only exploratory confounder-hypothesis ranking based on semantic similarity and existing graph structure. Results are unverified and the score is not a causal effect or probability. It does not perform an intervention, measure an external outcome, independently validate real-world causal truth, mutate causal graph edges, or revise World Models.",
+    "Read-only exploratory confounder-hypothesis ranking based on semantic similarity and existing graph structure. Results are unverified and the score is not a causal effect or probability. It does not perform an intervention or measure an external outcome. It does not independently validate real-world causal truth, mutate causal graph edges, or revise World Models.",
     [
       { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
       { name: "outcome", type: "string", desc: "The observed outcome." },
@@ -121,6 +121,7 @@ export function registerLogicTools(forge) {
     null,
     "LOGIC",
   );
+
   forge._nat(
     "octet_traverse",
     (args) => {
