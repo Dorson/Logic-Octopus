@@ -327,8 +327,8 @@ test("AgentCore constructor starts with distinct public and emotional-model curi
   ]);
   const constructorStart = agentSource.indexOf("constructor() {");
   const modelConstruction = agentSource.indexOf("this.emotions = new BitwiseEmotionalModel();", constructorStart);
-  const publicCuriosity = agentSource.indexOf("this.curiosity = 0.8;", modelConstruction);
-  const publicBoredom = agentSource.indexOf("this.boredom = 0;", publicCuriosity);
+  const publicCuriosity = agentSource.indexOf('this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_CURIOSITY");', modelConstruction);
+  const publicBoredom = agentSource.indexOf('this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_BOREDOM");', publicCuriosity);
   const modelConstructor = modelSource.indexOf("constructor() {");
   const modelCuriosity = modelSource.indexOf("this.curiosity = 0.6;", modelConstructor);
   const modelBoredom = modelSource.indexOf("this.boredom = 0.0;", modelConstructor);
