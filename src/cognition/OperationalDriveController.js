@@ -25,7 +25,7 @@ const OPERATION_POLICIES = Object.freeze({
     source: "AgentCore._autonomic",
     operation: "ewma",
     alpha: 0.05,
-    minimum: 0.2,
+    minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
   AGENTCORE_AUTONOMIC_BOREDOM_BUILD: Object.freeze({
