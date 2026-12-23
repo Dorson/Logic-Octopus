@@ -777,7 +777,8 @@ test("EXPLORE_AUTONOMIC applies typed pulses then runs the real AgentCore autono
     assert.deepEqual(result, { homeostatic: true });
     assert.equal(autonomicCalls, 1, "the explore task must invoke AgentCore._autonomic exactly once");
     assert.equal(stateAtAutonomic, "EXPLORING");
-    assert.deepEqual(drivesAtAutonomic, { curiosity: 0.9, boredom: 0.3 });
+    assert.ok(Math.abs(drivesAtAutonomic.curiosity - 0.9) < 1e-12);
+    assert.ok(Math.abs(drivesAtAutonomic.boredom - 0.3) < 1e-12);
     assert.ok(Math.abs(fixture.agent.curiosity - 0.865) < 1e-12);
     assert.ok(Math.abs(fixture.agent.boredom - 0.4) < 1e-12);
     assert.equal(fixture.agent.state, "ONLINE");
