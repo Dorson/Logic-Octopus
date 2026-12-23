@@ -225,3 +225,32 @@ test("AgentCore staged accessors preserve the original enumerable property inser
   assert.equal(agent.boredom, 0);
   assert.equal(JSON.stringify(agent), '{"curiosity":0.8,"coherence":0.5,"preservation":0,"boredom":0}');
 });
+
+
+test("controller internals cannot be mutated outside the owner API and rejected objects are not retained", () => {
+  const agent = { curiosity: 0.4, boredom: 0.2 };
+  const controller = installOperationalDriveController(agent);
+
+  assert.deepEqual(Object.keys(controller), []);
+  for (const field of [
+    "_values",
+    "_events",
+    "_maxEvents",
+    "_sequence",
+    "_acceptedLegacyWrites",
+    "_rejectedLegacyWrites",
+    "_explicitWrites",
+  ]) {
+    assert.equal(controller[field], undefined, field + " must not expose controller internals");
+  }
+
+  const rejectedPayload = { large: "payload".repeat(1000) };
+  agent.curiosity = rejectedPayload;
+  rejectedPayload.large = "mutated";
+
+  const event = controller.getDiagnostics().recentEvents.at(-1);
+  assert.equal(event.status, "rejected");
+  assert.equal(event.requestedValue, "object");
+  assert.notEqual(event.requestedValue, rejectedPayload);
+  assert.equal(agent.curiosity, 0.4);
+});
