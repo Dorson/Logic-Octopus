@@ -1253,6 +1253,118 @@ test("CognitionManager curiosity-gap writer pulses public curiosity only after G
 });
 
 
+test("CognitionManager logical-gap admission pulse uses the drive controller and ignores rejected promises", async () => {
+  const acceptedFixture = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const acceptedController = installOperationalDriveController(acceptedFixture.agent);
+  const acceptedSelector = new AutonomousThoughtSelector(acceptedFixture.agent);
+  const acceptedCognition = makeCognitionManager(acceptedFixture.agent);
+  const originalNominalCheck = NaturalLanguageSynthesizer._isValidNominalConcept;
+
+  const acceptedNode = {
+    id: "controller-gap-node",
+    lbl: "photosynthesis",
+    act: 0.9,
+    blf: 0.4,
+    oIds: [],
+    flags: 0,
+  };
+  const admitted = [];
+  acceptedFixture.agent.graph.nodes.set(acceptedNode.id, acceptedNode);
+  acceptedFixture.agent.graph.activeNodeSet = new Set([acceptedNode.id]);
+  acceptedFixture.agent.metaprocess.goalManager = {
+    goals: [],
+    getCurrentGoal: () => null,
+    addGoal(description, priority, metadata) {
+      admitted.push({ description, priority, metadata });
+      return Promise.resolve("accepted-controller-goal-id");
+    },
+    enqueueTask() {},
+  };
+  acceptedCognition._getCuriosityGapContextSimilarity = () => 0.9;
+  NaturalLanguageSynthesizer._isValidNominalConcept = () => true;
+
+  let rejectedFixture;
+  let rejectedSelector;
+  try {
+    acceptedCognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(admitted.length, 1);
+    assert.equal(admitted[0].metadata.drive, "internal_curiosity_gap");
+    assert.equal(admitted[0].metadata.commitment, "OPEN_MINDED");
+    assert.ok(admitted[0].description.includes("photosynthesis"));
+    assert.equal(acceptedFixture.agent.curiosity, 0.5);
+    assert.equal(acceptedFixture.emotions.curiosity, 0.4, "controller pulse must not mutate model curiosity");
+    assert.equal(acceptedFixture.emotions.boredom, 0.25);
+    assert.equal(acceptedFixture.agent.boredom, 0.25);
+    assert.equal(acceptedFixture.agent.__affectiveDriveWriteTrace.length, 0, "source-owned pulse must not pass through legacy assignment setter");
+
+    const acceptedEvent = acceptedController.getDiagnostics().recentEvents.at(-1);
+    assert.deepEqual(
+      {
+        drive: acceptedEvent.drive,
+        source: acceptedEvent.source,
+        reason: acceptedEvent.reason,
+        operation: acceptedEvent.operation,
+        before: acceptedEvent.before,
+        after: acceptedEvent.after,
+      },
+      {
+        drive: "curiosity",
+        source: "CognitionManager.identifyLogicalGaps.goal-admitted",
+        reason: "COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE",
+        operation: "delta",
+        before: 0.4,
+        after: 0.5,
+      },
+    );
+
+    const selected = acceptedSelector.evaluateCandidateInquiries(
+      [{ seed: "controller-backed curiosity-gap admission candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+
+    rejectedFixture = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+    const rejectedController = installOperationalDriveController(rejectedFixture.agent);
+    rejectedSelector = new AutonomousThoughtSelector(rejectedFixture.agent);
+    const rejectedCognition = makeCognitionManager(rejectedFixture.agent);
+    const rejectedNode = { ...acceptedNode, id: "rejected-controller-gap-node" };
+    rejectedFixture.agent.graph.nodes.set(rejectedNode.id, rejectedNode);
+    rejectedFixture.agent.graph.activeNodeSet = new Set([rejectedNode.id]);
+    rejectedFixture.agent.metaprocess.goalManager = {
+      goals: [],
+      getCurrentGoal: () => null,
+      addGoal: () => Promise.reject(new Error("deterministic goal admission rejection")),
+    };
+    rejectedCognition._getCuriosityGapContextSimilarity = () => 0.9;
+
+    rejectedCognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(rejectedFixture.agent.curiosity, 0.4, "rejected admission must not pulse operational curiosity");
+    assert.equal(rejectedFixture.emotions.curiosity, 0.4);
+    assert.equal(rejectedFixture.agent.boredom, 0.25);
+    assert.equal(rejectedController.getDiagnostics().recentEvents.length, 0, "rejected admission must emit no drive policy event");
+    assert.equal(rejectedFixture.agent.__affectiveDriveWriteTrace.length, 0);
+
+    const rejectedSelected = rejectedSelector.evaluateCandidateInquiries(
+      [{ seed: "rejected controller-backed curiosity-gap candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(rejectedSelected[0].curiosityDrive, 0.4);
+    SDR.release(rejectedSelected[0].sdr);
+  } finally {
+    NaturalLanguageSynthesizer._isValidNominalConcept = originalNominalCheck;
+    acceptedSelector.destroy();
+    acceptedFixture.emotions.destroy();
+    if (rejectedSelector) rejectedSelector.destroy();
+    if (rejectedFixture) rejectedFixture.emotions.destroy();
+  }
+});
+
+
 test("CognitionManager hypothesis transitivity writer applies a public-only curiosity pulse", () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
