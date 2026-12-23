@@ -6,6 +6,8 @@ on:
     paths:
       - "src/agent/AgentCore.js"
       - "src/agent/CognitionManager.js"
+      - "src/cognition/MetaprocessManager.js"
+      - "src/cognition/OperationalDriveController.js"
       - "src/intel/MemoryOrchestrator.js"
       - "src/intel/reflectionAdmission.js"
       - "experiments/reflection_preinjection_resonance_gate.test.mjs"

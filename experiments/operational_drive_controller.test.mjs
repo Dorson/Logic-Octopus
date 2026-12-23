@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { AgentCore } from "../src/agent/AgentCore.js";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
+import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
 import { BitIntel } from "../src/BitIntel.js";
 import { VM } from "../src/VM.js";
@@ -855,4 +856,193 @@ test("EXPLORE_AUTONOMIC retains the bounded controller-free fallback", async () 
   assert.ok(Math.abs(fixture.agent.curiosity - 0.9) < 1e-12);
   assert.ok(Math.abs(fixture.agent.boredom - 0.3) < 1e-12);
   assert.equal(fixture.agent.state, "ONLINE");
+});
+
+
+function makeMetaprocessNoveltyFixture({
+  curiosity = 0.4,
+  boredom = 0.23,
+  novelty = 0,
+  emotionalCuriosity = 0.65,
+  useController = true,
+} = {}) {
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = emotionalCuriosity;
+  emotions.boredom = 0.37;
+  emotions.stress = 0;
+  emotions._encodeSomaticSDR(0);
+  const emotionalSnapshot = {
+    curiosity: emotions.curiosity,
+    boredom: emotions.boredom,
+    stress: emotions.stress,
+    somatic: Array.from(emotions.state.b),
+  };
+  const agent = { curiosity, boredom, emotions };
+  const controller = useController ? installOperationalDriveController(agent) : null;
+  const metaprocess = Object.create(MetaprocessController.prototype);
+  Object.assign(metaprocess, {
+    agent,
+    metrics: { novelty, entropy: 0.5 },
+    thresholds: {
+      noveltyLow: 0.08,
+      noveltyHigh: 0.25,
+      entropyHigh: 0.85,
+      entropyLow: 0.15,
+    },
+  });
+  return { agent, emotions, controller, metaprocess, emotionalSnapshot };
+}
+
+function withStableMetaprocessLearningRate(fn) {
+  const originalLearningRate = BitIntel.learningRate;
+  BitIntel.learningRate = 0.08;
+  try {
+    return fn();
+  } finally {
+    BitIntel.learningRate = originalLearningRate;
+  }
+}
+
+test("MetaprocessController low-novelty tuning uses its typed +0.05 operational policy", () => {
+  const fixture = makeMetaprocessNoveltyFixture({ curiosity: 0.4, novelty: 0.02 });
+  try {
+    withStableMetaprocessLearningRate(() => fixture.metaprocess._tuneHyperparameters());
+
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.45) < 1e-12);
+    assert.equal(fixture.agent.boredom, 0.23);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.equal(fixture.emotions.boredom, fixture.emotionalSnapshot.boredom);
+    assert.equal(fixture.emotions.stress, fixture.emotionalSnapshot.stress);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+
+    const diagnostics = fixture.controller.getDiagnostics();
+    assert.equal(diagnostics.sequence, 1);
+    assert.equal(diagnostics.counters.explicitWrites, 1);
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0);
+    const event = diagnostics.recentEvents[0];
+    assert.equal(event.reason, "METAPROCESS_TUNE_CURIOSITY_LOW_NOVELTY");
+    assert.equal(event.source, "MetaprocessController._tuneHyperparameters");
+    assert.equal(event.operation, "delta");
+    assert.equal(event.requestedValue, 0.05);
+    assert.equal(event.before, 0.4);
+    assert.ok(Math.abs(event.after - 0.45) < 1e-12);
+    assert.equal(event.fallbackApplied, undefined);
+  } finally {
+    fixture.emotions.destroy();
+  }
+});
+
+test("MetaprocessController high-novelty tuning preserves its 0.1 output floor", () => {
+  const fixture = makeMetaprocessNoveltyFixture({ curiosity: 0.12, novelty: 0.95 });
+  try {
+    withStableMetaprocessLearningRate(() => fixture.metaprocess._tuneHyperparameters());
+
+    assert.equal(fixture.agent.curiosity, 0.1);
+    assert.equal(fixture.agent.boredom, 0.23);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+
+    const event = fixture.controller.getDiagnostics().recentEvents[0];
+    assert.equal(event.reason, "METAPROCESS_TUNE_CURIOSITY_HIGH_NOVELTY");
+    assert.equal(event.source, "MetaprocessController._tuneHyperparameters");
+    assert.equal(event.operation, "delta");
+    assert.equal(event.requestedValue, -0.05);
+    assert.equal(event.before, 0.12);
+    assert.equal(event.after, 0.1);
+    assert.equal(event.fallbackApplied, undefined);
+    assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+  } finally {
+    fixture.emotions.destroy();
+  }
+});
+
+test("Metaprocess novelty policies preserve the original falsy-curiosity 0.5 calculation base", () => {
+  const low = makeMetaprocessNoveltyFixture({ curiosity: 0, novelty: 0.01 });
+  const high = makeMetaprocessNoveltyFixture({ curiosity: 0, novelty: 0.9 });
+  try {
+    withStableMetaprocessLearningRate(() => {
+      low.metaprocess._tuneHyperparameters();
+      high.metaprocess._tuneHyperparameters();
+    });
+
+    assert.ok(Math.abs(low.agent.curiosity - 0.55) < 1e-12);
+    assert.ok(Math.abs(high.agent.curiosity - 0.45) < 1e-12);
+
+    const lowEvent = low.controller.getDiagnostics().recentEvents[0];
+    assert.equal(lowEvent.reason, "METAPROCESS_TUNE_CURIOSITY_LOW_NOVELTY");
+    assert.equal(lowEvent.before, 0);
+    assert.equal(lowEvent.calculationBase, 0.5);
+    assert.equal(lowEvent.fallbackApplied, true);
+    assert.equal(lowEvent.requestedValue, 0.05);
+    assert.ok(Math.abs(lowEvent.after - 0.55) < 1e-12);
+
+    const highEvent = high.controller.getDiagnostics().recentEvents[0];
+    assert.equal(highEvent.reason, "METAPROCESS_TUNE_CURIOSITY_HIGH_NOVELTY");
+    assert.equal(highEvent.before, 0);
+    assert.equal(highEvent.calculationBase, 0.5);
+    assert.equal(highEvent.fallbackApplied, true);
+    assert.equal(highEvent.requestedValue, -0.05);
+    assert.ok(Math.abs(highEvent.after - 0.45) < 1e-12);
+    assert.equal(low.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+    assert.equal(high.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+
+    // The fallback belongs only to the metaprocess policies. An ordinary
+    // operational delta from zero still starts from zero.
+    const ordinaryZeroBaseline = new OperationalDriveController({
+      initialValues: { curiosity: 0 },
+    });
+    assert.ok(Math.abs(
+      ordinaryZeroBaseline.apply("COGNITIONMANAGER_EXPLORE_AUTONOMIC_CURIOSITY_PULSE") - 0.3,
+    ) < 1e-12);
+    assert.equal(ordinaryZeroBaseline.getDiagnostics().recentEvents[0].fallbackApplied, undefined);
+  } finally {
+    low.emotions.destroy();
+    high.emotions.destroy();
+  }
+});
+
+test("Metaprocess novelty policies retain one-sided upper/lower bounds", () => {
+  const lowAtCeiling = makeMetaprocessNoveltyFixture({ curiosity: 1, novelty: 0 });
+  const highAtFloor = makeMetaprocessNoveltyFixture({ curiosity: 0.1, novelty: 0.99 });
+  try {
+    withStableMetaprocessLearningRate(() => {
+      lowAtCeiling.metaprocess._tuneHyperparameters();
+      highAtFloor.metaprocess._tuneHyperparameters();
+    });
+
+    assert.equal(lowAtCeiling.agent.curiosity, 1);
+    assert.equal(highAtFloor.agent.curiosity, 0.1);
+    assert.equal(lowAtCeiling.controller.getDiagnostics().recentEvents[0].after, 1);
+    assert.equal(highAtFloor.controller.getDiagnostics().recentEvents[0].after, 0.1);
+  } finally {
+    lowAtCeiling.emotions.destroy();
+    highAtFloor.emotions.destroy();
+  }
+});
+
+test("Metaprocess novelty tuner keeps strict thresholds and plain-agent fallback", () => {
+  const atLowThreshold = makeMetaprocessNoveltyFixture({ curiosity: 0.4, novelty: 0.08 });
+  const atHighThreshold = makeMetaprocessNoveltyFixture({ curiosity: 0.4, novelty: 0.25 });
+  const plainLow = makeMetaprocessNoveltyFixture({ curiosity: 0, novelty: 0.01, useController: false });
+  const plainHigh = makeMetaprocessNoveltyFixture({ curiosity: 0, novelty: 0.9, useController: false });
+  try {
+    withStableMetaprocessLearningRate(() => {
+      atLowThreshold.metaprocess._tuneHyperparameters();
+      atHighThreshold.metaprocess._tuneHyperparameters();
+      plainLow.metaprocess._tuneHyperparameters();
+      plainHigh.metaprocess._tuneHyperparameters();
+    });
+
+    assert.equal(atLowThreshold.agent.curiosity, 0.4);
+    assert.equal(atHighThreshold.agent.curiosity, 0.4);
+    assert.equal(atLowThreshold.controller.getDiagnostics().sequence, 0);
+    assert.equal(atHighThreshold.controller.getDiagnostics().sequence, 0);
+    assert.ok(Math.abs(plainLow.agent.curiosity - 0.55) < 1e-12);
+    assert.ok(Math.abs(plainHigh.agent.curiosity - 0.45) < 1e-12);
+  } finally {
+    atLowThreshold.emotions.destroy();
+    atHighThreshold.emotions.destroy();
+    plainLow.emotions.destroy();
+    plainHigh.emotions.destroy();
+  }
 });
