@@ -97,6 +97,41 @@ test("operational policy boundaries retain their original per-writer floors and 
   assert.equal(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_DECAY"), 0);
 });
 
+test("source-owned clamp policies preserve CognitiveGovernor state-reset bounds", () => {
+  const controller = new OperationalDriveController({
+    initialValues: { curiosity: 0.25, boredom: 0.75 },
+  });
+
+  assert.equal(controller.apply("COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY"), 0.3);
+  assert.equal(controller.apply("COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM"), 0.5);
+
+  const events = controller.getDiagnostics().recentEvents;
+  assert.deepEqual(events.map((event) => event.reason), [
+    "COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY",
+    "COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM",
+  ]);
+  assert.deepEqual(events.map((event) => event.source), [
+    "CognitiveGovernor.injectStateReset",
+    "CognitiveGovernor.injectStateReset",
+  ]);
+  assert.deepEqual(events.map((event) => event.operation), ["clamp", "clamp"]);
+  assert.deepEqual(events.map((event) => event.requestedValue), [
+    { minimum: 0.3, maximum: 0.8 },
+    { minimum: 0, maximum: 0.5 },
+  ]);
+
+  const inRange = new OperationalDriveController({
+    initialValues: { curiosity: 0.6, boredom: 0.2 },
+  });
+  assert.equal(inRange.apply("COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY"), 0.6);
+  assert.equal(inRange.apply("COGNITIVE_GOVERNOR_STATE_RESET_BOREDOM"), 0.2);
+
+  assert.throws(
+    () => inRange.apply("COGNITIVE_GOVERNOR_STATE_RESET_CURIOSITY", 0.4),
+    /fixed bounds/,
+  );
+});
+
 test("legacy assignments remain compatible, auditable and isolated from affective state", () => {
   const emotions = {
     curiosity: 0.61,
