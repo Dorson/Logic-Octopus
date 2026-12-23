@@ -985,6 +985,16 @@ test("Metaprocess novelty policies preserve the original falsy-curiosity 0.5 cal
     assert.ok(Math.abs(highEvent.after - 0.45) < 1e-12);
     assert.equal(low.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
     assert.equal(high.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+
+    // The fallback belongs only to the metaprocess policies. An ordinary
+    // operational delta from zero still starts from zero.
+    const ordinaryZeroBaseline = new OperationalDriveController({
+      initialValues: { curiosity: 0 },
+    });
+    assert.ok(Math.abs(
+      ordinaryZeroBaseline.apply("COGNITIONMANAGER_EXPLORE_AUTONOMIC_CURIOSITY_PULSE") - 0.3,
+    ) < 1e-12);
+    assert.equal(ordinaryZeroBaseline.getDiagnostics().recentEvents[0].fallbackApplied, undefined);
   } finally {
     low.emotions.destroy();
     high.emotions.destroy();
