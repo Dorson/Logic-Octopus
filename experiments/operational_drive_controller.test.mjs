@@ -65,8 +65,8 @@ test("operational policy boundaries retain their original per-writer floors and 
 
   agent.curiosity = 0.99;
   agent.boredom = 0.02;
-  assert.equal(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_BUILD"), 0.12);
-  assert.equal(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_DECAY"), 0.07);
+  assert.ok(Math.abs(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_BUILD") - 0.12) < 1e-12);
+  assert.ok(Math.abs(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_DECAY") - 0.07) < 1e-12);
 
   // The legacy setter preserves the bounded operational state; the explicit
   // delta policy itself cannot overshoot either [0, 1] boundary.
