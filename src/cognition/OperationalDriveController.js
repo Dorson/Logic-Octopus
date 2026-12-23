@@ -92,6 +92,24 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  METAPROCESS_TUNE_CURIOSITY_LOW_NOVELTY: Object.freeze({
+    drive: "curiosity",
+    source: "MetaprocessController._tuneHyperparameters",
+    operation: "delta",
+    delta: 0.05,
+    fallbackValueOnFalsy: 0.5,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  METAPROCESS_TUNE_CURIOSITY_HIGH_NOVELTY: Object.freeze({
+    drive: "curiosity",
+    source: "MetaprocessController._tuneHyperparameters",
+    operation: "delta",
+    delta: -0.05,
+    fallbackValueOnFalsy: 0.5,
+    minimum: 0.1,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
@@ -190,6 +208,8 @@ export class OperationalDriveController {
     const before = this.#values[policy.drive];
     let requested = requestedValue;
     let after;
+    let calculationBase = before;
+    let fallbackApplied = false;
 
     switch (policy.operation) {
       case "set": {
@@ -217,11 +237,17 @@ export class OperationalDriveController {
         break;
       }
       case "delta": {
-        if (!isDriveValue(before)) {
+        if (policy.fallbackValueOnFalsy !== undefined && !before) {
+          if (!isDriveValue(policy.fallbackValueOnFalsy)) {
+            throw new RangeError("Fallback value for " + reason + " must be a finite number in [0, 1]");
+          }
+          calculationBase = policy.fallbackValueOnFalsy;
+          fallbackApplied = true;
+        } else if (!isDriveValue(before)) {
           throw new Error("Cannot apply " + reason + " before " + policy.drive + " is initialized");
         }
         requested = policy.delta;
-        after = clamp(before + policy.delta, policy.minimum, policy.maximum);
+        after = clamp(calculationBase + policy.delta, policy.minimum, policy.maximum);
         break;
       }
       default:
@@ -238,6 +264,7 @@ export class OperationalDriveController {
       requestedValue: requested,
       before,
       after,
+      ...(fallbackApplied ? { calculationBase, fallbackApplied } : {}),
       status: "accepted",
     });
     return after;
