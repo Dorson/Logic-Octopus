@@ -1,0 +1,1803 @@
+// Test-only characterization against current main. No PR #156 accessor binding:
+// public AgentCore scalars and BitwiseEmotionalModel state are independent domains.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { AgentCore } from "../src/agent/AgentCore.js";
+import { CognitionManager } from "../src/agent/CognitionManager.js";
+import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
+import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
+import { WorkingMemory } from "../src/memory/WorkingMemory.js";
+import { CognitiveGovernor } from "../src/agent/CognitiveGovernor.js";
+import { AutonomousScheduler } from "../src/agent/AutonomousScheduler.js";
+import { KnowledgeManager } from "../src/agent/KnowledgeManager.js";
+import { ToolForge } from "../src/ToolForge.js";
+import { PersistenceManager } from "../src/agent/PersistenceManager.js";
+import { DriveEngine } from "../src/engine/DriveEngine.js";
+import { BinaryPacker } from "../src/core/BinaryPacker.js";
+import { BitIntel } from "../src/BitIntel.js";
+import { SyntaxFlywheel } from "../src/engine/SyntaxFlywheel.js";
+import { BitwiseSemanticCloud } from "../src/intel/BitwiseSemanticCloud.js";
+import { VFS } from "../src/vfs.js";
+import { Sys, Bitwise } from "../src/core/utils.js";
+import { DB } from "../src/memory.js";
+import { DataIngestor } from "../src/DataIngestor.js";
+import { SemanticDataLoader } from "../src/agent/SemanticDataLoader.js";
+import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
+import { QuineEngine, CompassionEngine, MathEngine } from "../src/engine.js";
+import { ErrorHandler } from "../src/utils/ErrorHandler.js";
+import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
+import { VM } from "../src/core/VM.js";
+import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
+import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
+import { SDR } from "../src/core/structs.js";
+import { autobiographicalMemory } from "../src/memory/AutobiographicalMemory.js";
+import { RNG } from "../src/utils.js";
+
+function boredomMask(value) {
+  const activeBits = Math.max(0, Math.min(10, Math.round(value * 10)));
+  return activeBits === 0 ? 0 : ((1 << activeBits) - 1) >>> 0;
+}
+
+// Passive instrumentation records public scalar writes without synchronizing
+// them to the emotional model or changing production writer behavior.
+function instrumentDriveWrites(agent) {
+  const events = [];
+  for (const field of ["curiosity", "boredom"]) {
+    let currentValue = agent[field];
+    Object.defineProperty(agent, field, {
+      configurable: true,
+      enumerable: true,
+      get() { return currentValue; },
+      set(nextValue) {
+        const previousValue = currentValue;
+        currentValue = nextValue;
+        events.push({
+          field,
+          previousValue,
+          nextValue,
+          stack: new Error("drive-write:" + field).stack || "",
+        });
+      },
+    });
+  }
+  Object.defineProperty(agent, "__affectiveDriveWriteTrace", {
+    configurable: false,
+    enumerable: false,
+    value: events,
+  });
+  return events;
+}
+
+function makeAgent({ curiosity = 0.4, boredom = 0.25 } = {}) {
+  const emotions = new BitwiseEmotionalModel();
+  // Set both domains explicitly at fixture creation, then leave them independent.
+  emotions.curiosity = curiosity;
+  emotions.boredom = boredom;
+  emotions._encodeSomaticSDR(0);
+
+  const agent = {
+    curiosity,
+    boredom,
+    emotions,
+    ctxSDR: { entropy: () => 0.1 },
+    coherence: 0.8,
+    energy: 0.9,
+    fitness: 0.6,
+    entropy: 0.4,
+    state: "ONLINE",
+    graph: { nodes: new Map(), dirtySet: new Set() },
+    swarm: { hasActivePeers: () => false },
+    reasoning: null,
+    metaprocess: { metrics: { novelty: 0.2, surprise: 0, coherence: 0.8 } },
+    knowledge: null,
+    truthMaintenanceEngine: null,
+    goalManager: { getCurrentGoal: () => null },
+    _lastSensorySweepAt: Date.now(),
+    _sensorySweepInFlight: false,
+  };
+  instrumentDriveWrites(agent);
+  return { agent, emotions };
+}
+
+function observeWriter(label, agent, trace, selector) {
+  const publicCuriosity = agent.curiosity;
+  const publicBoredom = agent.boredom;
+  const modelCuriosity = agent.emotions.curiosity;
+  const modelBoredom = agent.emotions.boredom;
+  assert.equal(
+    agent.emotions.state.b[4],
+    boredomMask(modelBoredom),
+    label + ": somatic boredom SDR must represent emotional-model boredom",
+  );
+
+  const selectorResults = selector.evaluateCandidateInquiries(
+    [{ seed: "characterization candidate" }],
+    { b: new Uint32Array(8) },
+  );
+  assert.equal(selectorResults.length, 1, label + ": selector should evaluate the fixture candidate");
+  const selectorCuriosityDrive = selectorResults[0].curiosityDrive;
+  assert.equal(selectorCuriosityDrive, publicCuriosity, label + ": selector should consume the public AgentCore scalar");
+  SDR.release(selectorResults[0].sdr);
+
+  const bias = agent.emotions.getBias();
+  const expectedModelBias = modelCuriosity * (1.0 - agent.emotions.stress * 0.4);
+  assert.ok(Math.abs(bias.curiosity - expectedModelBias) < 1e-12, label + ": emotional bias should consume model curiosity");
+
+  const snapshot = Object.freeze({
+    writer: label,
+    curiosity: publicCuriosity,
+    boredom: publicBoredom,
+    modelCuriosity,
+    modelBoredom,
+    publicModelCuriosityDiverged: publicCuriosity !== modelCuriosity,
+    publicModelBoredomDiverged: publicBoredom !== modelBoredom,
+    somaticBoredomWord: agent.emotions.state.b[4],
+    selectorCuriosityDrive,
+    emotionalBiasCuriosity: bias.curiosity,
+    emotionalBiasExploration: bias.exploration,
+    writeEvents: agent.__affectiveDriveWriteTrace.slice(),
+  });
+  trace.push(snapshot);
+  return snapshot;
+}
+function makeCognitionManager(agent) {
+  const manager = Object.create(CognitionManager.prototype);
+  Object.assign(manager, {
+    agent,
+    _preConflictEntropy: null,
+    _lastUnresolvedConflicts: 0,
+    _lastGapScanTime: Number.POSITIVE_INFINITY,
+    _lastPlasticityTime: Number.POSITIVE_INFINITY,
+    _isExecutingTask: true,
+    _lastTaskExecutionTime: performance.now(),
+  });
+  return manager;
+}
+
+test("actual affective writers show when public scalars and the emotional model synchronize or diverge", async () => {
+  const { agent, emotions } = makeAgent();
+  const trace = [];
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalNow = Date.now;
+  const originalRandomNext = RNG.next;
+  const originalPrune = autobiographicalMemory.prune;
+  const originalWarn = console.warn;
+  let pruneCalls = 0;
+
+  try {
+    // Deterministic guards: no sensory sweep, swarm work, worldview validation,
+    // or incidental random gap scan is allowed to become part of this fixture.
+    RNG.next = () => 1;
+    autobiographicalMemory.prune = () => {
+      pruneCalls += 1;
+    };
+
+    // 1. Run the real AgentCore autonomic writer at low and then high context entropy.
+    agent.ctxSDR.entropy = () => 0.1;
+    AgentCore.prototype._autonomic.call(agent);
+    const lowEntropy = observeWriter("AgentCore._autonomic / low entropy", agent, trace, selector);
+    assert.ok(Math.abs(lowEntropy.curiosity - 0.39) < 1e-12);
+    assert.ok(Math.abs(lowEntropy.boredom - 0.35) < 1e-12);
+
+    agent.ctxSDR.entropy = () => 0.8;
+    AgentCore.prototype._autonomic.call(agent);
+    const highEntropy = observeWriter("AgentCore._autonomic / higher entropy", agent, trace, selector);
+    assert.ok(Math.abs(highEntropy.curiosity - 0.3905) < 1e-12);
+    assert.ok(Math.abs(highEntropy.boredom - 0.3) < 1e-12);
+    assert.equal(pruneCalls, 2);
+
+    // 2. Run the real CognitionManager metaReasoning update with a fixed 200 ms dt.
+    // The executing-task guard prevents unrelated task dispatch after the drive update.
+    emotions.lastTime = 10_000;
+    Date.now = () => 10_200;
+    agent.metaprocess.metrics = { novelty: 0.2, surprise: 0, coherence: 0.8 };
+    agent.energy = 0.9;
+    agent.fitness = 0.6;
+    const cognition = makeCognitionManager(agent);
+    cognition.metaReasoning();
+    const metaReasoning = observeWriter("CognitionManager.metaReasoning", agent, trace, selector);
+    assert.ok(Math.abs(metaReasoning.curiosity - 0.4445) < 1e-12);
+    assert.ok(Math.abs(metaReasoning.boredom - 0.18) < 1e-12);
+
+    // 3. Run the actual MetaprocessController novelty tuner in both directions.
+    const metaprocess = Object.create(MetaprocessController.prototype);
+    metaprocess.agent = agent;
+    metaprocess.metrics = { novelty: 0, entropy: 0.5 };
+    metaprocess.thresholds = {
+      noveltyLow: 0.05,
+      noveltyHigh: 0.8,
+      entropyHigh: 0.85,
+      entropyLow: 0.15,
+    };
+    metaprocess._tuneHyperparameters();
+    const lowNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / low novelty", agent, trace, selector);
+    assert.ok(Math.abs(lowNoveltyTune.curiosity - 0.4945) < 1e-12);
+    assert.equal(lowNoveltyTune.boredom, metaReasoning.boredom);
+
+    metaprocess.metrics.novelty = 0.95;
+    metaprocess._tuneHyperparameters();
+    const highNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / high novelty", agent, trace, selector);
+    assert.ok(Math.abs(highNoveltyTune.curiosity - 0.4445) < 1e-12);
+
+    // 4. Exercise the actual stall-recovery writer at its strict >0.8 thresholds.
+    agent.curiosity = 0.95;
+    agent.boredom = 0.9;
+    console.warn = () => {};
+    cognition.escapeStall("writer-characterization");
+    const stallRecovery = observeWriter("CognitionManager.escapeStall", agent, trace, selector);
+    assert.equal(stallRecovery.curiosity, 0.5);
+    assert.equal(stallRecovery.boredom, 0.2);
+
+    // 5. Exercise the real light-sleep branch, which clears boredom but preserves curiosity.
+    cognition._isSleeping = false;
+    cognition.lastDeepConsolidationTime = Date.now();
+    agent.graph.nodes.clear();
+    agent.graph.dirtySet.clear();
+    await cognition.sleep();
+    const lightSleep = observeWriter("CognitionManager.sleep / light rest", agent, trace, selector);
+    assert.equal(lightSleep.curiosity, stallRecovery.curiosity);
+    assert.equal(lightSleep.boredom, 0);
+    assert.equal(agent.energy, 1);
+    assert.equal(agent.state, "ONLINE");
+
+    const writerStacks = agent.__affectiveDriveWriteTrace.map((event) => event.stack).join("\n");
+    assert.match(writerStacks, /AgentCore\._autonomic/, "autonomic writer must be traced");
+    assert.match(writerStacks, /CognitionManager\.metaReasoning/, "metaReasoning writer must be traced");
+    assert.match(writerStacks, /MetaprocessController\._tuneHyperparameters/, "metaprocess writer must be traced");
+    assert.match(writerStacks, /CognitionManager\.escapeStall/, "stall-recovery writer must be traced");
+    assert.deepEqual(
+      trace.map(({ writer }) => writer),
+      [
+        "AgentCore._autonomic / low entropy",
+        "AgentCore._autonomic / higher entropy",
+        "CognitionManager.metaReasoning",
+        "MetaprocessController._tuneHyperparameters / low novelty",
+        "MetaprocessController._tuneHyperparameters / high novelty",
+        "CognitionManager.escapeStall",
+        "CognitionManager.sleep / light rest",
+      ],
+    );
+  } finally {
+    Date.now = originalNow;
+    RNG.next = originalRandomNext;
+    autobiographicalMemory.prune = originalPrune;
+    console.warn = originalWarn;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("selector and scheduler consume public curiosity while emotional bias and SDR consume model state", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.8, boredom: 0.0 });
+  const selector = new AutonomousThoughtSelector(agent);
+  try {
+    emotions.curiosity = 0.2;
+    emotions._encodeSomaticSDR(0);
+    agent.curiosity = 0.85;
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "consumer divergence candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected.length, 1);
+    assert.equal(selected[0].curiosityDrive, 0.85);
+    SDR.release(selected[0].sdr);
+    const scheduler = Object.create(AutonomousScheduler.prototype);
+    scheduler.agent = agent;
+    assert.equal(scheduler._getCategoryMultiplier("epistemic"), 0.5);
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    const bias = emotions.getBias();
+    assert.ok(Math.abs(bias.curiosity - 0.2 * (1 - emotions.stress * 0.4)) < 1e-12);
+    assert.equal(emotions.state.b[4], 0);
+    const lastWrite = agent.__affectiveDriveWriteTrace.at(-1);
+    assert.equal(lastWrite.field, "curiosity");
+    assert.equal(lastWrite.previousValue, 0.8);
+    assert.equal(lastWrite.nextValue, 0.85);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+test("WorkingMemory novelty-cloud pulse changes only public curiosity above its info-gain threshold", () => {
+  const high = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(high.agent);
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesizeGoal = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  const admittedGoals = [];
+
+  high.agent.goalManager.addGoal = (description, priority) => {
+    admittedGoals.push({ description, priority });
+  };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => "Investigate " + concept;
+  globalThis.window = { Octopus: high.agent };
+
+  try {
+    const candidate = {
+      lbl: "quantization",
+      novelty: 0.6,
+      sdr: SDR.simHash("quantization"),
+      flags: 0,
+    };
+    const workingMemory = Object.create(WorkingMemory.prototype);
+    Object.assign(workingMemory, {
+      noveltyBuffer: [candidate],
+      lastNoveltyEvaluationTime: 0,
+      noveltyDebounceMs: 1500,
+      _noveltyCycleIdx: 0,
+      contextSDR: null,
+    });
+
+    workingMemory.processNoveltyCloud(true);
+
+    assert.equal(admittedGoals.length, 1, "high information gain should create one curiosity goal");
+    assert.equal(admittedGoals[0].priority, 0.72);
+    assert.ok(Math.abs(high.agent.curiosity - 0.5) < 1e-12);
+    assert.equal(high.emotions.curiosity, 0.4, "novelty pulse must not mutate emotional-model curiosity");
+    assert.notEqual(high.agent.curiosity, high.emotions.curiosity);
+    assert.equal(high.agent.emotions.state.b[4], 7);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "working memory candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, high.agent.curiosity);
+    SDR.release(selected[0].sdr);
+
+    // A lower novelty score produces infoGain below 0.70 and must not pulse the drive.
+    const low = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+    const lowSelector = new AutonomousThoughtSelector(low.agent);
+    const lowGoals = [];
+    low.agent.goalManager.addGoal = (...args) => lowGoals.push(args);
+    globalThis.window = { Octopus: low.agent };
+
+    const lowCandidate = {
+      lbl: "ontology",
+      novelty: 0.3,
+      sdr: SDR.simHash("ontology"),
+      flags: 0,
+    };
+    const lowWorkingMemory = Object.create(WorkingMemory.prototype);
+    Object.assign(lowWorkingMemory, {
+      noveltyBuffer: [lowCandidate],
+      lastNoveltyEvaluationTime: 0,
+      noveltyDebounceMs: 1500,
+      _noveltyCycleIdx: 0,
+      contextSDR: null,
+    });
+    lowWorkingMemory.processNoveltyCloud(true);
+
+    assert.equal(lowGoals.length, 0, "sub-threshold information gain must not admit a goal");
+    assert.equal(low.agent.curiosity, 0.4);
+    assert.equal(low.agent.curiosity, low.emotions.curiosity);
+    assert.equal(low.agent.emotions.state.b[4], 7);
+
+    lowSelector.destroy();
+    low.emotions.destroy();
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesizeGoal;
+    if (originalWindowPresent) {
+      globalThis.window = originalWindow;
+    } else {
+      delete globalThis.window;
+    }
+    selector.destroy();
+    high.emotions.destroy();
+  }
+});
+
+
+test("CognitiveGovernor clamps public drives while emotional-model state remains independent", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.25, boredom: 0.75 });
+  const selector = new AutonomousThoughtSelector(agent);
+  let yielded = 0;
+  agent.cognition = { escapeStall: () => {} };
+  agent.metaprocess._isExecuting = true;
+  agent.metaprocess.currentState = "EXPLORE";
+
+  const governor = Object.create(CognitiveGovernor.prototype);
+  Object.assign(governor, {
+    agent,
+    totalStateResetsInjected: 0,
+    consecutiveLowRatioStreak: 2,
+    lastGovernorActionTimestamp: 0,
+    calculateIYR: () => 0.5,
+    _recordHistory: () => {},
+    recordYield: () => { yielded += 1; },
+  });
+
+  try {
+    await governor.injectStateReset("writer-characterization");
+
+    assert.equal(agent.curiosity, 0.3, "governor should apply the lower curiosity recovery bound");
+    assert.equal(agent.boredom, 0.5, "governor should cap boredom at 0.5");
+    assert.equal(emotions.curiosity, 0.25, "governor must leave model curiosity unchanged");
+    assert.equal(emotions.boredom, 0.75, "governor must leave model boredom unchanged");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 255, "somatic boredom word must represent model boredom 0.75");
+    assert.equal(agent.metaprocess.currentState, "EXPLOIT");
+    assert.equal(yielded, 1);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "governor reset candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.3);
+    SDR.release(selected[0].sdr);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("successful KnowledgeManager forage satiates public curiosity only", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.6, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalUse = ToolForge.use;
+  let callCount = 0;
+  let requestedConcept = null;
+
+  agent.ingest = () => {};
+  const manager = Object.create(KnowledgeManager.prototype);
+  manager.agent = agent;
+  ToolForge.use = async (tool, concept) => {
+    callCount += 1;
+    requestedConcept = concept;
+    return "A successful web-search result with sourced explanatory evidence about the concept.";
+  };
+
+  try {
+    manager.autonomousWebForage("quantization");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(callCount, 1);
+    assert.equal(requestedConcept, "quantization");
+    assert.ok(Math.abs(agent.curiosity - 0.4) < 1e-12);
+    assert.equal(emotions.curiosity, 0.6, "forage satiation must not mutate model curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.coherence, 0.9);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "forage satiation candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, agent.curiosity);
+    SDR.release(selected[0].sdr);
+  } finally {
+    ToolForge.use = originalUse;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+function buildAffectiveBinaryState({ curiosity, boredom }) {
+  const packer = new BinaryPacker(256);
+  packer.writeUint32(4);
+  packer.writeFloat64(curiosity);
+  packer.writeFloat64(0.7); // coherence
+  packer.writeFloat64(0.2); // preservation
+  packer.writeFloat64(boredom);
+  packer.writeFloat64(0.4); // entropy
+  packer.writeFloat64(0.1); // shifts
+  packer.writeUint32(4); // generation
+  packer.writeUint32(2); // mutations
+  packer.writeFloat64(0.8); // fitness
+  packer.writeUint32(0); // graph nodes
+
+  // The adjacency and causal subformats are orthogonal to this affective metadata
+  // fixture; their import methods are stubbed and the causal JSON is empty.
+  packer.writeString("{}");
+
+  const sdm = BitIntel.sdm;
+  const addrs = new Uint8Array(
+    sdm.addrs.buffer,
+    sdm.addrs.byteOffset,
+    sdm.addrs.byteLength,
+  ).slice();
+  const counters = new Uint8Array(
+    sdm.counters.buffer,
+    sdm.counters.byteOffset,
+    sdm.counters.byteLength,
+  ).slice();
+
+  return new Blob([packer.getBuffer(), addrs, counters], {
+    type: "application/octet-stream",
+  });
+}
+
+test("binary persistence import restores public drives independently of emotional-model state", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalAdjImport = BitIntel.adjMatrix.importBinary;
+  const originalInferenceImport = BitIntel.inference.import;
+  const originalConsoleError = console.error;
+  let rebuildCalls = 0;
+
+  agent.graph.clearNodes = () => agent.graph.nodes.clear();
+  agent.graph.rebuildLSH = async () => { rebuildCalls += 1; };
+
+  BitIntel.adjMatrix.importBinary = () => {};
+  BitIntel.inference.import = () => {};
+  console.error = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.importState(buildAffectiveBinaryState({
+      curiosity: 0.73,
+      boredom: 0.46,
+    }));
+
+    assert.equal(agent.curiosity, 0.73);
+    assert.equal(agent.boredom, 0.46);
+    assert.equal(emotions.curiosity, 0.2, "binary import updates public state, not model curiosity");
+    assert.equal(emotions.boredom, 0.1, "binary import preserves model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 1);
+    assert.equal(agent.generation, 4);
+    assert.equal(rebuildCalls, 1);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "binary restored candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.73);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.adjMatrix.importBinary = originalAdjImport;
+    BitIntel.inference.import = originalInferenceImport;
+    console.error = originalConsoleError;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("binary persistence rejects malformed affective metadata before applying any restored fields", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const originalAdjImport = BitIntel.adjMatrix.importBinary;
+  const originalInferenceImport = BitIntel.inference.import;
+  const originalConsoleError = console.error;
+  agent.graph.clearNodes = () => agent.graph.nodes.clear();
+  agent.graph.rebuildLSH = async () => {};
+
+  BitIntel.adjMatrix.importBinary = () => {};
+  BitIntel.inference.import = () => {};
+  console.error = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.importState(buildAffectiveBinaryState({
+      curiosity: 0.91,
+      boredom: Number.NaN,
+    }));
+
+    // Current import ordering writes curiosity before the boredom setter rejects NaN.
+    // The failed import is logged, but the earlier scalar has already been committed.
+    assert.equal(agent.curiosity, 0.2, "invalid header must not partially restore public curiosity");
+    assert.equal(agent.emotions.curiosity, 0.2, "invalid header must preserve model curiosity");
+    assert.equal(agent.boredom, 0.1, "invalid header must preserve public boredom");
+    assert.equal(agent.emotions.boredom, 0.1, "invalid header must preserve model boredom");
+  } finally {
+    BitIntel.adjMatrix.importBinary = originalAdjImport;
+    BitIntel.inference.import = originalInferenceImport;
+    console.error = originalConsoleError;
+    emotions.destroy();
+  }
+});
+
+test("SyntaxFlywheel correction updates public curiosity while model curiosity remains unchanged", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const graphNodes = agent.graph.nodes;
+  agent.graph.setNode = (id, node) => graphNodes.set(id, node);
+  const flywheel = new SyntaxFlywheel(agent);
+  const originalSemanticEntries = [...VFS.semanticIndex.entries()];
+  const grammar = BitIntel.grammar;
+  const originals = {
+    tokenize: Sys.tokenize,
+    isNaturalLanguageToken: Sys.isNaturalLanguageToken,
+    yield: Sys.yield,
+    extractConstructionFrame: grammar.extractConstructionFrame,
+    extractDependencyTree: grammar.extractDependencyTree,
+    getPOS: grammar.getPOS,
+    getPOSTransitionScore: grammar.getPOSTransitionScore,
+    predict: agent.episodicMemory?.sequenceMemory?.predict,
+    learn: BitIntel.temporal?.learn,
+    art: BitIntel.art,
+    transformerLearn: BitIntel.transformer?.learn,
+    buildCloudForNode: BitwiseSemanticCloud.buildCloudForNode,
+    buildSentenceCloud: BitwiseSemanticCloud.buildSentenceCloud,
+    realizeTokenStream: NaturalLanguageSynthesizer.realizeTokenStream,
+  };
+
+  const sequenceMemory = {
+    predict: () => SDR.acquire(), // zero SDR => MLM similarity below correction threshold
+  };
+  const nsr = {
+    learnDPO: () => {},
+    getRelationVector: () => null,
+    learnRule: () => {},
+  };
+  agent.reasoning = { logicEngine: { nsr } };
+  agent.episodicMemory = { sequenceMemory };
+
+  try {
+    VFS.semanticIndex.clear();
+    VFS.semanticIndex.set("/writer-fixture/syntax.txt", [{
+      text: "quantum lattice captures semantic memory patterns reliably",
+    }]);
+
+    Sys.tokenize = () => ["quantum", "lattice", "captures", "semantic", "memory"];
+    Sys.isNaturalLanguageToken = () => true;
+    Sys.yield = async () => {};
+
+    grammar.extractConstructionFrame = () => null;
+    grammar.extractDependencyTree = () => null;
+    grammar.getPOS = () => "NOUN";
+    grammar.getPOSTransitionScore = () => 0;
+
+    BitIntel.temporal.learn = () => {};
+    BitIntel.art = null;
+    if (BitIntel.transformer) BitIntel.transformer.learn = () => {};
+
+    BitwiseSemanticCloud.buildCloudForNode = () => ({ superposedSDR: null, layers: [] });
+    BitwiseSemanticCloud.buildSentenceCloud = () => null;
+    NaturalLanguageSynthesizer.realizeTokenStream = () => "Quantum lattice captures semantic memory.";
+
+    await flywheel.runSyntaxFlywheelCycle();
+
+    assert.equal(flywheel.reconstructionAttempts, 1);
+    assert.ok(flywheel.correctedErrors > 0, "zero sequence predictions should produce MLM corrections");
+    assert.ok(Math.abs(agent.curiosity - 0.45) < 1e-12);
+    assert.equal(emotions.curiosity, 0.4, "SyntaxFlywheel correction must not mutate model curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "syntax correction candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.45);
+    SDR.release(selected[0].sdr);
+  } finally {
+    for (const node of graphNodes.values()) {
+      if (node?.sdr) SDR.release(node.sdr);
+    }
+    graphNodes.clear();
+    VFS.semanticIndex.clear();
+    for (const [path, chunks] of originalSemanticEntries) VFS.semanticIndex.set(path, chunks);
+
+    Sys.tokenize = originals.tokenize;
+    Sys.isNaturalLanguageToken = originals.isNaturalLanguageToken;
+    Sys.yield = originals.yield;
+    grammar.extractConstructionFrame = originals.extractConstructionFrame;
+    grammar.extractDependencyTree = originals.extractDependencyTree;
+    grammar.getPOS = originals.getPOS;
+    grammar.getPOSTransitionScore = originals.getPOSTransitionScore;
+    if (BitIntel.temporal && originals.learn) BitIntel.temporal.learn = originals.learn;
+    BitIntel.art = originals.art;
+    if (BitIntel.transformer && originals.transformerLearn) {
+      BitIntel.transformer.learn = originals.transformerLearn;
+    }
+    BitwiseSemanticCloud.buildCloudForNode = originals.buildCloudForNode;
+    BitwiseSemanticCloud.buildSentenceCloud = originals.buildSentenceCloud;
+    NaturalLanguageSynthesizer.realizeTokenStream = originals.realizeTokenStream;
+
+    flywheel.destroy();
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("AgentCore boot hydrates __APP_META__ into public scalars independently of emotional-model state", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const original = {
+    dbInit: DB.init,
+    dbLoad: DB.load,
+    vfsInit: VFS.init,
+    toolForgeInit: ToolForge.init,
+    dataIngestorInit: DataIngestor.init,
+    quineExtractMemory: QuineEngine.extractMemory,
+    compassionSeed: CompassionEngine.seedCompassion,
+    semanticLoadAll: SemanticDataLoader.prototype.loadAll,
+    workerInit: CognitionWorkerBridge.prototype.initComputeBridge,
+    workerStart: CognitionWorkerBridge.prototype.start,
+    bitIntelTrackConcept: BitIntel.trackConcept,
+    bitIntelRebuildLSH: BitIntel.rebuildLSH,
+  };
+  const expectedMeta = {
+    id: "__APP_META__",
+    curiosity: 0.76,
+    boredom: 0.64,
+    generation: 7,
+    mutations: 3,
+    fitness: 0.9,
+    coherence: 0.82,
+    preservation: 0.1,
+    entropy: 0.42,
+    shifts: 0.05,
+  };
+
+  Object.assign(agent, {
+    _booted: false,
+    _bootingPromise: null,
+    _destroyed: false,
+    _metabolicPaused: false,
+    graph: {
+      nodes: new Map(),
+      dirtySet: new Set(),
+      persistenceDirtySet: new Set(),
+      clearNodes() { this.nodes.clear(); },
+      setNode(id, node) { this.nodes.set(id, node); },
+      cleanupPollution() { return 0; },
+      async rebuildLSH() {},
+    },
+    metaprocess: {
+      metrics: { novelty: 0.2, surprise: 0.1, coherence: 0.82 },
+      async init() {},
+    },
+    livingMemoir: null,
+    hierarchicalPlanner: null,
+    episodicMemory: null,
+    scheduler: null,
+    governor: null,
+    cognition: null,
+    flywheelEngine: null,
+  });
+
+  DB.init = async () => true;
+  DB.load = async () => [
+    { id: "fixture-node", lbl: "fixture concept", oIds: [], oNames: [], oRels: [] },
+    expectedMeta,
+  ];
+  VFS.init = async () => {};
+  ToolForge.init = () => {};
+  DataIngestor.init = () => {};
+  QuineEngine.extractMemory = async () => null;
+  CompassionEngine.seedCompassion = () => {};
+  SemanticDataLoader.prototype.loadAll = async () => {};
+  CognitionWorkerBridge.prototype.initComputeBridge = () => {};
+  CognitionWorkerBridge.prototype.start = () => {};
+  BitIntel.trackConcept = () => {};
+  BitIntel.rebuildLSH = () => {};
+
+  try {
+    await AgentCore.prototype.boot.call(agent);
+
+    assert.equal(agent.curiosity, expectedMeta.curiosity);
+    assert.equal(agent.boredom, expectedMeta.boredom);
+    assert.equal(emotions.curiosity, 0.2, "boot metadata hydration must not implicitly hydrate model curiosity");
+    assert.equal(emotions.boredom, 0.1, "boot metadata hydration must not implicitly hydrate model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 1);
+    assert.equal(agent.generation, expectedMeta.generation);
+    assert.equal(agent.mutations, expectedMeta.mutations);
+    assert.equal(agent.graph.nodes.has("fixture-node"), true);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(agent._booted, true);
+  } finally {
+    if (typeof agent._sysLogUnsub === "function") agent._sysLogUnsub();
+    agent.workerBridge?.destroy?.();
+    DB.init = original.dbInit;
+    DB.load = original.dbLoad;
+    VFS.init = original.vfsInit;
+    ToolForge.init = original.toolForgeInit;
+    DataIngestor.init = original.dataIngestorInit;
+    QuineEngine.extractMemory = original.quineExtractMemory;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    SemanticDataLoader.prototype.loadAll = original.semanticLoadAll;
+    CognitionWorkerBridge.prototype.initComputeBridge = original.workerInit;
+    CognitionWorkerBridge.prototype.start = original.workerStart;
+    BitIntel.trackConcept = original.bitIntelTrackConcept;
+    BitIntel.rebuildLSH = original.bitIntelRebuildLSH;
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager deep-sleep recovery clears public boredom without rewriting model boredom", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.42, boredom: 0.9 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const cognition = makeCognitionManager(agent);
+  const originalForget = BitIntel.adjMatrix.forget;
+  const originalHandleError = ErrorHandler.handleError;
+
+  // Force the heavy consolidation path, then make its first maintenance action fail.
+  // The actual sleep method must still execute its finally-based metabolic restoration.
+  agent.graph.dirtySet.add("fixture-dirty-node");
+  cognition.lastDeepConsolidationTime = Date.now() - 120_000;
+  cognition._computeConflictFloor = () => 0;
+  cognition._collectConflictState = () => ({ unresolvedCount: 0 });
+  BitIntel.adjMatrix.forget = () => {
+    throw new Error("intentional deep-sleep fixture interruption");
+  };
+  ErrorHandler.handleError = () => {};
+
+  try {
+    await cognition.sleep();
+
+    assert.equal(agent.boredom, 0);
+    assert.equal(emotions.boredom, 0.9, "deep-sleep resets public boredom, not model boredom");
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 511);
+    assert.equal(agent.curiosity, 0.42);
+    assert.equal(agent.energy, 1);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(cognition._isSleeping, false);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "deep sleep recovery candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.42);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.adjMatrix.forget = originalForget;
+    ErrorHandler.handleError = originalHandleError;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager curiosity-gap writer pulses public curiosity only after GoalManager admission", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const cognition = makeCognitionManager(agent);
+  const originalNominalCheck = NaturalLanguageSynthesizer._isValidNominalConcept;
+  const node = {
+    id: "gap-node",
+    lbl: "photosynthesis",
+    act: 0.9,
+    blf: 0.4,
+    oIds: [],
+    flags: 0,
+  };
+  const admitted = [];
+  const goalManager = {
+    goals: [],
+    getCurrentGoal: () => null,
+    addGoal(description, priority, metadata) {
+      admitted.push({ description, priority, metadata });
+      this.goals.push({ desc: description });
+      return Promise.resolve("accepted-goal-id");
+    },
+    enqueueTask() {},
+  };
+  agent.graph.nodes.set(node.id, node);
+  agent.graph.activeNodeSet = new Set([node.id]);
+  agent.metaprocess.goalManager = goalManager;
+  cognition._getCuriosityGapContextSimilarity = () => 0.9;
+  NaturalLanguageSynthesizer._isValidNominalConcept = () => true;
+
+  try {
+    cognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(admitted.length, 1);
+    assert.equal(admitted[0].metadata.drive, "internal_curiosity_gap");
+    assert.equal(admitted[0].metadata.commitment, "OPEN_MINDED");
+    assert.ok(admitted[0].description.includes("photosynthesis"));
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
+    assert.equal(emotions.curiosity, 0.4, "admitted gap pulse changes only public curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "curiosity-gap admission candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+
+    // Re-run with an equivalent frontier whose goal admission is rejected.
+    const rejected = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+    const rejectedSelector = new AutonomousThoughtSelector(rejected.agent);
+    const rejectedCognition = makeCognitionManager(rejected.agent);
+    const rejectedNode = { ...node, id: "rejected-gap-node" };
+    rejected.agent.graph.nodes.set(rejectedNode.id, rejectedNode);
+    rejected.agent.graph.activeNodeSet = new Set([rejectedNode.id]);
+    rejected.agent.metaprocess.goalManager = {
+      goals: [],
+      getCurrentGoal: () => null,
+      addGoal: () => Promise.resolve(null),
+    };
+    rejectedCognition._getCuriosityGapContextSimilarity = () => 0.9;
+    rejectedCognition._identifyLogicalGaps();
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(rejected.agent.curiosity, 0.4);
+    assert.equal(rejected.agent.curiosity, rejected.emotions.curiosity);
+    const rejectedSelected = rejectedSelector.evaluateCandidateInquiries(
+      [{ seed: "rejected curiosity-gap candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(rejectedSelected[0].curiosityDrive, 0.4);
+    SDR.release(rejectedSelected[0].sdr);
+
+    rejectedSelector.destroy();
+    rejected.emotions.destroy();
+  } finally {
+    NaturalLanguageSynthesizer._isValidNominalConcept = originalNominalCheck;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager hypothesis transitivity writer applies a public-only curiosity pulse", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = { id: "n1", lbl: "photosynthesis", blf: 0.8, oIds: ["pivot"], sdr: SDR.simHash("photosynthesis") };
+  const n2 = { id: "n2", lbl: "chlorophyll", blf: 0.8, oIds: [], sdr: SDR.simHash("chlorophyll") };
+  const pivot = { id: "pivot", lbl: "plant biology", blf: 0.8, oIds: ["n1", "n2"], sdr: SDR.simHash("plant biology") };
+  n1.sdr.hybridSimilarity = () => 0.1; // deterministic fallback to the only candidate
+  n1.sdr.tversky = () => 0;
+  n1.sdr.blendMut = () => {};
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.shifts = 0;
+  const logic = {
+    deduce: () => "Cannot deduce",
+    addPremise: () => {},
+  };
+  agent.reasoning = { logicEngine: logic };
+  const cognition = makeCognitionManager(agent);
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => {
+    output.fill(0);
+    output[0] = 0xffffffff;
+    output[1] = 0xffffffff;
+    output[2] = 0xffffffff; // 96/256 = 0.375 transitivity density
+  };
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  try {
+    cognition._generateHypothesis();
+
+    assert.ok(Math.abs(agent.curiosity - 0.55) < 1e-12);
+    assert.equal(emotions.curiosity, 0.4, "transitivity pulse changes only public curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "hypothesis transitivity candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.55) < 1e-12);
+    SDR.release(selected[0].sdr);
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("CognitionManager proven-hypothesis fallback writes one public-only curiosity pulse without interplay engine", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = { id: "n1", lbl: "photosynthesis", blf: 0.8, oIds: ["pivot"], sdr: SDR.simHash("photosynthesis") };
+  const n2 = { id: "n2", lbl: "chlorophyll", blf: 0.8, oIds: [], sdr: SDR.simHash("chlorophyll") };
+  const pivot = { id: "pivot", lbl: "plant biology", blf: 0.8, oIds: ["n1", "n2"], sdr: SDR.simHash("plant biology") };
+  n1.sdr.hybridSimilarity = () => 0.1;
+  n1.sdr.tversky = () => 0;
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.shifts = 0;
+  let premiseCount = 0;
+  agent.reasoning = {
+    logicEngine: {
+      deduce: () => "A proof was derived with certainty from the supplied premises.",
+      addPremise: () => { premiseCount += 1; },
+    },
+  };
+  const cognition = makeCognitionManager(agent);
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  try {
+    cognition._generateHypothesis();
+
+    assert.equal(premiseCount, 1);
+    assert.equal(agent.shifts, 1);
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
+    assert.equal(emotions.curiosity, 0.4, "proven-hypothesis pulse changes only public curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "proven hypothesis candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+async function runSelectedMetaReasoningTask(agent, selectedTaskType) {
+  const cognition = makeCognitionManager(agent);
+  const original = {
+    emotionUpdate: agent.emotions.update,
+    schedule: VM.schedule,
+    randomNext: RNG.next,
+    attentionAdjust: BitIntel.attention.adjustWindowSize,
+  };
+  let scheduled = null;
+
+  cognition._isExecutingTask = false;
+  cognition._lastTaskExecutionTime = Number.NEGATIVE_INFINITY;
+  cognition._lastGapScanTime = Number.POSITIVE_INFINITY;
+  cognition._lastPlasticityTime = Number.POSITIVE_INFINITY;
+  cognition._collectConflictState = () => ({ unresolvedCount: 0 });
+  cognition._computeConflictFloor = () => 0;
+  cognition._completeCognitiveTask = () => {};
+  cognition.metrics = { taskPerformance: new Map(), taskHistory: [], history: [] };
+  cognition.rl = {
+    evaluatePolicy: (_state, tasks) => {
+      assert.ok(tasks.some((task) => task.type === selectedTaskType));
+      return selectedTaskType;
+    },
+  };
+
+  agent.metaprocess.metrics = { novelty: 0.2, surprise: 0.1, coherence: 0.8 };
+  agent.emotions.update = () => ({
+    curiosity: agent.curiosity,
+    boredom: agent.boredom,
+    energy: agent.energy,
+  });
+  VM.schedule = (callback) => {
+    scheduled = Promise.resolve().then(callback);
+    return scheduled;
+  };
+  RNG.next = () => 1;
+  BitIntel.attention.adjustWindowSize = () => {};
+
+  try {
+    cognition.metaReasoning();
+    assert.ok(scheduled, selectedTaskType + ": metaReasoning must schedule its selected task");
+    await scheduled;
+    return cognition;
+  } finally {
+    agent.emotions.update = original.emotionUpdate;
+    VM.schedule = original.schedule;
+    RNG.next = original.randomNext;
+    BitIntel.attention.adjustWindowSize = original.attentionAdjust;
+  }
+}
+
+test("CognitionManager LEARN_SYNTAX applies public-only curiosity and boredom satiation writes", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.7, boredom: 0.8 });
+  const selector = new AutonomousThoughtSelector(agent);
+  agent.syntaxFlywheel = {
+    successfulReconstructions: 4,
+    async runSyntaxFlywheelCycle() {
+      this.successfulReconstructions += 1;
+    },
+  };
+
+  try {
+    await runSelectedMetaReasoningTask(agent, "LEARN_SYNTAX");
+
+    assert.ok(Math.abs(agent.curiosity - 0.55) < 1e-12);
+    assert.ok(Math.abs(agent.boredom - 0.4) < 1e-12);
+    assert.equal(emotions.curiosity, 0.7, "LEARN_SYNTAX must not mutate model curiosity");
+    assert.equal(emotions.boredom, 0.8, "LEARN_SYNTAX must not mutate model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 255);
+    assert.equal(agent.state, "ONLINE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "successful syntax task candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.55) < 1e-12);
+    SDR.release(selected[0].sdr);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+test("CognitionManager EXPLORE_AUTONOMIC applies its public-only pre-pulse before autonomic callback", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.5, boredom: 0.8 });
+  const selector = new AutonomousThoughtSelector(agent);
+  let autonomicSnapshot = null;
+  agent._autonomic = async () => {
+    autonomicSnapshot = {
+      curiosity: agent.curiosity,
+      boredom: agent.boredom,
+    };
+  };
+
+  try {
+    await runSelectedMetaReasoningTask(agent, "EXPLORE_AUTONOMIC");
+
+    assert.deepEqual(autonomicSnapshot, { curiosity: 0.8, boredom: 0.4 });
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0.4);
+    assert.equal(emotions.curiosity, 0.5, "EXPLORE_AUTONOMIC must not mutate model curiosity");
+    assert.equal(emotions.boredom, 0.8, "EXPLORE_AUTONOMIC must not mutate model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 255);
+    assert.equal(agent.state, "ONLINE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "explore autonomic candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager ponder latent-resonance bridge decays public curiosity only", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.8, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    batchPush: BitIntel.batcher.push,
+    cmsQueryHashes: BitIntel.cms.queryHashes,
+    attentionResonance: BitIntel.attention.resonance,
+    adaptiveDecay: Sys.adaptiveDecayEWA,
+    yield: Sys.yield,
+    randomNext: RNG.next,
+    vmStress: VM.stress,
+    vmLastFrameTime: VM.lastFrameTime,
+  };
+
+  const nodes = new Map();
+  for (let index = 0; index < 4; index += 1) {
+    const id = "ponder-node-" + index;
+    nodes.set(id, {
+      id,
+      lbl: ["photosynthesis", "chlorophyll", "stomata", "thylakoid"][index],
+      sdr: SDR.simHash("ponder concept " + index),
+      act: 0.5,
+      blf: 0.8,
+      oIds: [],
+      flags: 0,
+      cmsH1: index + 1,
+      cmsH2: index + 101,
+      ft: 100,
+      fp: 100,
+    });
+  }
+
+  agent.graph = {
+    nodes,
+    nodeIds: Array.from(nodes.keys()),
+    activeNodeSet: new Set(nodes.keys()),
+    hasNeighbor: () => true,
+    removeNode: () => {},
+  };
+  agent.ctxSDR = null; // skip inference paths; reach the bounded latent-resonance branch
+  agent.ctxWindow = [];
+  agent.coherence = 0.8;
+  agent.shifts = 0;
+  agent.trackSequence = () => {};
+  agent._extractInferenceRules = () => {};
+  const cognition = makeCognitionManager(agent);
+  cognition._ponderChunkCount = 1; // finish this single chunk without scheduling a continuation
+  cognition._isPondering = false;
+  cognition._ponderIterator = null;
+
+  let rngCall = 0;
+  BitIntel.batcher.push = (callback) => callback();
+  BitIntel.cms.queryHashes = () => 0;
+  BitIntel.attention.resonance = () => 0;
+  Sys.adaptiveDecayEWA = (value) => value;
+  Sys.yield = async () => {};
+  RNG.next = () => {
+    const phase = rngCall++ % 3;
+    return phase === 2 ? 1 : 0;
+  };
+  VM.stress = 0.9;
+  VM.lastFrameTime = performance.now() - 14;
+
+  try {
+    await cognition.ponder();
+
+    assert.ok(Math.abs(agent.curiosity - 0.78) < 1e-12);
+    assert.equal(emotions.curiosity, 0.8, "ponder decay must not mutate model curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(cognition._isPondering, false);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "ponder latent bridge candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.78) < 1e-12);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.batcher.push = original.batchPush;
+    BitIntel.cms.queryHashes = original.cmsQueryHashes;
+    BitIntel.attention.resonance = original.attentionResonance;
+    Sys.adaptiveDecayEWA = original.adaptiveDecay;
+    Sys.yield = original.yield;
+    RNG.next = original.randomNext;
+    VM.stress = original.vmStress;
+    VM.lastFrameTime = original.vmLastFrameTime;
+    for (const node of nodes.values()) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager async hypothesis proposal distinguishes consensus, no-consensus and rejection", async () => {
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    deductor: BitIntel.deductor,
+    dmn: BitIntel.dmn,
+    sdm: BitIntel.sdm,
+    appendScratchpad: ThoughtLogger.appendScratchpad,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  BitIntel.deductor = null;
+  BitIntel.dmn = null;
+  BitIntel.sdm = null;
+  ThoughtLogger.appendScratchpad = async () => {};
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  const scenarios = [
+    {
+      name: "consensus",
+      proposal: async () => ({ consensusReached: true, confidence: 0.88, sdr: null }),
+      expectedCuriosity: 0.5,
+      expectedPremises: 1,
+      expectedCommits: 1,
+      expectedReleases: 0,
+    },
+    {
+      name: "no-consensus",
+      proposal: async () => ({ consensusReached: false, confidence: 0.31, sdr: null }),
+      expectedCuriosity: 0.4,
+      expectedPremises: 0,
+      expectedCommits: 1,
+      expectedReleases: 0,
+    },
+    {
+      name: "rejected-proposal",
+      proposal: async () => { throw new Error("deterministic peer-review transport rejection"); },
+      expectedCuriosity: 0.45,
+      expectedPremises: 1,
+      expectedCommits: 0,
+      expectedReleases: 1,
+    },
+  ];
+
+  try {
+    for (const scenario of scenarios) {
+      const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const selector = new AutonomousThoughtSelector(agent);
+      const n1 = {
+        id: "n1",
+        lbl: "photosynthesis",
+        blf: 0.8,
+        oIds: ["pivot"],
+        sdr: SDR.simHash("photosynthesis"),
+      };
+      const n2 = {
+        id: "n2",
+        lbl: "chlorophyll",
+        blf: 0.8,
+        oIds: [],
+        sdr: SDR.simHash("chlorophyll"),
+      };
+      const pivot = {
+        id: "pivot",
+        lbl: "plant biology",
+        blf: 0.8,
+        oIds: ["n1", "n2"],
+        sdr: SDR.simHash("plant biology"),
+      };
+      n1.sdr.hybridSimilarity = () => 0.1;
+      n1.sdr.tversky = () => 0;
+
+      agent.graph.nodes.set(n1.id, n1);
+      agent.graph.nodes.set(n2.id, n2);
+      agent.graph.nodes.set(pivot.id, pivot);
+      agent.graph.activeNodeSet = new Set([n1.id]);
+      agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+      agent.shifts = 0;
+      agent.workingMemory = null;
+      agent.globalWorkspace = null;
+
+      let premiseCount = 0;
+      agent.reasoning = {
+        logicEngine: {
+          deduce: () => "A proof was derived with certainty from the supplied premises.",
+          addPremise: () => { premiseCount += 1; },
+        },
+      };
+
+      let commitCount = 0;
+      let releaseCount = 0;
+      const cognition = makeCognitionManager(agent);
+      cognition.interplayEngine = {
+        proposeThought: () => scenario.proposal(),
+      };
+      cognition.hypothesisProposalGate = {
+        reserve: () => ({
+          allowed: true,
+          reservation: { key: scenario.name, token: 1, tracked: true },
+        }),
+        commit: () => { commitCount += 1; return true; },
+        release: () => { releaseCount += 1; return true; },
+      };
+
+      try {
+        cognition._generateHypothesis();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        assert.equal(premiseCount, scenario.expectedPremises, scenario.name + ": premise count");
+        assert.equal(agent.shifts, scenario.expectedPremises, scenario.name + ": shift count");
+        assert.equal(commitCount, scenario.expectedCommits, scenario.name + ": proposal commit count");
+        assert.equal(releaseCount, scenario.expectedReleases, scenario.name + ": proposal release count");
+        assert.ok(
+          Math.abs(agent.curiosity - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": curiosity value",
+        );
+        assert.equal(emotions.curiosity, 0.4, scenario.name + ": proposal path must not mutate model curiosity");
+        assert.equal(emotions.boredom, 0.25, scenario.name + ": proposal path must not mutate model boredom");
+        assert.equal(Math.abs(agent.curiosity - 0.4) < 1e-12, Math.abs(scenario.expectedCuriosity - 0.4) < 1e-12, scenario.name + ": public/model divergence must match whether a public pulse occurred");
+        assert.equal(agent.boredom, 0.25);
+
+        const selected = selector.evaluateCandidateInquiries(
+          [{ seed: scenario.name + " async proposal selector candidate" }],
+          { b: new Uint32Array(8) },
+        );
+        assert.ok(
+          Math.abs(selected[0].curiosityDrive - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": selector must consume the asynchronous final drive value",
+        );
+        SDR.release(selected[0].sdr);
+      } finally {
+        for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+        selector.destroy();
+        emotions.destroy();
+      }
+    }
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    BitIntel.deductor = original.deductor;
+    BitIntel.dmn = original.dmn;
+    BitIntel.sdm = original.sdm;
+    ThoughtLogger.appendScratchpad = original.appendScratchpad;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+  }
+});
+
+
+test("CognitionManager analogy may pulse curiosity but an unproven hypothesis goal does not", () => {
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  const scenarios = [
+    {
+      name: "analogy",
+      secondDeduction: "Photosynthesis is analogous to chlorophyll.",
+      expectedCuriosity: 0.45,
+      expectedGoals: 0,
+    },
+    {
+      name: "unproven-hypothesis",
+      secondDeduction: "Cannot deduce",
+      expectedCuriosity: 0.4,
+      expectedGoals: 1,
+    },
+  ];
+
+  try {
+    for (const scenario of scenarios) {
+      const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const selector = new AutonomousThoughtSelector(agent);
+      const n1 = {
+        id: "n1",
+        lbl: "photosynthesis",
+        blf: 0.8,
+        oIds: ["pivot"],
+        sdr: SDR.simHash("photosynthesis"),
+      };
+      const n2 = {
+        id: "n2",
+        lbl: "chlorophyll",
+        blf: 0.8,
+        oIds: [],
+        sdr: SDR.simHash("chlorophyll"),
+      };
+      const pivot = {
+        id: "pivot",
+        lbl: "plant biology",
+        blf: 0.8,
+        oIds: ["n1", "n2"],
+        sdr: SDR.simHash("plant biology"),
+      };
+      n1.sdr.hybridSimilarity = () => 0.1;
+      n1.sdr.tversky = () => 0;
+      agent.graph.nodes.set(n1.id, n1);
+      agent.graph.nodes.set(n2.id, n2);
+      agent.graph.nodes.set(pivot.id, pivot);
+      agent.graph.activeNodeSet = new Set([n1.id]);
+      agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+
+      let deductionCalls = 0;
+      let empiricalGoals = 0;
+      agent.reasoning = {
+        logicEngine: {
+          deduce: () => {
+            deductionCalls += 1;
+            return deductionCalls === 1 ? "Cannot deduce" : scenario.secondDeduction;
+          },
+          addPremise: () => {},
+        },
+      };
+      agent.metaprocess.goalManager = {
+        getCurrentGoal: () => null,
+        addGoal: (description, priority, ...rest) => {
+          assert.ok(description.startsWith("Empirically test hypothesis:"));
+          assert.equal(priority, 0.65);
+          empiricalGoals += 1;
+          return "empirical-goal-id";
+        },
+      };
+      agent.actionStream = {};
+
+      try {
+        makeCognitionManager(agent)._generateHypothesis();
+
+        assert.equal(deductionCalls, 2, scenario.name + ": expected initial proof and analogy probes");
+        assert.equal(empiricalGoals, scenario.expectedGoals, scenario.name + ": empirical goal count");
+        assert.ok(
+          Math.abs(agent.curiosity - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": drive change",
+        );
+        assert.equal(emotions.curiosity, 0.4, scenario.name + ": analogy/hypothesis path must not mutate model curiosity");
+        assert.equal(emotions.boredom, 0.25, scenario.name + ": analogy/hypothesis path must not mutate model boredom");
+        assert.equal(Math.abs(agent.curiosity - 0.4) < 1e-12, Math.abs(scenario.expectedCuriosity - 0.4) < 1e-12, scenario.name + ": public/model divergence must match whether a public pulse occurred");
+        assert.equal(agent.boredom, 0.25);
+
+        const selected = selector.evaluateCandidateInquiries(
+          [{ seed: scenario.name + " hypothesis outcome selector candidate" }],
+          { b: new Uint32Array(8) },
+        );
+        assert.ok(
+          Math.abs(selected[0].curiosityDrive - scenario.expectedCuriosity) < 1e-12,
+          scenario.name + ": selector must consume final drive value",
+        );
+        SDR.release(selected[0].sdr);
+      } finally {
+        for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+        selector.destroy();
+        emotions.destroy();
+      }
+    }
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+  }
+});
+
+
+test("PersistenceManager clearState resets public drives but leaves emotional-model drives unchanged", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    bitIntelClear: BitIntel.clear,
+    toolForgeInit: ToolForge.init,
+    dbClear: DB.clear,
+    mathSeedNumbers: MathEngine.seedNumbers,
+    compassionSeed: CompassionEngine.seedCompassion,
+  };
+  const originalToolEntries = Array.from(ToolForge.registry.entries());
+
+  agent.graph = {
+    nodes: new Map([["stale", { id: "stale" }]]),
+    dirtySet: new Set(["stale"]),
+    persistenceDirtySet: new Set(["stale"]),
+    persistenceDeleteSet: new Set(["deleted"]),
+    dirtyLSH: true,
+    clearNodes() { this.nodes.clear(); },
+  };
+  agent.hierarchical = { sentenceBuffer: ["stale"], wordBuffer: ["stale"] };
+  agent.optimizer = {
+    history: [1, 2, 3],
+    lastAction: "OLD",
+    lastStress: 0.9,
+  };
+  agent.metaprocess.goalManager = {
+    goals: [{ desc: "stale goal" }],
+    taskQueue: [{ tool: "stale" }],
+    getCurrentGoal: () => null,
+  };
+  agent.semanticDataLoader = { forceReload: async () => {} };
+
+  BitIntel.clear = () => {};
+  ToolForge.init = () => {};
+  ToolForge.registry.clear();
+  DB.clear = async () => {};
+  MathEngine.seedNumbers = () => {};
+  CompassionEngine.seedCompassion = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.clearState();
+
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0);
+    assert.equal(emotions.curiosity, 0.23, "clearState resets public curiosity but not model curiosity");
+    assert.equal(emotions.boredom, 0.87, "clearState resets public boredom but not model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(emotions.state.b[4], 511);
+    assert.equal(agent.coherence, 0.5);
+    assert.equal(agent.entropy, 0);
+    assert.equal(agent.generation, 1);
+    assert.equal(agent.mutations, 0);
+    assert.equal(agent.graph.nodes.size, 0);
+    assert.equal(agent.graph.dirtySet.size, 0);
+    assert.equal(agent.metaprocess.goalManager.goals.length, 0);
+    assert.equal(agent.metaprocess.goalManager.taskQueue.length, 0);
+    assert.deepEqual(agent.hierarchical.sentenceBuffer, []);
+    assert.deepEqual(agent.hierarchical.wordBuffer, []);
+    assert.deepEqual(agent.optimizer.history, []);
+    assert.equal(agent.optimizer.lastAction, "STABLE");
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "cleared state selector candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.clear = original.bitIntelClear;
+    ToolForge.init = original.toolForgeInit;
+    DB.clear = original.dbClear;
+    MathEngine.seedNumbers = original.mathSeedNumbers;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    ToolForge.registry.clear();
+    for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
+    if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("DriveEngine maintains a distinct intrinsic curiosity field from the affective scalar", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  agent.metaprocess.metrics = { novelty: 0.1, entropy: 0.9 };
+  const driveEngine = new DriveEngine(agent);
+  agent.drives = driveEngine;
+  const initialIntrinsicCuriosity = driveEngine.drives.curiosity;
+
+  try {
+    driveEngine.update();
+
+    assert.notEqual(driveEngine.drives.curiosity, initialIntrinsicCuriosity);
+    assert.equal(agent.curiosity, 0.4);
+    assert.equal(emotions.curiosity, 0.4);
+    assert.equal(agent.boredom, 0.25);
+
+    // Intrinsic goal generation consumes the independent DriveEngine value,
+    // while the actual inquiry selector consumes the affective AgentCore value.
+    driveEngine.drives.curiosity = 0.95;
+    const goal = driveEngine.generateIntrinsicGoal();
+    assert.equal(goal.drive, "curiosity");
+    assert.ok(goal.priority >= 0.95);
+    assert.equal(agent.curiosity, 0.4);
+    assert.equal(emotions.curiosity, 0.4);
+
+    const selected = new AutonomousThoughtSelector(agent);
+    const candidate = selected.evaluateCandidateInquiries(
+      [{ seed: "separate intrinsic and affective curiosity candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(candidate[0].curiosityDrive, 0.4);
+    SDR.release(candidate[0].sdr);
+    selected.destroy();
+  } finally {
+    driveEngine.destroy();
+    emotions.destroy();
+  }
+});
+
+test("PersistenceManager clearState leaves emotional-model and intrinsic drive stores intact", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const driveEngine = new DriveEngine(agent);
+  agent.drives = driveEngine;
+  Object.assign(driveEngine.drives, {
+    curiosity: 0.93,
+    social: 0.77,
+    preservation: 0.88,
+    order: 0.66,
+  });
+  driveEngine.pid.curiosity.integral = 0.73;
+  driveEngine.history.push({ curiosity: 0.93, timestamp: 123 });
+
+  const original = {
+    bitIntelClear: BitIntel.clear,
+    toolForgeInit: ToolForge.init,
+    dbClear: DB.clear,
+    mathSeedNumbers: MathEngine.seedNumbers,
+    compassionSeed: CompassionEngine.seedCompassion,
+  };
+  const originalToolEntries = Array.from(ToolForge.registry.entries());
+
+  agent.graph = {
+    nodes: new Map([["stale", { id: "stale" }]]),
+    dirtySet: new Set(["stale"]),
+    persistenceDirtySet: new Set(["stale"]),
+    persistenceDeleteSet: new Set(["deleted"]),
+    dirtyLSH: true,
+    clearNodes() { this.nodes.clear(); },
+  };
+  agent.hierarchical = { sentenceBuffer: ["stale"], wordBuffer: ["stale"] };
+  agent.optimizer = {
+    history: [1, 2, 3],
+    lastAction: "OLD",
+    lastStress: 0.9,
+  };
+  agent.metaprocess.goalManager = {
+    goals: [{ desc: "stale goal" }],
+    taskQueue: [{ tool: "stale" }],
+    getCurrentGoal: () => null,
+  };
+  agent.semanticDataLoader = { forceReload: async () => {} };
+
+  BitIntel.clear = () => {};
+  ToolForge.init = () => {};
+  ToolForge.registry.clear();
+  DB.clear = async () => {};
+  MathEngine.seedNumbers = () => {};
+  CompassionEngine.seedCompassion = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.clearState();
+
+    // The affective state is reset, but intrinsic motivation state survives.
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0);
+    assert.equal(emotions.curiosity, 0.23, "clearState must not reset model curiosity");
+    assert.equal(emotions.boredom, 0.87, "clearState must not reset model boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.notEqual(agent.boredom, emotions.boredom);
+    assert.equal(driveEngine.drives.curiosity, 0.93);
+    assert.equal(driveEngine.drives.social, 0.77);
+    assert.equal(driveEngine.drives.preservation, 0.88);
+    assert.equal(driveEngine.drives.order, 0.66);
+    assert.equal(driveEngine.pid.curiosity.integral, 0.73);
+    assert.equal(driveEngine.history.length, 1);
+
+    // Goal generation still sees the pre-clear intrinsic curiosity.
+    const goal = driveEngine.generateIntrinsicGoal();
+    assert.equal(goal.drive, "curiosity");
+    assert.equal(goal.priority, 0.93);
+
+    // The ordinary inquiry selector sees the fresh affective curiosity instead.
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "post clear intrinsic versus affective curiosity" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.8);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.clear = original.bitIntelClear;
+    ToolForge.init = original.toolForgeInit;
+    DB.clear = original.dbClear;
+    MathEngine.seedNumbers = original.mathSeedNumbers;
+    CompassionEngine.seedCompassion = original.compassionSeed;
+    ToolForge.registry.clear();
+    for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
+    if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
+    selector.destroy();
+    driveEngine.destroy();
+    emotions.destroy();
+  }
+});
