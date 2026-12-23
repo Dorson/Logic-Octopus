@@ -149,6 +149,22 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET: Object.freeze({
+    drive: "boredom",
+    source: "CognitionManager.sleep.light-rest",
+    operation: "set",
+    value: 0,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_DEEP_SLEEP_BOREDOM_RESET: Object.freeze({
+    drive: "boredom",
+    source: "CognitionManager.sleep.deep-sleep-finally",
+    operation: "set",
+    value: 0,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
