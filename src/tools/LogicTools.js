@@ -111,7 +111,7 @@ export function registerLogicTools(forge) {
         "- Explanation: " + (res?.explanation || "No explanation supplied.")
       ].join("\n");
     },
-    "Read-only exploratory confounder-hypothesis ranking based on semantic similarity and existing graph structure. Results are unverified and the score is not a causal effect or probability. It does not perform an intervention or measure an external outcome. It does not independently validate real-world causal truth, mutate causal graph edges, or revise World Models.",
+    "Read-only exploratory confounder-hypothesis ranking based on semantic similarity and existing graph structure. Results are unverified and the score is not a causal effect or probability. It does not perform an intervention. It does not measure an external outcome. It does not independently validate real-world causal truth, mutate causal graph edges, or revise World Models.",
     [
       { name: "treatment", type: "string", desc: "The proposed treatment or cause." },
       { name: "outcome", type: "string", desc: "The observed outcome." },
