@@ -42,7 +42,7 @@ import { VFS } from "../vfs.js";
 import { bus } from "../bus.js";
 import { MetaprocessController } from "../cognition/MetaprocessManager.js";
 import { BitwiseEmotionalModel } from "../cognition/BitwiseEmotionalModel.js";
-import { installOperationalDriveController } from "../cognition/OperationalDriveController.js";
+import { createOperationalDriveController, installOperationalDriveAccessor } from "../cognition/OperationalDriveController.js";
 import { DialogueManager } from "../cognition/DialogueManager.js";
 import { AnalogyEngine } from "../cognition/AnalogyEngine.js";
 import { Autobiographer } from "../cognition/Autobiographer.js";
@@ -212,7 +212,7 @@ const userTaskStateByAgent = new WeakMap();
 
 export class AgentCore {
   constructor() {
-    installOperationalDriveController(this);
+    createOperationalDriveController(this);
     const userTaskIngressAuthority = Object.freeze(Object.create(null));
     this.userTaskLedger = new UserTaskLedger(userTaskIngressAuthority);
     userTaskStateByAgent.set(this, {
@@ -682,9 +682,11 @@ export class AgentCore {
     this.ctxWindow = [];
     this.ctxSDR = SDR.acquire();
     this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_CURIOSITY");
+    installOperationalDriveAccessor(this, "curiosity");
     this.coherence = 0.5;
     this.preservation = 0;
     this.operationalDriveController.apply("AGENTCORE_CONSTRUCTOR_BOREDOM");
+    installOperationalDriveAccessor(this, "boredom");
     // Keep passive sensory telemetry bounded and prevent overlapping sweeps.
     this._sensorySweepInFlight = false;
     this._lastSensorySweepAt = 0;
