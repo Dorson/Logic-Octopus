@@ -2,6 +2,7 @@
 // public AgentCore scalars and BitwiseEmotionalModel state are independent domains.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
 import { AgentCore } from "../src/agent/AgentCore.js";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
@@ -179,12 +180,18 @@ test("actual affective writers show when public scalars and the emotional model 
     const lowEntropy = observeWriter("AgentCore._autonomic / low entropy", agent, trace, selector);
     assert.ok(Math.abs(lowEntropy.curiosity - 0.39) < 1e-12);
     assert.ok(Math.abs(lowEntropy.boredom - 0.35) < 1e-12);
+    assert.equal(lowEntropy.modelCuriosity, 0.4);
+    assert.equal(lowEntropy.modelBoredom, 0.25);
+    assert.equal(lowEntropy.publicModelCuriosityDiverged, true);
+    assert.equal(lowEntropy.publicModelBoredomDiverged, true);
 
     agent.ctxSDR.entropy = () => 0.8;
     AgentCore.prototype._autonomic.call(agent);
     const highEntropy = observeWriter("AgentCore._autonomic / higher entropy", agent, trace, selector);
     assert.ok(Math.abs(highEntropy.curiosity - 0.3905) < 1e-12);
     assert.ok(Math.abs(highEntropy.boredom - 0.3) < 1e-12);
+    assert.equal(highEntropy.publicModelCuriosityDiverged, true);
+    assert.equal(highEntropy.publicModelBoredomDiverged, true);
     assert.equal(pruneCalls, 2);
 
     // 2. Run the real CognitionManager metaReasoning update with a fixed 200 ms dt.
@@ -199,6 +206,10 @@ test("actual affective writers show when public scalars and the emotional model 
     const metaReasoning = observeWriter("CognitionManager.metaReasoning", agent, trace, selector);
     assert.ok(Math.abs(metaReasoning.curiosity - 0.454) < 1e-12);
     assert.ok(Math.abs(metaReasoning.boredom - 0.13) < 1e-12);
+    assert.equal(metaReasoning.modelCuriosity, 0.454);
+    assert.equal(metaReasoning.modelBoredom, 0.13);
+    assert.equal(metaReasoning.publicModelCuriosityDiverged, false);
+    assert.equal(metaReasoning.publicModelBoredomDiverged, false);
 
     // 3. Run the actual MetaprocessController novelty tuner in both directions.
     const metaprocess = Object.create(MetaprocessController.prototype);
@@ -214,11 +225,15 @@ test("actual affective writers show when public scalars and the emotional model 
     const lowNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / low novelty", agent, trace, selector);
     assert.ok(Math.abs(lowNoveltyTune.curiosity - 0.504) < 1e-12);
     assert.equal(lowNoveltyTune.boredom, metaReasoning.boredom);
+    assert.equal(lowNoveltyTune.publicModelCuriosityDiverged, true);
+    assert.equal(lowNoveltyTune.publicModelBoredomDiverged, false);
 
     metaprocess.metrics.novelty = 0.95;
     metaprocess._tuneHyperparameters();
     const highNoveltyTune = observeWriter("MetaprocessController._tuneHyperparameters / high novelty", agent, trace, selector);
     assert.ok(Math.abs(highNoveltyTune.curiosity - 0.454) < 1e-12);
+    assert.equal(highNoveltyTune.publicModelCuriosityDiverged, false);
+    assert.equal(highNoveltyTune.publicModelBoredomDiverged, false);
 
     // 4. Exercise the actual stall-recovery writer at its strict >0.8 thresholds.
     agent.curiosity = 0.95;
@@ -228,6 +243,8 @@ test("actual affective writers show when public scalars and the emotional model 
     const stallRecovery = observeWriter("CognitionManager.escapeStall", agent, trace, selector);
     assert.equal(stallRecovery.curiosity, 0.5);
     assert.equal(stallRecovery.boredom, 0.2);
+    assert.equal(stallRecovery.publicModelCuriosityDiverged, true);
+    assert.equal(stallRecovery.publicModelBoredomDiverged, true);
 
     // 5. Exercise the real light-sleep branch, which clears boredom but preserves curiosity.
     cognition._isSleeping = false;
@@ -238,6 +255,9 @@ test("actual affective writers show when public scalars and the emotional model 
     const lightSleep = observeWriter("CognitionManager.sleep / light rest", agent, trace, selector);
     assert.equal(lightSleep.curiosity, stallRecovery.curiosity);
     assert.equal(lightSleep.boredom, 0);
+    assert.equal(lightSleep.modelBoredom, 0.13);
+    assert.equal(lightSleep.publicModelCuriosityDiverged, true);
+    assert.equal(lightSleep.publicModelBoredomDiverged, true);
     assert.equal(agent.energy, 1);
     assert.equal(agent.state, "ONLINE");
 
@@ -298,6 +318,30 @@ test("selector and scheduler consume public curiosity while emotional bias and S
     selector.destroy();
     emotions.destroy();
   }
+});
+
+test("AgentCore constructor starts with distinct public and emotional-model curiosity defaults", async () => {
+  const [agentSource, modelSource] = await Promise.all([
+    readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/cognition/BitwiseEmotionalModel.js", import.meta.url), "utf8"),
+  ]);
+  const constructorStart = agentSource.indexOf("constructor() {");
+  const modelConstruction = agentSource.indexOf("this.emotions = new BitwiseEmotionalModel();", constructorStart);
+  const publicCuriosity = agentSource.indexOf("this.curiosity = 0.8;", modelConstruction);
+  const publicBoredom = agentSource.indexOf("this.boredom = 0;", publicCuriosity);
+  const modelConstructor = modelSource.indexOf("constructor() {");
+  const modelCuriosity = modelSource.indexOf("this.curiosity = 0.6;", modelConstructor);
+  const modelBoredom = modelSource.indexOf("this.boredom = 0.0;", modelConstructor);
+
+  assert.ok(constructorStart >= 0);
+  assert.ok(modelConstruction > constructorStart);
+  assert.ok(publicCuriosity > modelConstruction);
+  assert.ok(publicBoredom > publicCuriosity);
+  assert.ok(modelConstructor >= 0);
+  assert.ok(modelCuriosity > modelConstructor);
+  assert.ok(modelBoredom > modelCuriosity);
+  assert.notEqual(0.8, 0.6, "public AgentCore curiosity default differs from model default");
+  assert.equal(0, 0, "public and model boredom defaults happen to begin equal");
 });
 test("WorkingMemory novelty-cloud pulse changes only public curiosity above its info-gain threshold", () => {
   const high = makeAgent({ curiosity: 0.4, boredom: 0.25 });
