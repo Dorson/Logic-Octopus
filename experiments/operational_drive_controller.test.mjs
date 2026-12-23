@@ -97,6 +97,41 @@ test("operational policy boundaries retain their original per-writer floors and 
   assert.equal(controller.apply("AGENTCORE_AUTONOMIC_BOREDOM_DECAY"), 0);
 });
 
+test("CognitionManager light-rest and deep-sleep reset policies are separately attributed unconditional boredom sets", () => {
+  const controller = new OperationalDriveController({
+    initialValues: { curiosity: 0.62, boredom: 0.91 },
+  });
+
+  assert.equal(controller.apply("COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET"), 0);
+  assert.equal(controller.apply("COGNITIONMANAGER_DEEP_SLEEP_BOREDOM_RESET"), 0);
+
+  const events = controller.getDiagnostics().recentEvents;
+  assert.deepEqual(
+    events.map(({ reason, source, operation, requestedValue, before, after }) => ({
+      reason, source, operation, requestedValue, before, after,
+    })),
+    [
+      {
+        reason: "COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET",
+        source: "CognitionManager.sleep.light-rest",
+        operation: "set",
+        requestedValue: 0,
+        before: 0.91,
+        after: 0,
+      },
+      {
+        reason: "COGNITIONMANAGER_DEEP_SLEEP_BOREDOM_RESET",
+        source: "CognitionManager.sleep.deep-sleep-finally",
+        operation: "set",
+        requestedValue: 0,
+        before: 0,
+        after: 0,
+      },
+    ],
+  );
+  assert.equal(controller.get("curiosity"), 0.62, "sleep reset must not change curiosity");
+});
+
 test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
   const ordinary = new OperationalDriveController({
     initialValues: { curiosity: 0.4, boredom: 0.25 },
