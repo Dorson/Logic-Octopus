@@ -245,7 +245,7 @@ export class OperationalDriveController {
  * Installs enumerable public scalar accessors while keeping controller
  * internals non-enumerable. Existing own scalar values are preserved.
  */
-export function installOperationalDriveController(agent, options = {}) {
+export function createOperationalDriveController(agent, options = {}) {
   if (!agent || typeof agent !== "object") {
     throw new TypeError("An agent object is required");
   }
@@ -266,26 +266,46 @@ export function installOperationalDriveController(agent, options = {}) {
     ...options,
     initialValues,
   });
-
   Object.defineProperty(agent, "operationalDriveController", {
     value: controller,
     enumerable: false,
     configurable: false,
     writable: false,
   });
+  return controller;
+}
 
-  for (const drive of DRIVE_NAMES) {
-    Object.defineProperty(agent, drive, {
-      enumerable: true,
-      configurable: false,
-      get() {
-        return controller.get(drive);
-      },
-      set(value) {
-        controller.recordLegacyAssignment(drive, value);
-      },
-    });
+export function installOperationalDriveAccessor(agent, drive) {
+  if (!agent || typeof agent !== "object") {
+    throw new TypeError("An agent object is required");
+  }
+  if (!isDriveName(drive)) {
+    throw new RangeError("Unknown operational drive: " + String(drive));
+  }
+  const controller = agent.operationalDriveController;
+  if (!(controller instanceof OperationalDriveController)) {
+    throw new Error("OperationalDriveController must be created before installing accessors");
   }
 
+  const descriptor = Object.getOwnPropertyDescriptor(agent, drive);
+  if (descriptor && descriptor.configurable === false) {
+    throw new TypeError("Cannot install operational drive accessor over non-configurable " + drive);
+  }
+  Object.defineProperty(agent, drive, {
+    enumerable: true,
+    configurable: false,
+    get() {
+      return controller.get(drive);
+    },
+    set(value) {
+      controller.recordLegacyAssignment(drive, value);
+    },
+  });
+  return controller.get(drive);
+}
+
+export function installOperationalDriveController(agent, options = {}) {
+  const controller = createOperationalDriveController(agent, options);
+  for (const drive of DRIVE_NAMES) installOperationalDriveAccessor(agent, drive);
   return controller;
 }
