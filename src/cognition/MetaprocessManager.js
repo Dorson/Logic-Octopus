@@ -2018,19 +2018,30 @@ export class MetaprocessController {
     let msg = "Self-Tuning: ";
     let changed = false;
 
-    // Adjust curiosity based on novelty
+    // Adjust operational curiosity based on novelty. The controller policies
+    // preserve the legacy (curiosity || 0.5) calculation base when the scalar
+    // is falsy, while keeping affective curiosity separate for learning rate.
+    const driveController = this.agent.operationalDriveController;
     if (this.metrics.novelty < this.thresholds.noveltyLow) {
-      this.agent.curiosity = Math.min(
-        1.0,
-        (this.agent.curiosity || 0.5) + 0.05,
-      );
+      if (typeof driveController?.apply === "function") {
+        driveController.apply("METAPROCESS_TUNE_CURIOSITY_LOW_NOVELTY");
+      } else {
+        this.agent.curiosity = Math.min(
+          1.0,
+          (this.agent.curiosity || 0.5) + 0.05,
+        );
+      }
       msg += `Increased curiosity to ${(this.agent.curiosity || 0).toFixed(2)} due to low novelty. `;
       changed = true;
     } else if (this.metrics.novelty > this.thresholds.noveltyHigh) {
-      this.agent.curiosity = Math.max(
-        0.1,
-        (this.agent.curiosity || 0.5) - 0.05,
-      );
+      if (typeof driveController?.apply === "function") {
+        driveController.apply("METAPROCESS_TUNE_CURIOSITY_HIGH_NOVELTY");
+      } else {
+        this.agent.curiosity = Math.max(
+          0.1,
+          (this.agent.curiosity || 0.5) - 0.05,
+        );
+      }
       msg += `Decreased curiosity to ${(this.agent.curiosity || 0).toFixed(2)} due to high novelty. `;
       changed = true;
     }
