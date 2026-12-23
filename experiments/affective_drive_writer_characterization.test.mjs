@@ -306,6 +306,9 @@ test("CognitionManager light-rest and deep-sleep finally resets are source-owned
     handleError: ErrorHandler.handleError,
   };
   const errorRecords = [];
+  let light;
+  let deep;
+  let failed;
   let deepReplayCalls = 0;
   let rebuildCalls = 0;
   let profilerEndCalls = 0;
@@ -348,7 +351,7 @@ test("CognitionManager light-rest and deep-sleep finally resets are source-owned
     };
 
     // Light rest: preserve the existing no-consolidation branch and source attribution.
-    const light = makeSleepFixture({ boredom: 0.88, modelBoredom: 0.22 });
+    light = makeSleepFixture({ boredom: 0.88, modelBoredom: 0.22 });
     light.cognition.lastDeepConsolidationTime = Date.now();
     light.agent.energy = 0.3;
     light.agent.state = "RESTING";
@@ -378,7 +381,7 @@ test("CognitionManager light-rest and deep-sleep finally resets are source-owned
 
     // Deep sleep success: the reset remains in the finally block after all
     // consolidation, replay, reindexing and topology phases have completed.
-    const deep = makeSleepFixture({ boredom: 0.93, modelBoredom: 0.31 });
+    deep = makeSleepFixture({ boredom: 0.93, modelBoredom: 0.31 });
     deep.cognition.lastDeepConsolidationTime = 0;
     deep.agent.energy = 0.25;
     deep.agent.state = "SLEEPING";
@@ -412,7 +415,7 @@ test("CognitionManager light-rest and deep-sleep finally resets are source-owned
 
     // Deep sleep failure: the catch records the failure, but finally must
     // still reset boredom and restore energy/state for a controller-free agent.
-    const failed = makeSleepFixture({ boredom: 0.97, modelBoredom: 0.18, controller: false });
+    failed = makeSleepFixture({ boredom: 0.97, modelBoredom: 0.18, controller: false });
     failed.cognition.lastDeepConsolidationTime = 0;
     failed.agent.energy = 0.1;
     failed.agent.state = "SLEEPING";
