@@ -523,6 +523,7 @@ function captureLearnSyntaxTask({
   successIncrement = 1,
   includeSyntaxFlywheel = true,
   useController = true,
+  selectedTaskType = "LEARN_SYNTAX",
 } = {}) {
   let emotionalUpdateCalls = 0;
   let selectedTask = null;
@@ -583,8 +584,8 @@ function captureLearnSyntaxTask({
     metrics: { taskPerformance: new Map(), history: [] },
     rl: {
       evaluatePolicy(_state, tasks) {
-        selectedTask = tasks.find((task) => task.type === "LEARN_SYNTAX") || null;
-        return "LEARN_SYNTAX";
+        selectedTask = tasks.find((task) => task.type === selectedTaskType) || null;
+        return selectedTaskType;
       },
     },
   });
@@ -725,6 +726,132 @@ test("LEARN_SYNTAX keeps the bounded plain-agent fallback for controller-free te
 
   assert.deepEqual(result, { hasProducedOutput: true });
   assert.ok(Math.abs(fixture.agent.curiosity - 0.45) < 1e-12);
+  assert.ok(Math.abs(fixture.agent.boredom - 0.3) < 1e-12);
+  assert.equal(fixture.agent.state, "ONLINE");
+});
+
+
+test("EXPLORE_AUTONOMIC applies typed pulses then runs the real AgentCore autonomic transition", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    selectedTaskType: "EXPLORE_AUTONOMIC",
+  });
+  assert.equal(fixture.task?.type, "EXPLORE_AUTONOMIC");
+  assert.equal(fixture.agent.curiosity, 0.6);
+  assert.equal(fixture.agent.boredom, 0.7);
+
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = 0.55;
+  emotions.boredom = 0.45;
+  emotions._encodeSomaticSDR(0);
+  const emotionalSnapshot = {
+    curiosity: emotions.curiosity,
+    boredom: emotions.boredom,
+    somatic: Array.from(emotions.state.b),
+  };
+  fixture.agent.emotions = emotions;
+  fixture.agent.ctxSDR = { entropy: () => 0.1 };
+  fixture.agent._lastSensorySweepAt = Date.now();
+  fixture.agent._sensorySweepInFlight = false;
+  fixture.agent.swarm = { hasActivePeers: () => false };
+  fixture.agent.reasoning = null;
+  let autonomicCalls = 0;
+  let stateAtAutonomic = null;
+  let drivesAtAutonomic = null;
+  fixture.agent._autonomic = function () {
+    autonomicCalls += 1;
+    stateAtAutonomic = this.state;
+    drivesAtAutonomic = { curiosity: this.curiosity, boredom: this.boredom };
+    return AgentCore.prototype._autonomic.call(this);
+  };
+
+  const originalPrune = autobiographicalMemory.prune;
+  const originalRandomNext = RNG.next;
+  autobiographicalMemory.prune = () => {};
+  RNG.next = () => 1;
+
+  try {
+    const result = await fixture.task.action();
+
+    assert.deepEqual(result, { homeostatic: true });
+    assert.equal(autonomicCalls, 1, "the explore task must invoke AgentCore._autonomic exactly once");
+    assert.equal(stateAtAutonomic, "EXPLORING");
+    assert.deepEqual(drivesAtAutonomic, { curiosity: 0.9, boredom: 0.3 });
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.865) < 1e-12);
+    assert.ok(Math.abs(fixture.agent.boredom - 0.4) < 1e-12);
+    assert.equal(fixture.agent.state, "ONLINE");
+
+    assert.equal(emotions.curiosity, emotionalSnapshot.curiosity);
+    assert.equal(emotions.boredom, emotionalSnapshot.boredom);
+    assert.deepEqual(Array.from(emotions.state.b), emotionalSnapshot.somatic);
+
+    const events = fixture.controller.getDiagnostics().recentEvents;
+    assert.equal(events.length, 5);
+    assert.equal(events[0].reason, "AFFECTIVE_STATE_SYNC");
+    assert.deepEqual(events.slice(1).map((event) => event.reason), [
+      "COGNITIONMANAGER_EXPLORE_AUTONOMIC_CURIOSITY_PULSE",
+      "COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION",
+      "AGENTCORE_AUTONOMIC_CURIOSITY_EWMA",
+      "AGENTCORE_AUTONOMIC_BOREDOM_BUILD",
+    ]);
+    assert.deepEqual(events.slice(1).map((event) => event.operation), [
+      "delta",
+      "delta",
+      "ewma",
+      "delta",
+    ]);
+    assert.deepEqual(events.slice(1).map((event) => event.source), [
+      "CognitionManager.metaReasoning.EXPLORE_AUTONOMIC",
+      "CognitionManager.metaReasoning.EXPLORE_AUTONOMIC",
+      "AgentCore._autonomic",
+      "AgentCore._autonomic",
+    ]);
+    assert.deepEqual(events.slice(1).map((event) => event.requestedValue), [
+      0.3,
+      -0.4,
+      0.2,
+      0.1,
+    ]);
+    assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+  } finally {
+    autobiographicalMemory.prune = originalPrune;
+    RNG.next = originalRandomNext;
+    emotions.destroy();
+  }
+});
+
+test("EXPLORE_AUTONOMIC pulses retain the original one-sided ceiling and floor", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.85,
+    boredom: 0.2,
+    selectedTaskType: "EXPLORE_AUTONOMIC",
+  });
+  fixture.agent._autonomic = async () => {};
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { homeostatic: true });
+  assert.equal(fixture.agent.curiosity, 1);
+  assert.equal(fixture.agent.boredom, 0);
+  const events = fixture.controller.getDiagnostics().recentEvents;
+  assert.deepEqual(events.slice(1).map((event) => event.after), [1, 0]);
+  assert.deepEqual(events.slice(1).map((event) => event.before), [0.85, 0.2]);
+  assert.deepEqual(events.slice(1).map((event) => event.requestedValue), [0.3, -0.4]);
+  assert.equal(fixture.agent.state, "ONLINE");
+});
+
+test("EXPLORE_AUTONOMIC retains the bounded controller-free fallback", async () => {
+  const fixture = captureLearnSyntaxTask({
+    curiosity: 0.6,
+    boredom: 0.7,
+    useController: false,
+    selectedTaskType: "EXPLORE_AUTONOMIC",
+  });
+  fixture.agent._autonomic = async () => {};
+  const result = await fixture.task.action();
+
+  assert.deepEqual(result, { homeostatic: true });
+  assert.ok(Math.abs(fixture.agent.curiosity - 0.9) < 1e-12);
   assert.ok(Math.abs(fixture.agent.boredom - 0.3) < 1e-12);
   assert.equal(fixture.agent.state, "ONLINE");
 });
