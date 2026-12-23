@@ -444,7 +444,7 @@ test("CognitionManager light-rest and deep-sleep finally resets are source-owned
       moduleName: "CognitionManager.sleep",
       message: "synthetic deep consolidation failure",
     }]);
-    assert.equal(profilerEndCalls, 3, "Profiler.end must run for light rest, deep success and deep failure");
+    assert.equal(profilerEndCalls, 2, "Profiler.end must run for deep success and deep failure; light rest never starts the profiler");
   } finally {
     Sys.yield = originals.sysYield;
     Profiler.start = originals.profilerStart;
