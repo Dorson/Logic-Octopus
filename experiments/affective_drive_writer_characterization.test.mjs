@@ -486,6 +486,52 @@ test("CognitiveGovernor clamps public drives while emotional-model state remains
 });
 
 
+test("CognitiveGovernor preserves the plain-object fallback without a controller", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.25, boredom: 0.75 });
+  assert.equal(agent.operationalDriveController, undefined);
+
+  agent.cognition = { escapeStall: () => {} };
+  agent.metaprocess._isExecuting = true;
+  agent.metaprocess.currentState = "EXPLORE";
+
+  const governor = Object.create(CognitiveGovernor.prototype);
+  Object.assign(governor, {
+    agent,
+    totalStateResetsInjected: 0,
+    consecutiveLowRatioStreak: 2,
+    lastGovernorActionTimestamp: 0,
+    calculateIYR: () => 0.5,
+    _recordHistory: () => {},
+    recordYield: () => {},
+  });
+
+  const previousTraceLength = agent.__affectiveDriveWriteTrace.length;
+  try {
+    await governor.injectStateReset("plain-object-fallback");
+
+    assert.equal(agent.curiosity, 0.3, "fallback should retain the lower curiosity recovery bound");
+    assert.equal(agent.boredom, 0.5, "fallback should retain the boredom ceiling");
+    assert.equal(emotions.curiosity, 0.25, "fallback must not rewrite model curiosity");
+    assert.equal(emotions.boredom, 0.75, "fallback must not rewrite model boredom");
+    assert.equal(emotions.state.b[4], 255, "fallback must not re-encode somatic boredom");
+
+    assert.deepEqual(
+      agent.__affectiveDriveWriteTrace.slice(previousTraceLength).map(({ field, nextValue }) => ({
+        field,
+        nextValue,
+      })),
+      [
+        { field: "curiosity", nextValue: 0.3 },
+        { field: "boredom", nextValue: 0.5 },
+      ],
+      "plain-object fallback should make exactly the two legacy scalar writes",
+    );
+  } finally {
+    emotions.destroy();
+  }
+});
+
+
 test("successful KnowledgeManager forage satiates public curiosity only", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.6, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
