@@ -110,6 +110,15 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: 0.1,
     maximum: MAX_DRIVE_VALUE,
   }),
+  WORKING_MEMORY_NOVELTY_CURIOSITY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "WorkingMemory.processNoveltyCloud",
+    operation: "delta",
+    delta: 0.1,
+    fallbackValueOnFalsy: 0.5,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {

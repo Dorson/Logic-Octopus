@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { AgentCore } from "../src/agent/AgentCore.js";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
+import { WorkingMemory } from "../src/memory/WorkingMemory.js";
+import { NaturalLanguageSynthesizer } from "../src/cognition/NaturalLanguageSynthesizer.js";
+import { SDR } from "../src/structs.js";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
 import { BitIntel } from "../src/BitIntel.js";
 import { VM } from "../src/VM.js";
@@ -1044,5 +1047,230 @@ test("Metaprocess novelty tuner keeps strict thresholds and plain-agent fallback
     atHighThreshold.emotions.destroy();
     plainLow.emotions.destroy();
     plainHigh.emotions.destroy();
+  }
+});
+
+
+function makeWorkingMemoryNoveltyPulseFixture({
+  curiosity = 0.4,
+  boredom = 0.23,
+  novelty = 0.6,
+  useController = true,
+  includeGoalManager = true,
+} = {}) {
+  const emotions = new BitwiseEmotionalModel();
+  emotions.curiosity = 0.63;
+  emotions.boredom = 0.41;
+  emotions.stress = 0;
+  emotions._encodeSomaticSDR(0);
+  const emotionalSnapshot = {
+    curiosity: emotions.curiosity,
+    boredom: emotions.boredom,
+    stress: emotions.stress,
+    somatic: Array.from(emotions.state.b),
+  };
+  const agent = { curiosity, boredom, emotions };
+  if (includeGoalManager) {
+    agent.goalManager = {
+      addGoal: async () => ({ id: "novelty-goal" }),
+    };
+  }
+  const controller = useController
+    ? installOperationalDriveController(agent)
+    : null;
+  const workingMemory = Object.create(WorkingMemory.prototype);
+  Object.assign(workingMemory, {
+    noveltyBuffer: [{
+      lbl: "quantization",
+      novelty,
+      sdr: SDR.simHash("quantization"),
+      flags: 0,
+    }],
+    lastNoveltyEvaluationTime: 0,
+    noveltyDebounceMs: 1500,
+    _noveltyCycleIdx: 0,
+    contextSDR: null,
+  });
+  return { agent, emotions, controller, workingMemory, emotionalSnapshot };
+}
+
+test("WorkingMemory high-information novelty pulse is logged before goal synthesis and async admission", async () => {
+  const fixture = makeWorkingMemoryNoveltyPulseFixture({ curiosity: 0.4, novelty: 0.6 });
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesize = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  const order = [];
+  let resolveAdmission;
+  let admissionSettled = false;
+  const admissionPromise = new Promise((resolve) => {
+    resolveAdmission = resolve;
+  });
+  const controller = fixture.controller;
+  const agent = fixture.agent;
+
+  globalThis.window = { Octopus: agent };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => {
+    order.push({
+      step: "synthesize",
+      curiosity: agent.curiosity,
+      sequence: controller.getDiagnostics().sequence,
+    });
+    return "Investigate " + concept;
+  };
+  agent.goalManager.addGoal = (description, priority) => {
+    order.push({
+      step: "addGoal",
+      description,
+      priority,
+      curiosity: agent.curiosity,
+      sequence: controller.getDiagnostics().sequence,
+    });
+    admissionPromise.then(() => { admissionSettled = true; });
+    return admissionPromise;
+  };
+
+  try {
+    fixture.workingMemory.processNoveltyCloud(true);
+
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12);
+    assert.deepEqual(order.map((event) => event.step), ["synthesize", "addGoal"]);
+    assert.ok(order.every((event) => event.curiosity === agent.curiosity));
+    assert.ok(order.every((event) => event.sequence === 1), "the drive pulse must precede synthesis and addGoal");
+    assert.equal(order[1].priority, 0.72);
+    assert.equal(order[1].description, "Investigate quantization");
+    assert.equal(admissionSettled, false, "processNoveltyCloud must not await async goal admission");
+
+    const diagnostics = controller.getDiagnostics();
+    assert.equal(diagnostics.sequence, 1);
+    assert.equal(diagnostics.counters.explicitWrites, 1);
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0);
+    const event = diagnostics.recentEvents[0];
+    assert.equal(event.reason, "WORKING_MEMORY_NOVELTY_CURIOSITY_PULSE");
+    assert.equal(event.source, "WorkingMemory.processNoveltyCloud");
+    assert.equal(event.operation, "delta");
+    assert.equal(event.requestedValue, 0.1);
+    assert.equal(event.before, 0.4);
+    assert.ok(Math.abs(event.after - 0.5) < 1e-12);
+    assert.equal(event.fallbackApplied, undefined);
+
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.equal(fixture.emotions.boredom, fixture.emotionalSnapshot.boredom);
+    assert.equal(fixture.emotions.stress, fixture.emotionalSnapshot.stress);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+
+    resolveAdmission("admitted");
+    await admissionPromise;
+    await Promise.resolve();
+    assert.equal(admissionSettled, true);
+    assert.ok(Math.abs(agent.curiosity - 0.5) < 1e-12, "later admission completion must not reapply the pulse");
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesize;
+    if (originalWindowPresent) globalThis.window = originalWindow;
+    else delete globalThis.window;
+    fixture.emotions.destroy();
+  }
+});
+
+test("WorkingMemory novelty pulse preserves the legacy falsy-curiosity 0.5 calculation base", () => {
+  const fixture = makeWorkingMemoryNoveltyPulseFixture({ curiosity: 0, novelty: 0.6 });
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesize = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  globalThis.window = { Octopus: fixture.agent };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => "Investigate " + concept;
+  try {
+    fixture.workingMemory.processNoveltyCloud(true);
+
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.6) < 1e-12);
+    const event = fixture.controller.getDiagnostics().recentEvents[0];
+    assert.equal(event.reason, "WORKING_MEMORY_NOVELTY_CURIOSITY_PULSE");
+    assert.equal(event.before, 0);
+    assert.equal(event.calculationBase, 0.5);
+    assert.equal(event.fallbackApplied, true);
+    assert.equal(event.requestedValue, 0.1);
+    assert.ok(Math.abs(event.after - 0.6) < 1e-12);
+    assert.equal(fixture.controller.getDiagnostics().counters.acceptedLegacyWrites, 0);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesize;
+    if (originalWindowPresent) globalThis.window = originalWindow;
+    else delete globalThis.window;
+    fixture.emotions.destroy();
+  }
+});
+
+test("WorkingMemory novelty pulse preserves its 1.0 ceiling and strict infoGain threshold", () => {
+  const atCeiling = makeWorkingMemoryNoveltyPulseFixture({ curiosity: 0.95, novelty: 0.6 });
+  const atThreshold = makeWorkingMemoryNoveltyPulseFixture({ curiosity: 0.4, novelty: 0.5 });
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesize = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  globalThis.window = { Octopus: atCeiling.agent };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => "Investigate " + concept;
+  try {
+    atCeiling.workingMemory.processNoveltyCloud(true);
+    assert.equal(atCeiling.agent.curiosity, 1);
+    assert.equal(atCeiling.controller.getDiagnostics().recentEvents[0].after, 1);
+
+    globalThis.window = { Octopus: atThreshold.agent };
+    atThreshold.workingMemory.processNoveltyCloud(true);
+    assert.equal(atThreshold.agent.curiosity, 0.4);
+    assert.equal(atThreshold.controller.getDiagnostics().sequence, 0,
+      "infoGain exactly 0.70 must not pass the strict greater-than threshold");
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesize;
+    if (originalWindowPresent) globalThis.window = originalWindow;
+    else delete globalThis.window;
+    atCeiling.emotions.destroy();
+    atThreshold.emotions.destroy();
+  }
+});
+
+test("WorkingMemory high-information candidate does not pulse without callable goal admission or above-threshold gain", () => {
+  const noGoalManager = makeWorkingMemoryNoveltyPulseFixture({
+    curiosity: 0.4, novelty: 0.6, includeGoalManager: false,
+  });
+  const lowGain = makeWorkingMemoryNoveltyPulseFixture({ curiosity: 0.4, novelty: 0.3 });
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  globalThis.window = { Octopus: noGoalManager.agent };
+  try {
+    noGoalManager.workingMemory.processNoveltyCloud(true);
+    assert.equal(noGoalManager.agent.curiosity, 0.4);
+    assert.equal(noGoalManager.controller.getDiagnostics().sequence, 0);
+
+    globalThis.window = { Octopus: lowGain.agent };
+    lowGain.workingMemory.processNoveltyCloud(true);
+    assert.equal(lowGain.agent.curiosity, 0.4);
+    assert.equal(lowGain.controller.getDiagnostics().sequence, 0);
+  } finally {
+    if (originalWindowPresent) globalThis.window = originalWindow;
+    else delete globalThis.window;
+    noGoalManager.emotions.destroy();
+    lowGain.emotions.destroy();
+  }
+});
+
+test("WorkingMemory novelty pulse retains the controller-free legacy fallback", () => {
+  const fixture = makeWorkingMemoryNoveltyPulseFixture({
+    curiosity: 0, novelty: 0.6, useController: false,
+  });
+  const originalWindowPresent = Object.prototype.hasOwnProperty.call(globalThis, "window");
+  const originalWindow = globalThis.window;
+  const originalSynthesize = NaturalLanguageSynthesizer.synthesizeGoalImperative;
+  globalThis.window = { Octopus: fixture.agent };
+  NaturalLanguageSynthesizer.synthesizeGoalImperative = (concept) => "Investigate " + concept;
+  try {
+    fixture.workingMemory.processNoveltyCloud(true);
+    assert.ok(Math.abs(fixture.agent.curiosity - 0.6) < 1e-12);
+    assert.equal(fixture.emotions.curiosity, fixture.emotionalSnapshot.curiosity);
+    assert.equal(fixture.emotions.boredom, fixture.emotionalSnapshot.boredom);
+    assert.deepEqual(Array.from(fixture.emotions.state.b), fixture.emotionalSnapshot.somatic);
+  } finally {
+    NaturalLanguageSynthesizer.synthesizeGoalImperative = originalSynthesize;
+    if (originalWindowPresent) globalThis.window = originalWindow;
+    else delete globalThis.window;
+    fixture.emotions.destroy();
   }
 });

@@ -650,7 +650,13 @@ export class WorkingMemory {
 
     // 2. Prime Curiosity in GoalManager or Agent Core
     if (agent?.goalManager && typeof agent.goalManager.addGoal === "function" && dominant.infoGain > 0.70) {
-      agent.curiosity = Math.min(1.0, (agent.curiosity || 0.5) + 0.1);
+      const driveController = agent.operationalDriveController;
+      if (typeof driveController?.apply === "function") {
+        driveController.apply("WORKING_MEMORY_NOVELTY_CURIOSITY_PULSE");
+      } else {
+        // Preserve the plain-agent fallback, including its legacy falsy 0.5 base.
+        agent.curiosity = Math.min(1.0, (agent.curiosity || 0.5) + 0.1);
+      }
       const goalImperative = NaturalLanguageSynthesizer.synthesizeGoalImperative(
         dominant.lbl,
         agent,
