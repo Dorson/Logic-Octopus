@@ -155,6 +155,13 @@ function summarize(run) {
     uiMetrics: run.uiMetrics || [],
     actionStreamGuardCounters: run.actionStreamGuardCounters || {},
     actionStreamGuardsRestored: run.actionStreamGuardsRestored === true,
+    toolDispatchAttemptCount: run.toolDispatchAttemptCount || 0,
+    toolDispatchAttemptNames: (run.toolDispatchAttempts || []).reduce((counts, item) => {
+      const key = item.name || "UNKNOWN";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    toolDispatchGuardsRestored: run.toolDispatchGuardsRestored === true,
     hooks: run.hooks || {},
     browser: run.browser || {},
     limitations: [
@@ -226,21 +233,24 @@ async function observeTrial(browser, trial, order) {
       return Number((performance.now() - (navigationEntry?.startTime ?? 0)).toFixed(3));
     });
 
-    run.hooks = await page.evaluate(limits => {
+    run.hooks = await page.evaluate(async limits => {
+      const { ToolForge } = await import("/src/ToolForge.js");
       const agent = window.Octopus;
       const selector = agent?.thoughtSelector;
       const controller = agent?.operationalDriveController;
       const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
       const actionStream = agent?.actionStream;
+      const toolForge = ToolForge;
       const cognitiveManager = agent?.cognition;
       const actorCritic = cognitiveManager?.rl;
       const cap = window.__operationalDriveTaskTrace = {
         startedAt: performance.now(),
         samples: [], selections: [], candidateBatches: [], driveEvents: [], busEvents: [],
         schedulerDecisions: [], uiMetrics: [],
+        toolDispatchAttempts: [], toolDispatchAttemptCount: 0,
         dropped: {
           samples: 0, selections: 0, candidateBatches: 0, driveEvents: 0, busEvents: 0,
-          schedulerDecisions: 0, uiMetrics: 0,
+          schedulerDecisions: 0, uiMetrics: 0, toolDispatchAttempts: 0,
         },
         driveEventSequenceGapCount: 0,
         lastDriveSequence: controller?.getDiagnostics?.().sequence ?? 0,
@@ -255,13 +265,14 @@ async function observeTrial(browser, trial, order) {
           cognitionScheduler: typeof actorCritic?.evaluatePolicy === "function",
           actionStreamPassiveGuards: ["groundGoalToAction", "proposeNextAction", "executeActionStream"]
             .every(name => typeof actionStream?.[name] === "function"),
+          toolForgePassiveGuard: typeof toolForge?.use === "function",
           bus: typeof agent?.bus?.on === "function",
         },
       };
       if (!cap.hooks.controller || !cap.hooks.selector || !cap.hooks.gather ||
           !cap.hooks.provenance || !cap.hooks.goalManager ||
           !cap.hooks.cognitionScheduler || !cap.hooks.actionStreamPassiveGuards ||
-          !cap.hooks.bus) return cap.hooks;
+          !cap.hooks.toolForgePassiveGuard || !cap.hooks.bus) return cap.hooks;
 
       const bounded = (key, item, limit, dropKey) => {
         if (cap[key].length >= limit) cap.dropped[dropKey]++;
@@ -291,6 +302,31 @@ async function observeTrial(browser, trial, order) {
         };
       }
       window.__operationalDriveActionGuard = actionGuard;
+
+      // ToolForge has a direct dispatch path outside ActionStreamEngine
+      // (for example ACTIVE_INFERENCE and autonomic sensory sweeps). Block those
+      // dispatches in both arms and record only the attempted tool name and
+      // argument shape, so the observation cannot perform tool side effects.
+      const toolUseOriginal = toolForge.use;
+      const toolUseDescriptor = Object.getOwnPropertyDescriptor(toolForge, "use");
+      toolForge.use = async function(name, args, options = {}) {
+        cap.toolDispatchAttemptCount++;
+        bounded("toolDispatchAttempts", {
+          t: Math.round(performance.now() - cap.startedAt),
+          name: String(name ?? "").slice(0, 120),
+          argumentType: args === null ? "null" : Array.isArray(args) ? "array" : typeof args,
+          argumentLength: typeof args === "string" ? args.length : null,
+          transactional: options?.transactional === true,
+          blockedByTestHarness: true,
+        }, limits.maxToolDispatchAttempts, "toolDispatchAttempts");
+        if (options?.transactional) {
+          return { result: "", rollback: null, error: false };
+        }
+        return "";
+      };
+      window.__operationalDriveToolGuard = {
+        toolForge, original: toolUseOriginal, descriptor: toolUseDescriptor,
+      };
 
       const recordDriveEvent = (event, at = performance.now() - cap.startedAt) => {
         if (!event || !Number.isSafeInteger(event.sequence) || event.sequence <= cap.lastDriveSequence) return;
@@ -952,6 +988,16 @@ async function observeTrial(browser, trial, order) {
         driveEvents: cap.driveEvents,
         schedulerDecisions: cap.schedulerDecisions,
         uiMetrics: cap.uiMetrics,
+        toolDispatchAttempts: cap.toolDispatchAttempts,
+        toolDispatchAttemptCount: cap.toolDispatchAttemptCount,
+        toolDispatchGuardsRestored: (() => {
+          const guard = window.__operationalDriveToolGuard;
+          if (!guard?.toolForge) return false;
+          if (guard.descriptor) Object.defineProperty(guard.toolForge, "use", guard.descriptor);
+          else delete guard.toolForge.use;
+          delete window.__operationalDriveToolGuard;
+          return true;
+        })(),
         busEvents: cap.busEvents,
         driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
         observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
@@ -1040,6 +1086,8 @@ async function observeTrial(browser, trial, order) {
           driveEvents: cap.driveEvents,
           schedulerDecisions: cap.schedulerDecisions,
           uiMetrics: cap.uiMetrics,
+          toolDispatchAttempts: cap.toolDispatchAttempts,
+          toolDispatchAttemptCount: cap.toolDispatchAttemptCount,
           driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
           observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
           droppedByStream: cap.dropped,
@@ -1090,6 +1138,8 @@ function pairComparisons(summaries) {
       schedulerDecisions: arms.idle.schedulerDecisionCount,
       schedulerGoalExecutionRate: arms.idle.schedulerGoalExecutionRate,
       actionStreamGuardCounters: arms.idle.actionStreamGuardCounters,
+      toolDispatchAttemptCount: arms.idle.toolDispatchAttemptCount,
+      toolDispatchAttemptNames: arms.idle.toolDispatchAttemptNames,
       actionStreamGuardsRestored: arms.idle.actionStreamGuardsRestored,
       taskBoundSelectionRate: arms.idle.taskBoundSelectionRate,
       curiosityMean: arms.idle.operationalCuriosity.mean,
@@ -1100,6 +1150,8 @@ function pairComparisons(summaries) {
       schedulerDecisions: arms.task.schedulerDecisionCount,
       schedulerGoalExecutionRate: arms.task.schedulerGoalExecutionRate,
       actionStreamGuardCounters: arms.task.actionStreamGuardCounters,
+      toolDispatchAttemptCount: arms.task.toolDispatchAttemptCount,
+      toolDispatchAttemptNames: arms.task.toolDispatchAttemptNames,
       actionStreamGuardsRestored: arms.task.actionStreamGuardsRestored,
       schedulerTaskOwnedGoalDecisionRate: arms.task.schedulerTaskOwnedGoalDecisionRate,
       explicitTaskGoalSampleRate: arms.task.explicitTaskGoalSampleRate,
@@ -1137,6 +1189,7 @@ async function main() {
     item.samples?.length >= 200 && item.hooks?.selector && item.hooks?.controller &&
     item.hooks?.cognitionScheduler && (item.schedulerDecisions?.length || 0) > 0 &&
     item.hooks?.actionStreamPassiveGuards && item.actionStreamGuardsRestored === true &&
+    item.hooks?.toolForgePassiveGuard && item.toolDispatchGuardsRestored === true &&
     item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
     item.browser?.pageErrors?.length === 0 && item.browser?.consoleErrors?.length === 0 &&
     item.browser?.requestFailures?.length === 0 && item.browser?.badResponses?.length === 0
@@ -1165,7 +1218,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results, goal ownership and completion attempts. The harness holds only the explicit plan-only goal open because production similarity/empty-queue shortcuts are not proof of requested postconditions. Tool grounding and dispatch are passively blocked in both idle and task arms, while actual selector and scheduler decisions are observed; all guards are restored at trial end. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger, selector and scheduler otherwise remain real.",
+    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results, goal ownership and completion attempts. The harness holds only the explicit plan-only goal open because production similarity/empty-queue shortcuts are not proof of requested postconditions. ActionStream grounding/dispatch and direct ToolForge.use dispatch are blocked in both idle and task arms, with attempted tool names recorded; actual selector and scheduler decisions are observed. All guards are restored at trial end. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger, selector and scheduler otherwise remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
