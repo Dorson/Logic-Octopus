@@ -4,9 +4,9 @@
  * matched idle and explicit-user-task sessions. One unchanged production
  * build, six fresh Chromium contexts, three matched pairs, five minutes each.
  *
- * This records actual controller events and actual selector outputs. It does
- * not modify production behavior and does not infer task completion,
- * verified learning, or intelligence from activity or self-reported metrics.
+ * This records controller events, actual selector outputs, actual cognition
+ * scheduler decisions, and SYS_METRICS telemetry. It does not modify production
+ * behavior or infer task completion, verified learning, or intelligence.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -84,6 +84,32 @@ function summarize(run) {
     explicitTaskGoalSampleRate: samples.length ? Number((taskSamples / samples.length).toFixed(5)) : null,
     selectorSelectionCount: selections.length,
     taskBoundSelectionCount: taskBound.length,
+    schedulerDecisionCount: (run.schedulerDecisions || []).length,
+    schedulerSelectedTaskCounts: (run.schedulerDecisions || []).reduce((counts, item) => {
+      const key = item.selectedType || "UNSELECTED";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    schedulerGoalExecutionRate: (run.schedulerDecisions || []).length
+      ? Number(((run.schedulerDecisions || []).filter(item => item.selectedType === "GOAL_EXECUTION").length /
+        run.schedulerDecisions.length).toFixed(5))
+      : null,
+    schedulerTaskOwnedGoalDecisionRate: (run.schedulerDecisions || []).length
+      ? Number(((run.schedulerDecisions || []).filter(item =>
+          (item.currentGoalTaskIds || []).length > 0
+        ).length / run.schedulerDecisions.length).toFixed(5))
+      : null,
+    uiMetricsEventCount: (run.uiMetrics || []).length,
+    uiMetricsCuriosityMean: mean((run.uiMetrics || []).map(item => item.telemetry?.curiosity)),
+    uiMetricsBoredomMean: mean((run.uiMetrics || []).map(item => item.telemetry?.boredom)),
+    uiTelemetryOperationalCuriosityMismatchCount: (run.uiMetrics || []).filter(item =>
+      Number.isFinite(item.telemetry?.curiosity) && Number.isFinite(item.operational?.curiosity) &&
+      Math.abs(item.telemetry.curiosity - item.operational.curiosity) > 1e-9
+    ).length,
+    uiTelemetryOperationalBoredomMismatchCount: (run.uiMetrics || []).filter(item =>
+      Number.isFinite(item.telemetry?.boredom) && Number.isFinite(item.operational?.boredom) &&
+      Math.abs(item.telemetry.boredom - item.operational.boredom) > 1e-9
+    ).length,
     taskBoundSelectionRate: selections.length ? Number((taskBound.length / selections.length).toFixed(5)) : null,
     selectedProducers: selections.reduce((counts, item) => {
       const key = item.provenance?.producer || "UNATTRIBUTED";
@@ -110,6 +136,8 @@ function summarize(run) {
     qaSkippedCount: run.qaSkippedCount || 0,
     actionCounterEventCount: run.actionCounterEventCount || 0,
     observerDroppedEvents: run.observerDroppedEvents || 0,
+    schedulerDecisions: run.schedulerDecisions || [],
+    uiMetrics: run.uiMetrics || [],
     hooks: run.hooks || {},
     browser: run.browser || {},
     limitations: [
@@ -184,10 +212,16 @@ async function observeTrial(browser, trial, order) {
       const selector = agent?.thoughtSelector;
       const controller = agent?.operationalDriveController;
       const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+      const cognitiveManager = agent?.cognition;
+      const actorCritic = cognitiveManager?.rl;
       const cap = window.__operationalDriveTaskTrace = {
         startedAt: performance.now(),
         samples: [], selections: [], candidateBatches: [], driveEvents: [], busEvents: [],
-        dropped: { samples: 0, selections: 0, candidateBatches: 0, driveEvents: 0, busEvents: 0 },
+        schedulerDecisions: [], uiMetrics: [],
+        dropped: {
+          samples: 0, selections: 0, candidateBatches: 0, driveEvents: 0, busEvents: 0,
+          schedulerDecisions: 0, uiMetrics: 0,
+        },
         driveEventSequenceGapCount: 0,
         lastDriveSequence: controller?.getDiagnostics?.().sequence ?? 0,
         thoughtChainCount: 0, qaAssessmentCount: 0, qaSkippedCount: 0, actionCounterEventCount: 0,
@@ -198,16 +232,52 @@ async function observeTrial(browser, trial, order) {
           provenance: typeof selector?.getCandidateProvenance === "function",
           goalManager: Array.isArray(manager?.goals),
           taskLedger: typeof agent?.userTaskLedger?.getTaskProvenanceForGoal === "function",
+          cognitionScheduler: typeof actorCritic?.evaluatePolicy === "function",
           bus: typeof agent?.bus?.on === "function",
         },
       };
       if (!cap.hooks.controller || !cap.hooks.selector || !cap.hooks.gather ||
-          !cap.hooks.provenance || !cap.hooks.goalManager || !cap.hooks.bus) return cap.hooks;
+          !cap.hooks.provenance || !cap.hooks.goalManager ||
+          !cap.hooks.cognitionScheduler || !cap.hooks.bus) return cap.hooks;
 
       const bounded = (key, item, limit, dropKey) => {
         if (cap[key].length >= limit) cap.dropped[dropKey]++;
         else cap[key].push(item);
       };
+      const recordDriveEvent = (event, at = performance.now() - cap.startedAt) => {
+        if (!event || !Number.isSafeInteger(event.sequence) || event.sequence <= cap.lastDriveSequence) return;
+        if (event.sequence > cap.lastDriveSequence + 1) {
+          cap.driveEventSequenceGapCount += event.sequence - cap.lastDriveSequence - 1;
+        }
+        bounded("driveEvents", {
+          sequence: event.sequence,
+          t: Math.round(at),
+          timestamp: event.timestamp ?? null,
+          drive: event.drive ?? null,
+          source: event.source ?? null,
+          reason: event.reason ?? null,
+          operation: event.operation ?? null,
+          before: event.before ?? null,
+          after: event.after ?? null,
+          status: event.status ?? null,
+        }, limits.maxDriveEvents, "driveEvents");
+        cap.lastDriveSequence = event.sequence;
+      };
+
+      // Passive wrappers timestamp the closed controller APIs immediately after
+      // their production implementations commit a ledger event. The diagnostics
+      // poll below remains as a sequence-gap backstop.
+      for (const methodName of ["apply", "replaceSnapshot", "recordLegacyAssignment"]) {
+        const original = controller[methodName];
+        if (typeof original !== "function") continue;
+        controller[methodName] = function(...args) {
+          const result = original.apply(this, args);
+          const recent = this.getDiagnostics?.().recentEvents || [];
+          recordDriveEvent(recent[recent.length - 1]);
+          return result;
+        };
+      }
+
       const provenance = candidate => {
         const value = selector.getCandidateProvenance(candidate);
         if (!value) return null;
@@ -264,6 +334,8 @@ async function observeTrial(browser, trial, order) {
         }
         bounded("selections", {
           t: Math.round(performance.now() - cap.startedAt),
+          operationalCuriosity: Number.isFinite(agent.curiosity) ? agent.curiosity : null,
+          operationalBoredom: Number.isFinite(agent.boredom) ? agent.boredom : null,
           hasUsefulWork: result?.hasUsefulWork === true,
           reason: result?.reason ?? null,
           selected: inquiry ? {
@@ -280,6 +352,42 @@ async function observeTrial(browser, trial, order) {
         return result;
       };
 
+      const originalEvaluatePolicy = actorCritic.evaluatePolicy;
+      actorCritic.evaluatePolicy = function(stateObj, tasks, ...args) {
+        const selectedType = originalEvaluatePolicy.call(this, stateObj, tasks, ...args);
+        const currentGoal = manager.getCurrentGoal?.() || null;
+        const taskProvenance = currentGoal && typeof agent.userTaskLedger?.getTaskProvenanceForGoal === "function"
+          ? agent.userTaskLedger.getTaskProvenanceForGoal(currentGoal, manager.goals)
+          : null;
+        bounded("schedulerDecisions", {
+          t: Math.round(performance.now() - cap.startedAt),
+          state: {
+            curiosity: Number.isFinite(stateObj?.curiosity) ? stateObj.curiosity : null,
+            boredom: Number.isFinite(stateObj?.boredom) ? stateObj.boredom : null,
+            energy: Number.isFinite(stateObj?.energy) ? stateObj.energy : null,
+            stress: Number.isFinite(stateObj?.stress) ? stateObj.stress : null,
+            entropy: Number.isFinite(stateObj?.entropy) ? stateObj.entropy : null,
+          },
+          tasks: (Array.isArray(tasks) ? tasks : []).map(task => ({
+            type: task?.type || "UNKNOWN",
+            heuristicScore: Number.isFinite(task?.score) ? task.score : null,
+            learnedScore: Number.isFinite(task?.learnedScore) ? task.learnedScore : null,
+          })),
+          selectedType: selectedType || null,
+          selectedPolicyProbability: Number.isFinite(this.lastPolicyProb) ? this.lastPolicyProb : null,
+          selectedQValue: Number.isFinite(this.lastQValue) ? this.lastQValue : null,
+          policyEntropy: Number.isFinite(this.lastEntropy) ? this.lastEntropy : null,
+          currentGoal: currentGoal ? {
+            id: String(currentGoal.id || "").slice(0, 100),
+            description: String(currentGoal.desc || "").slice(0, 320),
+            priority: Number.isFinite(currentGoal.priority) ? currentGoal.priority : null,
+            explicitUserTask: currentGoal.isExplicitUserTask === true,
+          } : null,
+          currentGoalTaskIds: Array.isArray(taskProvenance?.taskIds) ? taskProvenance.taskIds.slice(0, 8) : [],
+        }, limits.maxSchedulerDecisions, "schedulerDecisions");
+        return selectedType;
+      };
+
       const on = (name, handler) => {
         try { agent.bus.on(name, handler); } catch {}
       };
@@ -289,6 +397,26 @@ async function observeTrial(browser, trial, order) {
         if (/Thought Chain #\d+ Complete|WARN|ERROR/i.test(message)) {
           bounded("busEvents", { t: Math.round(performance.now() - cap.startedAt), kind: "SYS_LOG", type: event?.type ?? null, message: message.slice(0, 600) }, limits.maxBusEvents, "busEvents");
         }
+      });
+      on("SYS_METRICS", event => {
+        bounded("uiMetrics", {
+          t: Math.round(performance.now() - cap.startedAt),
+          telemetry: {
+            curiosity: Number.isFinite(event?.cu) ? event.cu : null,
+            boredom: Number.isFinite(event?.bor) ? event.bor : null,
+            coherence: Number.isFinite(event?.co) ? event.co : null,
+            entropy: Number.isFinite(event?.ent) ? event.ent : null,
+            state: event?.state ?? null,
+          },
+          operational: {
+            curiosity: Number.isFinite(agent.curiosity) ? agent.curiosity : null,
+            boredom: Number.isFinite(agent.boredom) ? agent.boredom : null,
+          },
+          affective: {
+            curiosity: Number.isFinite(agent.emotions?.curiosity) ? agent.emotions.curiosity : null,
+            boredom: Number.isFinite(agent.emotions?.boredom) ? agent.emotions.boredom : null,
+          },
+        }, limits.maxUiMetrics, "uiMetrics");
       });
       on("AUTONOMOUS_QA_ASSESSED", event => {
         cap.qaAssessmentCount++;
@@ -308,24 +436,7 @@ async function observeTrial(browser, trial, order) {
         const events = (diagnostics.recentEvents || [])
           .filter(event => Number.isSafeInteger(event.sequence) && event.sequence > cap.lastDriveSequence)
           .sort((a, b) => a.sequence - b.sequence);
-        if (events.length && events[0].sequence > cap.lastDriveSequence + 1) {
-          cap.driveEventSequenceGapCount += events[0].sequence - cap.lastDriveSequence - 1;
-        }
-        for (const event of events) {
-          bounded("driveEvents", {
-            sequence: event.sequence,
-            t: Math.round(performance.now() - cap.startedAt),
-            timestamp: event.timestamp ?? null,
-            drive: event.drive ?? null,
-            source: event.source ?? null,
-            reason: event.reason ?? null,
-            operation: event.operation ?? null,
-            before: event.before ?? null,
-            after: event.after ?? null,
-            status: event.status ?? null,
-          }, limits.maxDriveEvents, "driveEvents");
-          cap.lastDriveSequence = event.sequence;
-        }
+        for (const event of events) recordDriveEvent(event);
       };
       const snapshot = () => {
         const diagnostics = controller.getDiagnostics();
@@ -381,6 +492,8 @@ async function observeTrial(browser, trial, order) {
       maxSamples: 400,
       maxBusEvents: 4_000,
       maxDriveEvents: 4_000,
+      maxSchedulerDecisions: 2_000,
+      maxUiMetrics: 2_000,
       sampleMs: SAMPLE_MS,
       driveEventPollMs: DRIVE_POLL_MS,
     });
@@ -404,24 +517,39 @@ async function observeTrial(browser, trial, order) {
           throw new Error("Cannot install the bounded task-ingress planner adapter.");
         }
         const reasoning = agent.reasoning;
-        if (!reasoning || typeof reasoning.handleConversation !== "function") {
+        const dialogue = agent.dialogue;
+        const compassion = agent.compassion;
+        const activeInference = reasoning?.activeInference;
+        const theoryOfMind = reasoning?.theoryOfMindEngine;
+        if (!reasoning || typeof reasoning.handleConversation !== "function" ||
+            !dialogue || !compassion || !activeInference) {
           throw new Error("Cannot install the bounded conversational-dispatch adapter.");
         }
         window.__operationalDriveTaskPlannerAdapter = {
-          htn,
-          metacognition,
-          reasoning,
+          htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind,
           handleConversation: reasoning.handleConversation,
+          getComprehensiveGoal: dialogue.getComprehensiveGoal,
+          classifySpeechAct: dialogue.classifySpeechAct,
+          updateUserModel: compassion.updateUserModel,
+          getToMContext: compassion.getToMContext,
+          suggestCooperation: compassion.suggestCooperation,
+          observe: activeInference.observe,
+          needsExplanation: theoryOfMind?.needsExplanation,
           isComplexGoal: htn.isComplexGoal,
           executePlan: htn.executePlan,
           shouldForageForInfo: metacognition.shouldForageForInfo,
         };
-        // This is the same narrow dispatch adapter used by the repository's existing
-        // AgentCore queue-to-goal E2E: natural-language conversational replies normally
-        // return before the HTN boundary. Returning null lets the real process() route
-        // reach HTN. Alternate the deterministic target predicate so the first (user)
-        // check adopts the plan and GoalManager's follow-on decomposition check is false.
+        // Match the repository's own queue-to-goal E2E adapter: bypass only
+        // optional language/conversation dispatch; AgentCore's queue, reasoning,
+        // GoalManager admission and UserTaskLedger remain production implementations.
         reasoning.handleConversation = async () => null;
+        dialogue.getComprehensiveGoal = input => input;
+        dialogue.classifySpeechAct = () => "DIRECTIVE";
+        compassion.updateUserModel = () => {};
+        compassion.getToMContext = () => "";
+        compassion.suggestCooperation = () => null;
+        activeInference.observe = () => ({});
+        if (theoryOfMind) theoryOfMind.needsExplanation = () => false;
         let targetChecks = 0;
         htn.isComplexGoal = function(input, ...args) {
           if (String(input || "").includes("Amber Archive")) {
@@ -499,6 +627,15 @@ async function observeTrial(browser, trial, order) {
           const saved = window.__operationalDriveTaskPlannerAdapter;
           if (!saved) return;
           saved.reasoning.handleConversation = saved.handleConversation;
+          saved.dialogue.getComprehensiveGoal = saved.getComprehensiveGoal;
+          saved.dialogue.classifySpeechAct = saved.classifySpeechAct;
+          saved.compassion.updateUserModel = saved.updateUserModel;
+          saved.compassion.getToMContext = saved.getToMContext;
+          saved.compassion.suggestCooperation = saved.suggestCooperation;
+          saved.activeInference.observe = saved.observe;
+          if (saved.theoryOfMind && saved.needsExplanation) {
+            saved.theoryOfMind.needsExplanation = saved.needsExplanation;
+          }
           saved.htn.isComplexGoal = saved.isComplexGoal;
           saved.htn.executePlan = saved.executePlan;
           saved.metacognition.shouldForageForInfo = saved.shouldForageForInfo;
@@ -557,6 +694,8 @@ async function observeTrial(browser, trial, order) {
         selections: cap.selections,
         candidateBatches: cap.candidateBatches,
         driveEvents: cap.driveEvents,
+        schedulerDecisions: cap.schedulerDecisions,
+        uiMetrics: cap.uiMetrics,
         busEvents: cap.busEvents,
         driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
         observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
@@ -603,6 +742,8 @@ async function observeTrial(browser, trial, order) {
           selections: cap.selections,
           candidateBatches: cap.candidateBatches,
           driveEvents: cap.driveEvents,
+          schedulerDecisions: cap.schedulerDecisions,
+          uiMetrics: cap.uiMetrics,
           driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
           observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
           droppedByStream: cap.dropped,
@@ -650,12 +791,17 @@ function pairComparisons(summaries) {
     pair,
     idle: arms.idle ? {
       selections: arms.idle.selectorSelectionCount,
+      schedulerDecisions: arms.idle.schedulerDecisionCount,
+      schedulerGoalExecutionRate: arms.idle.schedulerGoalExecutionRate,
       taskBoundSelectionRate: arms.idle.taskBoundSelectionRate,
       curiosityMean: arms.idle.operationalCuriosity.mean,
       boredomMean: arms.idle.operationalBoredom.mean,
     } : null,
     task: arms.task ? {
       selections: arms.task.selectorSelectionCount,
+      schedulerDecisions: arms.task.schedulerDecisionCount,
+      schedulerGoalExecutionRate: arms.task.schedulerGoalExecutionRate,
+      schedulerTaskOwnedGoalDecisionRate: arms.task.schedulerTaskOwnedGoalDecisionRate,
       taskBoundSelectionRate: arms.task.taskBoundSelectionRate,
       curiosityMean: arms.task.operationalCuriosity.mean,
       boredomMean: arms.task.operationalBoredom.mean,
@@ -686,6 +832,7 @@ async function main() {
   const allComplete = reports.length === TRIALS.length && reports.every(item =>
     item.status === "OBSERVED" && item.bootPromiseState === "settled" &&
     item.samples?.length >= 200 && item.hooks?.selector && item.hooks?.controller &&
+    item.hooks?.cognitionScheduler && (item.schedulerDecisions?.length || 0) > 0 &&
     item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
     item.browser?.pageErrors?.length === 0 && item.browser?.consoleErrors?.length === 0 &&
     item.browser?.requestFailures?.length === 0 && item.browser?.badResponses?.length === 0
@@ -696,7 +843,7 @@ async function main() {
   const summaries = reports.map(summarize);
   const result = {
     status: allComplete && taskAdmissionComplete ? "OBSERVATION_COMPLETE" : "INCONCLUSIVE",
-    testType: "same-build matched idle-versus-explicit-user-task observation; not a code-revision A/B and not a causal improvement claim",
+    testType: "same-build matched idle-versus-explicit-user-task observation with operational controller events, selector choices, cognition scheduler decisions and UI telemetry; not a code-revision A/B or causal improvement claim",
     repository: "Dorson/Logic-Octopus",
     productionSourceSha: SOURCE_SHA,
     harnessSha: HARNESS_SHA,
@@ -710,7 +857,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Only the explicit-task trial temporarily stubs the plan generator for the exact target prompt. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector provenance and all motivational runtime paths remain real.",
+    taskPlannerAdapter: "Only optional language/conversation adapters and the plan generator are controlled for the exact target prompt, using the existing repository E2E dispatch strategy. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector, CognitionManager scheduler, controller writes and affective model remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
@@ -730,6 +877,8 @@ async function main() {
       "Internal goal progress fields are not independent verification.",
       "QA skips are not positive QA assessments; no verified learning is inferred from them.",
       "Operational, affective-model, and intrinsic DriveEngine state are reported as separate domains.",
+      "Scheduler decisions and candidate inquiry selections are observed choices, not proof of completed work.",
+      "UI telemetry is compared with live operational scalar values at emission time.",
       "No cognitive improvement or degradation is claimed from activity, graph growth, coherence, curiosity, boredom, or selection counts alone.",
     ],
     trials: reports,
