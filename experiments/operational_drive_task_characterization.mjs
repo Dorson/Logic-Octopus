@@ -95,6 +95,8 @@ function summarize(run) {
     suppressedActionProposals: run.suppressedActionProposals || 0,
     suppressedActionDispatches: run.suppressedActionDispatches || 0,
     taskGoalCompletionHoldRestored: run.taskGoalCompletionHoldRestored === true,
+    actionStreamGuardCounters: run.actionStreamGuardCounters || {},
+    actionStreamGuardsRestored: run.actionStreamGuardsRestored === true,
     selectorSelectionCount: selections.length,
     taskBoundSelectionCount: taskBound.length,
     schedulerDecisionCount: (run.schedulerDecisions || []).length,
