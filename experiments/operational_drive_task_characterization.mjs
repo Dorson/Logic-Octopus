@@ -602,7 +602,8 @@ async function observeTrial(browser, trial, order) {
       run.taskPromptSent = true;
       run.taskPlannerAdapter =
         "Temporary test-only adapter bypasses optional conversational-language dispatch and supplies a deterministic plan only for the Amber Archive prompt. Public AgentCore.handleUser, ticket issue, ReasoningEngine HTN adoption, GoalManager.addGoal, UserTaskLedger, selector and scheduler remain production implementations. Persistence, ingestion, broadcast, tool grounding and post-reply action execution are suppressed during admission and restored immediately afterward.";
-      await page.evaluate(() => {
+      await page.evaluate(async () => {
+        const { Bitwise } = await import("/src/core/utils.js");
         const agent = window.Octopus;
         const htn = agent?.reasoning?.htnEngine;
         const metacognition = agent?.reasoning?.metacognitiveEngine;
@@ -709,17 +710,67 @@ async function observeTrial(browser, trial, order) {
             String(goal.desc || "").includes("Amber Archive")
           );
           const currentGoal = this.getCurrentGoal?.() || null;
-          const matchesTaskGoal = Boolean(taskGoal && (
-            sdr === taskGoal.sdr ||
-            (sdr === agent.ctxSDR && currentGoal?.id === taskGoal.id) ||
-            (sdr && typeof sdr === "object" && sdr.id === taskGoal.id)
-          ));
-          if (matchesTaskGoal) {
+          const booleanForceCurrent = typeof sdr === "boolean" ? sdr : args[0] === true;
+          const target = typeof sdr === "boolean" ? null : sdr;
+          let matchedGoal = null;
+          let matchKind = null;
+
+          const targetId = typeof target === "string"
+            ? target
+            : (target && typeof target === "object" && typeof target.id === "string" ? target.id : null);
+          const targetDesc = typeof target === "string"
+            ? target
+            : (target && typeof target === "object" && typeof target.desc === "string" ? target.desc : null);
+          if (targetId || targetDesc) {
+            matchedGoal = this.goals.find(goal =>
+              (targetId && goal.id === targetId) || (targetDesc && goal.desc === targetDesc)
+            ) || null;
+            if (matchedGoal) matchKind = targetId ? "exact_id" : "exact_description";
+          }
+
+          const targetSDR = (target && target.b)
+            ? target
+            : (target && target.sdr && target.sdr.b ? target.sdr : null);
+          if (!matchedGoal && targetSDR) {
+            matchedGoal = this.goals.find(goal => goal.sdr === targetSDR) || null;
+            if (matchedGoal) {
+              matchKind = "exact_sdr_identity";
+            } else {
+              let maxSimilarity = 0;
+              for (const goal of this.goals) {
+                if (!goal?.sdr) continue;
+                try {
+                  const cosine = goal.sdr.cosine(targetSDR);
+                  const poincareDistance = Bitwise.poincareDistance(goal.sdr.b, targetSDR.b);
+                  const similarity = 0.5 * cosine + 0.5 * (1.0 / (1.0 + poincareDistance));
+                  if (similarity > maxSimilarity) {
+                    maxSimilarity = similarity;
+                    matchedGoal = goal;
+                  }
+                } catch {
+                  // Invalid similarity evidence cannot identify a completion target.
+                }
+              }
+              if (maxSimilarity < 0.65) {
+                matchedGoal = null;
+              } else {
+                matchKind = "sdr_similarity";
+              }
+            }
+          }
+
+          if (!matchedGoal && booleanForceCurrent && !target) {
+            matchedGoal = currentGoal;
+            if (matchedGoal) matchKind = "force_current";
+          }
+
+          if (taskGoal && matchedGoal?.id === taskGoal.id) {
             taskTrace.goalCompletionAttempts.push({
               goalId: taskGoal.id,
+              matchKind,
               sourceStack: String(new Error().stack || "").split("\n").slice(1, 7),
-              matchedGoalSdr: sdr === taskGoal.sdr,
-              matchedCurrentContext: sdr === agent.ctxSDR,
+              matchedGoalSdr: targetSDR === taskGoal.sdr,
+              matchedCurrentContext: target === agent.ctxSDR && currentGoal?.id === taskGoal.id,
               currentGoalId: currentGoal?.id ?? null,
               lastProgressVal: Number.isFinite(taskGoal.lastProgressVal) ? taskGoal.lastProgressVal : null,
               attempts: Number.isFinite(taskGoal.attempts) ? taskGoal.attempts : null,
