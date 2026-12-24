@@ -2440,6 +2440,7 @@ test("DriveEngine maintains a distinct intrinsic curiosity field from the affect
 
 test("PersistenceManager clearState leaves emotional-model and intrinsic drive stores intact", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
+  const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
   const driveEngine = new DriveEngine(agent);
   agent.drives = driveEngine;
@@ -2492,6 +2493,35 @@ test("PersistenceManager clearState leaves emotional-model and intrinsic drive s
   try {
     const persistence = new PersistenceManager(agent);
     await persistence.clearState();
+
+    const resetEvents = driveController.getDiagnostics().recentEvents;
+    assert.equal(resetEvents.length, 2, "clearState must emit one event for each operational drive reset");
+    assert.deepEqual(
+      resetEvents.map(({ drive, source, reason, operation, requestedValue, before, after }) => ({
+        drive, source, reason, operation, requestedValue, before, after,
+      })),
+      [
+        {
+          drive: "curiosity",
+          source: "PersistenceManager.clearState.curiosity-reset",
+          reason: "PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET",
+          operation: "set",
+          requestedValue: 0.8,
+          before: 0.23,
+          after: 0.8,
+        },
+        {
+          drive: "boredom",
+          source: "PersistenceManager.clearState.boredom-reset",
+          reason: "PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET",
+          operation: "set",
+          requestedValue: 0,
+          before: 0.87,
+          after: 0,
+        },
+      ],
+    );
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed reset must not use legacy setters");
 
     // The affective state is reset, but intrinsic motivation state survives.
     assert.equal(agent.curiosity, 0.8);
