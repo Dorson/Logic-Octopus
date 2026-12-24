@@ -1844,6 +1844,123 @@ test("CognitionManager ponder latent-resonance bridge decays public curiosity on
 });
 
 
+test("CognitionManager ponder latent-resonance probe records a source-owned curiosity decay", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.8, boredom: 0.25 });
+  const driveController = installOperationalDriveController(agent);
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    batchPush: BitIntel.batcher.push,
+    cmsQueryHashes: BitIntel.cms.queryHashes,
+    attentionResonance: BitIntel.attention.resonance,
+    adaptiveDecay: Sys.adaptiveDecayEWA,
+    yield: Sys.yield,
+    randomNext: RNG.next,
+    vmStress: VM.stress,
+    vmLastFrameTime: VM.lastFrameTime,
+  };
+
+  const nodes = new Map();
+  for (let index = 0; index < 4; index += 1) {
+    const id = "ponder-node-" + index;
+    nodes.set(id, {
+      id,
+      lbl: ["photosynthesis", "chlorophyll", "stomata", "thylakoid"][index],
+      sdr: SDR.simHash("ponder concept " + index),
+      act: 0.5,
+      blf: 0.8,
+      oIds: [],
+      flags: 0,
+      cmsH1: index + 1,
+      cmsH2: index + 101,
+      ft: 100,
+      fp: 100,
+    });
+  }
+
+  agent.graph = {
+    nodes,
+    nodeIds: Array.from(nodes.keys()),
+    activeNodeSet: new Set(nodes.keys()),
+    hasNeighbor: () => true,
+    removeNode: () => {},
+  };
+  agent.ctxSDR = null; // skip inference paths; reach the bounded latent-resonance branch
+  agent.ctxWindow = [];
+  agent.coherence = 0.8;
+  agent.shifts = 0;
+  agent.trackSequence = () => {};
+  agent._extractInferenceRules = () => {};
+  const cognition = makeCognitionManager(agent);
+  cognition._ponderChunkCount = 1; // finish this single chunk without scheduling a continuation
+  cognition._isPondering = false;
+  cognition._ponderIterator = null;
+
+  let rngCall = 0;
+  BitIntel.batcher.push = (callback) => callback();
+  BitIntel.cms.queryHashes = () => 0;
+  BitIntel.attention.resonance = () => 0;
+  Sys.adaptiveDecayEWA = (value) => value;
+  Sys.yield = async () => {};
+  RNG.next = () => {
+    const phase = rngCall++ % 3;
+    return phase === 2 ? 1 : 0;
+  };
+  VM.stress = 0.9;
+  VM.lastFrameTime = performance.now() - 14;
+
+  try {
+    await cognition.ponder();
+
+    const driveEvents = driveController.getDiagnostics().recentEvents;
+    assert.equal(driveEvents.length, 1, "candidate-pool probe must produce exactly one curiosity-decay event");
+    assert.deepEqual(
+      {
+        reason: driveEvents[0].reason,
+        source: driveEvents[0].source,
+        operation: driveEvents[0].operation,
+        requestedValue: driveEvents[0].requestedValue,
+        before: driveEvents[0].before,
+        after: driveEvents[0].after,
+      },
+      {
+        reason: "COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY",
+        source: "CognitionManager.ponder.latent-resonance-probe",
+        operation: "delta",
+        requestedValue: -0.02,
+        before: 0.8,
+        after: 0.78,
+      },
+    );
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed decay must not use legacy setter");
+    assert.ok(Math.abs(agent.curiosity - 0.78) < 1e-12);
+    assert.equal(emotions.curiosity, 0.8, "ponder decay must not mutate model curiosity");
+    assert.notEqual(agent.curiosity, emotions.curiosity);
+    assert.equal(agent.boredom, 0.25);
+    assert.equal(agent.state, "ONLINE");
+    assert.equal(cognition._isPondering, false);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "ponder latent bridge candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.ok(Math.abs(selected[0].curiosityDrive - 0.78) < 1e-12);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.batcher.push = original.batchPush;
+    BitIntel.cms.queryHashes = original.cmsQueryHashes;
+    BitIntel.attention.resonance = original.attentionResonance;
+    Sys.adaptiveDecayEWA = original.adaptiveDecay;
+    Sys.yield = original.yield;
+    RNG.next = original.randomNext;
+    VM.stress = original.vmStress;
+    VM.lastFrameTime = original.vmLastFrameTime;
+    for (const node of nodes.values()) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
 test("CognitionManager async hypothesis proposal distinguishes consensus, no-consensus and rejection", async () => {
   const original = {
     randomNext: RNG.next,
