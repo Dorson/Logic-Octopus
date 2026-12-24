@@ -85,6 +85,15 @@ function summarize(run) {
     taskPlannerAdapter: run.taskPlannerAdapter || null,
     explicitTaskGoalObserved: run.explicitTaskGoalObserved === true,
     explicitTaskGoalSampleRate: samples.length ? Number((taskSamples / samples.length).toFixed(5)) : null,
+    ledgerOwnedTaskGoalSampleRate: samples.length ? Number((
+      samples.filter(sample => (sample.explicitTaskGoals || []).some(goal =>
+        Array.isArray(goal.taskIds) && goal.taskIds.length > 0
+      )).length / samples.length
+    ).toFixed(5)) : null,
+    goalCompletionAttemptCount: (run.goalCompletionAttempts || []).length,
+    suppressedActionProposals: run.suppressedActionProposals || 0,
+    suppressedActionDispatches: run.suppressedActionDispatches || 0,
+    taskGoalCompletionHoldRestored: run.taskGoalCompletionHoldRestored === true,
     selectorSelectionCount: selections.length,
     taskBoundSelectionCount: taskBound.length,
     schedulerDecisionCount: (run.schedulerDecisions || []).length,
@@ -476,13 +485,17 @@ async function observeTrial(browser, trial, order) {
           },
           activeGoalCount: goals.length,
           explicitTaskGoalCount: explicit.length,
-          explicitTaskGoals: explicit.slice(0, 8).map(goal => ({
-            id: String(goal.id || "").slice(0, 100),
-            description: String(goal.desc || "").slice(0, 320),
-            priority: Number.isFinite(goal.priority) ? goal.priority : null,
-            attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
-            lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
-          })),
+          explicitTaskGoals: explicit.slice(0, 8).map(goal => {
+            const taskProvenance = agent?.userTaskLedger?.getTaskProvenanceForGoal?.(goal, manager.goals);
+            return {
+              id: String(goal.id || "").slice(0, 100),
+              description: String(goal.desc || "").slice(0, 320),
+              taskIds: Array.isArray(taskProvenance?.taskIds) ? taskProvenance.taskIds.slice(0, 8) : [],
+              priority: Number.isFinite(goal.priority) ? goal.priority : null,
+              attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
+              lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
+            };
+          }),
         }, limits.maxSamples, "samples");
       };
 
@@ -540,6 +553,7 @@ async function observeTrial(browser, trial, order) {
         const taskTrace = window.__operationalDriveTaskIngressTrace = {
           handleUserCalls: 0, issuedTickets: [], attachCalls: [], finishCalls: [], goalAddCalls: [],
           htnComplexGoalCalls: 0, htnExecutePlanCalls: 0,
+          goalCompletionAttempts: [], suppressedActionProposals: 0, suppressedActionDispatches: 0,
         };
         const originals = {
           handleUser: agent.handleUser,
@@ -547,11 +561,17 @@ async function observeTrial(browser, trial, order) {
           attachGoal: ledger.attachGoal,
           finishTurn: ledger.finishTurn,
           addGoal: goalManager.addGoal,
+          completeGoal: goalManager.completeGoal,
+          proposeNextAction: agent.actionStream?.proposeNextAction,
+          executeActionStream: agent.actionStream?.executeActionStream,
           handleUserOwn: Object.getOwnPropertyDescriptor(agent, "handleUser"),
           issueTicketOwn: Object.getOwnPropertyDescriptor(ledger, "issueTicket"),
           attachGoalOwn: Object.getOwnPropertyDescriptor(ledger, "attachGoal"),
           finishTurnOwn: Object.getOwnPropertyDescriptor(ledger, "finishTurn"),
           addGoalOwn: Object.getOwnPropertyDescriptor(goalManager, "addGoal"),
+          completeGoalOwn: Object.getOwnPropertyDescriptor(goalManager, "completeGoal"),
+          proposeNextActionOwn: Object.getOwnPropertyDescriptor(agent.actionStream, "proposeNextAction"),
+          executeActionStreamOwn: Object.getOwnPropertyDescriptor(agent.actionStream, "executeActionStream"),
         };
         window.__operationalDriveTaskPlannerAdapter = {
           htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind, goalManager, ledger,
@@ -598,6 +618,57 @@ async function observeTrial(browser, trial, order) {
         if (agent.actionStream) agent.actionStream.groundGoalToAction = () => null;
         if (goalManager) goalManager.requestSave = () => {};
         if (agent.cognition) agent.cognition.interplayEngine = null;
+        // A plan-only task intentionally has no executable action queue. Production
+        // similarity/empty-queue shortcuts are not proof of its required postconditions.
+        // Hold only this explicit test goal open and capture each attempted completion.
+        goalManager.completeGoal = function(sdr, ...args) {
+          const taskGoal = this.goals.find(goal =>
+            goal?.isExplicitUserTask === true &&
+            String(goal.desc || "").includes("Amber Archive")
+          );
+          const currentGoal = this.getCurrentGoal?.() || null;
+          const matchesTaskGoal = Boolean(taskGoal && (
+            sdr === taskGoal.sdr ||
+            (sdr === agent.ctxSDR && currentGoal?.id === taskGoal.id) ||
+            (sdr && typeof sdr === "object" && sdr.id === taskGoal.id)
+          ));
+          if (matchesTaskGoal) {
+            taskTrace.goalCompletionAttempts.push({
+              goalId: taskGoal.id,
+              sourceStack: String(new Error().stack || "").split("\n").slice(1, 7),
+              matchedGoalSdr: sdr === taskGoal.sdr,
+              matchedCurrentContext: sdr === agent.ctxSDR,
+              currentGoalId: currentGoal?.id ?? null,
+              lastProgressVal: Number.isFinite(taskGoal.lastProgressVal) ? taskGoal.lastProgressVal : null,
+              attempts: Number.isFinite(taskGoal.attempts) ? taskGoal.attempts : null,
+              hasQueuedTasks: typeof this.hasTasks === "function" ? this.hasTasks() : null,
+              taskQueueLength: Array.isArray(this.taskQueue) ? this.taskQueue.length : null,
+              blockedByTestHarness: true,
+            });
+            return Promise.resolve(false);
+          }
+          return originals.completeGoal.apply(this, [sdr, ...args]);
+        };
+        if (agent.actionStream) {
+          agent.actionStream.proposeNextAction = function(...args) {
+            const goal = args[0];
+            if (goal?.isExplicitUserTask === true && String(goal.desc || "").includes("Amber Archive")) {
+              taskTrace.suppressedActionProposals++;
+              return null;
+            }
+            return originals.proposeNextAction.apply(this, args);
+          };
+          agent.actionStream.executeActionStream = function(task, goal, ...args) {
+            if (goal?.isExplicitUserTask === true && String(goal.desc || "").includes("Amber Archive")) {
+              taskTrace.suppressedActionDispatches++;
+              return Promise.resolve({ executed: false, deferred: true, reason: "test_plan_only_user_task" });
+            }
+            return originals.executeActionStream.call(this, task, goal, ...args);
+          };
+        }
+        window.__operationalDriveTaskLifecycleHold = {
+          goalManager, actionStream: agent.actionStream, originals, taskTrace, agent
+        };
         agent.handleUser = function(...args) {
           taskTrace.handleUserCalls += 1;
           return originals.handleUser.apply(this, args);
@@ -733,6 +804,10 @@ async function observeTrial(browser, trial, order) {
             ingress: ingress ? {
               handleUserCalls: ingress.handleUserCalls, issuedTickets: ingress.issuedTickets,
               attachCalls: ingress.attachCalls, finishCalls: ingress.finishCalls, goalAddCalls: ingress.goalAddCalls,
+              goalCompletionAttempts: ingress.goalCompletionAttempts,
+              suppressedActionProposals: ingress.suppressedActionProposals,
+              suppressedActionDispatches: ingress.suppressedActionDispatches,
+              completionHoldInstalled: true,
               htnComplexGoalCalls: ingress.htnComplexGoalCalls, htnExecutePlanCalls: ingress.htnExecutePlanCalls,
             } : null,
             reply: Array.from(document.querySelectorAll("#dialogue-log .msg")).slice(-8).map(message => ({
@@ -852,14 +927,37 @@ async function observeTrial(browser, trial, order) {
         finalExplicitTaskGoals: (window.Octopus?.metaprocess?.goalManager?.goals || [])
           .filter(goal => goal?.isExplicitUserTask === true)
           .slice(0, 8)
-          .map(goal => ({
-            id: String(goal.id || "").slice(0, 100),
-            description: String(goal.desc || "").slice(0, 320),
-            suspended: goal.suspended === true,
-            priority: Number.isFinite(goal.priority) ? goal.priority : null,
-            attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
-            lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
-          })),
+          .map(goal => {
+            const manager = window.Octopus?.metaprocess?.goalManager || window.Octopus?.goalManager;
+            const provenance = window.Octopus?.userTaskLedger?.getTaskProvenanceForGoal?.(goal, manager?.goals);
+            return {
+              id: String(goal.id || "").slice(0, 100),
+              description: String(goal.desc || "").slice(0, 320),
+              suspended: goal.suspended === true,
+              taskIds: Array.isArray(provenance?.taskIds) ? provenance.taskIds.slice(0, 8) : [],
+              priority: Number.isFinite(goal.priority) ? goal.priority : null,
+              attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
+              lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
+            };
+          }),
+        goalCompletionAttempts: window.__operationalDriveTaskIngressTrace?.goalCompletionAttempts || [],
+        suppressedActionProposals: window.__operationalDriveTaskIngressTrace?.suppressedActionProposals || 0,
+        suppressedActionDispatches: window.__operationalDriveTaskIngressTrace?.suppressedActionDispatches || 0,
+        taskGoalCompletionHoldRestored: (() => {
+          const hold = window.__operationalDriveTaskLifecycleHold;
+          if (!hold) return false;
+          const restoreMethod = (target, key, descriptor) => {
+            if (descriptor) Object.defineProperty(target, key, descriptor);
+            else delete target[key];
+          };
+          restoreMethod(hold.goalManager, "completeGoal", hold.originals.completeGoalOwn);
+          if (hold.actionStream) {
+            restoreMethod(hold.actionStream, "proposeNextAction", hold.originals.proposeNextActionOwn);
+            restoreMethod(hold.actionStream, "executeActionStream", hold.originals.executeActionStreamOwn);
+          }
+          delete window.__operationalDriveTaskLifecycleHold;
+          return true;
+        })(),
       };
     });
     if (!captured) throw new Error("Observation buffer unavailable at end of trial.");
@@ -942,6 +1040,9 @@ function pairComparisons(summaries) {
       schedulerDecisions: arms.task.schedulerDecisionCount,
       schedulerGoalExecutionRate: arms.task.schedulerGoalExecutionRate,
       schedulerTaskOwnedGoalDecisionRate: arms.task.schedulerTaskOwnedGoalDecisionRate,
+      explicitTaskGoalSampleRate: arms.task.explicitTaskGoalSampleRate,
+      ledgerOwnedTaskGoalSampleRate: arms.task.ledgerOwnedTaskGoalSampleRate,
+      goalCompletionAttemptCount: arms.task.goalCompletionAttemptCount,
       taskBoundSelectionRate: arms.task.taskBoundSelectionRate,
       curiosityMean: arms.task.operationalCuriosity.mean,
       boredomMean: arms.task.operationalBoredom.mean,
@@ -978,7 +1079,11 @@ async function main() {
     item.browser?.requestFailures?.length === 0 && item.browser?.badResponses?.length === 0
   );
   const taskAdmissionComplete = reports.filter(item => item.arm === "task").every(item =>
-    item.explicitTaskGoalObserved === true && item.taskReplyObserved === true
+    item.explicitTaskGoalObserved === true &&
+    item.taskReplyObserved === true &&
+    item.explicitTaskGoalSampleRate >= 0.95 &&
+    item.ledgerOwnedTaskGoalSampleRate >= 0.95 &&
+    item.taskGoalCompletionHoldRestored === true
   );
   const summaries = reports.map(summarize);
   const result = {
@@ -997,7 +1102,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results and goal retention. Optional language/plan adapters and side-effect suppression are restored after admission. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager, UserTaskLedger, selector and scheduler remain real.",
+    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results, goal ownership and completion attempts. The harness holds only the explicit plan-only goal open and suppresses action proposals for that goal during observation, because production similarity/empty-queue shortcuts are not proof of requested postconditions; all attempts are logged and guards are restored at trial end. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger, selector and scheduler otherwise remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
