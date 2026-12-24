@@ -686,6 +686,56 @@ test("persistence v4 import snapshot replacement is source-owned and atomic", ()
   assert.equal(rejected.recentEvents.length, 1);
 });
 
+test("AgentCore database metadata hydration policies are source-owned dynamic sets", () => {
+  const controller = new OperationalDriveController({
+    initialValues: { curiosity: 0.2, boredom: 0.1 },
+  });
+
+  assert.equal(controller.apply("AGENTCORE_DATABASE_META_CURIOSITY_RESTORE", 0.76), 0.76);
+  assert.equal(controller.apply("AGENTCORE_DATABASE_META_BOREDOM_RESTORE", 0.64), 0.64);
+
+  const events = controller.getDiagnostics().recentEvents;
+  assert.deepEqual(
+    events.map(({ drive, source, reason, operation, requestedValue, before, after, status }) => ({
+      drive, source, reason, operation, requestedValue, before, after, status,
+    })),
+    [
+      {
+        drive: "curiosity",
+        source: "AgentCore.boot.database-meta.curiosity",
+        reason: "AGENTCORE_DATABASE_META_CURIOSITY_RESTORE",
+        operation: "set",
+        requestedValue: 0.76,
+        before: 0.2,
+        after: 0.76,
+        status: "accepted",
+      },
+      {
+        drive: "boredom",
+        source: "AgentCore.boot.database-meta.boredom",
+        reason: "AGENTCORE_DATABASE_META_BOREDOM_RESTORE",
+        operation: "set",
+        requestedValue: 0.64,
+        before: 0.1,
+        after: 0.64,
+        status: "accepted",
+      },
+    ],
+  );
+
+  for (const [reason, invalid] of [
+    ["AGENTCORE_DATABASE_META_CURIOSITY_RESTORE", Number.NaN],
+    ["AGENTCORE_DATABASE_META_CURIOSITY_RESTORE", 1.01],
+    ["AGENTCORE_DATABASE_META_BOREDOM_RESTORE", Number.NEGATIVE_INFINITY],
+    ["AGENTCORE_DATABASE_META_BOREDOM_RESTORE", -0.01],
+  ]) {
+    assert.throws(() => controller.apply(reason, invalid));
+    assert.equal(controller.get("curiosity"), 0.76);
+    assert.equal(controller.get("boredom"), 0.64);
+  }
+  assert.equal(controller.getDiagnostics().sequence, 2, "invalid restored values must not produce accepted source events");
+});
+
 test("CognitionManager metaReasoning performs one affective update then one operational snapshot bridge", () => {
   const originalNow = Date.now;
   const originalRandomNext = RNG.next;
