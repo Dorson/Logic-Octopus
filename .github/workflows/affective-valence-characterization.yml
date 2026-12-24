@@ -8,6 +8,7 @@ on:
       - test/affective-valence-characterization-20261224
     paths:
       - experiments/affective_valence_somatic_characterization.test.mjs
+      - experiments/production_cognitive_feed_audit.mjs
       - .github/workflows/affective-valence-characterization.yml
 
 permissions:
@@ -20,7 +21,7 @@ concurrency:
 jobs:
   valence-characterization:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout isolated test branch
         uses: actions/checkout@v7.0.1
@@ -52,6 +53,7 @@ jobs:
           expected_paths="$(printf '%s\n' \
             '.github/workflows/affective-valence-characterization.yml' \
             'experiments/affective_valence_somatic_characterization.test.mjs' \
+            'experiments/production_cognitive_feed_audit.mjs' \
             'src/cognition/BitwiseEmotionalModel.js' | sort)"
           diff -u <(printf '%s\n' "$expected_paths") <(printf '%s\n' "$actual_paths")
           echo "Pinned production base is intact; candidate modifies only the model and its isolated characterization assets."
@@ -76,3 +78,46 @@ jobs:
 
       - name: Build production bundle and audit output
         run: npm run build
+
+      - name: Install isolated Playwright runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated local production preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > affective-vad-preview.log 2>&1 &
+          echo $! > affective-vad-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              echo "Local production preview is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat affective-vad-preview.log
+          echo "Timed out waiting for the local production preview."
+          exit 1
+
+      - name: Observe live AgentCore VAD state in Chromium
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ github.sha }}
+          COGNITIVE_FEED_AUDIT_MS: "60000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/affective-vad-browser/production-cognitive-feed-audit.json
+        run: node experiments/production_cognitive_feed_audit.mjs
+
+      - name: Upload live VAD browser report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: affective-vad-browser-audit
+          path: |
+            artifacts/affective-vad-browser/production-cognitive-feed-audit.json
+            affective-vad-preview.log
+          if-no-files-found: warn
+          retention-days: 30
