@@ -246,6 +246,48 @@ test("CognitionManager hypothesis pulse policies preserve distinct source deltas
   }
 });
 
+test("CognitionManager ponder latent-resonance probe applies an attributed -0.02 curiosity decay with a 0.1 floor", () => {
+  const ordinary = new OperationalDriveController({
+    initialValues: { curiosity: 0.8, boredom: 0.25 },
+  });
+  assert.ok(Math.abs(ordinary.apply("COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY") - 0.78) < 1e-12);
+
+  const event = ordinary.getDiagnostics().recentEvents[0];
+  assert.deepEqual(
+    {
+      drive: event.drive,
+      source: event.source,
+      reason: event.reason,
+      operation: event.operation,
+      requestedValue: event.requestedValue,
+      before: event.before,
+      after: event.after,
+      status: event.status,
+    },
+    {
+      drive: "curiosity",
+      source: "CognitionManager.ponder.latent-resonance-probe",
+      reason: "COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY",
+      operation: "delta",
+      requestedValue: -0.02,
+      before: 0.8,
+      after: 0.78,
+      status: "accepted",
+    },
+  );
+
+  const atFloor = new OperationalDriveController({
+    initialValues: { curiosity: 0.1, boredom: 0.25 },
+  });
+  assert.equal(atFloor.apply("COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY"), 0.1);
+  assert.equal(atFloor.get("boredom"), 0.25, "ponder decay must not change boredom");
+
+  const aboveFloor = new OperationalDriveController({
+    initialValues: { curiosity: 0.11, boredom: 0.25 },
+  });
+  assert.ok(Math.abs(aboveFloor.apply("COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY") - 0.1) < 1e-12);
+});
+
 test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
   const ordinary = new OperationalDriveController({
     initialValues: { curiosity: 0.4, boredom: 0.25 },

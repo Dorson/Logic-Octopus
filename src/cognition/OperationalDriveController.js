@@ -213,6 +213,14 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.ponder.latent-resonance-probe",
+    operation: "delta",
+    delta: -0.02,
+    minimum: 0.1,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
