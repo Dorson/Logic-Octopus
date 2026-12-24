@@ -716,7 +716,7 @@ export const VFS = {
       this._totalSize = this._totalSize - oldSize + newSize;
 
       // Update cache
-      this._addToCache(path, newSize);
+      this._addToCache(path, newSize, oldSize);
 
       this._dirtySet.add(path);
       this.scheduleSave();
@@ -823,7 +823,7 @@ export const VFS = {
 
       this.files.set(path, fileData);
       this._totalSize = this._totalSize - oldSize + newSize;
-      this._addToCache(path, newSize);
+      this._addToCache(path, newSize, oldSize);
       this._dirtySet.add(path);
       this.scheduleSave();
       if (typeof bus !== "undefined") {
@@ -991,11 +991,15 @@ export const VFS = {
      return this.bitapSearch(text, pattern);
   },
 
-  _addToCache(path, size) {
-    // Remove from queue if already there
+  _addToCache(path, size, previousSize = null) {
+    // Remove from queue if already there. If a resident file is being
+    // replaced, account for the difference between its previous and new size.
     const idx = this._cacheQueue.indexOf(path);
     if (idx !== -1) {
       this._cacheQueue.splice(idx, 1);
+      if (Number.isFinite(previousSize)) {
+        this._cacheSize += size - previousSize;
+      }
     } else {
       this._cacheSize += size;
     }
@@ -1092,7 +1096,7 @@ export const VFS = {
       this.files.set(path, fileData);
       this._totalSize = this._totalSize - oldSize + newSize;
 
-      this._addToCache(path, newSize);
+      this._addToCache(path, newSize, oldSize);
       this._dirtySet.add(path);
       this.scheduleSave();
 
