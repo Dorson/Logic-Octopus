@@ -275,17 +275,23 @@ test("VFS content-cache accounting follows resident file size across write, cond
   const beforeSameSize = VFS.files.get(path);
   const sameSizeReplacement = "equal";
   assert.equal(sameSizeReplacement.length, beforeSameSize.size);
+  assert.equal(await VFS.write(path, sameSizeReplacement), true);
+  assert.equal(VFS._cacheSize, sameSizeReplacement.length, "same-size write must not drift");
+  assertCacheMatchesResidentFiles("same-size write overwrite");
+
+  const beforeConditional = VFS.files.get(path);
+  const conditionalReplacement = "conditional-replacement-with-more-bytes";
   assert.equal(await VFS.writeIfUnchanged(path, {
-    modified: beforeSameSize.modified,
-    size: beforeSameSize.size,
-    content: beforeSameSize.content,
-  }, sameSizeReplacement), true);
-  assert.equal(VFS._cacheSize, sameSizeReplacement.length, "same-size conditional replace must not drift");
-  assertCacheMatchesResidentFiles("same-size conditional replacement");
+    modified: beforeConditional.modified,
+    size: beforeConditional.size,
+    content: beforeConditional.content,
+  }, conditionalReplacement), true);
+  assert.equal(VFS._cacheSize, conditionalReplacement.length, "conditional replacement must add only the size delta");
+  assertCacheMatchesResidentFiles("larger conditional replacement");
 
   const appendSuffix = "-append-growth";
   assert.equal(await VFS.append(path, appendSuffix), true);
-  const appended = sameSizeReplacement + appendSuffix;
+  const appended = conditionalReplacement + appendSuffix;
   assert.equal(VFS.files.get(path).size, appended.length);
   assert.equal(VFS._cacheSize, appended.length, "append must add only the appended size delta");
   assertCacheMatchesResidentFiles("append growth");
