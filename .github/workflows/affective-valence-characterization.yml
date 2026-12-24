@@ -1,0 +1,52 @@
+# Narrow deterministic characterization; this branch never targets main.
+name: Isolated affective valence characterization
+run-name: Affective valence bounds characterization (isolated test branch)
+
+on:
+  push:
+    branches:
+      - test/affective-valence-characterization-20261224
+    paths:
+      - experiments/affective_valence_somatic_characterization.test.mjs
+      - .github/workflows/affective-valence-characterization.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affective-valence-characterization-20261224
+  cancel-in-progress: false
+
+jobs:
+  valence-characterization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify unchanged production model identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(git rev-parse HEAD:src/cognition/BitwiseEmotionalModel.js)"
+          expected="2d6ac1ad70596c87c00db2242bfe3fbea51f7f1d"
+          test "$actual" = "$expected"
+          echo "Affective model blob matches the exact production baseline."
+
+      - name: Validate characterization test syntax
+        run: node --check experiments/affective_valence_somatic_characterization.test.mjs
+
+      - name: Run deterministic valence characterization
+        run: node --test --test-concurrency=1 --test-timeout=20000 --test-force-exit experiments/affective_valence_somatic_characterization.test.mjs
