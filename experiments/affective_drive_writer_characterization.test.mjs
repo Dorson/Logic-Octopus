@@ -834,8 +834,79 @@ test("binary persistence import restores public drives independently of emotiona
   }
 });
 
+test("binary persistence import uses one source-owned operational drive snapshot", async () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const driveController = installOperationalDriveController(agent);
+  const selector = new AutonomousThoughtSelector(agent);
+  const originalAdjImport = BitIntel.adjMatrix.importBinary;
+  const originalInferenceImport = BitIntel.inference.import;
+  const originalConsoleError = console.error;
+  let rebuildCalls = 0;
+
+  agent.graph.clearNodes = () => agent.graph.nodes.clear();
+  agent.graph.rebuildLSH = async () => { rebuildCalls += 1; };
+
+  BitIntel.adjMatrix.importBinary = () => {};
+  BitIntel.inference.import = () => {};
+  console.error = () => {};
+
+  try {
+    const persistence = new PersistenceManager(agent);
+    await persistence.importState(buildAffectiveBinaryState({
+      curiosity: 0.73,
+      boredom: 0.46,
+    }));
+
+    assert.equal(agent.curiosity, 0.73);
+    assert.equal(agent.boredom, 0.46);
+    assert.equal(emotions.curiosity, 0.2, "import must not mutate emotional-model curiosity");
+    assert.equal(emotions.boredom, 0.1, "import must not mutate emotional-model boredom");
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed import must not use legacy setters");
+
+    const diagnostics = driveController.getDiagnostics();
+    assert.equal(diagnostics.sequence, 1);
+    assert.equal(diagnostics.counters.explicitWrites, 1);
+    assert.equal(diagnostics.counters.acceptedLegacyWrites, 0);
+    assert.equal(diagnostics.recentEvents.length, 1);
+    assert.deepEqual(
+      {
+        drive: diagnostics.recentEvents[0].drive,
+        source: diagnostics.recentEvents[0].source,
+        reason: diagnostics.recentEvents[0].reason,
+        operation: diagnostics.recentEvents[0].operation,
+        before: diagnostics.recentEvents[0].before,
+        after: diagnostics.recentEvents[0].after,
+      },
+      {
+        drive: "curiosity+boredom",
+        source: "PersistenceManager.importState.v4-metadata",
+        reason: "PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE",
+        operation: "snapshot_replace",
+        before: { curiosity: 0.2, boredom: 0.1 },
+        after: { curiosity: 0.73, boredom: 0.46 },
+      },
+    );
+    assert.equal(rebuildCalls, 1);
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "controller-backed binary restored candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.73);
+    SDR.release(selected[0].sdr);
+  } finally {
+    BitIntel.adjMatrix.importBinary = originalAdjImport;
+    BitIntel.inference.import = originalInferenceImport;
+    console.error = originalConsoleError;
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
 test("binary persistence rejects malformed affective metadata before applying any restored fields", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const driveController = installOperationalDriveController(agent);
   const originalAdjImport = BitIntel.adjMatrix.importBinary;
   const originalInferenceImport = BitIntel.inference.import;
   const originalConsoleError = console.error;
@@ -853,8 +924,8 @@ test("binary persistence rejects malformed affective metadata before applying an
       boredom: Number.NaN,
     }));
 
-    // Current import ordering writes curiosity before the boredom setter rejects NaN.
-    // The failed import is logged, but the earlier scalar has already been committed.
+    assert.equal(driveController.getDiagnostics().sequence, 0, "invalid metadata must not emit a snapshot event");
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "invalid metadata must not reach a legacy scalar setter");
     assert.equal(agent.curiosity, 0.2, "invalid header must not partially restore public curiosity");
     assert.equal(agent.emotions.curiosity, 0.2, "invalid header must preserve model curiosity");
     assert.equal(agent.boredom, 0.1, "invalid header must preserve public boredom");
