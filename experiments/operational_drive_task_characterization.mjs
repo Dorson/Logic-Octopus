@@ -234,14 +234,13 @@ async function observeTrial(browser, trial, order) {
       return Number((performance.now() - (navigationEntry?.startTime ?? 0)).toFixed(3));
     });
 
-    run.hooks = await page.evaluate(async limits => {
-      const { ToolForge } = await import("/src/ToolForge.js");
+    run.hooks = await page.evaluate(limits => {
       const agent = window.Octopus;
       const selector = agent?.thoughtSelector;
       const controller = agent?.operationalDriveController;
       const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
       const actionStream = agent?.actionStream;
-      const toolForge = ToolForge;
+      const toolForge = agent?.ToolForge;
       const cognitiveManager = agent?.cognition;
       const actorCritic = cognitiveManager?.rl;
       const cap = window.__operationalDriveTaskTrace = {
@@ -602,8 +601,7 @@ async function observeTrial(browser, trial, order) {
       run.taskPromptSent = true;
       run.taskPlannerAdapter =
         "Temporary test-only adapter bypasses optional conversational-language dispatch and supplies a deterministic plan only for the Amber Archive prompt. Public AgentCore.handleUser, ticket issue, ReasoningEngine HTN adoption, GoalManager.addGoal, UserTaskLedger, selector and scheduler remain production implementations. Persistence, ingestion, broadcast, tool grounding and post-reply action execution are suppressed during admission and restored immediately afterward.";
-      await page.evaluate(async () => {
-        const { Bitwise } = await import("/src/core/utils.js");
+      await page.evaluate(() => {
         const agent = window.Octopus;
         const htn = agent?.reasoning?.htnEngine;
         const metacognition = agent?.reasoning?.metacognitiveEngine;
@@ -741,7 +739,7 @@ async function observeTrial(browser, trial, order) {
                 if (!goal?.sdr) continue;
                 try {
                   const cosine = goal.sdr.cosine(targetSDR);
-                  const poincareDistance = Bitwise.poincareDistance(goal.sdr.b, targetSDR.b);
+                  const poincareDistance = goal.sdr.poincareDistance(targetSDR);
                   const similarity = 0.5 * cosine + 0.5 * (1.0 / (1.0 + poincareDistance));
                   if (similarity > maxSimilarity) {
                     maxSimilarity = similarity;
