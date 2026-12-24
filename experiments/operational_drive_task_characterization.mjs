@@ -91,6 +91,7 @@ function summarize(run) {
       )).length / samples.length
     ).toFixed(5)) : null,
     goalCompletionAttemptCount: (run.goalCompletionAttempts || []).length,
+    suppressedActionGroundings: run.suppressedActionGroundings || 0,
     suppressedActionProposals: run.suppressedActionProposals || 0,
     suppressedActionDispatches: run.suppressedActionDispatches || 0,
     taskGoalCompletionHoldRestored: run.taskGoalCompletionHoldRestored === true,
@@ -553,7 +554,8 @@ async function observeTrial(browser, trial, order) {
         const taskTrace = window.__operationalDriveTaskIngressTrace = {
           handleUserCalls: 0, issuedTickets: [], attachCalls: [], finishCalls: [], goalAddCalls: [],
           htnComplexGoalCalls: 0, htnExecutePlanCalls: 0,
-          goalCompletionAttempts: [], suppressedActionProposals: 0, suppressedActionDispatches: 0,
+          goalCompletionAttempts: [], suppressedActionGroundings: 0,
+          suppressedActionProposals: 0, suppressedActionDispatches: 0,
         };
         const originals = {
           handleUser: agent.handleUser,
@@ -583,6 +585,7 @@ async function observeTrial(browser, trial, order) {
           episodicRecordInternalState: agent.episodicMemory?.recordInternalState,
           swarmBroadcastGoal: agent.swarm?.broadcastGoal,
           groundGoalToAction: agent.actionStream?.groundGoalToAction,
+          groundGoalToActionOwn: Object.getOwnPropertyDescriptor(agent.actionStream, "groundGoalToAction"),
           goalRequestSave: goalManager?.requestSave,
           cognitionInterplayEngine: agent.cognition?.interplayEngine,
           getComprehensiveGoal: dialogue.getComprehensiveGoal,
@@ -615,7 +618,10 @@ async function observeTrial(browser, trial, order) {
         if (agent.knowledge) agent.knowledge.ingest = () => {};
         if (agent.episodicMemory) agent.episodicMemory.recordInternalState = () => {};
         if (agent.swarm) agent.swarm.broadcastGoal = () => {};
-        if (agent.actionStream) agent.actionStream.groundGoalToAction = () => null;
+        if (agent.actionStream) agent.actionStream.groundGoalToAction = function() {
+          taskTrace.suppressedActionGroundings++;
+          return null;
+        };
         if (goalManager) goalManager.requestSave = () => {};
         if (agent.cognition) agent.cognition.interplayEngine = null;
         // A plan-only task intentionally has no executable action queue. Production
@@ -805,6 +811,7 @@ async function observeTrial(browser, trial, order) {
               handleUserCalls: ingress.handleUserCalls, issuedTickets: ingress.issuedTickets,
               attachCalls: ingress.attachCalls, finishCalls: ingress.finishCalls, goalAddCalls: ingress.goalAddCalls,
               goalCompletionAttempts: ingress.goalCompletionAttempts,
+              suppressedActionGroundings: ingress.suppressedActionGroundings,
               suppressedActionProposals: ingress.suppressedActionProposals,
               suppressedActionDispatches: ingress.suppressedActionDispatches,
               completionHoldInstalled: true,
@@ -846,7 +853,8 @@ async function observeTrial(browser, trial, order) {
             saved.agent.episodicMemory.recordInternalState = saved.episodicRecordInternalState;
           }
           if (saved.agent.swarm) saved.agent.swarm.broadcastGoal = saved.swarmBroadcastGoal;
-          if (saved.agent.actionStream) saved.agent.actionStream.groundGoalToAction = saved.groundGoalToAction;
+          // Keep the plan-only grounding guard active until the observation ends;
+          // it is restored alongside the completion hold in the final capture.
           if (saved.goalManager) saved.goalManager.requestSave = saved.goalRequestSave;
           if (saved.agent.cognition) {
             saved.agent.cognition.interplayEngine = saved.cognitionInterplayEngine;
@@ -941,6 +949,7 @@ async function observeTrial(browser, trial, order) {
             };
           }),
         goalCompletionAttempts: window.__operationalDriveTaskIngressTrace?.goalCompletionAttempts || [],
+        suppressedActionGroundings: window.__operationalDriveTaskIngressTrace?.suppressedActionGroundings || 0,
         suppressedActionProposals: window.__operationalDriveTaskIngressTrace?.suppressedActionProposals || 0,
         suppressedActionDispatches: window.__operationalDriveTaskIngressTrace?.suppressedActionDispatches || 0,
         taskGoalCompletionHoldRestored: (() => {
@@ -952,6 +961,7 @@ async function observeTrial(browser, trial, order) {
           };
           restoreMethod(hold.goalManager, "completeGoal", hold.originals.completeGoalOwn);
           if (hold.actionStream) {
+            restoreMethod(hold.actionStream, "groundGoalToAction", hold.originals.groundGoalToActionOwn);
             restoreMethod(hold.actionStream, "proposeNextAction", hold.originals.proposeNextActionOwn);
             restoreMethod(hold.actionStream, "executeActionStream", hold.originals.executeActionStreamOwn);
           }
