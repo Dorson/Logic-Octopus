@@ -72,17 +72,27 @@ export class BitwiseEmotionalModel {
     const energy = metrics.energy !== undefined ? metrics.energy : this.energy;
 
     // 1. Update Continuous Affective Dimensions (Valence, Arousal, Dominance)
+    // Use exact first-order smoothing coefficients instead of a linear Euler step.
+    // The exponential form keeps alpha in [0, 1] for every supported dt, preventing
+    // a large metabolic tick from overshooting the documented VAD domains.
+    const valenceAlpha = 1.0 - Math.exp(-3.0 * dt);
+    const arousalAlpha = 1.0 - Math.exp(-3.5 * dt);
+    const dominanceAlpha = 1.0 - Math.exp(-2.5 * dt);
+
     // Valence: Rewards success and coherence; penalizes stress and unexpected prediction errors
     const targetValence = Math.max(-1.0, Math.min(1.0, (success * 1.5 + coherence * 0.5) - (predError * 1.2 + vmStress * 0.8)));
-    this.valence += (targetValence - this.valence) * (0.3 * dt * 10);
+    this.valence = Math.max(-1.0, Math.min(1.0,
+      this.valence + (targetValence - this.valence) * valenceAlpha));
 
     // Arousal: Driven by environmental novelty, cognitive surprises, and execution stress
     const targetArousal = Math.max(0.0, Math.min(1.0, novelty * 0.8 + predError * 0.7 + vmStress * 0.5));
-    this.arousal += (targetArousal - this.arousal) * (0.35 * dt * 10);
+    this.arousal = Math.max(0.0, Math.min(1.0,
+      this.arousal + (targetArousal - this.arousal) * arousalAlpha));
 
     // Dominance / Epistemic Agency: Driven by high coherence, energy, and low stress
     const targetDominance = Math.max(0.1, Math.min(1.0, coherence * 0.6 + energy * 0.3 - vmStress * 0.4));
-    this.dominance += (targetDominance - this.dominance) * (0.25 * dt * 10);
+    this.dominance = Math.max(0.1, Math.min(1.0,
+      this.dominance + (targetDominance - this.dominance) * dominanceAlpha));
 
     // 2. Derive Classical Primary Drives with Continuous Decay Dynamics
     // Curiosity: Stimulated by novelty and positive agency; dampened by extreme stress
