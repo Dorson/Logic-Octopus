@@ -1089,6 +1089,7 @@ test("SyntaxFlywheel correction uses its typed policy and preserves the plain-ob
 
 test("AgentCore boot hydrates __APP_META__ into public scalars independently of emotional-model state", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const driveController = installOperationalDriveController(agent);
   const original = {
     dbInit: DB.init,
     dbLoad: DB.load,
@@ -1162,6 +1163,35 @@ test("AgentCore boot hydrates __APP_META__ into public scalars independently of 
   try {
     await AgentCore.prototype.boot.call(agent);
 
+    const restoreEvents = driveController.getDiagnostics().recentEvents;
+    assert.equal(restoreEvents.length, 2, "database meta hydration must source-own each operational drive restore");
+    assert.deepEqual(
+      restoreEvents.map(({ drive, source, reason, operation, requestedValue, before, after }) => ({
+        drive, source, reason, operation, requestedValue, before, after,
+      })),
+      [
+        {
+          drive: "curiosity",
+          source: "AgentCore.boot.database-meta.curiosity",
+          reason: "AGENTCORE_DATABASE_META_CURIOSITY_RESTORE",
+          operation: "set",
+          requestedValue: expectedMeta.curiosity,
+          before: 0.2,
+          after: expectedMeta.curiosity,
+        },
+        {
+          drive: "boredom",
+          source: "AgentCore.boot.database-meta.boredom",
+          reason: "AGENTCORE_DATABASE_META_BOREDOM_RESTORE",
+          operation: "set",
+          requestedValue: expectedMeta.boredom,
+          before: 0.1,
+          after: expectedMeta.boredom,
+        },
+      ],
+    );
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "valid metadata restore must not use legacy setters");
+    assert.equal(driveController.getDiagnostics().counters.acceptedLegacyWrites, 0);
     assert.equal(agent.curiosity, expectedMeta.curiosity);
     assert.equal(agent.boredom, expectedMeta.boredom);
     assert.equal(emotions.curiosity, 0.2, "boot metadata hydration must not implicitly hydrate model curiosity");
@@ -1174,6 +1204,64 @@ test("AgentCore boot hydrates __APP_META__ into public scalars independently of 
     assert.equal(agent.graph.nodes.has("fixture-node"), true);
     assert.equal(agent.state, "ONLINE");
     assert.equal(agent._booted, true);
+
+    // Reboot the same isolated fixture with an invalid truthy curiosity value
+    // and a valid boredom value. Preserve the legacy per-field semantics:
+    // the invalid field is rejected without blocking the other field.
+    agent._sysLogUnsub?.();
+    agent.workerBridge?.destroy?.();
+    agent.curiosity = 0.33;
+    agent.boredom = 0.44;
+    const beforeInvalidRestore = driveController.getDiagnostics();
+    const beforeEventSequence = beforeInvalidRestore.sequence;
+
+    DB.load = async () => [
+      { id: "fixture-node", lbl: "fixture concept", oIds: [], oNames: [], oRels: [] },
+      {
+        ...expectedMeta,
+        curiosity: 1.2,
+        boredom: 0.91,
+      },
+    ];
+    agent._booted = false;
+    agent._bootingPromise = null;
+    await AgentCore.prototype.boot.call(agent);
+
+    assert.equal(agent.curiosity, 0.33, "invalid curiosity must be rejected independently");
+    assert.equal(agent.boredom, 0.91, "valid boredom restore must proceed despite invalid curiosity");
+    assert.equal(emotions.curiosity, 0.2, "invalid startup restore must not mutate model curiosity");
+    assert.equal(emotions.boredom, 0.1, "valid startup restore must not mutate model boredom");
+
+    const perFieldEvents = driveController.getDiagnostics().recentEvents
+      .filter(event => event.sequence > beforeEventSequence);
+    assert.deepEqual(
+      perFieldEvents.map(({ drive, source, reason, operation, requestedValue, before, after, status }) => ({
+        drive, source, reason, operation, requestedValue, before, after, status,
+      })),
+      [
+        {
+          drive: "curiosity",
+          source: "LEGACY_COMPATIBILITY_SETTER",
+          reason: "LEGACY_DIRECT_ASSIGNMENT",
+          operation: "set",
+          requestedValue: 1.2,
+          before: 0.33,
+          after: 0.33,
+          status: "rejected",
+        },
+        {
+          drive: "boredom",
+          source: "AgentCore.boot.database-meta.boredom",
+          reason: "AGENTCORE_DATABASE_META_BOREDOM_RESTORE",
+          operation: "set",
+          requestedValue: 0.91,
+          before: 0.44,
+          after: 0.91,
+          status: "accepted",
+        },
+      ],
+      "one invalid metadata field must not block source-owned restoration of its valid sibling",
+    );
   } finally {
     if (typeof agent._sysLogUnsub === "function") agent._sysLogUnsub();
     agent.workerBridge?.destroy?.();
