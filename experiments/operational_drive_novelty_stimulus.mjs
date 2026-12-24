@@ -30,8 +30,8 @@ const STIMULUS_OFFSETS_MS = [10_000, 50_000, 90_000, 130_000];
 const OUTPUT = process.env.OPERATIONAL_DRIVE_REPORT_OUT ||
   "artifacts/operational-drive-novelty-stimulus/operational-drive-novelty-stimulus.json";
 
-const BASELINE_FACT = "The Zephyrite Gauge measures pressure in kilopascals.";
-const BASELINE_QUESTION = "Does zephyrite gauge measure pressure?";
+const BASELINE_FACT = "The Amber Archive measures pressure in kilopascals.";
+const BASELINE_QUESTION = "Does amber archive measure pressure?";
 const NOVEL_FACTS = [
   { text: "The Amber Archive measures quillstone drift in velor units.", question: "Does amber archive measure quillstone drift?" },
   { text: "The Amber Archive measures sable resonance in cinder units.", question: "Does amber archive measure sable resonance?" },
