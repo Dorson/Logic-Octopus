@@ -314,6 +314,7 @@ test("VFS content-cache accounting follows resident file size across write, cond
   assert.deepEqual(successfulMutationEvents.map(event => event.operation), [
     "write",
     "write",
+    "write",
     "conditional_replace",
     "append",
   ]);
