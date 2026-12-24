@@ -23,7 +23,7 @@ const OUTPUT = process.env.OPERATIONAL_DRIVE_REPORT_OUT ||
   "artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json";
 
 const TASK =
-  "Create an evidence-based technical plan for the fictional Amber Archive service. " +
+  "Create an evidence-based technical plan covering the fictional Amber Archive service. " +
   "Include its objective and constraints, backup and restore checks, a staged rollout with a canary, " +
   "monitoring signals and explicit rollback criteria, and a final verification checklist. " +
   "Keep this as my active user task and continue investigating it autonomously. " +
