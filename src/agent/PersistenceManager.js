@@ -168,13 +168,23 @@ export class PersistenceManager {
           }
         }
 
-        // All metadata fields have now been parsed and validated. Apply them
-        // together before beginning the separate graph/adjacency/SDM restore.
+        // The metadata header is fully staged and validated before the live
+        // agent or graph is touched. Replace the operational drive pair atomically.
+        const driveController = a.operationalDriveController;
+        if (typeof driveController?.replaceSnapshot === "function") {
+          driveController.replaceSnapshot("PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE", {
+            curiosity: metadata.curiosity,
+            boredom: metadata.boredom,
+          });
+        } else {
+          // Preserve the plain-agent fallback used by isolated import fixtures.
+          a.curiosity = metadata.curiosity;
+          a.boredom = metadata.boredom;
+        }
+
         Object.assign(a, {
-          curiosity: metadata.curiosity,
           coherence: metadata.coherence,
           preservation: metadata.preservation,
-          boredom: metadata.boredom,
           entropy: metadata.entropy,
           shifts: metadata.shifts,
           generation: metadata.generation,

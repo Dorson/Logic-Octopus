@@ -3,6 +3,15 @@ const MIN_DRIVE_VALUE = 0;
 const MAX_DRIVE_VALUE = 1;
 const DEFAULT_EVENT_LIMIT = 64;
 
+const SNAPSHOT_REPLACEMENT_POLICIES = Object.freeze({
+  AFFECTIVE_STATE_SYNC: Object.freeze({
+    source: "CognitionManager.metaReasoning",
+  }),
+  PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE: Object.freeze({
+    source: "PersistenceManager.importState.v4-metadata",
+  }),
+});
+
 const OPERATION_POLICIES = Object.freeze({
   AGENTCORE_CONSTRUCTOR_CURIOSITY: Object.freeze({
     drive: "curiosity",
@@ -450,21 +459,26 @@ export class OperationalDriveController {
   }
 
   /**
-   * Explicit, synchronous replacement bridge from the affective model into
-   * the separate operational selector/scheduler domain.
-   *
-   * Both source values are validated before either operational scalar changes.
-   * This method never calls or mutates the emotional model.
+   * Performs one closed, source-owned replacement of the operational curiosity
+   * and boredom pair. Both values are validated before either scalar changes.
+   * This API never calls or mutates the emotional model or intrinsic DriveEngine.
    */
-  syncAffectiveSnapshot(snapshot) {
+  replaceSnapshot(reason, snapshot) {
+    const policy = typeof reason === "string" &&
+      Object.prototype.hasOwnProperty.call(SNAPSHOT_REPLACEMENT_POLICIES, reason)
+      ? SNAPSHOT_REPLACEMENT_POLICIES[reason]
+      : null;
+    if (!policy) {
+      throw new RangeError("Unknown operational drive snapshot reason: " + String(reason));
+    }
     if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
-      throw new TypeError("An affective curiosity/boredom snapshot is required");
+      throw new TypeError("An operational curiosity/boredom snapshot is required");
     }
 
     const curiosity = snapshot.curiosity;
     const boredom = snapshot.boredom;
     if (!isDriveValue(curiosity) || !isDriveValue(boredom)) {
-      throw new RangeError("Affective snapshot curiosity and boredom must be finite numbers in [0, 1]");
+      throw new RangeError("Snapshot curiosity and boredom must be finite numbers in [0, 1]");
     }
 
     const before = Object.freeze({
@@ -474,14 +488,14 @@ export class OperationalDriveController {
     const requestedValue = Object.freeze({ curiosity, boredom });
     const after = Object.freeze({ curiosity, boredom });
 
-    // No asynchronous boundary exists between validation and this paired commit.
+    // No asynchronous boundary exists between pair validation and this commit.
     this.#values.curiosity = curiosity;
     this.#values.boredom = boredom;
     this.#explicitWrites += 1;
     this.#record({
       drive: "curiosity+boredom",
-      source: "CognitionManager.metaReasoning",
-      reason: "AFFECTIVE_STATE_SYNC",
+      source: policy.source,
+      reason,
       operation: "snapshot_replace",
       requestedValue,
       before,
@@ -489,6 +503,13 @@ export class OperationalDriveController {
       status: "accepted",
     });
     return after;
+  }
+
+  /**
+   * Backwards-compatible, source-specific bridge used by metaReasoning().
+   */
+  syncAffectiveSnapshot(snapshot) {
+    return this.replaceSnapshot("AFFECTIVE_STATE_SYNC", snapshot);
   }
 
   getDiagnostics() {

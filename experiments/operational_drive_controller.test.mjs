@@ -618,6 +618,74 @@ test("affective snapshot replacement is atomic, source-owned and fail-closed", (
   assert.equal(afterInvalid.recentEvents.length, 1);
 });
 
+test("persistence v4 import snapshot replacement is source-owned and atomic", () => {
+  const agent = { curiosity: 0.2, boredom: 0.8 };
+  const controller = installOperationalDriveController(agent);
+  const applied = controller.replaceSnapshot(
+    "PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE",
+    { curiosity: 0.73, boredom: 0.46 },
+  );
+  assert.deepEqual(applied, { curiosity: 0.73, boredom: 0.46 });
+  assert.equal(agent.curiosity, 0.73);
+  assert.equal(agent.boredom, 0.46);
+
+  const valid = controller.getDiagnostics();
+  assert.equal(valid.sequence, 1);
+  assert.equal(valid.counters.explicitWrites, 1);
+  assert.equal(valid.counters.acceptedLegacyWrites, 0);
+  assert.equal(valid.recentEvents.length, 1);
+  assert.deepEqual(
+    {
+      drive: valid.recentEvents[0].drive,
+      source: valid.recentEvents[0].source,
+      reason: valid.recentEvents[0].reason,
+      operation: valid.recentEvents[0].operation,
+      requestedValue: valid.recentEvents[0].requestedValue,
+      before: valid.recentEvents[0].before,
+      after: valid.recentEvents[0].after,
+      status: valid.recentEvents[0].status,
+    },
+    {
+      drive: "curiosity+boredom",
+      source: "PersistenceManager.importState.v4-metadata",
+      reason: "PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE",
+      operation: "snapshot_replace",
+      requestedValue: { curiosity: 0.73, boredom: 0.46 },
+      before: { curiosity: 0.2, boredom: 0.8 },
+      after: { curiosity: 0.73, boredom: 0.46 },
+      status: "accepted",
+    },
+  );
+
+  for (const invalid of [
+    null,
+    undefined,
+    [],
+    {},
+    { curiosity: 0.6 },
+    { curiosity: 0.6, boredom: Number.NaN },
+    { curiosity: Number.POSITIVE_INFINITY, boredom: 0.3 },
+    { curiosity: -0.01, boredom: 0.3 },
+    { curiosity: 0.3, boredom: 1.01 },
+  ]) {
+    assert.throws(() => controller.replaceSnapshot(
+      "PERSISTENCE_MANAGER_IMPORT_STATE_V4_DRIVE_RESTORE",
+      invalid,
+    ));
+    assert.equal(agent.curiosity, 0.73, "invalid snapshot must not partially restore curiosity");
+    assert.equal(agent.boredom, 0.46, "invalid snapshot must not partially restore boredom");
+  }
+
+  assert.throws(
+    () => controller.replaceSnapshot("UNREGISTERED_PERSISTENCE_IMPORT", { curiosity: 0.4, boredom: 0.5 }),
+    /Unknown operational drive snapshot reason/,
+  );
+  const rejected = controller.getDiagnostics();
+  assert.equal(rejected.sequence, 1, "invalid or unregistered snapshots must not emit accepted events");
+  assert.equal(rejected.counters.explicitWrites, 1);
+  assert.equal(rejected.recentEvents.length, 1);
+});
+
 test("CognitionManager metaReasoning performs one affective update then one operational snapshot bridge", () => {
   const originalNow = Date.now;
   const originalRandomNext = RNG.next;
