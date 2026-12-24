@@ -519,6 +519,7 @@ async function observeTrial(browser, trial, order) {
         const reasoning = agent.reasoning;
         const dialogue = agent.dialogue;
         const compassion = agent.compassion;
+        const goalManager = agent?.metaprocess?.goalManager || agent?.goalManager;
         const activeInference = reasoning?.activeInference;
         const theoryOfMind = reasoning?.theoryOfMindEngine;
         if (!reasoning || typeof reasoning.handleConversation !== "function" ||
@@ -526,8 +527,17 @@ async function observeTrial(browser, trial, order) {
           throw new Error("Cannot install the bounded conversational-dispatch adapter.");
         }
         window.__operationalDriveTaskPlannerAdapter = {
-          htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind,
+          htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind, goalManager,
+          agent,
           handleConversation: reasoning.handleConversation,
+          ingest: agent.ingest,
+          executeActions: agent.executeActions,
+          knowledgeIngest: agent.knowledge?.ingest,
+          episodicRecordInternalState: agent.episodicMemory?.recordInternalState,
+          swarmBroadcastGoal: agent.swarm?.broadcastGoal,
+          groundGoalToAction: agent.actionStream?.groundGoalToAction,
+          goalRequestSave: goalManager?.requestSave,
+          cognitionInterplayEngine: agent.cognition?.interplayEngine,
           getComprehensiveGoal: dialogue.getComprehensiveGoal,
           classifySpeechAct: dialogue.classifySpeechAct,
           updateUserModel: compassion.updateUserModel,
@@ -550,6 +560,17 @@ async function observeTrial(browser, trial, order) {
         compassion.suggestCooperation = () => null;
         activeInference.observe = () => ({});
         if (theoryOfMind) theoryOfMind.needsExplanation = () => false;
+        // No persistence, graph ingestion, collaboration broadcast, tool
+        // grounding, or post-reply action execution from this fictional plan.
+        // These are the same side-effect boundaries used by the existing queue E2E.
+        agent.ingest = () => {};
+        agent.executeActions = async () => [];
+        if (agent.knowledge) agent.knowledge.ingest = () => {};
+        if (agent.episodicMemory) agent.episodicMemory.recordInternalState = () => {};
+        if (agent.swarm) agent.swarm.broadcastGoal = () => {};
+        if (agent.actionStream) agent.actionStream.groundGoalToAction = () => null;
+        if (goalManager) goalManager.requestSave = () => {};
+        if (agent.cognition) agent.cognition.interplayEngine = null;
         let targetChecks = 0;
         htn.isComplexGoal = function(input, ...args) {
           if (String(input || "").includes("Amber Archive")) {
@@ -635,6 +656,18 @@ async function observeTrial(browser, trial, order) {
           saved.activeInference.observe = saved.observe;
           if (saved.theoryOfMind && saved.needsExplanation) {
             saved.theoryOfMind.needsExplanation = saved.needsExplanation;
+          }
+          saved.agent.ingest = saved.ingest;
+          saved.agent.executeActions = saved.executeActions;
+          if (saved.agent.knowledge) saved.agent.knowledge.ingest = saved.knowledgeIngest;
+          if (saved.agent.episodicMemory) {
+            saved.agent.episodicMemory.recordInternalState = saved.episodicRecordInternalState;
+          }
+          if (saved.agent.swarm) saved.agent.swarm.broadcastGoal = saved.swarmBroadcastGoal;
+          if (saved.agent.actionStream) saved.agent.actionStream.groundGoalToAction = saved.groundGoalToAction;
+          if (saved.goalManager) saved.goalManager.requestSave = saved.goalRequestSave;
+          if (saved.agent.cognition) {
+            saved.agent.cognition.interplayEngine = saved.cognitionInterplayEngine;
           }
           saved.htn.isComplexGoal = saved.isComplexGoal;
           saved.htn.executePlan = saved.executePlan;
@@ -857,7 +890,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Only optional language/conversation adapters and the plan generator are controlled for the exact target prompt, using the existing repository E2E dispatch strategy. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector, CognitionManager scheduler, controller writes and affective model remain real.",
+    taskPlannerAdapter: "Only optional language/conversation adapters and the plan generator are controlled for the exact target prompt, using the existing repository E2E dispatch strategy. Persistence, ingestion, broadcast, tool grounding and post-reply action execution are suppressed during admission and restored immediately after. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector, CognitionManager scheduler, controller writes and affective model remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
