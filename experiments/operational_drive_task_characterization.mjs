@@ -403,15 +403,31 @@ async function observeTrial(browser, trial, order) {
             !metacognition || typeof metacognition.shouldForageForInfo !== "function") {
           throw new Error("Cannot install the bounded task-ingress planner adapter.");
         }
+        const reasoning = agent.reasoning;
+        if (!reasoning || typeof reasoning.handleConversation !== "function") {
+          throw new Error("Cannot install the bounded conversational-dispatch adapter.");
+        }
         window.__operationalDriveTaskPlannerAdapter = {
           htn,
           metacognition,
+          reasoning,
+          handleConversation: reasoning.handleConversation,
           isComplexGoal: htn.isComplexGoal,
           executePlan: htn.executePlan,
           shouldForageForInfo: metacognition.shouldForageForInfo,
         };
+        // This is the same narrow dispatch adapter used by the repository's existing
+        // AgentCore queue-to-goal E2E: natural-language conversational replies normally
+        // return before the HTN boundary. Returning null lets the real process() route
+        // reach HTN. Alternate the deterministic target predicate so the first (user)
+        // check adopts the plan and GoalManager's follow-on decomposition check is false.
+        reasoning.handleConversation = async () => null;
+        let targetChecks = 0;
         htn.isComplexGoal = function(input, ...args) {
-          if (String(input || "").includes("Amber Archive")) return true;
+          if (String(input || "").includes("Amber Archive")) {
+            targetChecks += 1;
+            return targetChecks === 1;
+          }
           return window.__operationalDriveTaskPlannerAdapter.isComplexGoal.call(this, input, ...args);
         };
         htn.executePlan = async function(input, ...args) {
@@ -482,6 +498,7 @@ async function observeTrial(browser, trial, order) {
         await page.evaluate(() => {
           const saved = window.__operationalDriveTaskPlannerAdapter;
           if (!saved) return;
+          saved.reasoning.handleConversation = saved.handleConversation;
           saved.htn.isComplexGoal = saved.isComplexGoal;
           saved.htn.executePlan = saved.executePlan;
           saved.metacognition.shouldForageForInfo = saved.shouldForageForInfo;
