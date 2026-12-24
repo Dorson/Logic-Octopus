@@ -1,4 +1,5 @@
 name: Isolated operational-drive task characterization
+run-name: Operational-drive task characterization (isolated test branch)
 
 on:
   push:
@@ -10,7 +11,7 @@ permissions:
 
 concurrency:
   group: operational-drive-task-characterization-20261224
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   task-characterization:
@@ -20,7 +21,7 @@ jobs:
       - name: Checkout isolated test branch
         uses: actions/checkout@v7.0.1
         with:
-          ref: test/operational-drive-task-characterization-20261224
+          ref: ${{ github.sha }}
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7.2.0
@@ -30,6 +31,9 @@ jobs:
 
       - name: Install locked repository dependencies
         run: npm ci --no-audit --no-fund
+
+      - name: Validate experiment runner syntax before expensive setup
+        run: node --check experiments/operational_drive_task_characterization.mjs
 
       - name: Record exact source, harness and dependency identities
         id: identity
@@ -72,8 +76,8 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           COGNITIVE_SOURCE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
-          COGNITIVE_HARNESS_SHA: @@HARNESS_SHA@@
-          COGNITIVE_DEPENDENCY_LOCK_SHA256: @@LOCK_SHA@@
+          COGNITIVE_HARNESS_SHA: ${{ steps.identity.outputs.harness_sha }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.identity.outputs.lock_sha }}
           OPERATIONAL_DRIVE_OBSERVE_MS: "300000"
           OPERATIONAL_DRIVE_REPORT_OUT: artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json
         run: node experiments/operational_drive_task_characterization.mjs
