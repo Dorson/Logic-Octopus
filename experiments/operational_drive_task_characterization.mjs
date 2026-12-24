@@ -1,0 +1,663 @@
+#!/usr/bin/env node
+/**
+ * Test-only characterization of live operational curiosity/boredom under
+ * matched idle and explicit-user-task sessions. One unchanged production
+ * build, six fresh Chromium contexts, three matched pairs, five minutes each.
+ *
+ * This records actual controller events and actual selector outputs. It does
+ * not modify production behavior and does not infer task completion,
+ * verified learning, or intelligence from activity or self-reported metrics.
+ */
+import fs from "node:fs/promises";
+import path from "node:path";
+import { chromium } from "playwright";
+
+const URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
+const SOURCE_SHA = process.env.COGNITIVE_SOURCE_SHA || "";
+const HARNESS_SHA = process.env.COGNITIVE_HARNESS_SHA || "";
+const LOCK_SHA = process.env.COGNITIVE_DEPENDENCY_LOCK_SHA256 || "";
+const DURATION_MS = Math.max(60_000, Math.min(300_000, Number(process.env.OPERATIONAL_DRIVE_OBSERVE_MS || 300_000)));
+const SAMPLE_MS = 1_000;
+const DRIVE_POLL_MS = 250;
+const OUTPUT = process.env.OPERATIONAL_DRIVE_REPORT_OUT ||
+  "artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json";
+
+const TASK =
+  "Please prepare an evidence-based technical plan for the fictional Amber Archive service. " +
+  "Include its objective and constraints, backup and restore checks, a staged rollout with a canary, " +
+  "monitoring signals and explicit rollback criteria, and a final verification checklist. " +
+  "Keep this as my active user task and continue investigating it autonomously. " +
+  "This is planning only: do not claim that any action, deployment, backup, or verification has been executed.";
+
+const TRIALS = [
+  { pair: 1, arm: "idle" }, { pair: 1, arm: "task" },
+  { pair: 2, arm: "task" }, { pair: 2, arm: "idle" },
+  { pair: 3, arm: "idle" }, { pair: 3, arm: "task" },
+];
+
+const allErrors = { pageErrors: [], consoleErrors: [], requestFailures: [], badResponses: [] };
+const reports = [];
+
+const safe = (value, limit = 500) => String(value ?? "").replace(/\u0000/g, "").slice(0, limit);
+const mean = values => {
+  const valid = values.filter(Number.isFinite);
+  return valid.length ? Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(5)) : null;
+};
+const percentile = (values, p) => {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  return sorted.length ? Number(sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1))].toFixed(5)) : null;
+};
+
+function summarize(run) {
+  const samples = run.samples || [];
+  const selections = run.selections || [];
+  const taskBound = selections.filter(item =>
+    (item.provenance?.taskIds || []).length > 0 ||
+    ["ACTIVE_GOAL", "LIVE_USER_TASK"].includes(item.provenance?.producer)
+  );
+  const cur = samples.map(item => item.operational?.curiosity).filter(Number.isFinite);
+  const bor = samples.map(item => item.operational?.boredom).filter(Number.isFinite);
+  const emoCur = samples.map(item => item.affective?.curiosity).filter(Number.isFinite);
+  const emoBor = samples.map(item => item.affective?.boredom).filter(Number.isFinite);
+  const intrinsic = samples.map(item => item.intrinsic?.curiosity).filter(Number.isFinite);
+  const align = selections.map(item => item.taskContextAlignment).filter(Number.isFinite);
+  const eventsBySource = {};
+  for (const event of run.driveEvents || []) {
+    const key = event.reason || event.source || event.operation || "unknown";
+    eventsBySource[key] = (eventsBySource[key] || 0) + 1;
+  }
+  const taskSamples = samples.filter(item => item.explicitTaskGoalCount > 0).length;
+  return {
+    trialId: run.trialId,
+    pair: run.pair,
+    arm: run.arm,
+    status: run.status,
+    durationMs: run.durationMs ?? null,
+    bootTimeMs: run.bootTimeMs ?? null,
+    bootPromiseState: run.bootPromiseState ?? null,
+    taskPromptSent: run.taskPromptSent === true,
+    taskReplyObserved: run.taskReplyObserved === true,
+    explicitTaskGoalObserved: run.explicitTaskGoalObserved === true,
+    explicitTaskGoalSampleRate: samples.length ? Number((taskSamples / samples.length).toFixed(5)) : null,
+    selectorSelectionCount: selections.length,
+    taskBoundSelectionCount: taskBound.length,
+    taskBoundSelectionRate: selections.length ? Number((taskBound.length / selections.length).toFixed(5)) : null,
+    selectedProducers: selections.reduce((counts, item) => {
+      const key = item.provenance?.producer || "UNATTRIBUTED";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    meanTaskContextAlignment: mean(align),
+    medianTaskContextAlignment: percentile(align, 0.5),
+    operationalCuriosity: { mean: mean(cur), p10: percentile(cur, 0.1), p50: percentile(cur, 0.5), p90: percentile(cur, 0.9) },
+    operationalBoredom: { mean: mean(bor), p10: percentile(bor, 0.1), p50: percentile(bor, 0.5), p90: percentile(bor, 0.9) },
+    affectiveModel: { meanCuriosity: mean(emoCur), meanBoredom: mean(emoBor) },
+    intrinsicDriveEngineCuriosity: { mean: mean(intrinsic), sampleCount: intrinsic.length },
+    operationalAffectiveCuriosityDivergenceSamples: samples.filter(x =>
+      Number.isFinite(x.operational?.curiosity) && Number.isFinite(x.affective?.curiosity) &&
+      Math.abs(x.operational.curiosity - x.affective.curiosity) > 1e-9).length,
+    operationalAffectiveBoredomDivergenceSamples: samples.filter(x =>
+      Number.isFinite(x.operational?.boredom) && Number.isFinite(x.affective?.boredom) &&
+      Math.abs(x.operational.boredom - x.affective.boredom) > 1e-9).length,
+    driveEventCount: (run.driveEvents || []).length,
+    driveEventCountsByReason: eventsBySource,
+    driveEventSequenceGapCount: run.driveEventSequenceGapCount || 0,
+    thoughtChainCount: run.thoughtChainCount || 0,
+    qaAssessmentCount: run.qaAssessmentCount || 0,
+    qaSkippedCount: run.qaSkippedCount || 0,
+    actionCounterEventCount: run.actionCounterEventCount || 0,
+    observerDroppedEvents: run.observerDroppedEvents || 0,
+    hooks: run.hooks || {},
+    browser: run.browser || {},
+    limitations: [
+      "A selected inquiry is not an executed action or completed user task.",
+      "Task alignment and internal goal fields are descriptive signals, not independent proof of task quality.",
+      "Thought-chain counts and QA skips are not learning or intelligence scores.",
+      "No independent evaluator grades the plan's completeness or technical correctness.",
+    ],
+  };
+}
+
+async function observeTrial(browser, trial, order) {
+  const trialId = "pair-" + trial.pair + "-" + trial.arm;
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 1000 },
+    serviceWorkers: "block",
+  });
+  const page = await context.newPage();
+  const errors = { pageErrors: [], consoleErrors: [], requestFailures: [], badResponses: [] };
+  page.on("pageerror", error => errors.pageErrors.push(safe(error?.stack || error?.message)));
+  page.on("console", message => {
+    if (message.type() === "error") {
+      const value = safe(message.text());
+      if (!/WebSocket|ERR_CONNECTION_REFUSED/i.test(value)) errors.consoleErrors.push(value);
+    }
+  });
+  page.on("requestfailed", request => {
+    if (request.url().startsWith(URL)) {
+      errors.requestFailures.push({ url: safe(request.url(), 300), error: safe(request.failure()?.errorText, 300) });
+    }
+  });
+  page.on("response", response => {
+    if (response.status() >= 400 && response.url().startsWith(URL)) {
+      errors.badResponses.push({ status: response.status(), url: safe(response.url(), 300) });
+    }
+  });
+
+  const run = {
+    trialId, pair: trial.pair, arm: trial.arm, order,
+    status: "INCOMPLETE", samples: [], selections: [], candidateBatches: [],
+    driveEvents: [], busEvents: [], driveEventSequenceGapCount: 0,
+    observerDroppedEvents: 0, taskPromptSent: false, taskReplyObserved: false,
+    explicitTaskGoalObserved: false, browser: errors,
+  };
+
+  try {
+    await page.addInitScript(() => {
+      try { localStorage.setItem("enableSwarm", "false"); } catch {}
+    });
+    const navigationStart = await page.evaluate(() => performance.now()).catch(() => 0);
+    const response = await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 90_000 });
+    if (!response || response.status() >= 400) throw new Error("Preview navigation failed: HTTP " + (response?.status() ?? "missing"));
+
+    await page.waitForFunction(() => Boolean(
+      window.Octopus && window.Octopus._booted === true &&
+      typeof window.Octopus.handleUser === "function" && window.Octopus.bus &&
+      document.getElementById("user-input") && document.getElementById("btn-send")
+    ), null, { timeout: 120_000 });
+
+    run.bootPromiseState = await page.evaluate(async () => {
+      const promise = window.Octopus?.bootPromise;
+      if (!promise || typeof promise.then !== "function") return "not-exposed";
+      return Promise.race([
+        promise.then(() => "settled").catch(() => "rejected"),
+        new Promise(resolve => setTimeout(() => resolve("timed-out"), 60_000)),
+      ]);
+    });
+    run.bootTimeMs = await page.evaluate(start => Number((performance.now() - start).toFixed(3)), navigationStart);
+
+    run.hooks = await page.evaluate(limits => {
+      const agent = window.Octopus;
+      const selector = agent?.thoughtSelector;
+      const controller = agent?.operationalDriveController;
+      const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+      const cap = window.__operationalDriveTaskTrace = {
+        startedAt: performance.now(),
+        samples: [], selections: [], candidateBatches: [], driveEvents: [], busEvents: [],
+        dropped: { samples: 0, selections: 0, candidateBatches: 0, driveEvents: 0, busEvents: 0 },
+        driveEventSequenceGapCount: 0,
+        lastDriveSequence: controller?.getDiagnostics?.().sequence ?? 0,
+        thoughtChainCount: 0, qaAssessmentCount: 0, qaSkippedCount: 0, actionCounterEventCount: 0,
+        hooks: {
+          controller: typeof controller?.getDiagnostics === "function",
+          selector: typeof selector?.selectNextInquiry === "function",
+          gather: typeof selector?.gatherCandidateInquiries === "function",
+          provenance: typeof selector?.getCandidateProvenance === "function",
+          goalManager: Array.isArray(manager?.goals),
+          taskLedger: typeof agent?.userTaskLedger?.getTaskProvenanceForGoal === "function",
+          bus: typeof agent?.bus?.on === "function",
+        },
+      };
+      if (!cap.hooks.controller || !cap.hooks.selector || !cap.hooks.gather ||
+          !cap.hooks.provenance || !cap.hooks.goalManager || !cap.hooks.bus) return cap.hooks;
+
+      const bounded = (key, item, limit, dropKey) => {
+        if (cap[key].length >= limit) cap.dropped[dropKey]++;
+        else cap[key].push(item);
+      };
+      const provenance = candidate => {
+        const value = selector.getCandidateProvenance(candidate);
+        if (!value) return null;
+        return {
+          candidateId: value.candidateId ?? null,
+          batchId: value.batchId ?? null,
+          source: value.source ?? null,
+          producer: value.producer ?? null,
+          taskId: value.taskId ?? null,
+          taskIds: Array.isArray(value.taskIds) ? value.taskIds.slice(0, 8) : [],
+          taskGoalId: value.taskGoalId ?? null,
+        };
+      };
+
+      let latestCandidates = [];
+      const originalGather = selector.gatherCandidateInquiries;
+      selector.gatherCandidateInquiries = function(...args) {
+        const candidates = originalGather.apply(this, args);
+        latestCandidates = Array.isArray(candidates) ? candidates : [];
+        const producerCounts = {};
+        for (const candidate of latestCandidates) {
+          const meta = provenance(candidate);
+          const producer = meta?.producer || "UNATTRIBUTED";
+          producerCounts[producer] = (producerCounts[producer] || 0) + 1;
+        }
+        bounded("candidateBatches", {
+          t: Math.round(performance.now() - cap.startedAt),
+          count: latestCandidates.length,
+          producerCounts,
+        }, limits.maxCandidateBatches, "candidateBatches");
+        return candidates;
+      };
+
+      const originalSelect = selector.selectNextInquiry;
+      selector.selectNextInquiry = function(...args) {
+        const result = originalSelect.apply(this, args);
+        const inquiry = result?.inquiry || null;
+        const seed = String(inquiry?.rawSeed || inquiry?.seed || "");
+        let match = latestCandidates.find(candidate => String(candidate?.seed || "") === seed);
+        if (!match && inquiry?.concept) {
+          match = latestCandidates.find(candidate => candidate?.concept &&
+            String(candidate.concept) === String(inquiry.concept));
+        }
+        bounded("selections", {
+          t: Math.round(performance.now() - cap.startedAt),
+          hasUsefulWork: result?.hasUsefulWork === true,
+          reason: result?.reason ?? null,
+          selected: inquiry ? {
+            seed: String(inquiry.seed || "").slice(0, 320),
+            rawSeed: seed.slice(0, 320),
+            type: inquiry.type ?? null,
+            concept: inquiry.concept ?? null,
+            compositeScore: Number.isFinite(inquiry.compositeScore) ? inquiry.compositeScore : null,
+            taskContextAlignment: Number.isFinite(inquiry.taskContextAlignment) ? inquiry.taskContextAlignment : null,
+          } : null,
+          provenance: match ? provenance(match) : null,
+          candidateMatchFound: Boolean(match),
+        }, limits.maxSelections, "selections");
+        return result;
+      };
+
+      const on = (name, handler) => {
+        try { agent.bus.on(name, handler); } catch {}
+      };
+      on("SYS_LOG", event => {
+        const message = String(event?.msg || "");
+        if (/Thought Chain #\d+ Complete/i.test(message)) cap.thoughtChainCount++;
+        if (/Thought Chain #\d+ Complete|WARN|ERROR/i.test(message)) {
+          bounded("busEvents", { t: Math.round(performance.now() - cap.startedAt), kind: "SYS_LOG", type: event?.type ?? null, message: message.slice(0, 600) }, limits.maxBusEvents, "busEvents");
+        }
+      });
+      on("AUTONOMOUS_QA_ASSESSED", event => {
+        cap.qaAssessmentCount++;
+        bounded("busEvents", { t: Math.round(performance.now() - cap.startedAt), kind: "QA_ASSESSED", status: event?.verificationStatus ?? null }, limits.maxBusEvents, "busEvents");
+      });
+      on("AUTONOMOUS_QA_SKIPPED", event => {
+        cap.qaSkippedCount++;
+        bounded("busEvents", { t: Math.round(performance.now() - cap.startedAt), kind: "QA_SKIPPED", reason: event?.reason ?? null }, limits.maxBusEvents, "busEvents");
+      });
+      on("SYS_ACTION_COUNTER", event => {
+        cap.actionCounterEventCount++;
+        bounded("busEvents", { t: Math.round(performance.now() - cap.startedAt), kind: "ACTION_COUNTER", source: event?.source ?? null, operation: event?.operation ?? null, count: event?.count ?? null }, limits.maxBusEvents, "busEvents");
+      });
+
+      const drainDriveEvents = () => {
+        const diagnostics = controller.getDiagnostics();
+        const events = (diagnostics.recentEvents || [])
+          .filter(event => Number.isSafeInteger(event.sequence) && event.sequence > cap.lastDriveSequence)
+          .sort((a, b) => a.sequence - b.sequence);
+        if (events.length && events[0].sequence > cap.lastDriveSequence + 1) {
+          cap.driveEventSequenceGapCount += events[0].sequence - cap.lastDriveSequence - 1;
+        }
+        for (const event of events) {
+          bounded("driveEvents", {
+            sequence: event.sequence,
+            t: Math.round(performance.now() - cap.startedAt),
+            timestamp: event.timestamp ?? null,
+            drive: event.drive ?? null,
+            source: event.source ?? null,
+            reason: event.reason ?? null,
+            operation: event.operation ?? null,
+            before: event.before ?? null,
+            after: event.after ?? null,
+            status: event.status ?? null,
+          }, limits.maxDriveEvents, "driveEvents");
+          cap.lastDriveSequence = event.sequence;
+        }
+      };
+      const snapshot = () => {
+        const diagnostics = controller.getDiagnostics();
+        const goals = Array.isArray(manager.goals) ? manager.goals : [];
+        const explicit = goals.filter(goal => goal?.isExplicitUserTask === true && goal.suspended !== true);
+        bounded("samples", {
+          t: Math.round(performance.now() - cap.startedAt),
+          operational: {
+            curiosity: Number.isFinite(agent.curiosity) ? agent.curiosity : null,
+            boredom: Number.isFinite(agent.boredom) ? agent.boredom : null,
+          },
+          affective: {
+            curiosity: Number.isFinite(agent.emotions?.curiosity) ? agent.emotions.curiosity : null,
+            boredom: Number.isFinite(agent.emotions?.boredom) ? agent.emotions.boredom : null,
+          },
+          intrinsic: {
+            curiosity: Number.isFinite(agent.drives?.drives?.curiosity) ? agent.drives.drives.curiosity : null,
+          },
+          controller: {
+            sequence: diagnostics.sequence,
+            explicitWrites: diagnostics.counters?.explicitWrites ?? null,
+            acceptedLegacyWrites: diagnostics.counters?.acceptedLegacyWrites ?? null,
+            rejectedLegacyWrites: diagnostics.counters?.rejectedLegacyWrites ?? null,
+          },
+          runtime: {
+            state: agent.state ?? null,
+            energy: Number.isFinite(agent.energy) ? agent.energy : null,
+            stress: Number.isFinite(agent.stress) ? agent.stress : null,
+            entropy: Number.isFinite(agent.entropy) ? agent.entropy : null,
+            coherence: Number.isFinite(agent.coherence) ? agent.coherence : null,
+            graphNodes: Number.isSafeInteger(agent.graph?.nodes?.size) ? agent.graph.nodes.size : null,
+          },
+          activeGoalCount: goals.length,
+          explicitTaskGoalCount: explicit.length,
+          explicitTaskGoals: explicit.slice(0, 8).map(goal => ({
+            id: String(goal.id || "").slice(0, 100),
+            description: String(goal.desc || "").slice(0, 320),
+            priority: Number.isFinite(goal.priority) ? goal.priority : null,
+            attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
+            lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
+          })),
+        }, limits.maxSamples, "samples");
+      };
+
+      drainDriveEvents();
+      snapshot();
+      cap.drainTimer = setInterval(drainDriveEvents, limits.driveEventPollMs);
+      cap.sampleTimer = setInterval(snapshot, limits.sampleMs);
+      return cap.hooks;
+    }, {
+      maxSelections: 2_000,
+      maxCandidateBatches: 1_000,
+      maxSamples: 400,
+      maxBusEvents: 4_000,
+      maxDriveEvents: 4_000,
+      sampleMs: SAMPLE_MS,
+      driveEventPollMs: DRIVE_POLL_MS,
+    });
+
+    if (Object.values(run.hooks).some(value => value === false)) {
+      throw new Error("A required observation hook is unavailable: " + JSON.stringify(run.hooks));
+    }
+    if (run.bootPromiseState !== "settled") throw new Error("Boot promise state: " + run.bootPromiseState);
+
+    if (trial.arm === "task") {
+      run.taskPromptSent = true;
+      await page.locator("#user-input").fill(TASK);
+      await page.locator("#btn-send").click();
+      await page.waitForFunction(prompt => {
+        const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+        let userIndex = -1;
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
+              messages[i].querySelector(".msg-body")?.textContent?.trim() === prompt) {
+            userIndex = i;
+            break;
+          }
+        }
+        return userIndex >= 0 && messages.slice(userIndex + 1).some(message =>
+          message.querySelector(".msg-sender")?.textContent?.trim() !== "USER" &&
+          Boolean(message.querySelector(".msg-body")?.textContent?.trim()));
+      }, TASK, { timeout: 90_000 });
+      run.taskReplyObserved = true;
+      run.taskReply = await page.evaluate(prompt => {
+        const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+        let userIndex = messages.findIndex(message =>
+          message.querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
+          message.querySelector(".msg-body")?.textContent?.trim() === prompt);
+        if (userIndex < 0) return null;
+        return messages.slice(userIndex + 1).find(message =>
+          message.querySelector(".msg-sender")?.textContent?.trim() !== "USER")
+          ?.querySelector(".msg-body")?.textContent?.trim()?.slice(0, 2_000) || null;
+      }, TASK);
+      run.explicitTaskGoalObserved = await page.waitForFunction(() => {
+        const agent = window.Octopus;
+        const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+        return (manager?.goals || []).some(goal =>
+          goal?.isExplicitUserTask === true && goal.suspended !== true &&
+          /Amber Archive/i.test(String(goal.desc || "")));
+      }, null, { timeout: 45_000 }).then(() => true).catch(() => false);
+    } else {
+      run.explicitTaskGoalObserved = await page.evaluate(() => {
+        const manager = window.Octopus?.metaprocess?.goalManager || window.Octopus?.goalManager;
+        return (manager?.goals || []).some(goal => goal?.isExplicitUserTask === true && goal.suspended !== true);
+      });
+    }
+
+    const started = Date.now();
+    await page.waitForTimeout(DURATION_MS);
+    run.durationMs = Date.now() - started;
+    const captured = await page.evaluate(() => {
+      const cap = window.__operationalDriveTaskTrace;
+      if (!cap) return null;
+      clearInterval(cap.drainTimer);
+      clearInterval(cap.sampleTimer);
+      const controller = window.Octopus?.operationalDriveController;
+      const diagnostics = controller?.getDiagnostics?.();
+      const last = cap.lastDriveSequence;
+      const tail = (diagnostics?.recentEvents || [])
+        .filter(event => Number.isSafeInteger(event.sequence) && event.sequence > last)
+        .sort((a, b) => a.sequence - b.sequence);
+      for (const event of tail) {
+        if (cap.driveEvents.length < 4_000) cap.driveEvents.push({
+          sequence: event.sequence,
+          t: Math.round(performance.now() - cap.startedAt),
+          timestamp: event.timestamp ?? null,
+          drive: event.drive ?? null,
+          source: event.source ?? null,
+          reason: event.reason ?? null,
+          operation: event.operation ?? null,
+          before: event.before ?? null,
+          after: event.after ?? null,
+          status: event.status ?? null,
+        });
+        else cap.dropped.driveEvents++;
+        cap.lastDriveSequence = event.sequence;
+      }
+      return {
+        samples: cap.samples,
+        selections: cap.selections,
+        candidateBatches: cap.candidateBatches,
+        driveEvents: cap.driveEvents,
+        busEvents: cap.busEvents,
+        driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
+        observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
+        droppedByStream: cap.dropped,
+        thoughtChainCount: cap.thoughtChainCount,
+        qaAssessmentCount: cap.qaAssessmentCount,
+        qaSkippedCount: cap.qaSkippedCount,
+        actionCounterEventCount: cap.actionCounterEventCount,
+        finalDriveDiagnostics: diagnostics ? {
+          sequence: diagnostics.sequence,
+          counters: diagnostics.counters,
+          maxEvents: diagnostics.maxEvents,
+        } : null,
+        finalExplicitTaskGoals: (window.Octopus?.metaprocess?.goalManager?.goals || [])
+          .filter(goal => goal?.isExplicitUserTask === true)
+          .slice(0, 8)
+          .map(goal => ({
+            id: String(goal.id || "").slice(0, 100),
+            description: String(goal.desc || "").slice(0, 320),
+            suspended: goal.suspended === true,
+            priority: Number.isFinite(goal.priority) ? goal.priority : null,
+            attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
+            lastProgressVal: Number.isFinite(goal.lastProgressVal) ? goal.lastProgressVal : null,
+          })),
+      };
+    });
+    if (!captured) throw new Error("Observation buffer unavailable at end of trial.");
+    Object.assign(run, captured);
+    run.explicitTaskGoalObserved = run.explicitTaskGoalObserved ||
+      (run.finalExplicitTaskGoals || []).some(goal => !goal.suspended && /Amber Archive/i.test(goal.description));
+    run.status = run.durationMs >= DURATION_MS - 2_000 && run.samples.length >= 200
+      ? "OBSERVED" : "INCOMPLETE";
+  } catch (error) {
+    run.status = "FAIL";
+    run.error = safe(error?.stack || error?.message || error, 4_000);
+    try {
+      const partial = await page.evaluate(() => {
+        const cap = window.__operationalDriveTaskTrace;
+        if (!cap) return null;
+        clearInterval(cap.drainTimer);
+        clearInterval(cap.sampleTimer);
+        return {
+          samples: cap.samples,
+          selections: cap.selections,
+          candidateBatches: cap.candidateBatches,
+          driveEvents: cap.driveEvents,
+          driveEventSequenceGapCount: cap.driveEventSequenceGapCount,
+          observerDroppedEvents: Object.values(cap.dropped).reduce((a, b) => a + b, 0),
+          droppedByStream: cap.dropped,
+          thoughtChainCount: cap.thoughtChainCount,
+          qaAssessmentCount: cap.qaAssessmentCount,
+          qaSkippedCount: cap.qaSkippedCount,
+        };
+      });
+      if (partial) Object.assign(run, partial);
+    } catch {}
+  } finally {
+    run.browser = errors;
+    allErrors.pageErrors.push(...errors.pageErrors);
+    allErrors.consoleErrors.push(...errors.consoleErrors);
+    allErrors.requestFailures.push(...errors.requestFailures);
+    allErrors.badResponses.push(...errors.badResponses);
+    await context.close().catch(() => {});
+  }
+
+  Object.assign(run, summarize(run));
+  console.log(JSON.stringify({
+    trialId: run.trialId,
+    status: run.status,
+    durationMs: run.durationMs ?? null,
+    samples: run.samples?.length ?? 0,
+    selections: run.selectorSelectionCount,
+    taskBoundSelectionRate: run.taskBoundSelectionRate,
+    explicitTaskGoalObserved: run.explicitTaskGoalObserved,
+    driveEvents: run.driveEventCount,
+    dropped: run.observerDroppedEvents,
+    driveSequenceGaps: run.driveEventSequenceGapCount,
+    browserErrors: errors.pageErrors.length + errors.consoleErrors.length +
+      errors.requestFailures.length + errors.badResponses.length,
+  }));
+  return run;
+}
+
+function pairComparisons(summaries) {
+  const pairs = new Map();
+  for (const item of summaries) {
+    if (!pairs.has(item.pair)) pairs.set(item.pair, {});
+    pairs.get(item.pair)[item.arm] = item;
+  }
+  return [...pairs.entries()].map(([pair, arms]) => ({
+    pair,
+    idle: arms.idle ? {
+      selections: arms.idle.selectorSelectionCount,
+      taskBoundSelectionRate: arms.idle.taskBoundSelectionRate,
+      curiosityMean: arms.idle.operationalCuriosity.mean,
+      boredomMean: arms.idle.operationalBoredom.mean,
+    } : null,
+    task: arms.task ? {
+      selections: arms.task.selectorSelectionCount,
+      taskBoundSelectionRate: arms.task.taskBoundSelectionRate,
+      curiosityMean: arms.task.operationalCuriosity.mean,
+      boredomMean: arms.task.operationalBoredom.mean,
+      explicitTaskGoalSampleRate: arms.task.explicitTaskGoalSampleRate,
+    } : null,
+  }));
+}
+
+async function main() {
+  if (!/^[0-9a-f]{40}$/.test(SOURCE_SHA) ||
+      !/^[0-9a-f]{40}$/.test(HARNESS_SHA) ||
+      !/^[0-9a-f]{64}$/.test(LOCK_SHA)) {
+    throw new Error("Exact source SHA, harness SHA, and package-lock SHA-256 are required.");
+  }
+
+  const browser = await chromium.launch({
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+  try {
+    for (let i = 0; i < TRIALS.length; i++) {
+      reports.push(await observeTrial(browser, TRIALS[i], i + 1));
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+
+  const allComplete = reports.length === TRIALS.length && reports.every(item =>
+    item.status === "OBSERVED" && item.bootPromiseState === "settled" &&
+    item.samples?.length >= 200 && item.hooks?.selector && item.hooks?.controller &&
+    item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
+    item.browser?.pageErrors?.length === 0 && item.browser?.consoleErrors?.length === 0 &&
+    item.browser?.requestFailures?.length === 0 && item.browser?.badResponses?.length === 0
+  );
+  const taskAdmissionComplete = reports.filter(item => item.arm === "task").every(item =>
+    item.explicitTaskGoalObserved === true && item.taskReplyObserved === true
+  );
+  const summaries = reports.map(summarize);
+  const result = {
+    status: allComplete && taskAdmissionComplete ? "OBSERVATION_COMPLETE" : "INCONCLUSIVE",
+    testType: "same-build matched idle-versus-explicit-user-task observation; not a code-revision A/B and not a causal improvement claim",
+    repository: "Dorson/Logic-Octopus",
+    productionSourceSha: SOURCE_SHA,
+    harnessSha: HARNESS_SHA,
+    dependencyLockSha256: LOCK_SHA,
+    targetUrl: URL,
+    browserVersion: browser.version(),
+    nodeVersion: process.version,
+    platform: process.platform,
+    observationWindowMs: DURATION_MS,
+    sampleIntervalMs: SAMPLE_MS,
+    driveEventPollIntervalMs: DRIVE_POLL_MS,
+    trialOrder: TRIALS,
+    taskPrompt: TASK,
+    completedTrials: reports.length,
+    expectedTrials: TRIALS.length,
+    taskAdmissionComplete,
+    allComplete,
+    aggregateBrowserErrors: {
+      pageErrors: allErrors.pageErrors.length,
+      consoleErrors: allErrors.consoleErrors.length,
+      requestFailures: allErrors.requestFailures.length,
+      badResponses: allErrors.badResponses.length,
+    },
+    pairComparisons: pairComparisons(summaries),
+    trialSummaries: summaries,
+    interpretation: [
+      "All six trials use the same production source SHA; task and idle are conditions, not code candidates.",
+      "Three matched pairs are a small descriptive sample, not a population-level statistical claim.",
+      "A selected inquiry is not an executed action or completed user task.",
+      "Internal goal progress fields are not independent verification.",
+      "QA skips are not positive QA assessments; no verified learning is inferred from them.",
+      "Operational, affective-model, and intrinsic DriveEngine state are reported as separate domains.",
+      "No cognitive improvement or degradation is claimed from activity, graph growth, coherence, curiosity, boredom, or selection counts alone.",
+    ],
+    trials: reports,
+    generatedAt: new Date().toISOString(),
+  };
+
+  await fs.mkdir(path.dirname(OUTPUT), { recursive: true });
+  await fs.writeFile(OUTPUT, JSON.stringify(result, null, 2) + "\n");
+  console.log(JSON.stringify({
+    report: OUTPUT,
+    status: result.status,
+    completedTrials: result.completedTrials,
+    expectedTrials: result.expectedTrials,
+    taskAdmissionComplete,
+    pairComparisons: result.pairComparisons,
+    aggregateBrowserErrors: result.aggregateBrowserErrors,
+  }, null, 2));
+  if (result.status !== "OBSERVATION_COMPLETE") process.exitCode = 1;
+}
+
+await main().catch(async error => {
+  const result = {
+    status: "FAIL",
+    generatedAt: new Date().toISOString(),
+    productionSourceSha: SOURCE_SHA || null,
+    harnessSha: HARNESS_SHA || null,
+    dependencyLockSha256: LOCK_SHA || null,
+    fatalError: safe(error?.stack || error?.message || error, 4_000),
+    partialTrials: reports,
+  };
+  await fs.mkdir(path.dirname(OUTPUT), { recursive: true });
+  await fs.writeFile(OUTPUT, JSON.stringify(result, null, 2) + "\n");
+  console.error(result.fatalError);
+  process.exitCode = 1;
+});
