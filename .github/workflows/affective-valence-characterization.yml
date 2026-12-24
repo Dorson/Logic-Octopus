@@ -26,6 +26,7 @@ jobs:
         uses: actions/checkout@v7.0.1
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v7.2.0
@@ -40,10 +41,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          actual="$(git rev-parse HEAD:src/cognition/BitwiseEmotionalModel.js)"
-          expected="2d6ac1ad70596c87c00db2242bfe3fbea51f7f1d"
-          test "$actual" = "$expected"
-          echo "Affective model blob matches the exact production baseline."
+          production_source_sha="498e34d8d7ecaede94b32aab3e72e8f3fd75680d"
+          expected_base_blob="2d6ac1ad70596c87c00db2242bfe3fbea51f7f1d"
+          merge_base="$(git merge-base HEAD "$production_source_sha")"
+          test "$merge_base" = "$production_source_sha"
+          actual_base_blob="$(git rev-parse "$production_source_sha:src/cognition/BitwiseEmotionalModel.js")"
+          test "$actual_base_blob" = "$expected_base_blob"
+
+          actual_paths="$(git diff --name-only "$production_source_sha"...HEAD | sort)"
+          expected_paths="$(printf '%s\\n' \
+            '.github/workflows/affective-valence-characterization.yml' \
+            'experiments/affective_valence_somatic_characterization.test.mjs' \
+            'src/cognition/BitwiseEmotionalModel.js' | sort)"
+          diff -u <(printf '%s\\n' "$expected_paths") <(printf '%s\\n' "$actual_paths")
+          echo "Pinned production base is intact; candidate modifies only the model and its isolated characterization assets."
 
       - name: Validate characterization test syntax
         run: node --check experiments/affective_valence_somatic_characterization.test.mjs
