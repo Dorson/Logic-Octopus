@@ -29,6 +29,20 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  AGENTCORE_DATABASE_META_CURIOSITY_RESTORE: Object.freeze({
+    drive: "curiosity",
+    source: "AgentCore.boot.database-meta.curiosity",
+    operation: "set",
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  AGENTCORE_DATABASE_META_BOREDOM_RESTORE: Object.freeze({
+    drive: "boredom",
+    source: "AgentCore.boot.database-meta.boredom",
+    operation: "set",
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
   AGENTCORE_AUTONOMIC_CURIOSITY_EWMA: Object.freeze({
     drive: "curiosity",
     source: "AgentCore._autonomic",
@@ -349,11 +363,20 @@ export class OperationalDriveController {
 
     switch (policy.operation) {
       case "set": {
-        if (requestedValue !== undefined && requestedValue !== policy.value) {
-          throw new RangeError("The " + reason + " policy has a fixed target");
+        if (policy.value !== undefined) {
+          if (requestedValue !== undefined && requestedValue !== policy.value) {
+            throw new RangeError("The " + reason + " policy has a fixed target");
+          }
+          requested = policy.value;
+        } else {
+          // A closed source-owned dynamic set is used for validated persistence
+          // hydration. The caller cannot supply a source label or numeric bounds.
+          if (!isDriveValue(requestedValue)) {
+            throw new RangeError("The " + reason + " target must be a finite number in [0, 1]");
+          }
+          requested = requestedValue;
         }
-        requested = policy.value;
-        after = clamp(policy.value, policy.minimum, policy.maximum);
+        after = clamp(requested, policy.minimum, policy.maximum);
         break;
       }
       case "ewma": {
