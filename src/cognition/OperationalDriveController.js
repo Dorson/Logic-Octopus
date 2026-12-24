@@ -221,6 +221,22 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: 0.1,
     maximum: MAX_DRIVE_VALUE,
   }),
+  PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET: Object.freeze({
+    drive: "curiosity",
+    source: "PersistenceManager.clearState.curiosity-reset",
+    operation: "set",
+    value: 0.8,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET: Object.freeze({
+    drive: "boredom",
+    source: "PersistenceManager.clearState.boredom-reset",
+    operation: "set",
+    value: 0,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
