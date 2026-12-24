@@ -29,11 +29,14 @@ const TASK =
   "Keep this as my active user task and continue investigating it autonomously. " +
   "This is planning only: do not claim that any action, deployment, backup, or verification has been executed.";
 
-const TRIALS = [
-  { pair: 1, arm: "idle" }, { pair: 1, arm: "task" },
-  { pair: 2, arm: "task" }, { pair: 2, arm: "idle" },
-  { pair: 3, arm: "idle" }, { pair: 3, arm: "task" },
-];
+const PREFLIGHT_ONLY = process.env.OPERATIONAL_DRIVE_PREFLIGHT_ONLY === "1";
+const TRIALS = PREFLIGHT_ONLY
+  ? [{ pair: 0, arm: "task" }]
+  : [
+      { pair: 1, arm: "idle" }, { pair: 1, arm: "task" },
+      { pair: 2, arm: "task" }, { pair: 2, arm: "idle" },
+      { pair: 3, arm: "idle" }, { pair: 3, arm: "task" },
+    ];
 
 const allErrors = { pageErrors: [], consoleErrors: [], requestFailures: [], badResponses: [] };
 const reports = [];
@@ -526,9 +529,31 @@ async function observeTrial(browser, trial, order) {
             !dialogue || !compassion || !activeInference) {
           throw new Error("Cannot install the bounded conversational-dispatch adapter.");
         }
+        const ledger = agent.userTaskLedger;
+        if (!ledger || typeof ledger.issueTicket !== "function" ||
+            typeof ledger.attachGoal !== "function" || typeof ledger.finishTurn !== "function" ||
+            typeof goalManager?.addGoal !== "function" || typeof agent.handleUser !== "function") {
+          throw new Error("The live task-ticket, GoalManager or AgentCore ingress boundary is unavailable.");
+        }
+        const taskTrace = window.__operationalDriveTaskIngressTrace = {
+          handleUserCalls: 0, issuedTickets: [], attachCalls: [], finishCalls: [], goalAddCalls: [],
+          htnComplexGoalCalls: 0, htnExecutePlanCalls: 0,
+        };
+        const originals = {
+          handleUser: agent.handleUser,
+          issueTicket: ledger.issueTicket,
+          attachGoal: ledger.attachGoal,
+          finishTurn: ledger.finishTurn,
+          addGoal: goalManager.addGoal,
+          handleUserOwn: Object.getOwnPropertyDescriptor(agent, "handleUser"),
+          issueTicketOwn: Object.getOwnPropertyDescriptor(ledger, "issueTicket"),
+          attachGoalOwn: Object.getOwnPropertyDescriptor(ledger, "attachGoal"),
+          finishTurnOwn: Object.getOwnPropertyDescriptor(ledger, "finishTurn"),
+          addGoalOwn: Object.getOwnPropertyDescriptor(goalManager, "addGoal"),
+        };
         window.__operationalDriveTaskPlannerAdapter = {
-          htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind, goalManager,
-          agent,
+          htn, metacognition, reasoning, dialogue, compassion, activeInference, theoryOfMind, goalManager, ledger,
+          agent, taskTrace, originals,
           handleConversation: reasoning.handleConversation,
           ingest: agent.ingest,
           executeActions: agent.executeActions,
@@ -571,16 +596,56 @@ async function observeTrial(browser, trial, order) {
         if (agent.actionStream) agent.actionStream.groundGoalToAction = () => null;
         if (goalManager) goalManager.requestSave = () => {};
         if (agent.cognition) agent.cognition.interplayEngine = null;
-        let targetChecks = 0;
+        agent.handleUser = function(...args) {
+          taskTrace.handleUserCalls += 1;
+          return originals.handleUser.apply(this, args);
+        };
+        ledger.issueTicket = function(authority, activeGoals) {
+          const ticket = originals.issueTicket.call(this, authority, activeGoals);
+          taskTrace.issuedTickets.push({
+            issued: Boolean(ticket), managerSnapshotMatches: activeGoals === goalManager.goals,
+            activeGoalCount: Array.isArray(activeGoals) ? activeGoals.length : null,
+          });
+          return ticket;
+        };
+        ledger.attachGoal = function(ticket, goal, manager) {
+          const attached = originals.attachGoal.call(this, ticket, goal, manager);
+          taskTrace.attachCalls.push({ ticketPresent: Boolean(ticket), goalId: goal?.id ?? null,
+            managerMatches: manager === goalManager, attached });
+          return attached;
+        };
+        ledger.finishTurn = function(ticket, activeGoals) {
+          const finished = originals.finishTurn.call(this, ticket, activeGoals);
+          taskTrace.finishCalls.push({ ticketPresent: Boolean(ticket), finished });
+          return finished;
+        };
+        goalManager.addGoal = function(...args) {
+          const description = String(args[0] ?? "");
+          const taskTicketPresent = Boolean(args[8]);
+          const promise = originals.addGoal.apply(this, args);
+          return Promise.resolve(promise).then(goalId => {
+            taskTrace.goalAddCalls.push({
+              description: description.slice(0, 500), priority: args[1] ?? null, taskTicketPresent,
+              returnedGoalId: goalId ?? null, retained: this.goals.some(goal => goal.id === goalId),
+              retainedExplicitUserTask: this.goals.some(goal => goal.id === goalId && goal.isExplicitUserTask === true),
+            });
+            return goalId;
+          }, error => {
+            taskTrace.goalAddCalls.push({description:description.slice(0,500),priority:args[1]??null,
+              taskTicketPresent,rejected:String(error?.message||error).slice(0,500)});
+            throw error;
+          });
+        };
         htn.isComplexGoal = function(input, ...args) {
           if (String(input || "").includes("Amber Archive")) {
-            targetChecks += 1;
-            return targetChecks % 2 === 1;
+            taskTrace.htnComplexGoalCalls += 1;
+            return taskTrace.htnComplexGoalCalls % 2 === 1;
           }
           return window.__operationalDriveTaskPlannerAdapter.isComplexGoal.call(this, input, ...args);
         };
         htn.executePlan = async function(input, ...args) {
           if (String(input || "").includes("Amber Archive")) {
+            taskTrace.htnExecutePlanCalls += 1;
             return "CONTROLLED TEST PLAN: define archive scope; verify backup and restore; canary rollout; monitor health; specify rollback criteria; independently verify each result.";
           }
           return window.__operationalDriveTaskPlannerAdapter.executePlan.call(this, input, ...args);
@@ -591,8 +656,14 @@ async function observeTrial(browser, trial, order) {
         };
       });
       try {
-        await page.locator("#user-input").fill(TASK);
-        await page.locator("#btn-send").click();
+        // Invoke the public AgentCore.handleUser path used by the UI button.
+        await page.evaluate(async prompt => {
+          const agent = window.Octopus;
+          if (!agent || typeof agent.handleUser !== "function") {
+            throw new Error("The live AgentCore.handleUser entry point is unavailable.");
+          }
+          await agent.handleUser(prompt);
+        }, TASK);
         await page.waitForFunction(prompt => {
           const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
           let userIndex = -1;
@@ -621,8 +692,8 @@ async function observeTrial(browser, trial, order) {
         run.taskAdmissionEvidence = await page.evaluate(() => {
           const agent = window.Octopus;
           const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+          const ingress = window.__operationalDriveTaskIngressTrace || null;
           const goals = (manager?.goals || []).filter(goal =>
-            goal?.isExplicitUserTask === true &&
             String(goal.desc || "").includes("Amber Archive"));
           const goal = goals.find(item => item.suspended !== true) || goals[0] || null;
           const provenance = goal && typeof agent?.userTaskLedger?.getTaskProvenanceForGoal === "function"
@@ -637,6 +708,17 @@ async function observeTrial(browser, trial, order) {
             taskId: provenance?.taskId ?? null,
             taskIds: Array.isArray(provenance?.taskIds) ? provenance.taskIds : [],
             ownerCount: Array.isArray(provenance?.taskIds) ? provenance.taskIds.length : 0,
+            candidateGoals: goals.slice(0, 8).map(item => {
+              const itemProvenance = agent?.userTaskLedger?.getTaskProvenanceForGoal?.(item, manager.goals);
+              return {id:item.id ?? null,explicitUserTask:item.isExplicitUserTask===true,suspended:item.suspended===true,
+                taskIds:Array.isArray(itemProvenance?.taskIds)?itemProvenance.taskIds:[],
+                priority:Number.isFinite(item.priority)?item.priority:null};
+            }),
+            ingress: ingress ? {
+              handleUserCalls: ingress.handleUserCalls, issuedTickets: ingress.issuedTickets,
+              attachCalls: ingress.attachCalls, finishCalls: ingress.finishCalls, goalAddCalls: ingress.goalAddCalls,
+              htnComplexGoalCalls: ingress.htnComplexGoalCalls, htnExecutePlanCalls: ingress.htnExecutePlanCalls,
+            } : null,
             reply: Array.from(document.querySelectorAll("#dialogue-log .msg")).slice(-8).map(message => ({
               sender: message.querySelector(".msg-sender")?.textContent?.trim() || "",
               text: message.querySelector(".msg-body")?.textContent?.trim()?.slice(0, 400) || "",
@@ -647,6 +729,15 @@ async function observeTrial(browser, trial, order) {
         await page.evaluate(() => {
           const saved = window.__operationalDriveTaskPlannerAdapter;
           if (!saved) return;
+          const restoreMethod = (target, key, descriptor) => {
+            if (descriptor) Object.defineProperty(target, key, descriptor);
+            else delete target[key];
+          };
+          restoreMethod(saved.agent, "handleUser", saved.originals.handleUserOwn);
+          restoreMethod(saved.ledger, "issueTicket", saved.originals.issueTicketOwn);
+          restoreMethod(saved.ledger, "attachGoal", saved.originals.attachGoalOwn);
+          restoreMethod(saved.ledger, "finishTurn", saved.originals.finishTurnOwn);
+          restoreMethod(saved.goalManager, "addGoal", saved.originals.addGoalOwn);
           saved.reasoning.handleConversation = saved.handleConversation;
           saved.dialogue.getComprehensiveGoal = saved.getComprehensiveGoal;
           saved.dialogue.classifySpeechAct = saved.classifySpeechAct;
@@ -890,7 +981,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Only optional language/conversation adapters and the plan generator are controlled for the exact target prompt, using the existing repository E2E dispatch strategy. Persistence, ingestion, broadcast, tool grounding and post-reply action execution are suppressed during admission and restored immediately after. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector, CognitionManager scheduler, controller writes and affective model remain real.",
+    taskPlannerAdapter: "A task-only preflight uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, attachment/finish results and goal retention. Optional language/plan adapters and side-effect suppression are restored after admission. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager and UserTaskLedger implementations remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
