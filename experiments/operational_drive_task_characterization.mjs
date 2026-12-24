@@ -151,6 +151,8 @@ function summarize(run) {
     observerDroppedEvents: run.observerDroppedEvents || 0,
     schedulerDecisions: run.schedulerDecisions || [],
     uiMetrics: run.uiMetrics || [],
+    actionStreamGuardCounters: run.actionStreamGuardCounters || {},
+    actionStreamGuardsRestored: run.actionStreamGuardsRestored === true,
     hooks: run.hooks || {},
     browser: run.browser || {},
     limitations: [
@@ -227,6 +229,7 @@ async function observeTrial(browser, trial, order) {
       const selector = agent?.thoughtSelector;
       const controller = agent?.operationalDriveController;
       const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+      const actionStream = agent?.actionStream;
       const cognitiveManager = agent?.cognition;
       const actorCritic = cognitiveManager?.rl;
       const cap = window.__operationalDriveTaskTrace = {
@@ -248,17 +251,45 @@ async function observeTrial(browser, trial, order) {
           goalManager: Array.isArray(manager?.goals),
           taskLedger: typeof agent?.userTaskLedger?.getTaskProvenanceForGoal === "function",
           cognitionScheduler: typeof actorCritic?.evaluatePolicy === "function",
+          actionStreamPassiveGuards: ["groundGoalToAction", "proposeNextAction", "executeActionStream"]
+            .every(name => typeof actionStream?.[name] === "function"),
           bus: typeof agent?.bus?.on === "function",
         },
       };
       if (!cap.hooks.controller || !cap.hooks.selector || !cap.hooks.gather ||
           !cap.hooks.provenance || !cap.hooks.goalManager ||
-          !cap.hooks.cognitionScheduler || !cap.hooks.bus) return cap.hooks;
+          !cap.hooks.cognitionScheduler || !cap.hooks.actionStreamPassiveGuards ||
+          !cap.hooks.bus) return cap.hooks;
 
       const bounded = (key, item, limit, dropKey) => {
         if (cap[key].length >= limit) cap.dropped[dropKey]++;
         else cap[key].push(item);
       };
+      // Both arms are passive observations: preserve actual scheduler/selector
+      // decisions but block action grounding and tool dispatch identically.
+      const actionGuardMethods = ["groundGoalToAction", "proposeNextAction", "executeActionStream"];
+      const actionGuard = {
+        stream: actionStream,
+        methods: [],
+        originals: {},
+        descriptors: {},
+        counters: { groundGoalToAction: 0, proposeNextAction: 0, executeActionStream: 0 },
+      };
+      for (const methodName of actionGuardMethods) {
+        if (typeof actionStream?.[methodName] !== "function") continue;
+        actionGuard.methods.push(methodName);
+        actionGuard.originals[methodName] = actionStream[methodName];
+        actionGuard.descriptors[methodName] = Object.getOwnPropertyDescriptor(actionStream, methodName);
+        actionStream[methodName] = function(...args) {
+          actionGuard.counters[methodName]++;
+          if (methodName === "executeActionStream") {
+            return Promise.resolve({ executed: false, deferred: true, reason: "passive_observation_test" });
+          }
+          return null;
+        };
+      }
+      window.__operationalDriveActionGuard = actionGuard;
+
       const recordDriveEvent = (event, at = performance.now() - cap.startedAt) => {
         if (!event || !Number.isSafeInteger(event.sequence) || event.sequence <= cap.lastDriveSequence) return;
         if (event.sequence > cap.lastDriveSequence + 1) {
@@ -968,6 +999,21 @@ async function observeTrial(browser, trial, order) {
           delete window.__operationalDriveTaskLifecycleHold;
           return true;
         })(),
+        actionStreamGuardCounters: (() => {
+          const guard = window.__operationalDriveActionGuard;
+          return guard ? { ...guard.counters } : {};
+        })(),
+        actionStreamGuardsRestored: (() => {
+          const guard = window.__operationalDriveActionGuard;
+          if (!guard?.stream) return false;
+          for (const methodName of guard.methods) {
+            const descriptor = guard.descriptors[methodName];
+            if (descriptor) Object.defineProperty(guard.stream, methodName, descriptor);
+            else delete guard.stream[methodName];
+          }
+          delete window.__operationalDriveActionGuard;
+          return true;
+        })(),
       };
     });
     if (!captured) throw new Error("Observation buffer unavailable at end of trial.");
@@ -1041,6 +1087,8 @@ function pairComparisons(summaries) {
       selections: arms.idle.selectorSelectionCount,
       schedulerDecisions: arms.idle.schedulerDecisionCount,
       schedulerGoalExecutionRate: arms.idle.schedulerGoalExecutionRate,
+      actionStreamGuardCounters: arms.idle.actionStreamGuardCounters,
+      actionStreamGuardsRestored: arms.idle.actionStreamGuardsRestored,
       taskBoundSelectionRate: arms.idle.taskBoundSelectionRate,
       curiosityMean: arms.idle.operationalCuriosity.mean,
       boredomMean: arms.idle.operationalBoredom.mean,
@@ -1049,6 +1097,8 @@ function pairComparisons(summaries) {
       selections: arms.task.selectorSelectionCount,
       schedulerDecisions: arms.task.schedulerDecisionCount,
       schedulerGoalExecutionRate: arms.task.schedulerGoalExecutionRate,
+      actionStreamGuardCounters: arms.task.actionStreamGuardCounters,
+      actionStreamGuardsRestored: arms.task.actionStreamGuardsRestored,
       schedulerTaskOwnedGoalDecisionRate: arms.task.schedulerTaskOwnedGoalDecisionRate,
       explicitTaskGoalSampleRate: arms.task.explicitTaskGoalSampleRate,
       ledgerOwnedTaskGoalSampleRate: arms.task.ledgerOwnedTaskGoalSampleRate,
@@ -1084,6 +1134,7 @@ async function main() {
     item.status === "OBSERVED" && item.bootPromiseState === "settled" &&
     item.samples?.length >= 200 && item.hooks?.selector && item.hooks?.controller &&
     item.hooks?.cognitionScheduler && (item.schedulerDecisions?.length || 0) > 0 &&
+    item.hooks?.actionStreamPassiveGuards && item.actionStreamGuardsRestored === true &&
     item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
     item.browser?.pageErrors?.length === 0 && item.browser?.consoleErrors?.length === 0 &&
     item.browser?.requestFailures?.length === 0 && item.browser?.badResponses?.length === 0
@@ -1112,7 +1163,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results, goal ownership and completion attempts. The harness holds only the explicit plan-only goal open and suppresses action proposals for that goal during observation, because production similarity/empty-queue shortcuts are not proof of requested postconditions; all attempts are logged and guards are restored at trial end. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger, selector and scheduler otherwise remain real.",
+    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results, goal ownership and completion attempts. The harness holds only the explicit plan-only goal open because production similarity/empty-queue shortcuts are not proof of requested postconditions. Tool grounding and dispatch are passively blocked in both idle and task arms, while actual selector and scheduler decisions are observed; all guards are restored at trial end. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger, selector and scheduler otherwise remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
