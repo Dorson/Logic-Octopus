@@ -363,10 +363,17 @@ export class PersistenceManager {
     a.optimizer.lastAction = "STABLE";
     a.optimizer.lastStress = 0;
 
-    a.curiosity = 0.8;
+    const driveController = a.operationalDriveController;
+    if (typeof driveController?.apply === "function") {
+      driveController.apply("PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET");
+      driveController.apply("PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET");
+    } else {
+      // Preserve the plain-agent reset fallback used by isolated persistence fixtures.
+      a.curiosity = 0.8;
+      a.boredom = 0;
+    }
     a.coherence = 0.5;
     a.preservation = 0;
-    a.boredom = 0;
     a.entropy = 0;
     a.shifts = 0;
     a.fitness = 0;
