@@ -622,10 +622,15 @@ async function observeTrial(browser, trial, order) {
         goalManager.addGoal = function(...args) {
           const description = String(args[0] ?? "");
           const taskTicketPresent = Boolean(args[8]);
-          const promise = originals.addGoal.apply(this, args);
+          // Optional GoalManager diagnostic sink; does not change validation behavior.
+          const admissionOutcome = {};
+          const diagnosticArgs = [...args];
+          diagnosticArgs[9] = admissionOutcome;
+          const promise = originals.addGoal.apply(this, diagnosticArgs);
           return Promise.resolve(promise).then(goalId => {
             taskTrace.goalAddCalls.push({
               description: description.slice(0, 500), priority: args[1] ?? null, taskTicketPresent,
+              admissionOutcome: { ...admissionOutcome },
               returnedGoalId: goalId ?? null, retained: this.goals.some(goal => goal.id === goalId),
               retainedExplicitUserTask: this.goals.some(goal => goal.id === goalId && goal.isExplicitUserTask === true),
             });
