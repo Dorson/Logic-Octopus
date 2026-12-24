@@ -1,0 +1,90 @@
+name: Isolated operational-drive task characterization
+
+on:
+  push:
+    branches:
+      - test/operational-drive-task-characterization-20261224
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operational-drive-task-characterization-20261224
+  cancel-in-progress: false
+
+jobs:
+  task-characterization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: test/operational-drive-task-characterization-20261224
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Record exact source, harness and dependency identities
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "harness_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "lock_sha=$(sha256sum package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "production_source_sha=498e34d8d7ecaede94b32aab3e72e8f3fd75680d" >> "$GITHUB_OUTPUT"
+
+      - name: Install isolated Playwright runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact unchanged production source
+        run: npm run build
+
+      - name: Start isolated local production preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > operational-drive-preview.log 2>&1 &
+          echo $! > operational-drive-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              echo "Local production preview is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat operational-drive-preview.log
+          echo "Timed out waiting for the local production preview."
+          exit 1
+
+      - name: Run three matched idle/task pairs in fresh Chromium contexts
+        timeout-minutes: 40
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+          COGNITIVE_HARNESS_SHA: @@HARNESS_SHA@@
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: @@LOCK_SHA@@
+          OPERATIONAL_DRIVE_OBSERVE_MS: "300000"
+          OPERATIONAL_DRIVE_REPORT_OUT: artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json
+        run: node experiments/operational_drive_task_characterization.mjs
+
+      - name: Upload experiment report and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: operational-drive-task-characterization
+          path: |
+            artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json
+            operational-drive-preview.log
+          if-no-files-found: warn
+          retention-days: 30
