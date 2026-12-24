@@ -288,6 +288,44 @@ test("CognitionManager ponder latent-resonance probe applies an attributed -0.02
   assert.ok(Math.abs(aboveFloor.apply("COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY") - 0.1) < 1e-12);
 });
 
+test("PersistenceManager.clearState drive resets are separately source-owned fixed sets", () => {
+  const controller = new OperationalDriveController({
+    initialValues: { curiosity: 0.23, boredom: 0.87 },
+  });
+
+  assert.equal(controller.apply("PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET"), 0.8);
+  assert.equal(controller.apply("PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET"), 0);
+
+  const events = controller.getDiagnostics().recentEvents;
+  assert.deepEqual(
+    events.map(({ drive, source, reason, operation, requestedValue, before, after, status }) => ({
+      drive, source, reason, operation, requestedValue, before, after, status,
+    })),
+    [
+      {
+        drive: "curiosity",
+        source: "PersistenceManager.clearState.curiosity-reset",
+        reason: "PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET",
+        operation: "set",
+        requestedValue: 0.8,
+        before: 0.23,
+        after: 0.8,
+        status: "accepted",
+      },
+      {
+        drive: "boredom",
+        source: "PersistenceManager.clearState.boredom-reset",
+        reason: "PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET",
+        operation: "set",
+        requestedValue: 0,
+        before: 0.87,
+        after: 0,
+        status: "accepted",
+      },
+    ],
+  );
+});
+
 test("SyntaxFlywheel correction pulse preserves the bounded +0.05 operational curiosity delta", () => {
   const ordinary = new OperationalDriveController({
     initialValues: { curiosity: 0.4, boredom: 0.25 },
