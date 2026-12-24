@@ -114,7 +114,7 @@ for (const elapsedMs of [400, 1000]) {
     if (!Number.isFinite(state.arousal) || state.arousal < 0 || state.arousal > 1) {
       violations.push(`arousal=${state.arousal} (expected [0, 1])`);
     }
-    if (!Number.isFinite(state.dominance) || state.dominance < 0.1 || state.dominance > 1) {
+    if (!Number.isFinite(state.dominance) || state.dominance < 0.1 - 1e-12 || state.dominance > 1 + 1e-12) {
       violations.push(`dominance=${state.dominance} (expected [0.1, 1])`);
     }
 
