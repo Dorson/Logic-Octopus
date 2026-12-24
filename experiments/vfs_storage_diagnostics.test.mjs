@@ -231,6 +231,92 @@ test("bounded mutation telemetry records actual write, append, conditional repla
     "mutation telemetry contains no file contents");
 });
 
+test("VFS content-cache accounting follows resident file size across write, conditional replace and append", async t => {
+  snapshotVfs(t);
+  const path = "/memory/cache-overwrite-accounting.txt";
+  const initial = metadata(path, "seed-content");
+  VFS.files = new Map([[path, initial]]);
+  VFS._totalSize = initial.size;
+  VFS._cacheQueue = [path];
+  VFS._cacheSize = initial.size;
+  VFS._dirtySet = new Set();
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._acquireLock = async () => () => {};
+  VFS.scheduleSave = () => {};
+  VFS._cleanSemanticIndex = () => {};
+  VFS._scheduleSemanticIndex = () => {};
+
+  const assertCacheMatchesResidentFiles = (label) => {
+    const report = VFS.getStorageDiagnostics();
+    assert.equal(
+      report.contentCache.trackedBytes,
+      report.contentCache.residentMetadataBytes,
+      label + ": tracked cache bytes must equal resident metadata bytes",
+    );
+    assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, true, label);
+    assert.deepEqual(VFS._cacheQueue, [path], label + ": overwritten path stays resident and LRU-tracked");
+  };
+
+  assertCacheMatchesResidentFiles("initial resident file");
+
+  const larger = "replacement-content-that-is-larger";
+  assert.equal(await VFS.write(path, larger), true);
+  assert.equal(VFS.files.get(path).size, larger.length);
+  assert.equal(VFS._cacheSize, larger.length, "write growth must add only the size delta");
+  assertCacheMatchesResidentFiles("larger write overwrite");
+
+  const smaller = "small";
+  assert.equal(await VFS.write(path, smaller), true);
+  assert.equal(VFS.files.get(path).size, smaller.length);
+  assert.equal(VFS._cacheSize, smaller.length, "write shrink must subtract the size delta");
+  assertCacheMatchesResidentFiles("smaller write overwrite");
+
+  const beforeSameSize = VFS.files.get(path);
+  const sameSizeReplacement = "equal";
+  assert.equal(sameSizeReplacement.length, beforeSameSize.size);
+  assert.equal(await VFS.writeIfUnchanged(path, {
+    modified: beforeSameSize.modified,
+    size: beforeSameSize.size,
+    content: beforeSameSize.content,
+  }, sameSizeReplacement), true);
+  assert.equal(VFS._cacheSize, sameSizeReplacement.length, "same-size conditional replace must not drift");
+  assertCacheMatchesResidentFiles("same-size conditional replacement");
+
+  const appendSuffix = "-append-growth";
+  assert.equal(await VFS.append(path, appendSuffix), true);
+  const appended = sameSizeReplacement + appendSuffix;
+  assert.equal(VFS.files.get(path).size, appended.length);
+  assert.equal(VFS._cacheSize, appended.length, "append must add only the appended size delta");
+  assertCacheMatchesResidentFiles("append growth");
+
+  const staleSnapshot = VFS.files.get(path);
+  assert.equal(await VFS.writeIfUnchanged(path, {
+    modified: staleSnapshot.modified - 1,
+    size: staleSnapshot.size,
+    content: staleSnapshot.content,
+  }, "stale-write"), false);
+  assert.equal(VFS._cacheSize, appended.length, "rejected stale replacement must not affect cache accounting");
+  assertCacheMatchesResidentFiles("rejected stale conditional replacement");
+
+  assert.equal(await VFS.read(path), appended, "cache hit should still return the replacement content");
+  assert.equal(VFS._cacheSize, appended.length, "cache hit is an LRU touch, not a byte mutation");
+  assertCacheMatchesResidentFiles("resident read touch");
+
+  const successfulMutationEvents = VFS._mutationTelemetry.filter(event => event.success === true);
+  assert.deepEqual(successfulMutationEvents.map(event => event.operation), [
+    "write",
+    "write",
+    "conditional_replace",
+    "append",
+  ]);
+  assert.equal(
+    VFS._mutationTelemetry.filter(event => event.success === false).length,
+    1,
+    "stale conditional replacement is recorded as rejected without changing cache bytes",
+  );
+});
+
 test("storage diagnostics expose stale VFS content-cache byte accounting", t => {
   snapshotVfs(t);
   const a = metadata("/memory/a.txt", "a-content");
