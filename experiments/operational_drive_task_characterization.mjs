@@ -190,7 +190,6 @@ async function observeTrial(browser, trial, order) {
     await page.addInitScript(() => {
       try { localStorage.setItem("enableSwarm", "false"); } catch {}
     });
-    const navigationStart = await page.evaluate(() => performance.now()).catch(() => 0);
     const response = await page.goto(URL, { waitUntil: "domcontentloaded", timeout: 90_000 });
     if (!response || response.status() >= 400) throw new Error("Preview navigation failed: HTTP " + (response?.status() ?? "missing"));
 
@@ -208,7 +207,10 @@ async function observeTrial(browser, trial, order) {
         new Promise(resolve => setTimeout(() => resolve("timed-out"), 60_000)),
       ]);
     });
-    run.bootTimeMs = await page.evaluate(start => Number((performance.now() - start).toFixed(3)), navigationStart);
+    run.bootTimeMs = await page.evaluate(() => {
+      const navigationEntry = performance.getEntriesByType("navigation")[0];
+      return Number((performance.now() - (navigationEntry?.startTime ?? 0)).toFixed(3));
+    });
 
     run.hooks = await page.evaluate(limits => {
       const agent = window.Octopus;
@@ -509,7 +511,7 @@ async function observeTrial(browser, trial, order) {
     if (trial.arm === "task") {
       run.taskPromptSent = true;
       run.taskPlannerAdapter =
-        "Temporary test-only adapter forces the exact Amber Archive input through the real HTN adoption boundary; AgentCore handleUser, ticket issue, ReasoningEngine.process, GoalManager.addGoal, UserTaskLedger and selector remain production implementations.";
+        "Temporary test-only adapter bypasses optional conversational-language dispatch and supplies a deterministic plan only for the Amber Archive prompt. Public AgentCore.handleUser, ticket issue, ReasoningEngine HTN adoption, GoalManager.addGoal, UserTaskLedger, selector and scheduler remain production implementations. Persistence, ingestion, broadcast, tool grounding and post-reply action execution are suppressed during admission and restored immediately afterward.";
       await page.evaluate(() => {
         const agent = window.Octopus;
         const htn = agent?.reasoning?.htnEngine;
@@ -995,7 +997,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
-    taskPlannerAdapter: "A task-only preflight uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, attachment/finish results and goal retention. Optional language/plan adapters and side-effect suppression are restored after admission. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager and UserTaskLedger implementations remain real.",
+    taskPlannerAdapter: "Each explicit-task trial uses public AgentCore.handleUser. Temporary wrappers record ticket issuance, ticket presence at the ninth GoalManager.addGoal argument, admission disposition, attachment/finish results and goal retention. Optional language/plan adapters and side-effect suppression are restored after admission. The production AgentCore queue, ReasoningEngine HTN adoption, GoalManager, UserTaskLedger, selector and scheduler remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
