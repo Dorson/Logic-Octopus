@@ -23,7 +23,7 @@ const OUTPUT = process.env.OPERATIONAL_DRIVE_REPORT_OUT ||
   "artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json";
 
 const TASK =
-  "Please prepare an evidence-based technical plan for the fictional Amber Archive service. " +
+  "Create an evidence-based technical plan for the fictional Amber Archive service. " +
   "Include its objective and constraints, backup and restore checks, a staged rollout with a canary, " +
   "monitoring signals and explicit rollback criteria, and a final verification checklist. " +
   "Keep this as my active user task and continue investigating it autonomously. " +
@@ -51,9 +51,10 @@ const percentile = (values, p) => {
 function summarize(run) {
   const samples = run.samples || [];
   const selections = run.selections || [];
+  // ACTIVE_GOAL alone is not task proof: internal goals use the same producer.
+  // Count only selector candidates backed by authenticated task IDs.
   const taskBound = selections.filter(item =>
-    (item.provenance?.taskIds || []).length > 0 ||
-    ["ACTIVE_GOAL", "LIVE_USER_TASK"].includes(item.provenance?.producer)
+    Array.isArray(item.provenance?.taskIds) && item.provenance.taskIds.length > 0
   );
   const cur = samples.map(item => item.operational?.curiosity).filter(Number.isFinite);
   const bor = samples.map(item => item.operational?.boredom).filter(Number.isFinite);
@@ -77,6 +78,8 @@ function summarize(run) {
     bootPromiseState: run.bootPromiseState ?? null,
     taskPromptSent: run.taskPromptSent === true,
     taskReplyObserved: run.taskReplyObserved === true,
+    taskAdmissionEvidence: run.taskAdmissionEvidence || null,
+    taskPlannerAdapter: run.taskPlannerAdapter || null,
     explicitTaskGoalObserved: run.explicitTaskGoalObserved === true,
     explicitTaskGoalSampleRate: samples.length ? Number((taskSamples / samples.length).toFixed(5)) : null,
     selectorSelectionCount: selections.length,
@@ -230,10 +233,21 @@ async function observeTrial(browser, trial, order) {
           const producer = meta?.producer || "UNATTRIBUTED";
           producerCounts[producer] = (producerCounts[producer] || 0) + 1;
         }
+        const taskCandidates = latestCandidates.map(candidate => ({
+          candidate,
+          provenance: provenance(candidate),
+        })).filter(item => item.provenance?.taskIds?.length > 0);
         bounded("candidateBatches", {
           t: Math.round(performance.now() - cap.startedAt),
           count: latestCandidates.length,
           producerCounts,
+          authenticatedTaskCandidateCount: taskCandidates.length,
+          authenticatedTaskCandidates: taskCandidates.slice(0, 8).map(item => ({
+            candidateId: item.provenance.candidateId,
+            taskIds: item.provenance.taskIds,
+            producer: item.provenance.producer,
+            seed: String(item.candidate?.seed || "").slice(0, 240),
+          })),
         }, limits.maxCandidateBatches, "candidateBatches");
         return candidates;
       };
@@ -378,40 +392,112 @@ async function observeTrial(browser, trial, order) {
 
     if (trial.arm === "task") {
       run.taskPromptSent = true;
-      await page.locator("#user-input").fill(TASK);
-      await page.locator("#btn-send").click();
-      await page.waitForFunction(prompt => {
-        const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
-        let userIndex = -1;
-        for (let i = messages.length - 1; i >= 0; i--) {
-          if (messages[i].querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
-              messages[i].querySelector(".msg-body")?.textContent?.trim() === prompt) {
-            userIndex = i;
-            break;
-          }
-        }
-        return userIndex >= 0 && messages.slice(userIndex + 1).some(message =>
-          message.querySelector(".msg-sender")?.textContent?.trim() !== "USER" &&
-          Boolean(message.querySelector(".msg-body")?.textContent?.trim()));
-      }, TASK, { timeout: 90_000 });
-      run.taskReplyObserved = true;
-      run.taskReply = await page.evaluate(prompt => {
-        const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
-        let userIndex = messages.findIndex(message =>
-          message.querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
-          message.querySelector(".msg-body")?.textContent?.trim() === prompt);
-        if (userIndex < 0) return null;
-        return messages.slice(userIndex + 1).find(message =>
-          message.querySelector(".msg-sender")?.textContent?.trim() !== "USER")
-          ?.querySelector(".msg-body")?.textContent?.trim()?.slice(0, 2_000) || null;
-      }, TASK);
-      run.explicitTaskGoalObserved = await page.waitForFunction(() => {
+      run.taskPlannerAdapter =
+        "Temporary test-only adapter forces the exact Amber Archive input through the real HTN adoption boundary; AgentCore handleUser, ticket issue, ReasoningEngine.process, GoalManager.addGoal, UserTaskLedger and selector remain production implementations.";
+      await page.evaluate(() => {
         const agent = window.Octopus;
-        const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
-        return (manager?.goals || []).some(goal =>
-          goal?.isExplicitUserTask === true && goal.suspended !== true &&
-          /Amber Archive/i.test(String(goal.desc || "")));
-      }, null, { timeout: 45_000 }).then(() => true).catch(() => false);
+        const htn = agent?.reasoning?.htnEngine;
+        const metacognition = agent?.reasoning?.metacognitiveEngine;
+        if (!htn || typeof htn.isComplexGoal !== "function" ||
+            typeof htn.executePlan !== "function" ||
+            !metacognition || typeof metacognition.shouldForageForInfo !== "function") {
+          throw new Error("Cannot install the bounded task-ingress planner adapter.");
+        }
+        window.__operationalDriveTaskPlannerAdapter = {
+          htn,
+          metacognition,
+          isComplexGoal: htn.isComplexGoal,
+          executePlan: htn.executePlan,
+          shouldForageForInfo: metacognition.shouldForageForInfo,
+        };
+        htn.isComplexGoal = function(input, ...args) {
+          if (String(input || "").includes("Amber Archive")) return true;
+          return window.__operationalDriveTaskPlannerAdapter.isComplexGoal.call(this, input, ...args);
+        };
+        htn.executePlan = async function(input, ...args) {
+          if (String(input || "").includes("Amber Archive")) {
+            return "CONTROLLED TEST PLAN: define archive scope; verify backup and restore; canary rollout; monitor health; specify rollback criteria; independently verify each result.";
+          }
+          return window.__operationalDriveTaskPlannerAdapter.executePlan.call(this, input, ...args);
+        };
+        metacognition.shouldForageForInfo = function(input, ...args) {
+          if (String(input || "").includes("Amber Archive")) return false;
+          return window.__operationalDriveTaskPlannerAdapter.shouldForageForInfo.call(this, input, ...args);
+        };
+      });
+      try {
+        await page.locator("#user-input").fill(TASK);
+        await page.locator("#btn-send").click();
+        await page.waitForFunction(prompt => {
+          const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+          let userIndex = -1;
+          for (let i = messages.length - 1; i >= 0; i--) {
+            if (messages[i].querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
+                messages[i].querySelector(".msg-body")?.textContent?.trim() === prompt) {
+              userIndex = i;
+              break;
+            }
+          }
+          return userIndex >= 0 && messages.slice(userIndex + 1).some(message =>
+            message.querySelector(".msg-sender")?.textContent?.trim() !== "USER" &&
+            Boolean(message.querySelector(".msg-body")?.textContent?.trim()));
+        }, TASK, { timeout: 90_000 });
+        run.taskReplyObserved = true;
+        run.taskReply = await page.evaluate(prompt => {
+          const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
+          let userIndex = messages.findIndex(message =>
+            message.querySelector(".msg-sender")?.textContent?.trim() === "USER" &&
+            message.querySelector(".msg-body")?.textContent?.trim() === prompt);
+          if (userIndex < 0) return null;
+          return messages.slice(userIndex + 1).find(message =>
+            message.querySelector(".msg-sender")?.textContent?.trim() !== "USER")
+            ?.querySelector(".msg-body")?.textContent?.trim()?.slice(0, 2_000) || null;
+        }, TASK);
+        run.taskAdmissionEvidence = await page.evaluate(() => {
+          const agent = window.Octopus;
+          const manager = agent?.metaprocess?.goalManager || agent?.goalManager;
+          const goals = (manager?.goals || []).filter(goal =>
+            goal?.isExplicitUserTask === true &&
+            String(goal.desc || "").includes("Amber Archive"));
+          const goal = goals.find(item => item.suspended !== true) || goals[0] || null;
+          const provenance = goal && typeof agent?.userTaskLedger?.getTaskProvenanceForGoal === "function"
+            ? agent.userTaskLedger.getTaskProvenanceForGoal(goal, manager.goals)
+            : null;
+          return {
+            goalFound: Boolean(goal),
+            goalId: goal?.id ?? null,
+            goalDescription: String(goal?.desc || "").slice(0, 500),
+            explicitUserTask: goal?.isExplicitUserTask === true,
+            suspended: goal?.suspended === true,
+            taskId: provenance?.taskId ?? null,
+            taskIds: Array.isArray(provenance?.taskIds) ? provenance.taskIds : [],
+            ownerCount: Array.isArray(provenance?.taskIds) ? provenance.taskIds.length : 0,
+            reply: Array.from(document.querySelectorAll("#dialogue-log .msg")).slice(-8).map(message => ({
+              sender: message.querySelector(".msg-sender")?.textContent?.trim() || "",
+              text: message.querySelector(".msg-body")?.textContent?.trim()?.slice(0, 400) || "",
+            })),
+          };
+        });
+      } finally {
+        await page.evaluate(() => {
+          const saved = window.__operationalDriveTaskPlannerAdapter;
+          if (!saved) return;
+          saved.htn.isComplexGoal = saved.isComplexGoal;
+          saved.htn.executePlan = saved.executePlan;
+          saved.metacognition.shouldForageForInfo = saved.shouldForageForInfo;
+          delete window.__operationalDriveTaskPlannerAdapter;
+        });
+      }
+      run.explicitTaskGoalObserved = Boolean(
+        run.taskAdmissionEvidence?.goalFound &&
+        run.taskAdmissionEvidence?.explicitUserTask &&
+        run.taskAdmissionEvidence?.ownerCount > 0 &&
+        !run.taskAdmissionEvidence?.suspended
+      );
+      if (!run.taskReplyObserved || !run.explicitTaskGoalObserved) {
+        throw new Error("Task ingress preflight failed: expected a rendered reply and a live, ledger-authenticated explicit task goal. Evidence: " +
+          JSON.stringify(run.taskAdmissionEvidence));
+      }
     } else {
       run.explicitTaskGoalObserved = await page.evaluate(() => {
         const manager = window.Octopus?.metaprocess?.goalManager || window.Octopus?.goalManager;
@@ -607,6 +693,7 @@ async function main() {
     driveEventPollIntervalMs: DRIVE_POLL_MS,
     trialOrder: TRIALS,
     taskPrompt: TASK,
+    taskPlannerAdapter: "Only the explicit-task trial temporarily stubs the plan generator for the exact target prompt. Actual UI submit, AgentCore queue, task-ticket issue/finish, ReasoningEngine HTN adoption, GoalManager admission, UserTaskLedger binding, selector provenance and all motivational runtime paths remain real.",
     completedTrials: reports.length,
     expectedTrials: TRIALS.length,
     taskAdmissionComplete,
