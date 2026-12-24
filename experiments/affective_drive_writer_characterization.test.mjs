@@ -1089,6 +1089,7 @@ test("SyntaxFlywheel correction uses its typed policy and preserves the plain-ob
 
 test("AgentCore boot hydrates __APP_META__ into public scalars independently of emotional-model state", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.2, boredom: 0.1 });
+  const driveController = installOperationalDriveController(agent);
   const original = {
     dbInit: DB.init,
     dbLoad: DB.load,
@@ -1162,6 +1163,35 @@ test("AgentCore boot hydrates __APP_META__ into public scalars independently of 
   try {
     await AgentCore.prototype.boot.call(agent);
 
+    const restoreEvents = driveController.getDiagnostics().recentEvents;
+    assert.equal(restoreEvents.length, 2, "database meta hydration must source-own each operational drive restore");
+    assert.deepEqual(
+      restoreEvents.map(({ drive, source, reason, operation, requestedValue, before, after }) => ({
+        drive, source, reason, operation, requestedValue, before, after,
+      })),
+      [
+        {
+          drive: "curiosity",
+          source: "AgentCore.boot.database-meta.curiosity",
+          reason: "AGENTCORE_DATABASE_META_CURIOSITY_RESTORE",
+          operation: "set",
+          requestedValue: expectedMeta.curiosity,
+          before: 0.2,
+          after: expectedMeta.curiosity,
+        },
+        {
+          drive: "boredom",
+          source: "AgentCore.boot.database-meta.boredom",
+          reason: "AGENTCORE_DATABASE_META_BOREDOM_RESTORE",
+          operation: "set",
+          requestedValue: expectedMeta.boredom,
+          before: 0.1,
+          after: expectedMeta.boredom,
+        },
+      ],
+    );
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "valid metadata restore must not use legacy setters");
+    assert.equal(driveController.getDiagnostics().counters.acceptedLegacyWrites, 0);
     assert.equal(agent.curiosity, expectedMeta.curiosity);
     assert.equal(agent.boredom, expectedMeta.boredom);
     assert.equal(emotions.curiosity, 0.2, "boot metadata hydration must not implicitly hydrate model curiosity");
