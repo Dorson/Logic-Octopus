@@ -255,6 +255,7 @@ test("VFS content-cache accounting follows resident file size across write, cond
       label + ": tracked cache bytes must equal resident metadata bytes",
     );
     assert.equal(report.contentCache.trackedBytesMatchResidentMetadata, true, label);
+    assert.equal(VFS._totalSize, VFS.files.get(path).size, label + ": persistent VFS total remains independent and accurate");
     assert.deepEqual(VFS._cacheQueue, [path], label + ": overwritten path stays resident and LRU-tracked");
   };
 
