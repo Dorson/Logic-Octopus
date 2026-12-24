@@ -554,7 +554,7 @@ async function observeTrial(browser, trial, order) {
         htn.isComplexGoal = function(input, ...args) {
           if (String(input || "").includes("Amber Archive")) {
             targetChecks += 1;
-            return targetChecks === 1;
+            return targetChecks % 2 === 1;
           }
           return window.__operationalDriveTaskPlannerAdapter.isComplexGoal.call(this, input, ...args);
         };
