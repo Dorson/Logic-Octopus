@@ -1709,10 +1709,32 @@ export class AgentCore {
               this.generation = n.generation || 0;
               this.mutations = n.mutations || 0;
               this.fitness = n.fitness || 0;
-              this.curiosity = n.curiosity || 0;
+              const restoredCuriosity = n.curiosity || 0;
+              const driveController = this.operationalDriveController;
+              if (
+                typeof driveController?.apply === "function" &&
+                Number.isFinite(restoredCuriosity) &&
+                restoredCuriosity >= 0 &&
+                restoredCuriosity <= 1
+              ) {
+                driveController.apply("AGENTCORE_DATABASE_META_CURIOSITY_RESTORE", restoredCuriosity);
+              } else {
+                // Preserve falsey defaults and the legacy per-field rejection fallback.
+                this.curiosity = restoredCuriosity;
+              }
               this.coherence = n.coherence || 0;
               this.preservation = n.preservation || 0;
-              this.boredom = n.boredom || 0;
+              const restoredBoredom = n.boredom || 0;
+              if (
+                typeof driveController?.apply === "function" &&
+                Number.isFinite(restoredBoredom) &&
+                restoredBoredom >= 0 &&
+                restoredBoredom <= 1
+              ) {
+                driveController.apply("AGENTCORE_DATABASE_META_BOREDOM_RESTORE", restoredBoredom);
+              } else {
+                this.boredom = restoredBoredom;
+              }
               this.entropy = n.entropy || 0;
               this.shifts = n.shifts || 0;
               if (n.tools) {
