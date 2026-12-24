@@ -365,6 +365,9 @@ try {
           modelArousal: Number.isFinite(emotions?.arousal) ? Number(emotions.arousal.toFixed(4)) : null,
           modelValence: Number.isFinite(emotions?.valence) ? Number(emotions.valence.toFixed(4)) : null,
           modelDominance: Number.isFinite(emotions?.dominance) ? Number(emotions.dominance.toFixed(4)) : null,
+          modelArousalRaw: Number.isFinite(emotions?.arousal) ? Number(emotions.arousal) : null,
+          modelValenceRaw: Number.isFinite(emotions?.valence) ? Number(emotions.valence) : null,
+          modelDominanceRaw: Number.isFinite(emotions?.dominance) ? Number(emotions.dominance) : null,
         },
         driveState: current.drives?.drives
           ? Object.fromEntries(Object.entries(current.drives.drives).map(([key, value]) => [
@@ -781,12 +784,12 @@ try {
     affectiveVADDimensionsStayInDomain: liveFeed.scalarSeries.length >= 10 &&
       liveFeed.scalarSeries.every((sample) => {
         const state = sample.emotionalState || {};
-        return Number.isFinite(state.modelValence) &&
-          state.modelValence >= -1.0 && state.modelValence <= 1.0 &&
-          Number.isFinite(state.modelArousal) &&
-          state.modelArousal >= 0.0 && state.modelArousal <= 1.0 &&
-          Number.isFinite(state.modelDominance) &&
-          state.modelDominance >= 0.0 && state.modelDominance <= 1.0;
+        return Number.isFinite(state.modelValenceRaw) &&
+          state.modelValenceRaw >= -1.0 && state.modelValenceRaw <= 1.0 &&
+          Number.isFinite(state.modelArousalRaw) &&
+          state.modelArousalRaw >= 0.0 && state.modelArousalRaw <= 1.0 &&
+          Number.isFinite(state.modelDominanceRaw) &&
+          state.modelDominanceRaw >= 0.0 && state.modelDominanceRaw <= 1.0;
       }),
     observationReadOnly,
   };
