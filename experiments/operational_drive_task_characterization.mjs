@@ -661,13 +661,22 @@ async function observeTrial(browser, trial, order) {
         };
       });
       try {
-        // Invoke the public AgentCore.handleUser path used by the UI button.
-        await page.evaluate(async prompt => {
+        // Match ChatView's real semantics: invoke the public AgentCore handler
+        // without awaiting its full post-reply promise; observe the rendered reply
+        // and ticket/goal boundary separately.
+        await page.evaluate(prompt => {
           const agent = window.Octopus;
           if (!agent || typeof agent.handleUser !== "function") {
             throw new Error("The live AgentCore.handleUser entry point is unavailable.");
           }
-          await agent.handleUser(prompt);
+          const pending = agent.handleUser(prompt);
+          if (pending && typeof pending.catch === "function") {
+            pending.catch(error => {
+              const trace = window.__operationalDriveTaskIngressTrace;
+              if (trace) trace.handleUserError = String(error?.stack || error?.message || error).slice(0, 1000);
+            });
+          }
+          return true;
         }, TASK);
         await page.waitForFunction(prompt => {
           const messages = Array.from(document.querySelectorAll("#dialogue-log .msg"));
