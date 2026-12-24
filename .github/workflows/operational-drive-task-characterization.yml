@@ -1,4 +1,4 @@
-# One-minute task-ticket boundary preflight; switch back to six matched trials after admission is proven.
+# Six matched idle/task trials; five-minute observation window per fresh browser context.
 name: Isolated operational-drive task characterization
 run-name: Operational-drive task characterization (isolated test branch)
 
@@ -79,8 +79,7 @@ jobs:
           COGNITIVE_SOURCE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
           COGNITIVE_HARNESS_SHA: ${{ steps.identity.outputs.harness_sha }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.identity.outputs.lock_sha }}
-          OPERATIONAL_DRIVE_OBSERVE_MS: "60000"
-          OPERATIONAL_DRIVE_PREFLIGHT_ONLY: "1"
+          OPERATIONAL_DRIVE_OBSERVE_MS: "300000"
           OPERATIONAL_DRIVE_REPORT_OUT: artifacts/operational-drive-task-characterization/operational-drive-task-characterization.json
         run: node experiments/operational_drive_task_characterization.mjs
 
