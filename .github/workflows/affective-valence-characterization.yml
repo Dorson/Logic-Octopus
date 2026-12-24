@@ -37,7 +37,7 @@ jobs:
       - name: Install locked repository dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Verify unchanged production model identity
+      - name: Verify pinned production base and candidate scope
         shell: bash
         run: |
           set -euo pipefail
@@ -49,11 +49,11 @@ jobs:
           test "$actual_base_blob" = "$expected_base_blob"
 
           actual_paths="$(git diff --name-only "$production_source_sha"...HEAD | sort)"
-          expected_paths="$(printf '%s\\n' \
+          expected_paths="$(printf '%s\n' \
             '.github/workflows/affective-valence-characterization.yml' \
             'experiments/affective_valence_somatic_characterization.test.mjs' \
             'src/cognition/BitwiseEmotionalModel.js' | sort)"
-          diff -u <(printf '%s\\n' "$expected_paths") <(printf '%s\\n' "$actual_paths")
+          diff -u <(printf '%s\n' "$expected_paths") <(printf '%s\n' "$actual_paths")
           echo "Pinned production base is intact; candidate modifies only the model and its isolated characterization assets."
 
       - name: Validate characterization test syntax
