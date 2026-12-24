@@ -73,12 +73,12 @@ function summarize(run) {
   const taskBound = selections.filter(item =>
     Array.isArray(item.provenance?.taskIds) && item.provenance.taskIds.length > 0
   );
-  const cur = samples.map(item => item.operational?.curiosity).filter(Number.isFinite);
-  const bor = samples.map(item => item.operational?.boredom).filter(Number.isFinite);
-  const emoCur = samples.map(item => item.affective?.curiosity).filter(Number.isFinite);
-  const emoBor = samples.map(item => item.affective?.boredom).filter(Number.isFinite);
-  const intrinsic = samples.map(item => item.intrinsic?.curiosity).filter(Number.isFinite);
   const observationSamples = samples.filter(item => Number.isFinite(item.observationMs));
+  const cur = observationSamples.map(item => item.operational?.curiosity).filter(Number.isFinite);
+  const bor = observationSamples.map(item => item.operational?.boredom).filter(Number.isFinite);
+  const emoCur = observationSamples.map(item => item.affective?.curiosity).filter(Number.isFinite);
+  const emoBor = observationSamples.map(item => item.affective?.boredom).filter(Number.isFinite);
+  const intrinsic = observationSamples.map(item => item.intrinsic?.curiosity).filter(Number.isFinite);
   const novelty = observationSamples.map(item => item.metaprocess?.novelty).filter(Number.isFinite);
   const surprise = observationSamples.map(item => item.metaprocess?.surprise).filter(Number.isFinite);
   const affectiveStress = observationSamples.map(item => item.affective?.stress).filter(Number.isFinite);
@@ -1491,14 +1491,16 @@ async function main() {
     pairComparisons: pairComparisons(summaries),
     trialSummaries: summaries,
     interpretation: [
-      "All six trials use the same production source SHA; task and idle are conditions, not code candidates.",
+      "All six trials use the same production source SHA; task-control and task-novelty are stimulus conditions, not code candidates.",
+      "Each trial admits the same ledger-owned planning task and a common factual precondition before the measured window.",
+      "Each task-control trial repeats one known fact; each task-novelty trial receives four distinct fictional facts on identical offsets.",
+      "All factual turns use the real public AgentCore.handleUser path and must be both acknowledged as stored and independently retrievable from structured memory.",
+      "Graph and working-memory ingestion is limited to the fresh browser context; PersistenceManager.saveDirty, ActionStream execution and ToolForge dispatch are blocked.",
       "Three matched pairs are a small descriptive sample, not a population-level statistical claim.",
-      "A selected inquiry is not an executed action or completed user task.",
-      "Internal goal progress fields are not independent verification.",
+      "A selected inquiry is not an executed action or completed user task; internal goal progress is not independent verification.",
       "QA skips are not positive QA assessments; no verified learning is inferred from them.",
       "Operational, affective-model, and intrinsic DriveEngine state are reported as separate domains.",
-      "Scheduler decisions and candidate inquiry selections are observed choices, not proof of completed work.",
-      "UI telemetry is compared with live operational scalar values at emission time.",
+      "Metaprocess novelty/surprise, affective stress, graph growth, selector provenance and scheduler choices remain distinct measurements.",
       "No cognitive improvement or degradation is claimed from activity, graph growth, coherence, curiosity, boredom, or selection counts alone.",
     ],
     trials: reports,
