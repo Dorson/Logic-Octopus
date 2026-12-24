@@ -2543,7 +2543,13 @@ export class CognitionManager {
                 const pickA = candidatePool[0];
                 pickA.act = 1.0;
                 a.trackSequence(pickA);
-                a.curiosity = Math.max(0.1, a.curiosity - 0.02);
+                const driveController = a.operationalDriveController;
+                if (typeof driveController?.apply === "function") {
+                  driveController.apply("COGNITIONMANAGER_PONDER_LATENT_RESONANCE_CURIOSITY_DECAY");
+                } else {
+                  // Preserve the plain-agent fallback and its 0.1 lower bound.
+                  a.curiosity = Math.max(0.1, a.curiosity - 0.02);
+                }
 
                 let bestPickB = null;
                 let bestResonance = 0;
