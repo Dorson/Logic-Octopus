@@ -1,0 +1,130 @@
+# Controlled factual novelty stimulus under a ledger-owned user task.
+name: Isolated operational-drive novelty stimulus
+run-name: Operational-drive novelty stimulus (isolated test branch)
+
+on:
+  push:
+    branches:
+      - test/operational-drive-novelty-stimulus-20261225
+    paths:
+      - experiments/operational_drive_novelty_stimulus.mjs
+      - .github/workflows/operational-drive-novelty-stimulus.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: operational-drive-novelty-stimulus-20261225
+  cancel-in-progress: false
+
+jobs:
+  novelty-stimulus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout isolated experiment branch
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify pinned production source and exact experiment scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          production_source_sha="498e34d8d7ecaede94b32aab3e72e8f3fd75680d"
+
+          test "$(git merge-base HEAD "$production_source_sha")" = "$production_source_sha"
+          test "$(git rev-parse "$production_source_sha:src/agent/AgentCore.js")" = "de6c79349a76d1e0d90700419ba0de31a8ee8abe"
+          test "$(git rev-parse "$production_source_sha:src/agent/KnowledgeManager.js")" = "f055d1785830e7c70a779ad422dbb38c675463af"
+          test "$(git rev-parse "$production_source_sha:src/cognition/MetaprocessManager.js")" = "11b1583961120ad00d5173f5e6573f2581f49a24"
+
+          actual_paths="$(git diff --name-only "$production_source_sha"...HEAD | sort)"
+          expected_paths="$(printf '%s\n' \
+            '.github/workflows/operational-drive-novelty-stimulus.yml' \
+            'experiments/operational_drive_novelty_stimulus.mjs' | sort)"
+          diff -u <(printf '%s\n' "$expected_paths") <(printf '%s\n' "$actual_paths")
+          echo "Pinned production code is unchanged; only the isolated runner and workflow differ."
+
+      - name: Validate experiment runner syntax
+        run: node --check experiments/operational_drive_novelty_stimulus.mjs
+
+      - name: Run complete deterministic unit suite
+        run: npm run test:unit
+
+      - name: Run repository logic benchmarks
+        run: npm run test:logic-benchmarks
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Run Pages contract audit
+        run: npm run audit:pages
+
+      - name: Record exact source, harness and dependency identities
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "harness_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "lock_sha=$(sha256sum package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "production_source_sha=498e34d8d7ecaede94b32aab3e72e8f3fd75680d" >> "$GITHUB_OUTPUT"
+
+      - name: Build exact unchanged production source
+        run: npm run build
+
+      - name: Install isolated Playwright runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated local production preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > operational-drive-novelty-preview.log 2>&1 &
+          echo $! > operational-drive-novelty-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              echo "Local production preview is ready."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat operational-drive-novelty-preview.log
+          echo "Timed out waiting for the local production preview."
+          exit 1
+
+      - name: Run three matched task-control/task-novelty pairs
+        timeout-minutes: 35
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ steps.identity.outputs.production_source_sha }}
+          COGNITIVE_HARNESS_SHA: ${{ steps.identity.outputs.harness_sha }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.identity.outputs.lock_sha }}
+          OPERATIONAL_DRIVE_OBSERVE_MS: "180000"
+          OPERATIONAL_DRIVE_REPORT_OUT: artifacts/operational-drive-novelty-stimulus/operational-drive-novelty-stimulus.json
+        run: node experiments/operational_drive_novelty_stimulus.mjs
+
+      - name: Upload novelty stimulus report and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: operational-drive-novelty-stimulus
+          path: |
+            artifacts/operational-drive-novelty-stimulus/operational-drive-novelty-stimulus.json
+            operational-drive-novelty-preview.log
+          if-no-files-found: warn
+          retention-days: 30
