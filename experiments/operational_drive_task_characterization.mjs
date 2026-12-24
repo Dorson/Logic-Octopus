@@ -321,7 +321,12 @@ async function observeTrial(browser, trial, order) {
           blockedByTestHarness: true,
         }, limits.maxToolDispatchAttempts, "toolDispatchAttempts");
         if (options?.transactional) {
-          return { result: "", rollback: null, error: false };
+          return {
+            result: "Passive observation: transactional tool invocation suppressed by test harness.",
+            rollback: null,
+            error: true,
+            blockedByTestHarness: true,
+          };
         }
         return "";
       };
