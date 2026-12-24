@@ -1365,8 +1365,9 @@ test("CognitionManager logical-gap admission pulse uses the drive controller and
 });
 
 
-test("CognitionManager hypothesis transitivity writer applies a public-only curiosity pulse", () => {
+test("CognitionManager hypothesis transitivity writer applies a source-owned public curiosity pulse", () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
   const original = {
     randomNext: RNG.next,
@@ -1414,6 +1415,27 @@ test("CognitionManager hypothesis transitivity writer applies a public-only curi
   try {
     cognition._generateHypothesis();
 
+    const events = driveController.getDiagnostics().recentEvents;
+    assert.equal(events.length, 1, "transitivity success must emit exactly one policy event");
+    assert.deepEqual(
+      {
+        reason: events[0].reason,
+        source: events[0].source,
+        operation: events[0].operation,
+        requestedValue: events[0].requestedValue,
+        before: events[0].before,
+        after: events[0].after,
+      },
+      {
+        reason: "COGNITIONMANAGER_HYPOTHESIS_TRANSITIVITY_PULSE",
+        source: "CognitionManager.generateHypothesis.transitivity-discovered",
+        operation: "delta",
+        requestedValue: 0.15,
+        before: 0.4,
+        after: 0.55,
+      },
+    );
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed pulse must not use legacy setter");
     assert.ok(Math.abs(agent.curiosity - 0.55) < 1e-12);
     assert.equal(emotions.curiosity, 0.4, "transitivity pulse changes only public curiosity");
     assert.notEqual(agent.curiosity, emotions.curiosity);
@@ -1438,7 +1460,7 @@ test("CognitionManager hypothesis transitivity writer applies a public-only curi
   }
 });
 
-test("CognitionManager proven-hypothesis fallback writes one public-only curiosity pulse without interplay engine", () => {
+test("CognitionManager proven-hypothesis no-interplay branch preserves the controller-free curiosity fallback", () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
   const original = {
@@ -1491,6 +1513,101 @@ test("CognitionManager proven-hypothesis fallback writes one public-only curiosi
     assert.equal(agent.boredom, 0.25);
     const selected = selector.evaluateCandidateInquiries(
       [{ seed: "proven hypothesis candidate" }],
+      { b: new Uint32Array(8) },
+    );
+    assert.equal(selected[0].curiosityDrive, 0.5);
+    SDR.release(selected[0].sdr);
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    selector.destroy();
+    emotions.destroy();
+  }
+});
+
+
+test("CognitionManager proven-hypothesis no-interplay branch emits one source-owned curiosity pulse", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const driveController = installOperationalDriveController(agent);
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = { id: "n1", lbl: "photosynthesis", blf: 0.8, oIds: ["pivot"], sdr: SDR.simHash("photosynthesis") };
+  const n2 = { id: "n2", lbl: "chlorophyll", blf: 0.8, oIds: [], sdr: SDR.simHash("chlorophyll") };
+  const pivot = { id: "pivot", lbl: "plant biology", blf: 0.8, oIds: ["n1", "n2"], sdr: SDR.simHash("plant biology") };
+  n1.sdr.hybridSimilarity = () => 0.1;
+  n1.sdr.tversky = () => 0;
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.shifts = 0;
+  let premiseCount = 0;
+  agent.reasoning = {
+    logicEngine: {
+      deduce: () => "A proof was derived with certainty from the supplied premises.",
+      addPremise: () => { premiseCount += 1; },
+    },
+  };
+  const cognition = makeCognitionManager(agent);
+
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  try {
+    cognition._generateHypothesis();
+
+    assert.equal(premiseCount, 1);
+    assert.equal(agent.shifts, 1);
+    assert.equal(agent.curiosity, 0.5);
+    assert.equal(emotions.curiosity, 0.4, "no-interplay pulse must not mutate model curiosity");
+    assert.equal(emotions.boredom, 0.25, "no-interplay pulse must not mutate model boredom");
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "source-owned pulse must not use legacy setter");
+
+    const events = driveController.getDiagnostics().recentEvents;
+    assert.equal(events.length, 1, "proven no-interplay branch must emit exactly one pulse");
+    assert.deepEqual(
+      {
+        reason: events[0].reason,
+        source: events[0].source,
+        operation: events[0].operation,
+        requestedValue: events[0].requestedValue,
+        before: events[0].before,
+        after: events[0].after,
+      },
+      {
+        reason: "COGNITIONMANAGER_HYPOTHESIS_PROVEN_NO_INTERPLAY_PULSE",
+        source: "CognitionManager.generateHypothesis.proven-no-interplay",
+        operation: "delta",
+        requestedValue: 0.1,
+        before: 0.4,
+        after: 0.5,
+      },
+    );
+
+    const selected = selector.evaluateCandidateInquiries(
+      [{ seed: "controller-backed proven no-interplay hypothesis candidate" }],
       { b: new Uint32Array(8) },
     );
     assert.equal(selected[0].curiosityDrive, 0.5);
@@ -1784,6 +1901,7 @@ test("CognitionManager async hypothesis proposal distinguishes consensus, no-con
   try {
     for (const scenario of scenarios) {
       const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const driveController = installOperationalDriveController(agent);
       const selector = new AutonomousThoughtSelector(agent);
       const n1 = {
         id: "n1",
@@ -1845,6 +1963,40 @@ test("CognitionManager async hypothesis proposal distinguishes consensus, no-con
         cognition._generateHypothesis();
         await new Promise((resolve) => setImmediate(resolve));
 
+        const expectedPolicy = scenario.name === "consensus"
+          ? "COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_CONSENSUS_PULSE"
+          : scenario.name === "rejected-proposal"
+            ? "COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_REJECTION_FALLBACK_PULSE"
+            : null;
+        const expectedSource = scenario.name === "consensus"
+          ? "CognitionManager.generateHypothesis.interplay-consensus"
+          : scenario.name === "rejected-proposal"
+            ? "CognitionManager.generateHypothesis.interplay-rejection-fallback"
+            : null;
+        const driveEvents = driveController.getDiagnostics().recentEvents;
+        assert.equal(driveEvents.length, expectedPolicy ? 1 : 0, scenario.name + ": pulse event count");
+        if (expectedPolicy) {
+          assert.deepEqual(
+            {
+              reason: driveEvents[0].reason,
+              source: driveEvents[0].source,
+              operation: driveEvents[0].operation,
+              requestedValue: driveEvents[0].requestedValue,
+              before: driveEvents[0].before,
+              after: driveEvents[0].after,
+            },
+            {
+              reason: expectedPolicy,
+              source: expectedSource,
+              operation: "delta",
+              requestedValue: scenario.name === "consensus" ? 0.1 : 0.05,
+              before: 0.4,
+              after: scenario.expectedCuriosity,
+            },
+            scenario.name + ": source-owned event",
+          );
+        }
+        assert.equal(agent.__affectiveDriveWriteTrace.length, 0, scenario.name + ": no legacy scalar assignment");
         assert.equal(premiseCount, scenario.expectedPremises, scenario.name + ": premise count");
         assert.equal(agent.shifts, scenario.expectedPremises, scenario.name + ": shift count");
         assert.equal(commitCount, scenario.expectedCommits, scenario.name + ": proposal commit count");
@@ -1925,6 +2077,7 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
   try {
     for (const scenario of scenarios) {
       const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+      const driveController = installOperationalDriveController(agent);
       const selector = new AutonomousThoughtSelector(agent);
       const n1 = {
         id: "n1",
@@ -1980,6 +2133,33 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
       try {
         makeCognitionManager(agent)._generateHypothesis();
 
+        const expectedPolicy = scenario.name === "analogy"
+          ? "COGNITIONMANAGER_HYPOTHESIS_ANALOGY_PULSE"
+          : null;
+        const driveEvents = driveController.getDiagnostics().recentEvents;
+        assert.equal(driveEvents.length, expectedPolicy ? 1 : 0, scenario.name + ": pulse event count");
+        if (expectedPolicy) {
+          assert.deepEqual(
+            {
+              reason: driveEvents[0].reason,
+              source: driveEvents[0].source,
+              operation: driveEvents[0].operation,
+              requestedValue: driveEvents[0].requestedValue,
+              before: driveEvents[0].before,
+              after: driveEvents[0].after,
+            },
+            {
+              reason: "COGNITIONMANAGER_HYPOTHESIS_ANALOGY_PULSE",
+              source: "CognitionManager.generateHypothesis.analogy",
+              operation: "delta",
+              requestedValue: 0.05,
+              before: 0.4,
+              after: 0.45,
+            },
+            scenario.name + ": source-owned event",
+          );
+        }
+        assert.equal(agent.__affectiveDriveWriteTrace.length, 0, scenario.name + ": no legacy scalar assignment");
         assert.equal(deductionCalls, 2, scenario.name + ": expected initial proof and analogy probes");
         assert.equal(empiricalGoals, scenario.expectedGoals, scenario.name + ": empirical goal count");
         assert.ok(

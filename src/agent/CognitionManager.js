@@ -1833,6 +1833,15 @@ export class CognitionManager {
 
   _generateHypothesis() {
     const a = this.agent;
+    const applyCuriosityPulse = (reason, fallbackDelta) => {
+      const driveController = a.operationalDriveController;
+      if (typeof driveController?.apply === "function") {
+        driveController.apply(reason);
+      } else {
+        // Preserve the plain-agent fallback for isolated manager doubles.
+        a.curiosity = Math.min(1, a.curiosity + fallbackDelta);
+      }
+    };
     if (!a.reasoning || !a.reasoning.logicEngine || !a.graph || a.graph.nodes.size < 3) return;
 
     // Better Computer Science Method: 2-Hop Associative Walk with Link Prediction (Adamic-Adar / Resource Allocation)
@@ -2029,7 +2038,7 @@ export class CognitionManager {
             n1.sdr.blendMut(resolvedBelief, 0.1); // Synaptic learning
             SDR.release(resolvedBelief);
 
-            a.curiosity = Math.min(1, a.curiosity + 0.15);
+            applyCuriosityPulse("COGNITIONMANAGER_HYPOTHESIS_TRANSITIVITY_PULSE", 0.15);
           }
         }
         SDR.release(impl1);
@@ -2115,7 +2124,7 @@ export class CognitionManager {
                 });
                 logic.addPremise(`${n1.lbl} is ${n2.lbl}`);
                 a.shifts++;
-                a.curiosity = Math.min(1, a.curiosity + 0.1);
+                applyCuriosityPulse("COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_CONSENSUS_PULSE", 0.1);
 
                 // Compounding Flywheel Effect: Context shift & SDM/DMN Reseed
                 if (a.workingMemory && a.workingMemory.contextSDR) {
@@ -2156,7 +2165,7 @@ export class CognitionManager {
               // Epistemic autonomy: Autonomous fallback premise addition
               logic.addPremise(`${n1.lbl} is ${n2.lbl}`);
               a.shifts++;
-              a.curiosity = Math.min(1, a.curiosity + 0.05);
+              applyCuriosityPulse("COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_REJECTION_FALLBACK_PULSE", 0.05);
             })
             .finally(() => {
               SDR.release(thoughtSdr);
@@ -2165,7 +2174,7 @@ export class CognitionManager {
           // Add the new premise
           logic.addPremise(`${n1.lbl} is ${n2.lbl}`);
           a.shifts++;
-          a.curiosity = Math.min(1, a.curiosity + 0.1);
+          applyCuriosityPulse("COGNITIONMANAGER_HYPOTHESIS_PROVEN_NO_INTERPLAY_PULSE", 0.1);
         }
       } else {
         // Try analogy: A is to B as C is to X
@@ -2175,7 +2184,7 @@ export class CognitionManager {
         );
         if (analogy && !analogy.includes("Cannot deduce")) {
           UI.log("ACT", `Hypothesis Analogy: ${analogy}`);
-          a.curiosity = Math.min(1, a.curiosity + 0.05);
+          applyCuriosityPulse("COGNITIONMANAGER_HYPOTHESIS_ANALOGY_PULSE", 0.05);
         } else if (RNG.next() < 0.2) {
           UI.log("THK", `Autonomous Hypothesis: ${hypothesis} (Unproven). Formulating empirical test goal.`);
           if (a.metaprocess?.goalManager && a.actionStream) {

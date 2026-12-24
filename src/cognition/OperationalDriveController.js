@@ -173,6 +173,46 @@ const OPERATION_POLICIES = Object.freeze({
     minimum: MIN_DRIVE_VALUE,
     maximum: MAX_DRIVE_VALUE,
   }),
+  COGNITIONMANAGER_HYPOTHESIS_TRANSITIVITY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.generateHypothesis.transitivity-discovered",
+    operation: "delta",
+    delta: 0.15,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_CONSENSUS_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.generateHypothesis.interplay-consensus",
+    operation: "delta",
+    delta: 0.1,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_HYPOTHESIS_INTERPLAY_REJECTION_FALLBACK_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.generateHypothesis.interplay-rejection-fallback",
+    operation: "delta",
+    delta: 0.05,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_HYPOTHESIS_PROVEN_NO_INTERPLAY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.generateHypothesis.proven-no-interplay",
+    operation: "delta",
+    delta: 0.1,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
+  COGNITIONMANAGER_HYPOTHESIS_ANALOGY_PULSE: Object.freeze({
+    drive: "curiosity",
+    source: "CognitionManager.generateHypothesis.analogy",
+    operation: "delta",
+    delta: 0.05,
+    minimum: MIN_DRIVE_VALUE,
+    maximum: MAX_DRIVE_VALUE,
+  }),
 });
 
 function isDriveName(value) {
