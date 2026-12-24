@@ -84,6 +84,10 @@ function summarize(run) {
   const affectiveStress = observationSamples.map(item => item.affective?.stress).filter(Number.isFinite);
   const valence = observationSamples.map(item => item.affective?.valence).filter(Number.isFinite);
   const graphNodes = observationSamples.map(item => item.runtime?.graphNodes).filter(Number.isFinite);
+  const graphNodeAdds = run.graphNodeAddEvents || [];
+  const structuredFactNodeAdds = graphNodeAdds.filter(item => item.sourceCategory === "structured-user-fact");
+  const graphAddsBySource = (run.graphNodeAddCountsBySource || {});
+  const graphAddsByCaller = (run.graphNodeAddCountsByCaller || {});
   const align = selections.map(item => item.taskContextAlignment).filter(Number.isFinite);
   const eventsBySource = {};
   for (const event of run.driveEvents || []) {
@@ -172,6 +176,12 @@ function summarize(run) {
     },
     metaprocessSurprise: { mean: mean(surprise), max: surprise.length ? Math.max(...surprise) : null },
     graphNodeDeltaDuringObservation: graphNodes.length >= 2 ? graphNodes.at(-1) - graphNodes[0] : null,
+    graphNodeAddEventCount: graphNodeAdds.length,
+    graphNodeAddEventDroppedCount: run.graphNodeAddEventDroppedCount || 0,
+    structuredFactGraphNodeAddCount: structuredFactNodeAdds.length,
+    graphNodeAddsBySource: graphAddsBySource,
+    graphNodeAddsByCaller: graphAddsByCaller,
+    graphNodeAddEvents: graphNodeAdds,
     stimulusCount: (run.stimuli || []).length,
     storedStimulusCount: (run.stimuli || []).filter(item => item.stored && item.memoryConfirmed).length,
     persistenceSaveAttemptCount: run.persistenceSaveAttempts || 0,
@@ -245,7 +255,9 @@ async function observeTrial(browser, trial, order) {
   const run = {
     trialId, pair: trial.pair, arm: trial.arm, order,
     status: "INCOMPLETE", samples: [], selections: [], candidateBatches: [],
-    driveEvents: [], busEvents: [], stimuli: [], driveEventSequenceGapCount: 0,
+    driveEvents: [], busEvents: [], stimuli: [], graphNodeAddEvents: [],
+    graphNodeAddCountsBySource: {}, graphNodeAddCountsByCaller: {},
+    graphNodeAddEventDroppedCount: 0, driveEventSequenceGapCount: 0,
     observerDroppedEvents: 0, taskPromptSent: false, taskReplyObserved: false,
     explicitTaskGoalObserved: false, browser: errors, persistenceSaveAttempts: 0,
   };
@@ -290,6 +302,12 @@ async function observeTrial(browser, trial, order) {
         phase: "setup",
         observationStartAt: null,
         stimuli: [],
+        graphAddSequence: 0,
+        graphAddCallCount: 0,
+        graphNodeAddEvents: [],
+        graphNodeAddCountsBySource: {},
+        graphNodeAddCountsByCaller: {},
+        graphNodeAddEventDroppedCount: 0,
         persistenceSaveAttempts: 0,
         samples: [], selections: [], candidateBatches: [], driveEvents: [], busEvents: [],
         schedulerDecisions: [], uiMetrics: [],
@@ -313,6 +331,8 @@ async function observeTrial(browser, trial, order) {
             .every(name => typeof actionStream?.[name] === "function"),
           toolForgePassiveGuard: typeof toolForge?.use === "function",
           persistenceWriteGuard: typeof agent?.persistence?.saveDirty === "function",
+          graphMutationObserver: typeof agent?.graph?.add === "function" &&
+            typeof agent?.graph?.addNeighbor === "function",
           bus: typeof agent?.bus?.on === "function",
         },
       };
@@ -320,7 +340,7 @@ async function observeTrial(browser, trial, order) {
           !cap.hooks.provenance || !cap.hooks.goalManager ||
           !cap.hooks.cognitionScheduler || !cap.hooks.actionStreamPassiveGuards ||
           !cap.hooks.toolForgePassiveGuard || !cap.hooks.persistenceWriteGuard ||
-          !cap.hooks.bus) return cap.hooks;
+          !cap.hooks.graphMutationObserver || !cap.hooks.bus) return cap.hooks;
 
       const bounded = (key, item, limit, dropKey) => {
         if (cap[key].length >= limit) cap.dropped[dropKey]++;
@@ -392,6 +412,56 @@ async function observeTrial(browser, trial, order) {
       };
       window.__operationalDrivePersistenceGuard = {
         persistence, original: saveDirtyOriginal, descriptor: saveDirtyDescriptor,
+      };
+
+      // Passive graph-node provenance observer. GraphManager.add is the common
+      // insertion boundary used by structured facts and autonomous/background
+      // cognition. Record only true node creations, with stack call-site and
+      // active stimulus metadata; never rewrite labels, edges, or graph results.
+      const graph = agent.graph;
+      const graphAddOriginal = graph.add;
+      const graphAddDescriptor = Object.getOwnPropertyDescriptor(graph, "add");
+      graph.add = function(...args) {
+        cap.graphAddCallCount++;
+        const beforeSize = this.nodes?.size ?? 0;
+        const result = graphAddOriginal.apply(this, args);
+        const afterSize = this.nodes?.size ?? beforeSize;
+        if (afterSize > beforeSize && result?.id) {
+          cap.graphAddSequence++;
+          const frames = (new Error("graph-node-add").stack || "").split("\n").slice(2);
+          const caller = frames.find(frame => !/GraphManager\.add/.test(frame)) || frames[0] || "unavailable";
+          const stack = frames.slice(0, 5).join(" | ").slice(0, 1_200);
+          const sourceCategory = /ingestStructuredAssertion/.test(stack)
+            ? "structured-user-fact"
+            : /KnowledgeManager/.test(stack)
+              ? "knowledge-manager-other"
+              : "background-or-unclassified";
+          const item = {
+            sequence: cap.graphAddSequence,
+            t: Math.round(performance.now() - cap.startedAt),
+            phase: cap.phase || "unknown",
+            activeStimulusIndex: cap.activeStimulus?.index ?? null,
+            activeStimulusFact: cap.activeStimulus?.fact ?? null,
+            label: String(result.lbl || args[0] || "").slice(0, 180),
+            nodeId: String(result.id),
+            graphVersion: Number.isFinite(this.version) ? this.version : null,
+            sourceCategory,
+            caller: String(caller).slice(0, 300),
+            stack,
+          };
+          const sourceKey = sourceCategory;
+          const callerKey = String(caller).replace(/:\d+:\d+\)?$/, "").slice(0, 240);
+          cap.graphNodeAddCountsBySource[sourceKey] =
+            (cap.graphNodeAddCountsBySource[sourceKey] || 0) + 1;
+          cap.graphNodeAddCountsByCaller[callerKey] =
+            (cap.graphNodeAddCountsByCaller[callerKey] || 0) + 1;
+          if (cap.graphNodeAddEvents.length < 5_000) cap.graphNodeAddEvents.push(item);
+          else cap.graphNodeAddEventDroppedCount++;
+        }
+        return result;
+      };
+      window.__operationalDriveGraphGuard = {
+        graph, original: graphAddOriginal, descriptor: graphAddDescriptor,
       };
 
       const recordDriveEvent = (event, at = performance.now() - cap.startedAt) => {
@@ -1095,6 +1165,8 @@ async function observeTrial(browser, trial, order) {
           throw new Error("Public AgentCore.handleUser or observation trace is unavailable.");
         }
         cap.phase = phase;
+        cap.activeStimulus = { index, fact, phase };
+        const graphAddSequenceBefore = cap.graphAddSequence;
         const beforeNodes = Number.isSafeInteger(agent.graph?.nodes?.size) ? agent.graph.nodes.size : null;
         const beforeGraphVersion = Number.isFinite(agent.graph?.version) ? agent.graph.version : null;
         const startedAt = performance.now();
@@ -1126,7 +1198,18 @@ async function observeTrial(browser, trial, order) {
           taskOwnedExplicitGoalCount: (agent.metaprocess?.goalManager?.goals || [])
             .filter(goal => goal?.isExplicitUserTask === true && !goal.suspended)
             .filter(goal => (agent.userTaskLedger?.getTaskProvenanceForGoal?.(goal, agent.metaprocess.goalManager.goals)?.taskIds || []).length > 0).length,
+          graphNodeAddEventsDuringInput: cap.graphNodeAddEvents
+            .filter(event => event.sequence > graphAddSequenceBefore)
+            .map(event => ({
+              sequence: event.sequence,
+              label: event.label,
+              nodeId: event.nodeId,
+              sourceCategory: event.sourceCategory,
+              caller: event.caller,
+              stack: event.stack,
+            })),
         };
+        cap.activeStimulus = null;
         cap.stimuli.push(item);
         return item;
       }, { fact, question, index, phase });
@@ -1221,6 +1304,19 @@ async function observeTrial(browser, trial, order) {
         toolDispatchAttempts: cap.toolDispatchAttempts,
         toolDispatchAttemptCount: cap.toolDispatchAttemptCount,
         stimuli: cap.stimuli,
+        graphNodeAddEvents: cap.graphNodeAddEvents,
+        graphNodeAddCountsBySource: cap.graphNodeAddCountsBySource,
+        graphNodeAddCountsByCaller: cap.graphNodeAddCountsByCaller,
+        graphNodeAddEventDroppedCount: cap.graphNodeAddEventDroppedCount,
+        graphAddCallCount: cap.graphAddCallCount,
+        graphMutationObserverRestored: (() => {
+          const guard = window.__operationalDriveGraphGuard;
+          if (!guard?.graph) return false;
+          if (guard.descriptor) Object.defineProperty(guard.graph, "add", guard.descriptor);
+          else delete guard.graph.add;
+          delete window.__operationalDriveGraphGuard;
+          return true;
+        })(),
         persistenceSaveAttempts: cap.persistenceSaveAttempts,
         persistenceWriteGuardRestored: (() => {
           const guard = window.__operationalDrivePersistenceGuard;
@@ -1437,6 +1533,8 @@ async function main() {
     item.hooks?.actionStreamPassiveGuards && item.actionStreamGuardsRestored === true &&
     item.hooks?.toolForgePassiveGuard && item.toolDispatchGuardsRestored === true &&
     item.hooks?.persistenceWriteGuard && item.persistenceWriteGuardRestored === true &&
+    item.hooks?.graphMutationObserver && item.graphMutationObserverRestored === true &&
+    item.graphNodeAddEventDroppedCount === 0 &&
     item.stimuli?.length === STIMULUS_OFFSETS_MS.length + 1 &&
     item.stimuli.every(stimulus => stimulus.settled && stimulus.stored && stimulus.memoryConfirmed) &&
     item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
