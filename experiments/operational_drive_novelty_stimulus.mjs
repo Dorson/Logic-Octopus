@@ -1354,6 +1354,7 @@ async function observeTrial(browser, trial, order) {
     run.durationMs = Date.now() - started;
     const captured = await page.evaluate(() => {
       const cap = window.__operationalDriveTaskTrace;
+      const agent = window.Octopus;
       if (!cap) return null;
       clearInterval(cap.drainTimer);
       clearInterval(cap.sampleTimer);

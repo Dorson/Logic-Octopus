@@ -81,6 +81,24 @@ test("the novelty baseline waits for the shared readiness signal", () => {
   assert.ok(Number.isFinite(metrics._metricBaselineInitializedAt));
 });
 
+test("browser final capture binds the AgentCore before reading readiness and restoring guards", async () => {
+  const source = await readFile(
+    new URL("../experiments/operational_drive_novelty_stimulus.mjs", import.meta.url),
+    "utf8",
+  );
+  const captureStart = source.indexOf("const captured = await page.evaluate(() => {");
+  const captureEnd = source.indexOf("\n    });", captureStart);
+  assert.ok(captureStart >= 0 && captureEnd > captureStart);
+  const capture = source.slice(captureStart, captureEnd);
+  const agentBinding = capture.indexOf("const agent = window.Octopus;");
+  const firstAgentRead = capture.indexOf("environmentMappingReady: agent.");
+  assert.ok(agentBinding >= 0 && firstAgentRead > agentBinding);
+  assert.match(capture, /graphMutationObserverRestored:/);
+  assert.match(capture, /persistenceWriteGuardRestored:/);
+  assert.match(capture, /actionStreamGuardsRestored:/);
+  assert.match(capture, /toolDispatchGuardsRestored:/);
+});
+
 test("browser readiness wait and timestamp assertions agree on one shared mapper", async () => {
   const source = await readFile(
     new URL("../experiments/operational_drive_novelty_stimulus.mjs", import.meta.url),
