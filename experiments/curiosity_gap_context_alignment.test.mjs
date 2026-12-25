@@ -206,27 +206,30 @@ test("unresolved curiosity-gap admission must not self-reward or multiply active
   cognition._getCuriosityGapContextSimilarity = () => 0.58;
 
   cognition._identifyLogicalGaps();
-  await new Promise(resolve => setImmediate(resolve));
-  const curiosityAfterFirstAdmission = driveController.get("curiosity");
-
-  // A new lexical frontier appears while the first internal goal is unresolved.
+  // A second, distinct gap arrives before the first GoalManager promise settles.
   agent.graph.nodes.get("node-0").lbl = "anemometer";
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+  const curiosityAfterPendingAdmission = driveController.get("curiosity");
+
+  // A third distinct gap arrives after the first goal is stored but unresolved.
+  agent.graph.nodes.get("node-0").lbl = "technosignature";
   cognition._identifyLogicalGaps();
   await new Promise(resolve => setImmediate(resolve));
 
   const activeGapGoalCount = goalManager.goals.filter(goal =>
-    goal.drive === "internal_curiosity_gap" && goal.suspended !== true
+    goal.drive === "internal_curiosity_gap"
   ).length;
 
   assert.deepEqual(
     {
-      curiosityAfterFirstAdmission,
+      curiosityAfterPendingAdmission,
       finalCuriosity: driveController.get("curiosity"),
       admissionAttempts: calls.addGoal.length,
       activeGapGoalCount,
     },
     {
-      curiosityAfterFirstAdmission: 0.85,
+      curiosityAfterPendingAdmission: 0.85,
       finalCuriosity: 0.85,
       admissionAttempts: 1,
       activeGapGoalCount: 1,
