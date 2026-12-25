@@ -11,8 +11,10 @@
  * External actions/tool calls and persistence are suppressed in both arms.
  *
  * This records novelty/stress inputs, drive/controller events, selector
- * outputs and scheduler decisions; it does not infer task completion,
- * verified learning, or intelligence from activity or graph growth.
+ * outputs and scheduler decisions. It also checks that the graph novelty
+ * baseline waits for both asynchronous environment mapper instances to finish.
+ * It does not infer task completion, verified learning, or intelligence from
+ * activity or graph growth.
  */
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -20,6 +22,7 @@ import { chromium } from "playwright";
 
 const URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const SOURCE_SHA = process.env.COGNITIVE_SOURCE_SHA || "";
+const BASE_SOURCE_SHA = process.env.COGNITIVE_BASE_SOURCE_SHA || "";
 const HARNESS_SHA = process.env.COGNITIVE_HARNESS_SHA || "";
 const LOCK_SHA = process.env.COGNITIVE_DEPENDENCY_LOCK_SHA256 || "";
 const DURATION_MS = Math.max(120_000, Math.min(240_000, Number(process.env.OPERATIONAL_DRIVE_OBSERVE_MS || 180_000)));
@@ -86,6 +89,10 @@ function summarize(run) {
   const graphNodes = observationSamples.map(item => item.runtime?.graphNodes).filter(Number.isFinite);
   const graphNodeAdds = run.graphNodeAddEvents || [];
   const structuredFactNodeAdds = graphNodeAdds.filter(item => item.sourceCategory === "structured-user-fact");
+  const environmentMappingNodeAdds = graphNodeAdds.filter(item => item.sourceCategory === "environment-mapping");
+  const environmentMappingNodeAddsAfterBaseline = Number.isFinite(run.metricBaselinePrimedAtMs)
+    ? environmentMappingNodeAdds.filter(item => item.t > run.metricBaselinePrimedAtMs).length
+    : environmentMappingNodeAdds.length;
   const graphAddsBySource = (run.graphNodeAddCountsBySource || {});
   const graphAddsByCaller = (run.graphNodeAddCountsByCaller || {});
   const align = selections.map(item => item.taskContextAlignment).filter(Number.isFinite);
@@ -182,6 +189,15 @@ function summarize(run) {
     graphNodeAddsBySource: graphAddsBySource,
     graphNodeAddsByCaller: graphAddsByCaller,
     graphNodeAddEvents: graphNodeAdds,
+    environmentMappingReady: run.environmentMappingReady === true,
+    metricBaselineInitialized: run.metricBaselineInitialized === true,
+    environmentMappingReadyAtMs: run.environmentMappingReadyAtMs ?? null,
+    metricBaselinePrimedAtMs: run.metricBaselinePrimedAtMs ?? null,
+    metricBaselineNodeCount: run.metricBaselineNodeCount ?? null,
+    environmentMapperInstanceCount: run.environmentMapperInstanceCount ?? null,
+    environmentMapperCompletedCount: run.environmentMapperCompletedCount ?? null,
+    environmentMappingNodeAddEventCount: environmentMappingNodeAdds.length,
+    environmentMappingNodeAddsAfterBaseline,
     stimulusCount: (run.stimuli || []).length,
     storedStimulusCount: (run.stimuli || []).filter(item => item.stored && item.memoryConfirmed).length,
     persistenceSaveAttemptCount: run.persistenceSaveAttempts || 0,
@@ -260,6 +276,10 @@ async function observeTrial(browser, trial, order) {
     graphNodeAddEventDroppedCount: 0, driveEventSequenceGapCount: 0,
     observerDroppedEvents: 0, taskPromptSent: false, taskReplyObserved: false,
     explicitTaskGoalObserved: false, browser: errors, persistenceSaveAttempts: 0,
+    environmentMappingReady: false, metricBaselineInitialized: false,
+    environmentMappingReadyAtMs: null, metricBaselinePrimedAtMs: null,
+    metricBaselineNodeCount: null, environmentMapperInstanceCount: null,
+    environmentMapperCompletedCount: null,
   };
 
   try {
@@ -308,6 +328,12 @@ async function observeTrial(browser, trial, order) {
         graphNodeAddCountsBySource: {},
         graphNodeAddCountsByCaller: {},
         graphNodeAddEventDroppedCount: 0,
+        environmentMappingReadyAt: null,
+        metricBaselinePrimedAt: null,
+        metricBaselineNodeCount: null,
+        environmentMapperInstanceCount: null,
+        environmentMapperCompletedCount: null,
+        readinessWaitMs: null,
         persistenceSaveAttempts: 0,
         samples: [], selections: [], candidateBatches: [], driveEvents: [], busEvents: [],
         schedulerDecisions: [], uiMetrics: [],
@@ -429,13 +455,19 @@ async function observeTrial(browser, trial, order) {
         if (afterSize > beforeSize && result?.id) {
           cap.graphAddSequence++;
           const frames = (new Error("graph-node-add").stack || "").split("\n").slice(2);
-          const caller = frames.find(frame => !/GraphManager\.add/.test(frame)) || frames[0] || "unavailable";
+          const caller = frames.find(frame =>
+            !/GraphManager\.add/.test(frame) && !/\.addNode\s*\(/.test(frame)
+          ) || frames[0] || "unavailable";
           const stack = frames.slice(0, 5).join(" | ").slice(0, 1_200);
           const sourceCategory = /ingestStructuredAssertion/.test(stack)
             ? "structured-user-fact"
-            : /KnowledgeManager/.test(stack)
-              ? "knowledge-manager-other"
-              : "background-or-unclassified";
+            : /mapTools|mapFileSystem/.test(stack)
+              ? "environment-mapping"
+              : /crystallizeSentenceToLattice/.test(stack)
+                ? "assistant-sentence"
+                : /KnowledgeManager/.test(stack)
+                  ? "knowledge-manager-other"
+                  : "background-or-unclassified";
           const item = {
             sequence: cap.graphAddSequence,
             t: Math.round(performance.now() - cap.startedAt),
@@ -662,8 +694,20 @@ async function observeTrial(browser, trial, order) {
         const diagnostics = controller.getDiagnostics();
         const goals = Array.isArray(manager.goals) ? manager.goals : [];
         const explicit = goals.filter(goal => goal?.isExplicitUserTask === true && goal.suspended !== true);
+        const sampleAt = performance.now() - cap.startedAt;
+        if (cap.environmentMappingReadyAt === null && Number.isFinite(agent._environmentMappingReadyAt)) {
+          cap.environmentMappingReadyAt = Math.round(agent._environmentMappingReadyAt - cap.startedAt);
+        }
+        if (cap.metricBaselinePrimedAt === null && Number.isFinite(agent.metaprocess?._metricBaselineInitializedAt)) {
+          cap.metricBaselinePrimedAt = Math.round(agent.metaprocess._metricBaselineInitializedAt - cap.startedAt);
+          cap.metricBaselineNodeCount = Number.isFinite(agent.metaprocess?.lastNodeCount)
+            ? agent.metaprocess.lastNodeCount
+            : null;
+        }
         bounded("samples", {
-          t: Math.round(performance.now() - cap.startedAt),
+          t: Math.round(sampleAt),
+          environmentMappingReady: agent._environmentMappingReady === true,
+          metricBaselineInitialized: agent.metaprocess?._metricBaselineInitialized === true,
           phase: cap.phase || "unknown",
           observationMs: Number.isFinite(cap.observationStartAt)
             ? Math.round(performance.now() - cap.observationStartAt)
@@ -1232,12 +1276,43 @@ async function observeTrial(browser, trial, order) {
       if (cap) cap.phase = "baseline-settle";
     });
     await page.waitForTimeout(PREPARATION_SETTLE_MS);
-    await page.evaluate(() => {
+    const readinessWaitStarted = Date.now();
+    await page.waitForFunction(() => {
+      const agent = window.Octopus;
+      const state = agent?._environmentMappingState;
+      return agent?._environmentMappingReady === true &&
+        agent.metaprocess?._metricBaselineInitialized === true &&
+        state?.instances instanceof Set &&
+        state.instances.size >= 2 &&
+        [...state.instances].every(mapper => state.completed?.has(mapper));
+    }, null, { timeout: 180_000 });
+    run.environmentMappingReadinessWaitMs = Date.now() - readinessWaitStarted;
+    await page.evaluate(readinessWaitMs => {
       const cap = window.__operationalDriveTaskTrace;
-      if (!cap) throw new Error("Observation trace disappeared before measured window.");
+      const agent = window.Octopus;
+      if (!cap || !agent) throw new Error("Observation trace or AgentCore disappeared before measured window.");
+      cap.readinessWaitMs = readinessWaitMs;
+      cap.environmentMappingReadyAt = Number.isFinite(agent._environmentMappingReadyAt)
+        ? Math.round(agent._environmentMappingReadyAt - cap.startedAt)
+        : null;
+      cap.metricBaselinePrimedAt = Number.isFinite(agent.metaprocess?._metricBaselineInitializedAt)
+        ? Math.round(agent.metaprocess._metricBaselineInitializedAt - cap.startedAt)
+        : null;
+      cap.metricBaselineNodeCount = Number.isFinite(agent.metaprocess?.lastNodeCount)
+        ? agent.metaprocess.lastNodeCount
+        : null;
+      cap.environmentMapperInstanceCount = agent._environmentMappingState?.instances?.size ?? 0;
+      cap.environmentMapperCompletedCount = agent._environmentMappingState?.completed?.size ?? 0;
+      if (!Number.isFinite(cap.environmentMappingReadyAt) ||
+          !Number.isFinite(cap.metricBaselinePrimedAt) ||
+          cap.metricBaselinePrimedAt < cap.environmentMappingReadyAt ||
+          cap.environmentMapperInstanceCount < 2 ||
+          cap.environmentMapperCompletedCount !== cap.environmentMapperInstanceCount) {
+        throw new Error("Environment mapper completion and novelty baseline ordering was not proven.");
+      }
       cap.phase = "observation";
       cap.observationStartAt = performance.now();
-    });
+    }, run.environmentMappingReadinessWaitMs);
 
     const started = Date.now();
     run.observationWindowMs = DURATION_MS;
@@ -1304,6 +1379,14 @@ async function observeTrial(browser, trial, order) {
         toolDispatchAttempts: cap.toolDispatchAttempts,
         toolDispatchAttemptCount: cap.toolDispatchAttemptCount,
         stimuli: cap.stimuli,
+        environmentMappingReady: agent._environmentMappingReady === true,
+        metricBaselineInitialized: agent.metaprocess?._metricBaselineInitialized === true,
+        environmentMappingReadyAtMs: cap.environmentMappingReadyAt,
+        metricBaselinePrimedAtMs: cap.metricBaselinePrimedAt,
+        metricBaselineNodeCount: cap.metricBaselineNodeCount,
+        environmentMapperInstanceCount: agent._environmentMappingState?.instances?.size ?? 0,
+        environmentMapperCompletedCount: agent._environmentMappingState?.completed?.size ?? 0,
+        readinessWaitMs: cap.readinessWaitMs,
         graphNodeAddEvents: cap.graphNodeAddEvents,
         graphNodeAddCountsBySource: cap.graphNodeAddCountsBySource,
         graphNodeAddCountsByCaller: cap.graphNodeAddCountsByCaller,
@@ -1535,6 +1618,14 @@ async function main() {
     item.hooks?.persistenceWriteGuard && item.persistenceWriteGuardRestored === true &&
     item.hooks?.graphMutationObserver && item.graphMutationObserverRestored === true &&
     item.graphNodeAddEventDroppedCount === 0 &&
+    item.environmentMappingReady === true &&
+    item.metricBaselineInitialized === true &&
+    item.environmentMapperInstanceCount >= 2 &&
+    item.environmentMapperCompletedCount === item.environmentMapperInstanceCount &&
+    Number.isFinite(item.environmentMappingReadyAtMs) &&
+    Number.isFinite(item.metricBaselinePrimedAtMs) &&
+    item.metricBaselinePrimedAtMs >= item.environmentMappingReadyAtMs &&
+    item.environmentMappingNodeAddsAfterBaseline === 0 &&
     item.stimuli?.length === STIMULUS_OFFSETS_MS.length + 1 &&
     item.stimuli.every(stimulus => stimulus.settled && stimulus.stored && stimulus.memoryConfirmed) &&
     item.observerDroppedEvents === 0 && item.driveEventSequenceGapCount === 0 &&
@@ -1564,6 +1655,7 @@ async function main() {
     persistenceMode: "PersistenceManager.saveDirty is stubbed for the full trial; ingested graph/working-memory data exists only in the isolated fresh browser context.",
     repository: "Dorson/Logic-Octopus",
     productionSourceSha: SOURCE_SHA,
+    productionBaseSha: BASE_SOURCE_SHA,
     harnessSha: HARNESS_SHA,
     dependencyLockSha256: LOCK_SHA,
     targetUrl: URL,
@@ -1599,6 +1691,8 @@ async function main() {
       "QA skips are not positive QA assessments; no verified learning is inferred from them.",
       "Operational, affective-model, and intrinsic DriveEngine state are reported as separate domains.",
       "Metaprocess novelty/surprise, affective stress, graph growth, selector provenance and scheduler choices remain distinct measurements.",
+      "Each measured window begins only after both AgentCore-owned EnvironmentMapper instances complete their initial VFS/tool scans and the metaprocess graph baseline is initialized.",
+      "Exact monotonic timestamps must prove readiness precedes the baseline; no environment-mapping insertions may occur after the baseline.",
       "No cognitive improvement or degradation is claimed from activity, graph growth, coherence, curiosity, boredom, or selection counts alone.",
     ],
     trials: reports,
@@ -1624,6 +1718,7 @@ await main().catch(async error => {
     status: "FAIL",
     generatedAt: new Date().toISOString(),
     productionSourceSha: SOURCE_SHA || null,
+    productionBaseSha: BASE_SOURCE_SHA || null,
     harnessSha: HARNESS_SHA || null,
     dependencyLockSha256: LOCK_SHA || null,
     fatalError: safe(error?.stack || error?.message || error, 4_000),

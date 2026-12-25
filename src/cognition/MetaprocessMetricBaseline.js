@@ -14,6 +14,10 @@ export function primeGraphMetricBaseline(metricsOwner, graph) {
     return false;
   }
 
+  if (metricsOwner.agent && metricsOwner.agent._environmentMappingReady !== true) {
+    return false;
+  }
+
   const nodeCount = graph?.nodes?.size;
   const graphVersion = graph?.version;
   if (!Number.isInteger(nodeCount) || nodeCount <= 0 || !Number.isFinite(graphVersion)) {
@@ -22,6 +26,10 @@ export function primeGraphMetricBaseline(metricsOwner, graph) {
 
   metricsOwner.lastNodeCount = nodeCount;
   metricsOwner._metricBaselineInitialized = true;
+  metricsOwner._metricBaselineInitializedAt =
+    typeof performance !== "undefined" && typeof performance.now === "function"
+      ? performance.now()
+      : Date.now();
   return true;
 }
 

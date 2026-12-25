@@ -106,6 +106,43 @@ test("actual phase-2 metaprocess formula strongly dilutes equal graph growth as 
     "100 newly created nodes in a 13.1k-node graph currently produce less than 1% novelty");
 });
 
+test("late environment mapping is absorbed into the baseline, not novelty", () => {
+  const controller = makeMetricController({
+    nodeCount: 13_100,
+    previousNodeCount: 13_000,
+    currentGraphVersion: 2,
+    previousGraphVersion: 1,
+    metricTick: 1,
+    initialNovelty: 0.01,
+  });
+  controller._metricBaselineInitialized = false;
+  controller.lastNodeCount = 0;
+  controller.agent._environmentMappingReady = false;
+
+  controller.evaluateMetrics({ refreshOnly: true }); // phase 2 before mapping
+  assert.equal(controller.metrics.novelty, 0.01);
+  assert.equal(controller.lastNodeCount, 0);
+  assert.equal(controller._metricBaselineInitialized, false);
+  assert.equal(controller._lastGraphVersion, 1);
+
+  controller.agent.graph.nodes.size = 13_377;
+  controller.agent.graph.version = 3;
+  controller.agent._environmentMappingReady = true;
+  controller.evaluateMetrics({ refreshOnly: true }); // phase 3: baseline
+  assert.equal(controller.metrics.novelty, 0.01);
+  assert.equal(controller.lastNodeCount, 13_377);
+  assert.equal(controller._metricBaselineInitialized, true);
+
+  controller.agent.graph.nodes.size = 13_379;
+  controller.agent.graph.version = 4;
+  controller.evaluateMetrics({ refreshOnly: true }); // phase 0
+  controller.evaluateMetrics({ refreshOnly: true }); // phase 1
+  controller.evaluateMetrics({ refreshOnly: true }); // phase 2
+  const expected = 0.5 * 0.01 + 0.5 * (2 / 13_379);
+  assert.ok(Math.abs(controller.metrics.novelty - expected) < 1e-9);
+  assert.equal(controller.lastNodeCount, 13_379);
+});
+
 test("phase cadence can leave the prior novelty value unchanged between novelty phases", () => {
   const controller = makeMetricController({
     nodeCount: 13_100,

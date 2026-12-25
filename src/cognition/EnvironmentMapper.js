@@ -22,6 +22,15 @@ export class EnvironmentMapper {
     this.lastScan = 0;
     this.scanInterval = 60000 * 5; // Scan every 5 minutes
     this.affordanceRegistry = new Map(); // actionName -> { sdr, preSDR, addSDR, delSDR, description, cost }
+
+    // AgentCore and MetaprocessController each own a mapper for the same graph.
+    // Register all instances before either scheduler can start the initial scan.
+    if (agent) {
+      const state = agent._environmentMappingState ||
+        (agent._environmentMappingState = { instances: new Set(), completed: new Set(), ready: false });
+      state.instances.add(this);
+    }
+
     this._initCoreAffordanceOperators();
   }
 
@@ -449,8 +458,12 @@ export class EnvironmentMapper {
    * Executes autonomous environment mapping.
    */
   async scanEnvironment() {
+    if (!this.agent || !this.agent.graph) return false;
+
     const now = Date.now();
-    if (now - this.lastScan < this.scanInterval) return;
+    if (now - this.lastScan < this.scanInterval) {
+      return this.agent._environmentMappingReady === true;
+    }
     this.lastScan = now;
 
     Profiler.start("Environment Mapping", { detail: "Scanning VFS & Tool Affordances" });
@@ -460,19 +473,42 @@ export class EnvironmentMapper {
       msg: "Initiating Autonomous Environment & Affordance Mapping...",
     });
 
-    await this.mapFileSystem();
-    this.mapTools();
+    const fileSystemMapped = await this.mapFileSystem();
+    const toolsMapped = this.mapTools();
+    const scanComplete = fileSystemMapped === true && toolsMapped === true;
+
+    const state = this.agent._environmentMappingState ||
+      (this.agent._environmentMappingState = { instances: new Set([this]), completed: new Set(), ready: false });
+    state.instances.add(this);
+
+    if (scanComplete) {
+      state.completed.add(this);
+      state.ready = state.instances.size > 0 &&
+        [...state.instances].every(mapper => state.completed.has(mapper));
+      if (state.ready && this.agent._environmentMappingReady !== true) {
+        const readyAt = typeof performance !== "undefined" && typeof performance.now === "function"
+          ? performance.now()
+          : Date.now();
+        state.readyAt = readyAt;
+        this.agent._environmentMappingReady = true;
+        this.agent._environmentMappingReadyAt = readyAt;
+      }
+    } else if (this.agent._environmentMappingReady !== true) {
+      // Retry an incomplete initial scan on the next scheduler opportunity.
+      this.lastScan = 0;
+    }
 
     bus.emit("SYS_LOG", {
-      type: "META",
-      msg: `Environment Mapping Complete (${this.affordanceRegistry.size} affordance operators active).`,
+      type: scanComplete ? "META" : "WARN",
+      msg: `Environment Mapping ${scanComplete ? "Complete" : "Incomplete"} (${this.affordanceRegistry.size} affordance operators active).`,
     });
 
     Profiler.end("Environment Mapping");
+    return this.agent._environmentMappingReady === true;
   }
 
   async mapFileSystem() {
-    if (!this.agent || !this.agent.graph) return;
+    if (!this.agent || !this.agent.graph) return false;
 
     try {
       const files = VFS.list("/");
@@ -480,6 +516,7 @@ export class EnvironmentMapper {
         "Virtual File System",
         SDR.simHash("Virtual File System"),
       );
+      if (!fsNodeId) return false;
       const fsNode = this.agent.graph.nodes.get(fsNodeId);
       if (fsNode) fsNode.flags |= FLAG_TECHNICAL_ARTIFACT;
 
@@ -502,6 +539,7 @@ export class EnvironmentMapper {
           if (hierarchicalSdr !== rawSdr) SDR.release(rawSdr);
 
           const nodeId = this.agent.graph.addNode(lbl, hierarchicalSdr);
+          if (!nodeId) return false;
           const nodeObj = this.agent.graph.nodes.get(nodeId);
           if (nodeObj) nodeObj.flags |= FLAG_TECHNICAL_ARTIFACT;
 
@@ -533,25 +571,28 @@ export class EnvironmentMapper {
           currentParentId = nodeId;
         }
       }
+      return true;
     } catch (error) {
       bus.emit("SYS_LOG", {
         type: "ERR",
         msg: `EnvironmentMapper VFS scan failed: ${error.message}`,
       });
+      return false;
     }
   }
 
   mapTools() {
-    if (!this.agent || !this.agent.graph) return;
+    if (!this.agent || !this.agent.graph) return false;
 
     try {
       const forge = this.agent.ToolForge || ToolForge;
-      if (!forge) return;
+      if (!forge) return false;
 
       const toolsNodeId = this.agent.graph.addNode(
         "Available Tools",
         SDR.simHash("Available Tools"),
       );
+      if (!toolsNodeId) return false;
       const toolsNode = this.agent.graph.nodes.get(toolsNodeId);
       if (toolsNode) toolsNode.flags |= FLAG_TECHNICAL_ARTIFACT;
 
@@ -560,6 +601,7 @@ export class EnvironmentMapper {
       for (const [toolName, toolMeta] of Object.entries(tools)) {
         const lbl = `tool:${toolName}`;
         const nodeId = this.agent.graph.addNode(lbl, SDR.simHash(lbl));
+        if (!nodeId) return false;
         const tObj = this.agent.graph.nodes.get(nodeId);
         if (tObj) tObj.flags |= FLAG_TECHNICAL_ARTIFACT;
 
@@ -579,6 +621,7 @@ export class EnvironmentMapper {
           affordanceLbl,
           SDR.simHash(desc),
         );
+        if (!affordanceId) return false;
         const aObj = this.agent.graph.nodes.get(affordanceId);
         if (aObj) aObj.flags |= FLAG_TECHNICAL_ARTIFACT;
         
@@ -589,11 +632,13 @@ export class EnvironmentMapper {
           "provides",
         );
       }
+      return true;
     } catch (error) {
       bus.emit("SYS_LOG", {
         type: "ERR",
         msg: `EnvironmentMapper Tool scan failed: ${error.message}`,
       });
+      return false;
     }
   }
 

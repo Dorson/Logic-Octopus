@@ -362,7 +362,7 @@ export class MetaprocessController {
       if (tick === 2) {
         // Incremental Metric Evaluation
         // Skip redundant metric evaluation if graph hasn't changed
-        if (this.agent.graph.version !== this._lastGraphVersion) {
+        if (this._metricBaselineInitialized && this.agent.graph.version !== this._lastGraphVersion) {
           this._lastGraphVersion = this.agent.graph.version;
 
           // Incremental Density

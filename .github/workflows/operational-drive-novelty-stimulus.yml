@@ -1,6 +1,6 @@
-# Controlled factual novelty stimulus under a ledger-owned user task.
-name: Isolated operational-drive novelty stimulus
-run-name: Operational-drive novelty stimulus (isolated test branch)
+# Verify novelty-baseline readiness after asynchronous environment mapping.
+name: Isolated operational-drive novelty baseline validation
+run-name: Operational-drive novelty baseline validation (isolated test branch)
 
 on:
   push:
@@ -8,6 +8,11 @@ on:
       - test/operational-drive-novelty-stimulus-20261225
     paths:
       - experiments/operational_drive_novelty_stimulus.mjs
+      - experiments/metaprocess_metric_refresh.test.mjs
+      - experiments/affect_novelty_calibration.test.mjs
+      - src/cognition/EnvironmentMapper.js
+      - src/cognition/MetaprocessManager.js
+      - src/cognition/MetaprocessMetricBaseline.js
       - .github/workflows/operational-drive-novelty-stimulus.yml
   workflow_dispatch:
 
@@ -21,7 +26,7 @@ concurrency:
 jobs:
   novelty-stimulus:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 55
     steps:
       - name: Checkout isolated experiment branch
         uses: actions/checkout@v7.0.1
@@ -42,17 +47,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          production_source_sha="498e34d8d7ecaede94b32aab3e72e8f3fd75680d"
+          production_base_sha="498e34d8d7ecaede94b32aab3e72e8f3fd75680d"
 
-          test "$(git merge-base HEAD "$production_source_sha")" = "$production_source_sha"
-          test "$(git rev-parse "$production_source_sha:src/agent/AgentCore.js")" = "de6c79349a76d1e0d90700419ba0de31a8ee8abe"
-          test "$(git rev-parse "$production_source_sha:src/agent/KnowledgeManager.js")" = "f055d1785830e7c70a779ad422dbb38c675463af"
-          test "$(git rev-parse "$production_source_sha:src/cognition/MetaprocessManager.js")" = "11b1583961120ad00d5173f5e6573f2581f49a24"
+          test "$(git merge-base HEAD "$production_base_sha")" = "$production_base_sha"
+          test "$(git rev-parse "$production_base_sha:src/agent/AgentCore.js")" = "de6c79349a76d1e0d90700419ba0de31a8ee8abe"
+          test "$(git rev-parse "$production_base_sha:src/agent/KnowledgeManager.js")" = "f055d1785830e7c70a779ad422dbb38c675463af"
 
-          actual_paths="$(git diff --name-only "$production_source_sha"...HEAD | sort)"
+          actual_paths="$(git diff --name-only "$production_base_sha"...HEAD | sort)"
           expected_paths="$(printf '%s\n' \
             '.github/workflows/operational-drive-novelty-stimulus.yml' \
-            'experiments/operational_drive_novelty_stimulus.mjs' | sort)"
+            'experiments/operational_drive_novelty_stimulus.mjs' \
+            'experiments/metaprocess_metric_refresh.test.mjs' \
+            'experiments/affect_novelty_calibration.test.mjs' \
+            'src/cognition/EnvironmentMapper.js' \
+            'src/cognition/MetaprocessManager.js' \
+            'src/cognition/MetaprocessMetricBaseline.js' | sort)"
           diff -u <(printf '%s\n' "$expected_paths") <(printf '%s\n' "$actual_paths")
           echo "Pinned production code is unchanged; only the isolated runner and workflow differ."
 
@@ -76,11 +85,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo "candidate_source_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "production_base_sha=498e34d8d7ecaede94b32aab3e72e8f3fd75680d" >> "$GITHUB_OUTPUT"
           echo "harness_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "lock_sha=$(sha256sum package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
-          echo "production_source_sha=498e34d8d7ecaede94b32aab3e72e8f3fd75680d" >> "$GITHUB_OUTPUT"
 
-      - name: Build exact unchanged production source
+      - name: Build isolated novelty-baseline candidate
         run: npm run build
 
       - name: Install isolated Playwright runner
@@ -107,11 +117,12 @@ jobs:
           echo "Timed out waiting for the local production preview."
           exit 1
 
-      - name: Run three matched task-control/task-novelty pairs
-        timeout-minutes: 35
+      - name: Run three matched task-control/task-novelty pairs with baseline-readiness verification
+        timeout-minutes: 45
         env:
           PAGES_URL: http://127.0.0.1:4173/
-          COGNITIVE_SOURCE_SHA: ${{ steps.identity.outputs.production_source_sha }}
+          COGNITIVE_SOURCE_SHA: ${{ steps.identity.outputs.candidate_source_sha }}
+          COGNITIVE_BASE_SOURCE_SHA: ${{ steps.identity.outputs.production_base_sha }}
           COGNITIVE_HARNESS_SHA: ${{ steps.identity.outputs.harness_sha }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.identity.outputs.lock_sha }}
           OPERATIONAL_DRIVE_OBSERVE_MS: "180000"

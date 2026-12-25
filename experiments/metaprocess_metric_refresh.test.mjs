@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { primeGraphMetricBaseline } from "../src/cognition/MetaprocessMetricBaseline.js";
+import { EnvironmentMapper } from "../src/cognition/EnvironmentMapper.js";
 
 test("AgentCore schedules metaprocess metric refresh without scheduling a second action selector", async () => {
   const source = await readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8");
@@ -59,6 +60,73 @@ test("the first non-empty graph establishes a baseline instead of being counted 
   assert.equal(primeGraphMetricBaseline(metrics, graph), false);
   assert.equal(graph.nodes.size - metrics.lastNodeCount, 13);
   assert.equal(metrics.lastNodeCount, 13_007);
+});
+
+test("the novelty baseline waits for the shared readiness signal", () => {
+  const metrics = {
+    agent: { _environmentMappingReady: false },
+    lastNodeCount: 0,
+    _metricBaselineInitialized: false,
+  };
+  const graph = { nodes: { size: 13_007 }, version: 51_191 };
+
+  assert.equal(primeGraphMetricBaseline(metrics, graph), false);
+  assert.equal(metrics._metricBaselineInitialized, false);
+  assert.equal(metrics.lastNodeCount, 0);
+
+  metrics.agent._environmentMappingReady = true;
+  assert.equal(primeGraphMetricBaseline(metrics, graph), true);
+  assert.equal(metrics._metricBaselineInitialized, true);
+  assert.equal(metrics.lastNodeCount, 13_007);
+  assert.ok(Number.isFinite(metrics._metricBaselineInitializedAt));
+});
+
+test("environment readiness waits for both mapper instances", async () => {
+  const agent = {
+    graph: {},
+    _environmentMappingState: { instances: new Set(), completed: new Set(), ready: false },
+  };
+  const makeMapper = () => {
+    const mapper = Object.create(EnvironmentMapper.prototype);
+    mapper.agent = agent;
+    mapper.lastScan = 0;
+    mapper.scanInterval = 1;
+    mapper.affordanceRegistry = new Map();
+    mapper.mapFileSystem = async () => true;
+    mapper.mapTools = () => true;
+    agent._environmentMappingState.instances.add(mapper);
+    return mapper;
+  };
+  const first = makeMapper();
+  const second = makeMapper();
+
+  assert.equal(await first.scanEnvironment(), false);
+  assert.notEqual(agent._environmentMappingReady, true);
+  assert.equal(agent._environmentMappingState.completed.has(first), true);
+
+  assert.equal(await second.scanEnvironment(), true);
+  assert.equal(agent._environmentMappingReady, true);
+  assert.equal(agent._environmentMappingState.completed.size, 2);
+  assert.ok(Number.isFinite(agent._environmentMappingReadyAt));
+});
+
+test("an incomplete environment scan does not publish readiness and remains retryable", async () => {
+  const agent = {
+    graph: {},
+    _environmentMappingState: { instances: new Set(), completed: new Set(), ready: false },
+  };
+  const mapper = Object.create(EnvironmentMapper.prototype);
+  mapper.agent = agent;
+  mapper.lastScan = 0;
+  mapper.scanInterval = 1;
+  mapper.affordanceRegistry = new Map();
+  mapper.mapFileSystem = async () => false;
+  mapper.mapTools = () => true;
+  agent._environmentMappingState.instances.add(mapper);
+
+  assert.equal(await mapper.scanEnvironment(), false);
+  assert.notEqual(agent._environmentMappingReady, true);
+  assert.equal(mapper.lastScan, 0);
 });
 
 test("an empty graph does not lock in a false zero-node baseline", () => {
