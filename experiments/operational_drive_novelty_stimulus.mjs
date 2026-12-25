@@ -1315,8 +1315,9 @@ async function observeTrial(browser, trial, order) {
       if (!Number.isFinite(cap.environmentMappingReadyAt) ||
           !Number.isFinite(cap.metricBaselinePrimedAt) ||
           cap.metricBaselinePrimedAt < cap.environmentMappingReadyAt ||
-          cap.environmentMapperInstanceCount < 2 ||
-          cap.environmentMapperCompletedCount !== cap.environmentMapperInstanceCount) {
+          cap.environmentMapperInstanceCount !== 1 ||
+          cap.environmentMapperCompletedCount !== 1 ||
+          cap.environmentMapperIsShared !== true) {
         throw new Error("Environment mapper completion and novelty baseline ordering was not proven.");
       }
       cap.phase = "observation";

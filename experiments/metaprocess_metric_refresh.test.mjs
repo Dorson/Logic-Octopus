@@ -81,6 +81,18 @@ test("the novelty baseline waits for the shared readiness signal", () => {
   assert.ok(Number.isFinite(metrics._metricBaselineInitializedAt));
 });
 
+test("browser readiness wait and timestamp assertions agree on one shared mapper", async () => {
+  const source = await readFile(
+    new URL("../experiments/operational_drive_novelty_stimulus.mjs", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /state\.instances\.size === 1/);
+  assert.match(source, /cap\.environmentMapperInstanceCount !== 1/);
+  assert.match(source, /cap\.environmentMapperCompletedCount !== 1/);
+  assert.match(source, /cap\.environmentMapperIsShared !== true/);
+  assert.doesNotMatch(source, /cap\.environmentMapperInstanceCount < 2/);
+});
+
 test("the single shared environment mapper publishes readiness after both mapping domains complete", async () => {
   const agent = {
     graph: {},
