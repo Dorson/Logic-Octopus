@@ -23,8 +23,8 @@ export class EnvironmentMapper {
     this.scanInterval = 60000 * 5; // Scan every 5 minutes
     this.affordanceRegistry = new Map(); // actionName -> { sdr, preSDR, addSDR, delSDR, description, cost }
 
-    // AgentCore and MetaprocessController each own a mapper for the same graph.
-    // Register all instances before either scheduler can start the initial scan.
+    // MetaprocessController constructs the mapper and AgentCore exposes the
+    // same instance. Register it once so readiness describes the active mapper.
     if (agent) {
       const state = agent._environmentMappingState ||
         (agent._environmentMappingState = { instances: new Set(), completed: new Set(), ready: false });

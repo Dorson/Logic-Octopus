@@ -1,8 +1,9 @@
 /**
  * Prime incremental graph metrics from the first non-empty graph snapshot.
  *
- * The graph is populated asynchronously during boot. Counting its entire
- * persisted contents as newly-created nodes would create a false novelty spike.
+ * The graph is populated asynchronously during boot. The initial shared
+ * EnvironmentMapper scan must finish before counting later growth as novelty;
+ * counting the restored and mapped graph as newly-created nodes is a false spike.
  * This helper is idempotent and leaves an empty/unready graph unprimed.
  *
  * @param {object} metricsOwner MetaprocessController instance.

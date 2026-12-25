@@ -48,7 +48,6 @@ import { AnalogyEngine } from "../cognition/AnalogyEngine.js";
 import { Autobiographer } from "../cognition/Autobiographer.js";
 import { LivingMemoirManager } from "../cognition/LivingMemoirManager.js";
 import { HierarchicalGoalPlanner } from "../cognition/HierarchicalGoalPlanner.js";
-import { EnvironmentMapper } from "../cognition/EnvironmentMapper.js";
 import { KnowledgeSynthesizer } from "../cognition/KnowledgeSynthesizer.js";
 import { BitwiseEpistemicDebate } from "../cognition/BitwiseEpistemicDebate.js";
 import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
@@ -299,7 +298,9 @@ export class AgentCore {
     this.globalWorkspace = new GlobalWorkspaceOrchestrator(this);
     this.predictiveCoding = new PredictiveCoding(3, this);
     this.cognition = new CognitionManager(this);
-    this.environmentMapper = new EnvironmentMapper(this);
+    // MetaprocessController constructs the mapper first; AgentCore exposes that
+    // same instance so graph mapping, affordances and readiness have one owner.
+    this.environmentMapper = this.metaprocess.environmentMapper;
     this.actionStream = new ActionStreamEngine(this);
     this.actionStreamEngine = this.actionStream;
     this.interruptController = new InterruptController(this, {
@@ -1813,6 +1814,18 @@ export class AgentCore {
       await this.semanticDataLoader.loadAll(null, isFreshGraph);
 
       BitIntel.rebuildLSH(this.graph.nodes);
+
+      // Complete the initial VFS/tool mapping before the metabolic scheduler
+      // starts refreshing graph novelty. The periodic task remains a retry/
+      // refresh path, not the first time the baseline can become trustworthy.
+      try {
+        const environmentReady = await this.environmentMapper?.scanEnvironment();
+        if (!environmentReady) {
+          UI.log("WARN", "Initial environment mapping is incomplete; the scheduled mapper will retry.");
+        }
+      } catch (error) {
+        UI.log("WARN", `Initial environment mapping failed: ${error.message}`);
+      }
 
       this.metabolicLoop = async () => {
         if (this._destroyed || this._metabolicPaused) return;

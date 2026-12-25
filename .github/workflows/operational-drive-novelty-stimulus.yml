@@ -10,6 +10,7 @@ on:
       - experiments/operational_drive_novelty_stimulus.mjs
       - experiments/metaprocess_metric_refresh.test.mjs
       - experiments/affect_novelty_calibration.test.mjs
+      - src/agent/AgentCore.js
       - src/cognition/EnvironmentMapper.js
       - src/cognition/MetaprocessManager.js
       - src/cognition/MetaprocessMetricBaseline.js
@@ -59,6 +60,7 @@ jobs:
             'experiments/operational_drive_novelty_stimulus.mjs' \
             'experiments/metaprocess_metric_refresh.test.mjs' \
             'experiments/affect_novelty_calibration.test.mjs' \
+            'src/agent/AgentCore.js' \
             'src/cognition/EnvironmentMapper.js' \
             'src/cognition/MetaprocessManager.js' \
             'src/cognition/MetaprocessMetricBaseline.js' | sort)"

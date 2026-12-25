@@ -81,33 +81,43 @@ test("the novelty baseline waits for the shared readiness signal", () => {
   assert.ok(Number.isFinite(metrics._metricBaselineInitializedAt));
 });
 
-test("environment readiness waits for both mapper instances", async () => {
+test("the single shared environment mapper publishes readiness after both mapping domains complete", async () => {
   const agent = {
     graph: {},
     _environmentMappingState: { instances: new Set(), completed: new Set(), ready: false },
   };
-  const makeMapper = () => {
-    const mapper = Object.create(EnvironmentMapper.prototype);
-    mapper.agent = agent;
-    mapper.lastScan = 0;
-    mapper.scanInterval = 1;
-    mapper.affordanceRegistry = new Map();
-    mapper.mapFileSystem = async () => true;
-    mapper.mapTools = () => true;
-    agent._environmentMappingState.instances.add(mapper);
-    return mapper;
-  };
-  const first = makeMapper();
-  const second = makeMapper();
+  const mapper = Object.create(EnvironmentMapper.prototype);
+  mapper.agent = agent;
+  mapper.lastScan = 0;
+  mapper.scanInterval = 1;
+  mapper.affordanceRegistry = new Map();
+  mapper.mapFileSystem = async () => true;
+  mapper.mapTools = () => true;
+  agent.environmentMapper = mapper;
+  agent.metaprocess = { environmentMapper: mapper };
+  agent._environmentMappingState.instances.add(mapper);
 
-  assert.equal(await first.scanEnvironment(), false);
-  assert.notEqual(agent._environmentMappingReady, true);
-  assert.equal(agent._environmentMappingState.completed.has(first), true);
-
-  assert.equal(await second.scanEnvironment(), true);
+  assert.equal(await mapper.scanEnvironment(), true);
   assert.equal(agent._environmentMappingReady, true);
-  assert.equal(agent._environmentMappingState.completed.size, 2);
+  assert.equal(agent._environmentMappingState.instances.size, 1);
+  assert.equal(agent._environmentMappingState.completed.size, 1);
   assert.ok(Number.isFinite(agent._environmentMappingReadyAt));
+});
+
+test("AgentCore and MetaprocessController share one mapper and boot it before the metabolic loop", async () => {
+  const agentCore = await readFile(new URL("../src/agent/AgentCore.js", import.meta.url), "utf8");
+  const metaprocess = await readFile(
+    new URL("../src/cognition/MetaprocessManager.js", import.meta.url),
+    "utf8",
+  );
+  const controllerCreated = agentCore.indexOf("this.metaprocess = new MetaprocessController(this)");
+  const mapperShared = agentCore.indexOf("this.environmentMapper = this.metaprocess.environmentMapper");
+  const semanticLoad = agentCore.indexOf("await this.semanticDataLoader.loadAll(null, isFreshGraph)");
+  const initialScan = agentCore.indexOf("await this.environmentMapper?.scanEnvironment()");
+  const metabolicLoop = agentCore.indexOf("this.metabolicLoop = async () =>");
+  assert.ok(controllerCreated >= 0 && mapperShared > controllerCreated);
+  assert.ok(semanticLoad >= 0 && initialScan > semanticLoad && metabolicLoop > initialScan);
+  assert.match(metaprocess, /this\.environmentMapper !== this\.agent\?\.environmentMapper/);
 });
 
 test("an incomplete environment scan does not publish readiness and remains retryable", async () => {

@@ -2235,7 +2235,11 @@ export class MetaprocessController {
     if (this.goalManager && typeof this.goalManager.destroy === "function") {
       try { this.goalManager.destroy(); } catch (e) {}
     }
-    if (this.environmentMapper && typeof this.environmentMapper.destroy === "function") {
+    if (
+      this.environmentMapper &&
+      this.environmentMapper !== this.agent?.environmentMapper &&
+      typeof this.environmentMapper.destroy === "function"
+    ) {
       try { this.environmentMapper.destroy(); } catch (e) {}
     }
     if (this.knowledgeSynthesizer && typeof this.knowledgeSynthesizer.destroy === "function") {

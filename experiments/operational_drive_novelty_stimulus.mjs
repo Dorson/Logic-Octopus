@@ -12,7 +12,7 @@
  *
  * This records novelty/stress inputs, drive/controller events, selector
  * outputs and scheduler decisions. It also checks that the graph novelty
- * baseline waits for both asynchronous environment mapper instances to finish.
+ * baseline waits for the single shared AgentCore/Metaprocess environment mapper.
  * It does not infer task completion, verified learning, or intelligence from
  * activity or graph growth.
  */
@@ -196,6 +196,7 @@ function summarize(run) {
     metricBaselineNodeCount: run.metricBaselineNodeCount ?? null,
     environmentMapperInstanceCount: run.environmentMapperInstanceCount ?? null,
     environmentMapperCompletedCount: run.environmentMapperCompletedCount ?? null,
+    environmentMapperIsShared: run.environmentMapperIsShared === true,
     environmentMappingNodeAddEventCount: environmentMappingNodeAdds.length,
     environmentMappingNodeAddsAfterBaseline,
     stimulusCount: (run.stimuli || []).length,
@@ -1280,11 +1281,13 @@ async function observeTrial(browser, trial, order) {
     await page.waitForFunction(() => {
       const agent = window.Octopus;
       const state = agent?._environmentMappingState;
+      const mapper = agent?.environmentMapper;
       return agent?._environmentMappingReady === true &&
         agent.metaprocess?._metricBaselineInitialized === true &&
+        mapper && agent.metaprocess?.environmentMapper === mapper &&
         state?.instances instanceof Set &&
-        state.instances.size >= 2 &&
-        [...state.instances].every(mapper => state.completed?.has(mapper));
+        state.instances.size === 1 &&
+        state.completed?.has(mapper);
     }, null, { timeout: 180_000 });
     run.environmentMappingReadinessWaitMs = Date.now() - readinessWaitStarted;
     await page.evaluate(readinessWaitMs => {
@@ -1303,6 +1306,12 @@ async function observeTrial(browser, trial, order) {
         : null;
       cap.environmentMapperInstanceCount = agent._environmentMappingState?.instances?.size ?? 0;
       cap.environmentMapperCompletedCount = agent._environmentMappingState?.completed?.size ?? 0;
+      cap.environmentMapperIsShared = Boolean(
+        agent.environmentMapper &&
+        agent.metaprocess?.environmentMapper === agent.environmentMapper &&
+        cap.environmentMapperInstanceCount === 1 &&
+        agent._environmentMappingState?.completed?.has(agent.environmentMapper)
+      );
       if (!Number.isFinite(cap.environmentMappingReadyAt) ||
           !Number.isFinite(cap.metricBaselinePrimedAt) ||
           cap.metricBaselinePrimedAt < cap.environmentMappingReadyAt ||
@@ -1386,6 +1395,7 @@ async function observeTrial(browser, trial, order) {
         metricBaselineNodeCount: cap.metricBaselineNodeCount,
         environmentMapperInstanceCount: agent._environmentMappingState?.instances?.size ?? 0,
         environmentMapperCompletedCount: agent._environmentMappingState?.completed?.size ?? 0,
+        environmentMapperIsShared: cap.environmentMapperIsShared === true,
         readinessWaitMs: cap.readinessWaitMs,
         graphNodeAddEvents: cap.graphNodeAddEvents,
         graphNodeAddCountsBySource: cap.graphNodeAddCountsBySource,
@@ -1620,8 +1630,9 @@ async function main() {
     item.graphNodeAddEventDroppedCount === 0 &&
     item.environmentMappingReady === true &&
     item.metricBaselineInitialized === true &&
-    item.environmentMapperInstanceCount >= 2 &&
-    item.environmentMapperCompletedCount === item.environmentMapperInstanceCount &&
+    item.environmentMapperInstanceCount === 1 &&
+    item.environmentMapperCompletedCount === 1 &&
+    item.environmentMapperIsShared === true &&
     Number.isFinite(item.environmentMappingReadyAtMs) &&
     Number.isFinite(item.metricBaselinePrimedAtMs) &&
     item.metricBaselinePrimedAtMs >= item.environmentMappingReadyAtMs &&
@@ -1691,7 +1702,7 @@ async function main() {
       "QA skips are not positive QA assessments; no verified learning is inferred from them.",
       "Operational, affective-model, and intrinsic DriveEngine state are reported as separate domains.",
       "Metaprocess novelty/surprise, affective stress, graph growth, selector provenance and scheduler choices remain distinct measurements.",
-      "Each measured window begins only after both AgentCore-owned EnvironmentMapper instances complete their initial VFS/tool scans and the metaprocess graph baseline is initialized.",
+      "Each measured window begins only after the single shared AgentCore/Metaprocess EnvironmentMapper completes its initial VFS/tool scan and the metaprocess graph baseline is initialized.",
       "Exact monotonic timestamps must prove readiness precedes the baseline; no environment-mapping insertions may occur after the baseline.",
       "No cognitive improvement or degradation is claimed from activity, graph growth, coherence, curiosity, boredom, or selection counts alone.",
     ],
