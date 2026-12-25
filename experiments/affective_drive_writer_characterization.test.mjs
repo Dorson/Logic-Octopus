@@ -2474,7 +2474,7 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
 });
 
 
-test("PersistenceManager clearState resets public drives but leaves emotional-model drives unchanged", async () => {
+test("PersistenceManager clearState resets cognitive state and preserves the operational selector contract", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
   const selector = new AutonomousThoughtSelector(agent);
   const original = {
@@ -2520,11 +2520,13 @@ test("PersistenceManager clearState resets public drives but leaves emotional-mo
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
-    assert.equal(emotions.curiosity, 0.23, "clearState resets public curiosity but not model curiosity");
-    assert.equal(emotions.boredom, 0.87, "clearState resets public boredom but not model boredom");
-    assert.notEqual(agent.curiosity, emotions.curiosity);
-    assert.notEqual(agent.boredom, emotions.boredom);
-    assert.equal(emotions.state.b[4], 511);
+    assert.equal(agent.energy, 1.0, "clearState restores operational energy to its AgentCore default");
+    assert.equal(emotions.curiosity, 0.6, "clearState resets affective-model curiosity to its default");
+    assert.equal(emotions.boredom, 0, "clearState resets affective-model boredom to its default");
+    assert.notEqual(agent.curiosity, emotions.curiosity,
+      "the operational and affective curiosity domains remain independent");
+    assert.equal(emotions.state.b[4], 0,
+      "the encoded somatic boredom word must not retain pre-wipe affect");
     assert.equal(agent.coherence, 0.5);
     assert.equal(agent.entropy, 0);
     assert.equal(agent.generation, 1);
@@ -2779,48 +2781,70 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
       lastDriveLog: null,
     };
 
-    assert.deepEqual(
-      { affective: affectiveState, intrinsic: intrinsicState },
-      { affective: expectedAffectiveState, intrinsic: expectedIntrinsicState },
-      "a complete mind-state wipe must reset affective dynamics, intrinsic drives, PID memory and drive history",
-    );
-
-    assert.equal(emotions.lastTime >= clearStartedAt, true,
-      "the emotional update clock must restart after reset");
-    assert.equal(releasedSomaticEntries, 1,
-      "reset must release each retained somatic-history SDR");
-    assert.equal(emotions.state, emotionalStateRef,
-      "reset must clear the existing somatic SDR in place");
-    assert.equal(emotions.somaticHistory, somaticHistoryRef,
-      "reset must empty the existing somatic-history array in place");
-    assert.equal(emotions.EMOTION_MAP, emotionalMapRef,
-      "reset must preserve the emotional-map configuration reference");
-    assert.equal(driveEngine.drives, intrinsicDrivesRef,
-      "reset must preserve the intrinsic drive map reference");
-    assert.equal(driveEngine.pid, intrinsicPidRef,
-      "reset must preserve the PID controller map reference");
-    assert.equal(driveEngine.history, intrinsicHistoryRef,
-      "reset must empty the existing intrinsic drive history in place");
-    assert.equal(driveEngine.setPoints, intrinsicSetPointsRef,
-      "reset must preserve allostatic set-point configuration");
-    assert.equal(driveEngine.decayRates, intrinsicDecayRatesRef,
-      "reset must preserve allostatic decay configuration");
-    assert.equal(driveEngine.pidGains, intrinsicPidGainsRef,
-      "reset must preserve PID gain configuration");
-    for (const [name, pidState] of Object.entries(intrinsicPidEntries)) {
-      assert.equal(driveEngine.pid[name], pidState,
-        "reset must preserve the " + name + " PID state object");
-    }
-
-    assert.equal(driveEngine.generateIntrinsicGoal(), null,
-      "stale intrinsic curiosity must not generate a goal after a complete wipe");
+    const postClearGoal = driveEngine.generateIntrinsicGoal();
     const selected = selector.evaluateCandidateInquiries(
       [{ seed: "post-clear operational drive" }],
       { b: new Uint32Array(8) },
     );
-    assert.equal(selected[0].curiosityDrive, 0.8,
-      "the ordinary inquiry selector sees the operational reset value");
-    SDR.release(selected[0].sdr);
+    const selectorCuriosity = selected[0]?.curiosityDrive ?? null;
+    if (selected[0]?.sdr) SDR.release(selected[0].sdr);
+
+    const resetObservations = {
+      affective: affectiveState,
+      intrinsic: intrinsicState,
+      resetClockRestarted: emotions.lastTime >= clearStartedAt,
+      releasedSomaticEntries,
+      references: {
+        emotionalState: emotions.state === emotionalStateRef,
+        somaticHistory: emotions.somaticHistory === somaticHistoryRef,
+        emotionalMap: emotions.EMOTION_MAP === emotionalMapRef,
+        intrinsicDrives: driveEngine.drives === intrinsicDrivesRef,
+        intrinsicPid: driveEngine.pid === intrinsicPidRef,
+        intrinsicHistory: driveEngine.history === intrinsicHistoryRef,
+        setPoints: driveEngine.setPoints === intrinsicSetPointsRef,
+        decayRates: driveEngine.decayRates === intrinsicDecayRatesRef,
+        pidGains: driveEngine.pidGains === intrinsicPidGainsRef,
+        pidEntries: Object.fromEntries(
+          Object.entries(intrinsicPidEntries).map(([name, pidState]) => [
+            name,
+            driveEngine.pid[name] === pidState,
+          ]),
+        ),
+      },
+      noStaleIntrinsicGoal: postClearGoal === null,
+      selectorCuriosity,
+    };
+    const expectedResetObservations = {
+      affective: expectedAffectiveState,
+      intrinsic: expectedIntrinsicState,
+      resetClockRestarted: true,
+      releasedSomaticEntries: 1,
+      references: {
+        emotionalState: true,
+        somaticHistory: true,
+        emotionalMap: true,
+        intrinsicDrives: true,
+        intrinsicPid: true,
+        intrinsicHistory: true,
+        setPoints: true,
+        decayRates: true,
+        pidGains: true,
+        pidEntries: {
+          curiosity: true,
+          social: true,
+          preservation: true,
+          order: true,
+        },
+      },
+      noStaleIntrinsicGoal: true,
+      selectorCuriosity: 0.8,
+    };
+
+    assert.deepEqual(
+      resetObservations,
+      expectedResetObservations,
+      "complete reset must restore all drive domains, preserve configuration/object identity, release retained SDRs exactly once, and leave no stale intrinsic goal",
+    );
   } finally {
     BitIntel.clear = original.bitIntelClear;
     ToolForge.init = original.toolForgeInit;
