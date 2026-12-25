@@ -1,0 +1,597 @@
+name: Isolated curiosity-gap admission guard production A/B profile
+run-name: Curiosity-gap guard exact-build A/B (10 matched pairs)
+
+# Isolates only the gap-admission correction. Both production builds use
+# exact pinned SHAs; the observer/comparator are pinned to main, not candidate.
+on:
+  push:
+    branches:
+      - test/curiosity-gap-admission-guard-20261225
+    paths:
+      - .github/workflows/curiosity-gap-admission-production-ab.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: curiosity-gap-guard-production-ab-498e34d8-b76909fa
+  cancel-in-progress: false
+
+jobs:
+  repeated-capability-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    env:
+      BASELINE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+      CANDIDATE_SHA: b76909fab9d66570f56221fe5f181348bcb3c147
+      OBSERVER_HARNESS_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+      COGNITIVE_OBSERVER_HARNESS_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+    steps:
+      - name: Validate exact, distinct commit inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "baseline_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$OBSERVER_HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "observer_harness_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$BASELINE_SHA" != "$CANDIDATE_SHA" ]] || { echo "Baseline and candidate SHAs must differ"; exit 1; }
+
+      - name: Checkout exact main baseline production build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+          path: baseline
+
+      - name: Checkout exact isolated guard candidate production build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: b76909fab9d66570f56221fe5f181348bcb3c147
+          path: candidate
+
+      - name: Checkout exact main observer and comparator harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+          path: observer-harness
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install exact baseline and candidate dependencies
+        timeout-minutes: 8
+        run: |
+          npm ci --prefix baseline --no-audit --no-fund
+          npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Require identical locked dependency trees
+        id: dependency-locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_LOCK="$(sha256sum baseline/package-lock.json | cut -d ' ' -f1)"
+          CANDIDATE_LOCK="$(sha256sum candidate/package-lock.json | cut -d ' ' -f1)"
+          echo "baseline=$BASELINE_LOCK" >> "$GITHUB_OUTPUT"
+          echo "candidate=$CANDIDATE_LOCK" >> "$GITHUB_OUTPUT"
+          if [[ "$BASELINE_LOCK" != "$CANDIDATE_LOCK" ]]; then
+            echo "Cannot compare cognition across different dependency-lock hashes."
+            exit 1
+          fi
+          echo "Baseline and candidate use the same exact package-lock SHA-256."
+
+      - name: Install one shared Chromium browser runner
+        working-directory: candidate
+        timeout-minutes: 6
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 8
+        run: npm run build --prefix baseline
+
+      - name: Build exact candidate production bundle
+        timeout-minutes: 8
+        run: npm run build --prefix candidate
+
+      - name: Verify and stage observer harness from exact main SHA after production builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_HARNESS_SHA="$(git -C observer-harness rev-parse HEAD)"
+          [[ "$ACTUAL_HARNESS_SHA" == "$OBSERVER_HARNESS_SHA" ]] || { echo "Observer harness checkout SHA mismatch"; exit 1; }
+          for FILE in live_cognitive_output_test.mjs cognitive_capability_profile.mjs compare_cognitive_capability_profile.mjs; do
+            test -s "observer-harness/experiments/$FILE"
+            cp "observer-harness/experiments/$FILE" "candidate/experiments/$FILE"
+          done
+          test -s candidate/dist/index.html
+          echo "Both production bundles were built before staging the exact-main observer harness."
+          echo "Observer and comparator SHA: $ACTUAL_HARNESS_SHA"
+
+      - name: Start baseline and candidate previews in normal port orientation
+        timeout-minutes: 3
+        run: |
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pgid
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Baseline is on 4173 and candidate on 4174."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat baseline-preview.log
+          cat candidate-preview.log
+          exit 1
+
+      - name: Trial 1 — five-minute baseline observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-1
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-1.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 1 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-1
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-1.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 2 — five-minute candidate observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-2
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-2.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 2 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-2
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-2.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 3 — five-minute baseline observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-3
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-3.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 3 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-3
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-3.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Reverse preview ports to counterbalance pairs 4–6
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          kill -- "-$(cat baseline-preview.pgid)" || true
+          kill -- "-$(cat candidate-preview.pgid)" || true
+          for attempt in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 && ! curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+              echo "Both preview ports are closed after stopping previous process groups."
+              break
+            fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 || curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+            echo "Previous preview process group still serving; refusing to reuse ports."
+            exit 1
+          fi
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4173 --strictPort > candidate-preview-reversed-1.log 2>&1 &
+          echo $! > candidate-preview-reversed-1.pgid
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4174 --strictPort > baseline-preview-reversed-1.log 2>&1 &
+          echo $! > baseline-preview-reversed-1.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Reverse preview ports to counterbalance pairs 4–6"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat candidate-preview-reversed-1.log
+          cat baseline-preview-reversed-1.log
+          exit 1
+
+      - name: Trial 4 — five-minute candidate observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-4
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-4.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 4 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-4
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-4.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 5 — five-minute baseline observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-5
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-5.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 5 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-5
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-5.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 6 — five-minute candidate observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-6
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-6.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 6 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-6
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-6.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Restore normal preview ports for pairs 7–8
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          kill -- "-$(cat candidate-preview-reversed-1.pgid)" || true
+          kill -- "-$(cat baseline-preview-reversed-1.pgid)" || true
+          for attempt in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 && ! curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+              echo "Both preview ports are closed after stopping previous process groups."
+              break
+            fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 || curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+            echo "Previous preview process group still serving; refusing to reuse ports."
+            exit 1
+          fi
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview-normal-2.log 2>&1 &
+          echo $! > baseline-preview-normal-2.pgid
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview-normal-2.log 2>&1 &
+          echo $! > candidate-preview-normal-2.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Restore normal preview ports for pairs 7–8"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat baseline-preview-normal-2.log
+          cat candidate-preview-normal-2.log
+          exit 1
+
+      - name: Trial 7 — five-minute baseline observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-7
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-7.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 7 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-7
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-7.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 8 — five-minute candidate observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-8
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-8.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 8 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-8
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-8.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Reverse preview ports again for pairs 9–10
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          kill -- "-$(cat baseline-preview-normal-2.pgid)" || true
+          kill -- "-$(cat candidate-preview-normal-2.pgid)" || true
+          for attempt in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 && ! curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+              echo "Both preview ports are closed after stopping previous process groups."
+              break
+            fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 || curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+            echo "Previous preview process group still serving; refusing to reuse ports."
+            exit 1
+          fi
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4173 --strictPort > candidate-preview-reversed-3.log 2>&1 &
+          echo $! > candidate-preview-reversed-3.pgid
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4174 --strictPort > baseline-preview-reversed-3.log 2>&1 &
+          echo $! > baseline-preview-reversed-3.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Reverse preview ports again for pairs 9–10"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat candidate-preview-reversed-3.log
+          cat baseline-preview-reversed-3.log
+          exit 1
+
+      - name: Trial 9 — five-minute baseline observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-9
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-9.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 9 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-9
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-9.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 10 — five-minute candidate observation (first in pair)
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-10
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-10.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 10 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: curiosity-gap-pair-10
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-10.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Assert no overlapping internal curiosity-gap admissions in candidate reports
+        working-directory: candidate
+        env:
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { mkdir, readFile, writeFile } from "node:fs/promises";
+          const candidateReports = Array.from({ length: 10 }, (_, index) =>
+            `artifacts/cognitive-capability/candidate-${index + 1}.json`);
+          const failures = [];
+          let totalGapAdmissions = 0;
+          const perTrial = [];
+          for (const reportPath of candidateReports) {
+            const report = JSON.parse(await readFile(reportPath, "utf8"));
+            const events = report?.telemetry?.cognitivePolicy?.goalAdmissions;
+            const summaryCount = report?.telemetry?.cognitivePolicySummary?.gapGoalAdmissions;
+            if (!Array.isArray(events)) {
+              failures.push(`${reportPath}: goalAdmissions is missing`);
+              continue;
+            }
+            const gapEvents = events.filter(event => event?.drive === "internal_curiosity_gap");
+            totalGapAdmissions += gapEvents.length;
+            if (summaryCount !== gapEvents.length) {
+              failures.push(`${reportPath}: gapGoalAdmissions summary ${summaryCount} != raw events ${gapEvents.length}`);
+            }
+            for (const [eventIndex, event] of gapEvents.entries()) {
+              if (!Array.isArray(event.goalsBefore)) {
+                failures.push(`${reportPath}: gap event ${eventIndex} lacks goalsBefore snapshot`);
+              } else {
+                const unresolvedBefore = event.goalsBefore.filter(goal => goal?.drive === "internal_curiosity_gap");
+                if (unresolvedBefore.length > 0) {
+                  failures.push(`${reportPath}: gap event ${eventIndex} admitted while ${unresolvedBefore.length} gap goal(s) were already stored`);
+                }
+              }
+              const added = Array.isArray(event.addedGoals) ? event.addedGoals : [];
+              const newlyAddedGapGoals = added.filter(goal => goal?.drive === "internal_curiosity_gap");
+              if (event.admitted === true && newlyAddedGapGoals.length !== 1) {
+                failures.push(`${reportPath}: admitted gap event ${eventIndex} added ${newlyAddedGapGoals.length} internal gap goals (expected exactly one)`);
+              }
+              if (event.admitted === false && newlyAddedGapGoals.length !== 0) {
+                failures.push(`${reportPath}: rejected gap event ${eventIndex} nevertheless added an internal gap goal`);
+              }
+              if (event.admitted !== true && event.admitted !== false) {
+                failures.push(`${reportPath}: gap event ${eventIndex} has no boolean admitted disposition`);
+              }
+            }
+            perTrial.push({ report: reportPath, gapEvents: gapEvents.length, admitted: gapEvents.filter(e => e.admitted === true).length });
+          }
+          const result = {
+            schema: "logic-octopus.curiosity-gap-admission-invariant",
+            schemaVersion: 1,
+            candidateSourceSha: process.env.CANDIDATE_SHA,
+            candidateReportCount: perTrial.length,
+            totalGapAdmissionEvents: totalGapAdmissions,
+            overlapViolations: failures.length,
+            perTrial,
+            failures,
+            status: failures.length === 0 && perTrial.length === 10 ? "PASS" : "FAIL",
+          };
+          await mkdir("artifacts/cognitive-capability", { recursive: true });
+          await writeFile("artifacts/cognitive-capability/curiosity-gap-invariant.json", JSON.stringify(result, null, 2) + "\n");
+          console.log(JSON.stringify(result, null, 2));
+          if (result.status !== "PASS") process.exitCode = 1;
+          NODE
+
+      - name: Compare exact-build repeated baseline and candidate reports
+        working-directory: candidate
+        env:
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
+          COGNITIVE_MIN_OBSERVATION_MS: "300000"
+          COGNITIVE_BASELINE_REPORTS: '["artifacts/cognitive-capability/baseline-1.json","artifacts/cognitive-capability/baseline-2.json","artifacts/cognitive-capability/baseline-3.json","artifacts/cognitive-capability/baseline-4.json","artifacts/cognitive-capability/baseline-5.json","artifacts/cognitive-capability/baseline-6.json","artifacts/cognitive-capability/baseline-7.json","artifacts/cognitive-capability/baseline-8.json","artifacts/cognitive-capability/baseline-9.json","artifacts/cognitive-capability/baseline-10.json"]'
+          COGNITIVE_CANDIDATE_REPORTS: '["artifacts/cognitive-capability/candidate-1.json","artifacts/cognitive-capability/candidate-2.json","artifacts/cognitive-capability/candidate-3.json","artifacts/cognitive-capability/candidate-4.json","artifacts/cognitive-capability/candidate-5.json","artifacts/cognitive-capability/candidate-6.json","artifacts/cognitive-capability/candidate-7.json","artifacts/cognitive-capability/candidate-8.json","artifacts/cognitive-capability/candidate-9.json","artifacts/cognitive-capability/candidate-10.json"]'
+          COGNITIVE_CAPABILITY_PROFILE_OUT: artifacts/cognitive-capability/comparison.json
+        run: node experiments/compare_cognitive_capability_profile.mjs
+
+      - name: Upload all twenty reports, invariant, comparison and preview logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: isolated-curiosity-gap-guard-production-ab-profile
+          path: |
+            candidate/artifacts/cognitive-capability/*.json
+            baseline-preview.log
+            candidate-preview.log
+            candidate-preview-reversed-1.log
+            baseline-preview-reversed-1.log
+            baseline-preview-normal-2.log
+            candidate-preview-normal-2.log
+            candidate-preview-reversed-3.log
+            baseline-preview-reversed-3.log
