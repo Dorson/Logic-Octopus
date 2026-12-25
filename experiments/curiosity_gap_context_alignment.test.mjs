@@ -244,6 +244,43 @@ test("unresolved curiosity-gap admission must not self-reward or multiply active
 });
 
 
+
+
+test("a rejected curiosity-gap admission releases the slot so a later scan can retry", async () => {
+  const { cognition, goalManager, calls } = makeCognition();
+  cognition._getCuriosityGapContextSimilarity = () => 0.58;
+
+  const successfulAddGoal = goalManager.addGoal.bind(goalManager);
+  let rejectFirstAdmission = true;
+  goalManager.addGoal = async (...args) => {
+    if (rejectFirstAdmission) {
+      rejectFirstAdmission = false;
+      calls.addGoal.push(args);
+      throw new Error("synthetic GoalManager admission rejection");
+    }
+    return successfulAddGoal(...args);
+  };
+
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(cognition._curiosityGapAdmissionPending, false,
+    "a rejected GoalManager call must not leave the exploration slot locked");
+  assert.equal(calls.addGoal.length, 1);
+  assert.equal(calls.groundGoal.length, 0);
+  assert.equal(calls.enqueueTask.length, 0);
+
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(cognition._curiosityGapAdmissionPending, false);
+  assert.equal(calls.addGoal.length, 2,
+    "a later scan must retry admission after the rejection");
+  assert.equal(goalManager.goals.length, 1);
+  assert.equal(calls.groundGoal.length, 1);
+  assert.equal(calls.enqueueTask.length, 1);
+});
+
 test("a completed curiosity-gap goal releases the exploration slot through real GoalManager completion", async (t) => {
   const originalAppend = VFS.append;
   const originalAppendThought = ThoughtLogger.appendThought;
