@@ -4,6 +4,9 @@ import { readFile } from "node:fs/promises";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { SDR } from "../src/structs.js";
 import { OperationalDriveController } from "../src/cognition/OperationalDriveController.js";
+import { GoalManager } from "../src/cognition/GoalManager.js";
+import { VFS } from "../src/vfs.js";
+import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 
 function makeCognition({ labels = ["radioresistant"], curiosity = 0.9 } = {}) {
   const calls = { addGoal: [], groundGoal: [], enqueueTask: [] };
@@ -239,39 +242,68 @@ test("unresolved curiosity-gap admission must not self-reward or multiply active
 });
 
 
-test("a completed curiosity-gap goal releases the exploration slot for a later gap", async () => {
-  const { cognition, agent, goalManager, calls } = makeCognition({
+test("a completed curiosity-gap goal releases the exploration slot through real GoalManager completion", async (t) => {
+  const originalAppend = VFS.append;
+  const originalAppendThought = ThoughtLogger.appendThought;
+  const originalAppendScratchpad = ThoughtLogger.appendScratchpad;
+  VFS.append = async () => true;
+  ThoughtLogger.appendThought = () => Promise.resolve(true);
+  ThoughtLogger.appendScratchpad = () => Promise.resolve(true);
+  t.after(() => {
+    VFS.append = originalAppend;
+    ThoughtLogger.appendThought = originalAppendThought;
+    ThoughtLogger.appendScratchpad = originalAppendScratchpad;
+  });
+
+  const { cognition, agent } = makeCognition({
     labels: ["radioresistant"],
     curiosity: 0.85,
   });
+  agent.coherence = 0.5;
+  agent.fitness = 0;
+  agent.actionStream.groundGoalToAction = () => null;
+
+  const goalManager = new GoalManager(agent);
+  agent.metaprocess.goalManager = goalManager;
+  agent.goalManager = goalManager;
   cognition._getCuriosityGapContextSimilarity = () => 0.58;
 
-  cognition._identifyLogicalGaps();
-  await new Promise(resolve => setImmediate(resolve));
+  try {
+    cognition._identifyLogicalGaps();
+    await new Promise(resolve => setImmediate(resolve));
 
-  assert.equal(calls.addGoal.length, 1);
-  assert.equal(
-    goalManager.goals.filter(goal => goal.drive === "internal_curiosity_gap").length,
-    1,
-  );
+    const firstGoal = goalManager.goals.find(goal =>
+      goal.drive === "internal_curiosity_gap"
+    );
+    assert.ok(firstGoal, "the first context-aligned gap must be admitted by the real GoalManager");
 
-  // GoalManager.completeGoal() removes the completed goal from this.goals.
-  // The curiosity-gap admission guard must follow that authoritative live set,
-  // rather than permanently latching after the first successful admission.
-  goalManager.goals.splice(
-    0,
-    goalManager.goals.findIndex(goal => goal.drive === "internal_curiosity_gap") + 1,
-  );
-  agent.graph.nodes.get("node-0").lbl = "anemometer";
+    // Exercise the production completion path, not a fixture-side array splice.
+    // The test temporarily omits the graph only to avoid unrelated graph reward
+    // side effects; GoalManager's goal removal and drive-specific behavior remain real.
+    const graph = agent.graph;
+    agent.graph = null;
+    try {
+      await goalManager.completeGoal(firstGoal.sdr, true);
+    } finally {
+      agent.graph = graph;
+    }
+    assert.equal(
+      goalManager.goals.some(goal => goal.id === firstGoal.id),
+      false,
+      "GoalManager.completeGoal must remove the completed gap goal",
+    );
 
-  cognition._identifyLogicalGaps();
-  await new Promise(resolve => setImmediate(resolve));
+    agent.graph.nodes.get("node-0").lbl = "anemometer";
+    cognition._identifyLogicalGaps();
+    await new Promise(resolve => setImmediate(resolve));
 
-  assert.equal(calls.addGoal.length, 2);
-  assert.match(calls.addGoal[1][0], /anemometer/);
-  assert.equal(
-    goalManager.goals.filter(goal => goal.drive === "internal_curiosity_gap").length,
-    1,
-    "the next distinct gap may occupy the released slot",
-  );
+    const remainingGapGoals = goalManager.goals.filter(goal =>
+      goal.drive === "internal_curiosity_gap"
+    );
+    assert.equal(remainingGapGoals.length, 1);
+    assert.match(remainingGapGoals[0].desc, /anemometer/,
+      "a new distinct gap must be admitted after real completion releases the slot");
+  } finally {
+    goalManager.destroy();
+  }
 });
