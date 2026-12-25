@@ -2597,12 +2597,35 @@ test("DriveEngine maintains a distinct intrinsic curiosity field from the affect
   }
 });
 
-test("PersistenceManager.clearState resets operational, affective and intrinsic drive state", async () => {
+test("PersistenceManager.clearState resets operational, affective and intrinsic drive state in place", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
   const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
   const driveEngine = new DriveEngine(agent);
   agent.drives = driveEngine;
+
+  // Make every dynamic affective field observably non-default before the wipe.
+  Object.assign(emotions, {
+    stress: 0.66,
+    coherence: 0.24,
+    energy: 0.42,
+    valence: -0.38,
+    arousal: 0.93,
+    dominance: 0.18,
+    lastTime: 123,
+  });
+  emotions._encodeSomaticSDR(0);
+  const staleSomaticSdr = SDR.acquire();
+  staleSomaticSdr.set(7);
+  emotions.somaticHistory.push({
+    sdr: staleSomaticSdr,
+    emotion: "fear",
+    valence: emotions.valence,
+    arousal: emotions.arousal,
+    timestamp: 123,
+  });
+  agent.energy = 0.27;
+
   Object.assign(driveEngine.drives, {
     curiosity: 0.93,
     social: 0.77,
@@ -2623,12 +2646,17 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
 
   const emotionalStateRef = emotions.state;
   const somaticHistoryRef = emotions.somaticHistory;
+  const emotionalMapRef = emotions.EMOTION_MAP;
   const intrinsicDrivesRef = driveEngine.drives;
   const intrinsicPidRef = driveEngine.pid;
   const intrinsicPidEntries = Object.fromEntries(
     Object.entries(driveEngine.pid).map(([name, value]) => [name, value]),
   );
   const intrinsicHistoryRef = driveEngine.history;
+  const intrinsicSetPointsRef = driveEngine.setPoints;
+  const intrinsicDecayRatesRef = driveEngine.decayRates;
+  const intrinsicPidGainsRef = driveEngine.pidGains;
+
   const defaultEmotion = new BitwiseEmotionalModel();
   defaultEmotion._encodeSomaticSDR(0);
   const defaultDriveEngine = new DriveEngine(agent);
@@ -2639,8 +2667,10 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
     dbClear: DB.clear,
     mathSeedNumbers: MathEngine.seedNumbers,
     compassionSeed: CompassionEngine.seedCompassion,
+    sdrRelease: SDR.release,
   };
   const originalToolEntries = Array.from(ToolForge.registry.entries());
+  let releasedSomaticEntries = 0;
 
   agent.graph = {
     nodes: new Map([["stale", { id: "stale" }]]),
@@ -2669,13 +2699,20 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
   DB.clear = async () => {};
   MathEngine.seedNumbers = () => {};
   CompassionEngine.seedCompassion = () => {};
+  SDR.release = (sdr) => {
+    if (sdr === staleSomaticSdr) releasedSomaticEntries += 1;
+    return original.sdrRelease(sdr);
+  };
 
   try {
     const persistence = new PersistenceManager(agent);
+    const clearStartedAt = Date.now();
     await persistence.clearState();
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
+    assert.equal(agent.energy, 1,
+      "complete clear must restore operational energy as well as drive state");
     assert.deepEqual(
       driveController.getDiagnostics().recentEvents.map(({ reason, source, before, after }) => ({
         reason, source, before, after,
@@ -2748,16 +2785,28 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
       "a complete mind-state wipe must reset affective dynamics, intrinsic drives, PID memory and drive history",
     );
 
+    assert.equal(emotions.lastTime >= clearStartedAt, true,
+      "the emotional update clock must restart after reset");
+    assert.equal(releasedSomaticEntries, 1,
+      "reset must release each retained somatic-history SDR");
     assert.equal(emotions.state, emotionalStateRef,
       "reset must clear the existing somatic SDR in place");
     assert.equal(emotions.somaticHistory, somaticHistoryRef,
       "reset must empty the existing somatic-history array in place");
+    assert.equal(emotions.EMOTION_MAP, emotionalMapRef,
+      "reset must preserve the emotional-map configuration reference");
     assert.equal(driveEngine.drives, intrinsicDrivesRef,
       "reset must preserve the intrinsic drive map reference");
     assert.equal(driveEngine.pid, intrinsicPidRef,
       "reset must preserve the PID controller map reference");
     assert.equal(driveEngine.history, intrinsicHistoryRef,
       "reset must empty the existing intrinsic drive history in place");
+    assert.equal(driveEngine.setPoints, intrinsicSetPointsRef,
+      "reset must preserve allostatic set-point configuration");
+    assert.equal(driveEngine.decayRates, intrinsicDecayRatesRef,
+      "reset must preserve allostatic decay configuration");
+    assert.equal(driveEngine.pidGains, intrinsicPidGainsRef,
+      "reset must preserve PID gain configuration");
     for (const [name, pidState] of Object.entries(intrinsicPidEntries)) {
       assert.equal(driveEngine.pid[name], pidState,
         "reset must preserve the " + name + " PID state object");
@@ -2778,6 +2827,7 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
     DB.clear = original.dbClear;
     MathEngine.seedNumbers = original.mathSeedNumbers;
     CompassionEngine.seedCompassion = original.compassionSeed;
+    SDR.release = original.sdrRelease;
     ToolForge.registry.clear();
     for (const [name, tool] of originalToolEntries) ToolForge.registry.set(name, tool);
     if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
