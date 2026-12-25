@@ -1,0 +1,33 @@
+name: Drive reset domain characterization
+
+on:
+  push:
+    branches:
+      - "test/drive-reset-domain-characterization-20261226"
+    paths:
+      - "experiments/affective_drive_writer_characterization.test.mjs"
+      - ".github/workflows/drive-reset-characterization.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drive-reset-characterization-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-reset-characterization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run full current drive-writer characterization file
+        run: node --test --test-timeout=20000 --test-force-exit experiments/affective_drive_writer_characterization.test.mjs

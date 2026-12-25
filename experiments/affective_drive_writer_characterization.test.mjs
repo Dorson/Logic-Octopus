@@ -2597,7 +2597,7 @@ test("DriveEngine maintains a distinct intrinsic curiosity field from the affect
   }
 });
 
-test("PersistenceManager clearState leaves emotional-model and intrinsic drive stores intact", async () => {
+test("PersistenceManager.clearState resets operational, affective and intrinsic drive state", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
   const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
@@ -2609,8 +2609,21 @@ test("PersistenceManager clearState leaves emotional-model and intrinsic drive s
     preservation: 0.88,
     order: 0.66,
   });
-  driveEngine.pid.curiosity.integral = 0.73;
+  Object.assign(driveEngine.pid.curiosity, { integral: 0.73, prevError: -0.21 });
+  Object.assign(driveEngine.pid.social, { integral: 0.41, prevError: 0.17 });
   driveEngine.history.push({ curiosity: 0.93, timestamp: 123 });
+  driveEngine._lastDriveLog = {
+    curiosity: 0.93,
+    social: 0.77,
+    preservation: 0.88,
+    order: 0.66,
+    load: 0.4,
+    timestamp: 123,
+  };
+
+  const defaultEmotion = new BitwiseEmotionalModel();
+  defaultEmotion._encodeSomaticSDR(0);
+  const defaultDriveEngine = new DriveEngine(agent);
 
   const original = {
     bitIntelClear: BitIntel.clear,
@@ -2653,60 +2666,88 @@ test("PersistenceManager clearState leaves emotional-model and intrinsic drive s
     const persistence = new PersistenceManager(agent);
     await persistence.clearState();
 
-    const resetEvents = driveController.getDiagnostics().recentEvents;
-    assert.equal(resetEvents.length, 2, "clearState must emit one event for each operational drive reset");
+    assert.equal(agent.curiosity, 0.8);
+    assert.equal(agent.boredom, 0);
     assert.deepEqual(
-      resetEvents.map(({ drive, source, reason, operation, requestedValue, before, after }) => ({
-        drive, source, reason, operation, requestedValue, before, after,
+      driveController.getDiagnostics().recentEvents.map(({ reason, source, before, after }) => ({
+        reason, source, before, after,
       })),
       [
         {
-          drive: "curiosity",
-          source: "PersistenceManager.clearState.curiosity-reset",
           reason: "PERSISTENCE_MANAGER_CLEAR_STATE_CURIOSITY_RESET",
-          operation: "set",
-          requestedValue: 0.8,
+          source: "PersistenceManager.clearState.curiosity-reset",
           before: 0.23,
           after: 0.8,
         },
         {
-          drive: "boredom",
-          source: "PersistenceManager.clearState.boredom-reset",
           reason: "PERSISTENCE_MANAGER_CLEAR_STATE_BOREDOM_RESET",
-          operation: "set",
-          requestedValue: 0,
+          source: "PersistenceManager.clearState.boredom-reset",
           before: 0.87,
           after: 0,
         },
       ],
     );
-    assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed reset must not use legacy setters");
+    assert.equal(agent.__affectiveDriveWriteTrace.length, 0,
+      "controller-backed resets must not fall through the legacy property setters");
 
-    // The affective state is reset, but intrinsic motivation state survives.
-    assert.equal(agent.curiosity, 0.8);
-    assert.equal(agent.boredom, 0);
-    assert.equal(emotions.curiosity, 0.23, "clearState must not reset model curiosity");
-    assert.equal(emotions.boredom, 0.87, "clearState must not reset model boredom");
-    assert.notEqual(agent.curiosity, emotions.curiosity);
-    assert.notEqual(agent.boredom, emotions.boredom);
-    assert.equal(driveEngine.drives.curiosity, 0.93);
-    assert.equal(driveEngine.drives.social, 0.77);
-    assert.equal(driveEngine.drives.preservation, 0.88);
-    assert.equal(driveEngine.drives.order, 0.66);
-    assert.equal(driveEngine.pid.curiosity.integral, 0.73);
-    assert.equal(driveEngine.history.length, 1);
+    const affectiveState = {
+      curiosity: emotions.curiosity,
+      boredom: emotions.boredom,
+      stress: emotions.stress,
+      coherence: emotions.coherence,
+      energy: emotions.energy,
+      empathy: emotions.empathy,
+      valence: emotions.valence,
+      arousal: emotions.arousal,
+      dominance: emotions.dominance,
+      somaticHistoryLength: emotions.somaticHistory.length,
+      somaticState: Array.from(emotions.state.b),
+    };
+    const expectedAffectiveState = {
+      curiosity: defaultEmotion.curiosity,
+      boredom: defaultEmotion.boredom,
+      stress: defaultEmotion.stress,
+      coherence: defaultEmotion.coherence,
+      energy: defaultEmotion.energy,
+      empathy: defaultEmotion.empathy,
+      valence: defaultEmotion.valence,
+      arousal: defaultEmotion.arousal,
+      dominance: defaultEmotion.dominance,
+      somaticHistoryLength: 0,
+      somaticState: Array.from(defaultEmotion.state.b),
+    };
 
-    // Goal generation still sees the pre-clear intrinsic curiosity.
-    const goal = driveEngine.generateIntrinsicGoal();
-    assert.equal(goal.drive, "curiosity");
-    assert.equal(goal.priority, 0.93);
+    const intrinsicState = {
+      drives: { ...driveEngine.drives },
+      pid: Object.fromEntries(
+        Object.entries(driveEngine.pid).map(([name, value]) => [name, { ...value }]),
+      ),
+      history: driveEngine.history,
+      lastDriveLog: driveEngine._lastDriveLog ?? null,
+    };
+    const expectedIntrinsicState = {
+      drives: { ...defaultDriveEngine.drives },
+      pid: Object.fromEntries(
+        Object.entries(defaultDriveEngine.pid).map(([name, value]) => [name, { ...value }]),
+      ),
+      history: [],
+      lastDriveLog: null,
+    };
 
-    // The ordinary inquiry selector sees the fresh affective curiosity instead.
+    assert.deepEqual(
+      { affective: affectiveState, intrinsic: intrinsicState },
+      { affective: expectedAffectiveState, intrinsic: expectedIntrinsicState },
+      "a complete mind-state wipe must reset affective dynamics, intrinsic drives, PID memory and drive history",
+    );
+
+    assert.equal(driveEngine.generateIntrinsicGoal(), null,
+      "stale intrinsic curiosity must not generate a goal after a complete wipe");
     const selected = selector.evaluateCandidateInquiries(
-      [{ seed: "post clear intrinsic versus affective curiosity" }],
+      [{ seed: "post-clear operational drive" }],
       { b: new Uint32Array(8) },
     );
-    assert.equal(selected[0].curiosityDrive, 0.8);
+    assert.equal(selected[0].curiosityDrive, 0.8,
+      "the ordinary inquiry selector sees the operational reset value");
     SDR.release(selected[0].sdr);
   } finally {
     BitIntel.clear = original.bitIntelClear;
@@ -2719,6 +2760,8 @@ test("PersistenceManager clearState leaves emotional-model and intrinsic drive s
     if (agent.ctxSDR?.b) SDR.release(agent.ctxSDR);
     selector.destroy();
     driveEngine.destroy();
+    defaultDriveEngine.destroy();
+    defaultEmotion.destroy();
     emotions.destroy();
   }
 });
