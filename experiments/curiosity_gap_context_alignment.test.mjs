@@ -237,3 +237,41 @@ test("unresolved curiosity-gap admission must not self-reward or multiply active
     "admission is not verified learning and one unresolved internal gap must not trigger a cascade",
   );
 });
+
+
+test("a completed curiosity-gap goal releases the exploration slot for a later gap", async () => {
+  const { cognition, agent, goalManager, calls } = makeCognition({
+    labels: ["radioresistant"],
+    curiosity: 0.85,
+  });
+  cognition._getCuriosityGapContextSimilarity = () => 0.58;
+
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(calls.addGoal.length, 1);
+  assert.equal(
+    goalManager.goals.filter(goal => goal.drive === "internal_curiosity_gap").length,
+    1,
+  );
+
+  // GoalManager.completeGoal() removes the completed goal from this.goals.
+  // The curiosity-gap admission guard must follow that authoritative live set,
+  // rather than permanently latching after the first successful admission.
+  goalManager.goals.splice(
+    0,
+    goalManager.goals.findIndex(goal => goal.drive === "internal_curiosity_gap") + 1,
+  );
+  agent.graph.nodes.get("node-0").lbl = "anemometer";
+
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  assert.equal(calls.addGoal.length, 2);
+  assert.match(calls.addGoal[1][0], /anemometer/);
+  assert.equal(
+    goalManager.goals.filter(goal => goal.drive === "internal_curiosity_gap").length,
+    1,
+    "the next distinct gap may occupy the released slot",
+  );
+});
