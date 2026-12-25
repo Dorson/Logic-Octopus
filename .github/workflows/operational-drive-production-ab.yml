@@ -1,0 +1,366 @@
+name: Isolated operational-drive mapper production A/B profile
+
+# Isolated T3 baseline/candidate comparison for the mapper/bootstrap changes.
+# The workflow builds the exact base and candidate SHAs separately and uses
+# the already-reviewed 12-session counterbalanced observer from the candidate SHA.
+on:
+  push:
+    branches:
+      - test/operational-drive-novelty-stimulus-20261225
+    paths:
+      - .github/workflows/operational-drive-production-ab.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cognitive-capability-profile-498e34d8d7ecaede94b32aab3e72e8f3fd75680d-80ff60aa26ff1d541ce1a56332d06670a7275e92
+  cancel-in-progress: false
+
+jobs:
+  repeated-capability-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      BASELINE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+      CANDIDATE_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+      OBSERVER_HARNESS_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+      COGNITIVE_OBSERVER_HARNESS_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+    steps:
+      - name: Validate exact, distinct commit inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "baseline_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$OBSERVER_HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "observer_harness_sha must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$BASELINE_SHA" != "$CANDIDATE_SHA" ]] || { echo "Baseline and candidate SHAs must differ"; exit 1; }
+
+      - name: Checkout exact baseline build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
+          path: baseline
+
+      - name: Checkout exact candidate production build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+          path: candidate
+
+      - name: Checkout exact cognitive observer harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+          path: observer-harness
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install exact baseline and candidate dependencies
+        timeout-minutes: 8
+        run: |
+          npm ci --prefix baseline --no-audit --no-fund
+          npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Require identical locked dependency trees
+        id: dependency-locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_LOCK="$(sha256sum baseline/package-lock.json | cut -d ' ' -f1)"
+          CANDIDATE_LOCK="$(sha256sum candidate/package-lock.json | cut -d ' ' -f1)"
+          echo "baseline=$BASELINE_LOCK" >> "$GITHUB_OUTPUT"
+          echo "candidate=$CANDIDATE_LOCK" >> "$GITHUB_OUTPUT"
+          if [[ "$BASELINE_LOCK" != "$CANDIDATE_LOCK" ]]; then
+            echo "Cannot compare cognition across different dependency-lock hashes."
+            echo "baseline=$BASELINE_LOCK"
+            echo "candidate=$CANDIDATE_LOCK"
+            exit 1
+          fi
+          echo "Baseline and candidate use the same exact package-lock SHA-256."
+
+      - name: Install one shared Chromium browser runner
+        working-directory: candidate
+        timeout-minutes: 6
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 8
+        run: npm run build --prefix baseline
+
+      - name: Build exact candidate production bundle
+        timeout-minutes: 8
+        run: npm run build --prefix candidate
+
+      - name: Verify and stage the pinned observer harness after production builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_HARNESS_SHA="$(git -C observer-harness rev-parse HEAD)"
+          [[ "$ACTUAL_HARNESS_SHA" == "$OBSERVER_HARNESS_SHA" ]] || {
+            echo "Observer harness checkout SHA does not match the requested exact commit."
+            exit 1
+          }
+          for FILE in live_cognitive_output_test.mjs cognitive_capability_profile.mjs compare_cognitive_capability_profile.mjs; do
+            test -s "observer-harness/experiments/$FILE"
+            cp "observer-harness/experiments/$FILE" "candidate/experiments/$FILE"
+          done
+          echo "Application production bundles were built from the exact baseline/candidate SHAs before observer scripts were staged."
+          echo "Observer runner and comparator SHA: $ACTUAL_HARNESS_SHA"
+          test -s candidate/dist/index.html
+
+      - name: Start isolated baseline and candidate production previews
+        timeout-minutes: 3
+        run: |
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pgid
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Both exact production builds are serving from isolated previews."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Timed out waiting for baseline and candidate production previews."
+          cat baseline-preview.log
+          cat candidate-preview.log
+          exit 1
+
+      # First three pairs use baseline:4173 and candidate:4174.
+      # Then restart the previews with reversed port assignments. This counterbalances
+      # origin/port effects across six matched pairs. Every invocation gets a fresh browser context.
+      - name: Trial 1 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-1
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-1.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 1 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-1
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-1.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 2 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-2
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-2.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 2 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-2
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-2.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 3 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-3
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-3.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 3 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-3
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-3.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Switch isolated preview ports to counterbalance baseline and candidate
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          kill -- "-$(cat baseline-preview.pgid)" || true
+          kill -- "-$(cat candidate-preview.pgid)" || true
+          for attempt in $(seq 1 30); do
+            if ! curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 && \
+               ! curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+              echo "Both preview ports are closed after stopping original server processes."
+              break
+            fi
+            sleep 1
+          done
+          if curl -fsS --max-time 1 http://127.0.0.1:4173/ >/dev/null 2>&1 || \
+             curl -fsS --max-time 1 http://127.0.0.1:4174/ >/dev/null 2>&1; then
+            echo "Original preview process group still serving; refusing to reuse ports."
+            exit 1
+          fi
+          setsid npm run preview --prefix candidate -- --host 127.0.0.1 --port 4173 --strictPort > candidate-preview-reversed.log 2>&1 &
+          echo $! > candidate-preview-reversed.pgid
+          setsid npm run preview --prefix baseline -- --host 127.0.0.1 --port 4174 --strictPort > baseline-preview-reversed.log 2>&1 &
+          echo $! > baseline-preview-reversed.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Preview ports are reversed: candidate on 4173, baseline on 4174."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Timed out waiting for reversed baseline and candidate production previews."
+          cat candidate-preview-reversed.log
+          cat baseline-preview-reversed.log
+          exit 1
+
+      - name: Trial 4 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-4
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-4.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 4 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-4
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-4.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 5 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-5
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-5.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 5 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-5
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-5.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 6 — five-minute candidate observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: capability-pair-6
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-6.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Trial 6 — five-minute baseline observation
+        working-directory: candidate
+        timeout-minutes: 18
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: capability-pair-6
+          EXPECT_NARRATIVE_QA_SKIP: true
+          EXPECT_REFLECTION_GATE: false
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-6.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Compare exact-build repeated baseline and candidate reports
+        working-directory: candidate
+        env:
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
+          COGNITIVE_MIN_OBSERVATION_MS: "300000"
+          COGNITIVE_BASELINE_REPORTS: '["artifacts/cognitive-capability/baseline-1.json","artifacts/cognitive-capability/baseline-2.json","artifacts/cognitive-capability/baseline-3.json","artifacts/cognitive-capability/baseline-4.json","artifacts/cognitive-capability/baseline-5.json","artifacts/cognitive-capability/baseline-6.json"]'
+          COGNITIVE_CANDIDATE_REPORTS: '["artifacts/cognitive-capability/candidate-1.json","artifacts/cognitive-capability/candidate-2.json","artifacts/cognitive-capability/candidate-3.json","artifacts/cognitive-capability/candidate-4.json","artifacts/cognitive-capability/candidate-5.json","artifacts/cognitive-capability/candidate-6.json"]'
+          COGNITIVE_CAPABILITY_PROFILE_OUT: artifacts/cognitive-capability/comparison.json
+        run: node experiments/compare_cognitive_capability_profile.mjs
+
+      - name: Upload all twelve reports, comparison and preview logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: repeated-cognitive-capability-profile
+          path: |
+            candidate/artifacts/cognitive-capability/*.json
+            baseline-preview.log
+            candidate-preview.log
+            baseline-preview-reversed.log
+            candidate-preview-reversed.log
+          if-no-files-found: warn
