@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { SDR } from "../src/structs.js";
+import { OperationalDriveController } from "../src/cognition/OperationalDriveController.js";
 
 function makeCognition({ labels = ["radioresistant"], curiosity = 0.9 } = {}) {
   const calls = { addGoal: [], groundGoal: [], enqueueTask: [] };
@@ -185,4 +186,51 @@ test("random logical-gap scans are gated by a minimum curiosity floor", async ()
   assert.match(scheduling, /a\.curiosity\s*>=\s*MIN_CURIOSITY_FOR_RANDOM_GAP_SCAN/);
   assert.match(scheduling, /curiosityForagingEligible\s*&&/);
   assert.match(scheduling, /RNG\.next\(\)\s*<\s*0\.05/);
+});
+
+
+test("unresolved curiosity-gap admission must not self-reward or multiply active gap goals", async () => {
+  const { cognition, agent, goalManager, calls } = makeCognition({
+    labels: ["radioresistant"],
+    curiosity: 0.85,
+  });
+  const driveController = new OperationalDriveController({
+    initialValues: { curiosity: 0.85, boredom: 0.25 },
+  });
+  agent.operationalDriveController = driveController;
+  Object.defineProperty(agent, "curiosity", {
+    configurable: true,
+    enumerable: true,
+    get: () => driveController.get("curiosity"),
+  });
+  cognition._getCuriosityGapContextSimilarity = () => 0.58;
+
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+  const curiosityAfterFirstAdmission = driveController.get("curiosity");
+
+  // A new lexical frontier appears while the first internal goal is unresolved.
+  agent.graph.nodes.get("node-0").lbl = "anemometer";
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const activeGapGoalCount = goalManager.goals.filter(goal =>
+    goal.drive === "internal_curiosity_gap" && goal.suspended !== true
+  ).length;
+
+  assert.deepEqual(
+    {
+      curiosityAfterFirstAdmission,
+      finalCuriosity: driveController.get("curiosity"),
+      admissionAttempts: calls.addGoal.length,
+      activeGapGoalCount,
+    },
+    {
+      curiosityAfterFirstAdmission: 0.85,
+      finalCuriosity: 0.85,
+      admissionAttempts: 1,
+      activeGapGoalCount: 1,
+    },
+    "admission is not verified learning and one unresolved internal gap must not trigger a cascade",
+  );
 });
