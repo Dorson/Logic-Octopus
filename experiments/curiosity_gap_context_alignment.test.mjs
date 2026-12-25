@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { CognitionManager } from "../src/agent/CognitionManager.js";
 import { SDR } from "../src/structs.js";
+import { OperationalDriveController } from "../src/cognition/OperationalDriveController.js";
+import { GoalManager } from "../src/cognition/GoalManager.js";
+import { VFS } from "../src/vfs.js";
+import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
 
 function makeCognition({ labels = ["radioresistant"], curiosity = 0.9 } = {}) {
   const calls = { addGoal: [], groundGoal: [], enqueueTask: [] };
@@ -185,4 +189,123 @@ test("random logical-gap scans are gated by a minimum curiosity floor", async ()
   assert.match(scheduling, /a\.curiosity\s*>=\s*MIN_CURIOSITY_FOR_RANDOM_GAP_SCAN/);
   assert.match(scheduling, /curiosityForagingEligible\s*&&/);
   assert.match(scheduling, /RNG\.next\(\)\s*<\s*0\.05/);
+});
+
+
+test("unresolved curiosity-gap admission must not self-reward or multiply active gap goals", async () => {
+  const { cognition, agent, goalManager, calls } = makeCognition({
+    labels: ["radioresistant"],
+    curiosity: 0.85,
+  });
+  const driveController = new OperationalDriveController({
+    initialValues: { curiosity: 0.85, boredom: 0.25 },
+  });
+  agent.operationalDriveController = driveController;
+  Object.defineProperty(agent, "curiosity", {
+    configurable: true,
+    enumerable: true,
+    get: () => driveController.get("curiosity"),
+  });
+  cognition._getCuriosityGapContextSimilarity = () => 0.58;
+
+  cognition._identifyLogicalGaps();
+  // A second, distinct gap arrives before the first GoalManager promise settles.
+  agent.graph.nodes.get("node-0").lbl = "anemometer";
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+  const curiosityAfterPendingAdmission = driveController.get("curiosity");
+
+  // Suspension is not completion: a suspended gap still owns the slot.
+  goalManager.goals[0].suspended = true;
+  // A third distinct gap arrives after the first goal is stored but unresolved.
+  agent.graph.nodes.get("node-0").lbl = "technosignature";
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+
+  const activeGapGoalCount = goalManager.goals.filter(goal =>
+    goal.drive === "internal_curiosity_gap"
+  ).length;
+
+  assert.deepEqual(
+    {
+      curiosityAfterPendingAdmission,
+      finalCuriosity: driveController.get("curiosity"),
+      admissionAttempts: calls.addGoal.length,
+      activeGapGoalCount,
+    },
+    {
+      curiosityAfterPendingAdmission: 0.85,
+      finalCuriosity: 0.85,
+      admissionAttempts: 1,
+      activeGapGoalCount: 1,
+    },
+    "admission is not verified learning and one unresolved internal gap must not trigger a cascade",
+  );
+});
+
+
+test("a completed curiosity-gap goal releases the exploration slot through real GoalManager completion", async (t) => {
+  const originalAppend = VFS.append;
+  const originalAppendThought = ThoughtLogger.appendThought;
+  const originalAppendScratchpad = ThoughtLogger.appendScratchpad;
+  VFS.append = async () => true;
+  ThoughtLogger.appendThought = () => Promise.resolve(true);
+  ThoughtLogger.appendScratchpad = () => Promise.resolve(true);
+  t.after(() => {
+    VFS.append = originalAppend;
+    ThoughtLogger.appendThought = originalAppendThought;
+    ThoughtLogger.appendScratchpad = originalAppendScratchpad;
+  });
+
+  const { cognition, agent } = makeCognition({
+    labels: ["radioresistant"],
+    curiosity: 0.85,
+  });
+  agent.coherence = 0.5;
+  agent.fitness = 0;
+  agent.actionStream.groundGoalToAction = () => null;
+
+  const goalManager = new GoalManager(agent);
+  agent.metaprocess.goalManager = goalManager;
+  agent.goalManager = goalManager;
+  cognition._getCuriosityGapContextSimilarity = () => 0.58;
+
+  try {
+    cognition._identifyLogicalGaps();
+    await new Promise(resolve => setImmediate(resolve));
+
+    const firstGoal = goalManager.goals.find(goal =>
+      goal.drive === "internal_curiosity_gap"
+    );
+    assert.ok(firstGoal, "the first context-aligned gap must be admitted by the real GoalManager");
+
+    // Exercise the production completion path, not a fixture-side array splice.
+    // The test temporarily omits the graph only to avoid unrelated graph reward
+    // side effects; GoalManager's goal removal and drive-specific behavior remain real.
+    const graph = agent.graph;
+    agent.graph = null;
+    try {
+      await goalManager.completeGoal(firstGoal.sdr, true);
+    } finally {
+      agent.graph = graph;
+    }
+    assert.equal(
+      goalManager.goals.some(goal => goal.id === firstGoal.id),
+      false,
+      "GoalManager.completeGoal must remove the completed gap goal",
+    );
+
+    agent.graph.nodes.get("node-0").lbl = "anemometer";
+    cognition._identifyLogicalGaps();
+    await new Promise(resolve => setImmediate(resolve));
+
+    const remainingGapGoals = goalManager.goals.filter(goal =>
+      goal.drive === "internal_curiosity_gap"
+    );
+    assert.equal(remainingGapGoals.length, 1);
+    assert.match(remainingGapGoals[0].desc, /anemometer/,
+      "a new distinct gap must be admitted after real completion releases the slot");
+  } finally {
+    goalManager.destroy();
+  }
 });
