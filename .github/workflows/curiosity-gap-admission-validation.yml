@@ -46,3 +46,15 @@ jobs:
 
       - name: Run complete deterministic unit suite
         run: npm run test:unit
+
+      - name: Run repository logic benchmarks
+        run: npm run test:logic-benchmarks
+
+      - name: Run TypeScript type check
+        run: npm run lint
+
+      - name: Run Pages contract audit
+        run: npm run audit:pages
+
+      - name: Build production bundle and audit output
+        run: npm run build
