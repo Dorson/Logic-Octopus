@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cognitive-capability-profile-498e34d8d7ecaede94b32aab3e72e8f3fd75680d-80ff60aa26ff1d541ce1a56332d06670a7275e92
+  group: cognitive-capability-profile-498e34d8d7ecaede94b32aab3e72e8f3fd75680d-a24b102af7f8c623810dc93a843e6b908e74d223
   cancel-in-progress: false
 
 jobs:
@@ -23,9 +23,9 @@ jobs:
     timeout-minutes: 150
     env:
       BASELINE_SHA: 498e34d8d7ecaede94b32aab3e72e8f3fd75680d
-      CANDIDATE_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
-      OBSERVER_HARNESS_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
-      COGNITIVE_OBSERVER_HARNESS_SHA: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+      CANDIDATE_SHA: a24b102af7f8c623810dc93a843e6b908e74d223
+      OBSERVER_HARNESS_SHA: a24b102af7f8c623810dc93a843e6b908e74d223
+      COGNITIVE_OBSERVER_HARNESS_SHA: a24b102af7f8c623810dc93a843e6b908e74d223
     steps:
       - name: Validate exact, distinct commit inputs
         shell: bash
@@ -45,13 +45,13 @@ jobs:
       - name: Checkout exact candidate production build
         uses: actions/checkout@v7.0.1
         with:
-          ref: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+          ref: a24b102af7f8c623810dc93a843e6b908e74d223
           path: candidate
 
       - name: Checkout exact cognitive observer harness
         uses: actions/checkout@v7.0.1
         with:
-          ref: 80ff60aa26ff1d541ce1a56332d06670a7275e92
+          ref: a24b102af7f8c623810dc93a843e6b908e74d223
           path: observer-harness
 
       - name: Set up Node.js 22
