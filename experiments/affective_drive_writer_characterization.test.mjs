@@ -2711,8 +2711,6 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
-    assert.equal(agent.energy, 1,
-      "complete clear must restore operational energy as well as drive state");
     assert.deepEqual(
       driveController.getDiagnostics().recentEvents.map(({ reason, source, before, after }) => ({
         reason, source, before, after,
@@ -2736,6 +2734,7 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
       "controller-backed resets must not fall through the legacy property setters");
 
     const affectiveState = {
+      operationalEnergy: agent.energy,
       curiosity: emotions.curiosity,
       boredom: emotions.boredom,
       stress: emotions.stress,
@@ -2749,6 +2748,7 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
       somaticState: Array.from(emotions.state.b),
     };
     const expectedAffectiveState = {
+      operationalEnergy: 1,
       curiosity: defaultEmotion.curiosity,
       boredom: defaultEmotion.boredom,
       stress: defaultEmotion.stress,
