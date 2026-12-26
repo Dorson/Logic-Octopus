@@ -1,0 +1,85 @@
+name: Affective homeostasis idle and trusted-task browser validation
+
+on:
+  push:
+    branches:
+      - test/affective-homeostasis-quiescence-20261227
+    paths:
+      - "experiments/affective_homeostasis_idle_wake_browser.mjs"
+      - "src/cognition/AffectiveHomeostasisEngine.js"
+      - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/engine/FocusedThoughtChainEngine.js"
+      - "src/engine/ReasoningEngine.js"
+      - ".github/workflows/affective-homeostasis-browser.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affective-homeostasis-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  idle-and-wake-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact candidate commit
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Type-check and production build
+        timeout-minutes: 5
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated local Vite application
+        run: |
+          nohup env NODE_ENV=development HOST=127.0.0.1 PORT=4173 DISABLE_HMR=true npm run dev > /tmp/logic-octopus-homeostasis-browser-server.log 2>&1 &
+          echo $! > /tmp/logic-octopus-homeostasis-browser-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              echo "Local Vite application is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/logic-octopus-homeostasis-browser-server.log
+          exit 1
+
+      - name: Verify idle yield and trusted user-task wake in Chromium
+        timeout-minutes: 15
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          HOMEOSTASIS_SOURCE_SHA: ${{ github.sha }}
+          HOMEOSTASIS_PROFILE_DIR: /tmp/logic-octopus-homeostasis-idle-wake
+        run: node experiments/affective_homeostasis_idle_wake_browser.mjs
+
+      - name: Upload idle and wake browser report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: affective-homeostasis-idle-wake-${{ github.sha }}
+          path: |
+            artifacts/affective-homeostasis/idle-wake-browser-report.json
+            /tmp/logic-octopus-homeostasis-browser-server.log
+          if-no-files-found: warn
+          retention-days: 30
