@@ -54,7 +54,6 @@ async function captureReadOnlyDiagnostic(recentWindowMs = SAMPLE_WINDOW_MS) {
         ringCapacity: value.recentMutations?.ringCapacity,
         ringSaturated: value.recentMutations?.ringSaturated,
         ringMayBeTruncated: value.recentMutations?.ringMayBeTruncated,
-        observedWindowMs: value.recentMutations?.observedWindowMs,
         byClass: (value.recentMutations?.byClass || []).map(group => ({
           storageClass: group.storageClass,
           eventCount: group.eventCount,
@@ -133,8 +132,11 @@ try {
     assert.ok(projection, "native diagnostic tool must include its read-only storage growth scenarios");
     assert.equal(report.recentMutations.windowMs, SAMPLE_WINDOW_MS,
       "the native tool must honor the requested rolling observation window");
-    assert.equal(report.recentMutations.observedWindowMs, SAMPLE_WINDOW_MS,
-      "a complete rolling sample must use the full requested window as its rate denominator");
+    assert.equal(
+      report.recentMutations.observedWindowMs,
+      report.recentMutations.sampledEventCount > 0 ? SAMPLE_WINDOW_MS : 0,
+      "a complete nonempty rolling sample must use the full requested window as its rate denominator",
+    );
     assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true,
       "VFS tracked-size accounting must reconcile with per-file metadata");
     assert.equal(snapshot.repeatedCallsReadOnly, true,

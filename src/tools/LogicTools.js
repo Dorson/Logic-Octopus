@@ -51,7 +51,9 @@ export function registerLogicTools(forge) {
       const diagnosticOptions = Number.isFinite(requestedWindowMs) && requestedWindowMs > 0
         ? { recentWindowMs: requestedWindowMs }
         : undefined;
-      const report = VFS.getStorageDiagnostics(diagnosticOptions);
+      const report = diagnosticOptions
+        ? VFS.getStorageDiagnostics(diagnosticOptions)
+        : VFS.getStorageDiagnostics();
       report.storageGrowthProjection = projectVfsStorageGrowth(report);
       report.historicalRecallCache = typeof memoryRecallIndex?.getStats === "function"
         ? memoryRecallIndex.getStats()
