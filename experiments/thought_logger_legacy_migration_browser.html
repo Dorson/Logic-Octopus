@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Legacy thought migration IndexedDB integration</title>
+</head>
+<body data-status="RUNNING">
+  <h1>Legacy thought migration browser integration</h1>
+  <pre id="status">RUNNING</pre>
+  <script type="module">
+    import { VFS } from "/src/vfs.js";
+    import { VFS_IDB } from "/src/vfs_idb.js";
+    import { ThoughtLogger } from "/src/cognition/ThoughtLogger.js";
+
+    const failures = [];
+    const completed = [];
+    const pageErrors = [];
+    let assertions = 0;
+    const LOG_PATH = ThoughtLogger.LOG_PATH;
+    const SOURCE_PATHS = Array.from({ length: 8 }, (_, index) =>
+      "/artifacts/thought_" + (9901001 + index) + ".txt"
+    );
+
+    function assert(condition, message = "assertion failed") {
+      assertions++;
+      if (!condition) throw new Error(message);
+    }
+
+    async function test(name, fn) {
+      try {
+        await clearState();
+        await fn();
+        completed.push(name);
+      } catch (error) {
+        failures.push({ name, message: error?.stack || error?.message || String(error) });
+      } finally {
+        try {
+          await clearState();
+        } catch (error) {
+          failures.push({ name: name + " cleanup", message: error?.stack || String(error) });
+        }
+      }
+    }
+
+    function cancelScheduledSave() {
+      if (VFS._saveTimeout) {
+        clearTimeout(VFS._saveTimeout);
+        VFS._saveTimeout = null;
+      }
+    }
+
+    async function clearState() {
+      await ThoughtLogger._thoughtQueue.catch(() => {});
+      cancelScheduledSave();
+      for (const path of [...SOURCE_PATHS, LOG_PATH]) {
+        if (VFS.files.has(path)) await VFS.delete(path);
+      }
+      cancelScheduledSave();
+      await VFS.save();
+      cancelScheduledSave();
+      for (const path of [...SOURCE_PATHS, LOG_PATH]) {
+        const persisted = await VFS_IDB.readCommittedFromIndexedDB(path);
+        assert(persisted === null, "test cleanup left durable state at " + path);
+      }
+      ThoughtLogger._thoughtQueue = Promise.resolve();
+    }
+
+    async function seedSource(index, content) {
+      const path = SOURCE_PATHS[index];
+      const written = await VFS.write(path, content, { origin: "self", generatedBySelf: true });
+      assert(written === true, "source VFS write must succeed: " + path);
+      const commit = await VFS.commitPathsToIndexedDB([path]);
+      assert(commit?.status === "COMMITTED" && commit?.storage === "INDEXEDDB",
+        "source seed must be committed to real IndexedDB");
+      return path;
+    }
+
+    async function seedLog(content) {
+      const written = await VFS.write(LOG_PATH, content, { origin: "self", generatedBySelf: true });
+      assert(written === true, "thought log seed write must succeed");
+      const commit = await VFS.commitPathsToIndexedDB([LOG_PATH]);
+      assert(commit?.status === "COMMITTED", "thought log seed must be durably committed");
+    }
+
+    function markerCount(content) {
+      return content.split("\n").filter(line => line.includes("[LEGACY_ARTIFACT|")).length;
+    }
+
+    const originalScheduleSave = VFS.scheduleSave;
+    let databaseReady = false;
+    try {
+      const opened = await VFS_IDB.init();
+      assert(opened === true && VFS_IDB.db, "real IndexedDB must be available in Chromium");
+      await VFS.load();
+      assert(VFS.files.size === 0, "test browser profile must begin with an empty VFS");
+      VFS.scheduleSave = () => {};
+      databaseReady = true;
+
+      await test("happy path commits the full legacy record before retiring its source", async () => {
+        const content = "A confirmed legacy observation that must survive migration exactly.";
+        const path = await seedSource(0, content);
+        const retired = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(retired === 1, "one committed source should be retired");
+        assert(VFS.files.has(path) === false, "source should be removed from the live VFS");
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(typeof log?.content === "string", "destination must exist in IndexedDB");
+        assert(log.content.includes("[LEGACY_ARTIFACT|" + encodeURIComponent(path) + "|"),
+          "destination must contain a deterministic source marker");
+        assert(log.content.includes(JSON.stringify(content)), "destination must preserve exact source contents");
+        await VFS.save();
+        const source = await VFS_IDB.readCommittedFromIndexedDB(path);
+        assert(source === null, "source deletion must be persisted to IndexedDB");
+      });
+
+      await test("write rejection leaves the durable source untouched", async () => {
+        const path = await seedSource(1, "Preserve this source when the destination write is rejected.");
+        const originalWrite = VFS.write;
+        VFS.write = async (target, content, metadata) =>
+          target === LOG_PATH ? false : originalWrite.call(VFS, target, content, metadata);
+        let retired;
+        try {
+          retired = await ThoughtLogger.cleanupLegacyArtifacts();
+        } finally {
+          VFS.write = originalWrite;
+        }
+        assert(retired === 0, "rejected destination write must report zero retired sources");
+        assert(VFS.files.has(path), "source must remain live");
+        const source = await VFS_IDB.readCommittedFromIndexedDB(path);
+        assert(source?.content === "Preserve this source when the destination write is rejected.",
+          "source must remain durable in IndexedDB");
+      });
+
+      await test("strict destination commit failure retains the source and retry does not duplicate it", async () => {
+        const content = "A destination transaction failure must not discard this legacy thought.";
+        const path = await seedSource(2, content);
+        const originalCommit = VFS.commitPathsToIndexedDB;
+        VFS.commitPathsToIndexedDB = async paths => {
+          if (paths.includes(LOG_PATH)) throw new Error("synthetic strict destination commit failure");
+          return originalCommit.call(VFS, paths);
+        };
+        let first;
+        try {
+          first = await ThoughtLogger.cleanupLegacyArtifacts();
+        } finally {
+          VFS.commitPathsToIndexedDB = originalCommit;
+        }
+        assert(first === 0, "failed destination commit must retire no sources");
+        assert(VFS.files.has(path), "source remains after failed destination commit");
+        assert(await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH) === null,
+          "failed strict commit must not create a durable destination");
+        const second = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(second === 1, "retry should complete after IndexedDB is healthy");
+        await VFS.save();
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(markerCount(log.content) === 1, "retry must not duplicate the durable migration record");
+        assert(log.content.includes(JSON.stringify(content)), "retried record must retain source contents");
+        assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
+          "source should be retired only after the retry commits destination");
+      });
+
+      await test("changed source snapshot is retained and both source versions survive a later retry", async () => {
+        const originalContent = "The original source version must be archived before it changes.";
+        const appendedContent = "\nA concurrent append arrived while source retirement was pending.";
+        const path = await seedSource(3, originalContent);
+        const originalDelete = VFS.deleteManyIfUnchanged;
+        const originalWrite = VFS.write;
+        const originalCommit = VFS.commitPathsToIndexedDB;
+        let injected = false;
+        VFS.deleteManyIfUnchanged = async snapshots => {
+          if (!injected) {
+            injected = true;
+            const current = await VFS.read(path);
+            const changed = await originalWrite.call(VFS, path, current + appendedContent, {
+              origin: "self",
+              generatedBySelf: true,
+            });
+            assert(changed === true, "concurrent source append must succeed");
+            await originalCommit.call(VFS, [path]);
+          }
+          return originalDelete.call(VFS, snapshots);
+        };
+        let first;
+        try {
+          first = await ThoughtLogger.cleanupLegacyArtifacts();
+        } finally {
+          VFS.deleteManyIfUnchanged = originalDelete;
+        }
+        assert(first === 0, "changed snapshot must not be retired");
+        assert(VFS.files.has(path), "concurrently changed source remains live");
+        const second = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(second === 1, "subsequent retry should migrate the new source snapshot");
+        await VFS.save();
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(markerCount(log.content) === 2, "both distinct source versions should have separate markers");
+        assert(log.content.includes(JSON.stringify(originalContent)), "original source snapshot must survive");
+        assert(log.content.includes(JSON.stringify(originalContent + appendedContent)),
+          "concurrently appended source version must also survive");
+        assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
+          "source retires only after both snapshots are durable");
+      });
+
+      await test("full FIFO destination retains source without evicting any existing thought", async () => {
+        const lines = Array.from({ length: ThoughtLogger.MAX_THOUGHTS }, (_, index) => "preserved-existing-" + index);
+        const content = lines.join("\n") + "\n";
+        const path = await seedSource(4, "This source must stay separate when the destination log is full.");
+        await seedLog(content);
+        const retired = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(retired === 0, "migration must refuse to force FIFO eviction");
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(log.content === content, "existing thought log must remain byte-for-byte identical");
+        assert(VFS.files.has(path), "full-log migration must retain its source");
+      });
+
+      await test("unreadable and oversized sources remain durable and untouched", async () => {
+        const unreadablePath = await seedSource(5, "This content is intentionally hidden from the migrator.");
+        const oversizedContent = "X".repeat(ThoughtLogger.MAX_THOUGHT_CHARS + 500);
+        const oversizedPath = await seedSource(6, oversizedContent);
+        const originalRead = VFS.read;
+        VFS.read = async path => path === unreadablePath ? null : originalRead.call(VFS, path);
+        let retired;
+        try {
+          retired = await ThoughtLogger.cleanupLegacyArtifacts();
+        } finally {
+          VFS.read = originalRead;
+        }
+        assert(retired === 0, "unreadable/oversized records must not count as migrated");
+        assert(VFS.files.has(unreadablePath) && VFS.files.has(oversizedPath),
+          "both source files must remain in the live VFS");
+        assert((await VFS_IDB.readCommittedFromIndexedDB(unreadablePath))?.content ===
+          "This content is intentionally hidden from the migrator.",
+          "unreadable source remains durable");
+        assert((await VFS_IDB.readCommittedFromIndexedDB(oversizedPath))?.content === oversizedContent,
+          "oversized source remains durable");
+      });
+
+      await test("source-retirement interruption is idempotent on retry", async () => {
+        const content = "This source survives a temporary source-retirement interruption.";
+        const path = await seedSource(7, content);
+        const originalDelete = VFS.deleteManyIfUnchanged;
+        let blockRetirement = true;
+        VFS.deleteManyIfUnchanged = async snapshots => {
+          if (blockRetirement) return { deleted: [], retained: snapshots.map(snapshot => snapshot.path) };
+          return originalDelete.call(VFS, snapshots);
+        };
+        let first;
+        try {
+          first = await ThoughtLogger.cleanupLegacyArtifacts();
+          assert(first === 0, "first attempt must report no source retirement");
+          assert(VFS.files.has(path), "source remains after interrupted retirement");
+          blockRetirement = false;
+        } finally {
+          VFS.deleteManyIfUnchanged = originalDelete;
+        }
+        const second = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(second === 1, "retry should retire the source once the conditional delete succeeds");
+        await VFS.save();
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(markerCount(log.content) === 1, "retry must not duplicate an already committed record");
+        assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
+          "source deletion must reach IndexedDB after retry");
+      });
+
+      await test("normal appendThought waits until migration commits and retires its source", async () => {
+        const content = "The legacy source and a concurrent normal thought must both persist.";
+        const path = await seedSource(0, content);
+        const originalCommit = VFS.commitPathsToIndexedDB;
+        let enteredResolve;
+        let releaseResolve;
+        const entered = new Promise(resolve => { enteredResolve = resolve; });
+        const blocked = new Promise(resolve => { releaseResolve = resolve; });
+        VFS.commitPathsToIndexedDB = async paths => {
+          const result = await originalCommit.call(VFS, paths);
+          if (paths.includes(LOG_PATH)) {
+            enteredResolve();
+            await blocked;
+          }
+          return result;
+        };
+        try {
+          const migration = ThoughtLogger.cleanupLegacyArtifacts();
+          await entered;
+          let appendFinished = false;
+          const append = ThoughtLogger.appendThought("concurrent normal thought sentinel", "CONCURRENT")
+            .then(result => {
+              appendFinished = true;
+              return result;
+            });
+          await new Promise(resolve => setTimeout(resolve, 25));
+          assert(appendFinished === false, "normal thought append must wait behind the migration queue");
+          releaseResolve();
+          assert(await migration === 1, "migration must retire its source");
+          assert(await append === true, "concurrent normal thought must append successfully after migration");
+        } finally {
+          releaseResolve?.();
+          VFS.commitPathsToIndexedDB = originalCommit;
+        }
+        await VFS.save();
+        const log = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(log.content.includes("[LEGACY_ARTIFACT|"), "migrated record must remain durable");
+        assert(log.content.includes("concurrent normal thought sentinel"),
+          "ordinary thought append must also remain durable");
+        assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
+          "the source should be retired without dropping the concurrent thought");
+      });
+    } catch (error) {
+      failures.push({ name: "browser harness", message: error?.stack || error?.message || String(error) });
+    } finally {
+      try {
+        await clearState();
+      } catch (error) {
+        failures.push({ name: "final cleanup", message: error?.stack || String(error) });
+      }
+      cancelScheduledSave();
+      VFS.scheduleSave = originalScheduleSave;
+    }
+
+    const report = {
+      status: failures.length === 0 && databaseReady ? "PASS" : "FAIL",
+      databaseReady,
+      assertions,
+      passedCount: completed.length,
+      failedCount: failures.length,
+      completed,
+      failures,
+      sourceRetirementModel: "real IndexedDB with strict commits and persisted deletion flush",
+      pageErrors,
+      generatedAt: new Date().toISOString(),
+    };
+    document.body.dataset.status = report.status;
+    document.body.dataset.report = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(report))));
+    document.querySelector("#status").textContent = JSON.stringify(report, null, 2);
+  </script>
+</body>
+</html>
