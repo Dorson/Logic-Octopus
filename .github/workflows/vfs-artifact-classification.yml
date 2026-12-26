@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vfs-artifact-classification-\${{ github.ref }}
+  group: vfs-artifact-classification-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -78,7 +78,7 @@ jobs:
           PAGES_URL: http://127.0.0.1:4173/
           VFS_STORAGE_AUDIT_MS: "60000"
           VFS_STORAGE_AUDIT_OUT: artifacts/vfs-storage-diagnostics/runtime-report.json
-          VFS_STORAGE_SOURCE_SHA: \${{ github.sha }}
+          VFS_STORAGE_SOURCE_SHA: ${{ github.sha }}
         run: node experiments/vfs_storage_diagnostics_browser.mjs
       - name: Upload VFS storage measurements and reports
         if: always()
