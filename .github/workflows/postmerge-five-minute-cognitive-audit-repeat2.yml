@@ -5,7 +5,7 @@ on:
     branches:
       - test/postmerge-five-minute-cognitive-audit-repeat2-20261227
     paths:
-      - ".github/workflows/postmerge-five-minute-cognitive-audit.yml"
+      - ".github/workflows/postmerge-five-minute-cognitive-audit-repeat2.yml"
 
 permissions:
   contents: read
