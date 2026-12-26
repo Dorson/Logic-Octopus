@@ -224,6 +224,9 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
     const persistence = new PersistenceManager(agent);
     const clearStartedAt = Date.now();
     await persistence.clearState();
+    // Snapshot ownership releases before the subsequent selector probe can reuse
+    // the just-released SDR object from the pool.
+    const releasedSomaticEntriesAtClear = releasedSomaticEntries;
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
@@ -307,7 +310,7 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
       affective: affectiveState,
       intrinsic: intrinsicState,
       resetClockRestarted: emotions.lastTime >= clearStartedAt,
-      releasedSomaticEntries,
+      releasedSomaticEntries: releasedSomaticEntriesAtClear,
       references: {
         emotionalState: emotions.state === emotionalStateRef,
         somaticHistory: emotions.somaticHistory === somaticHistoryRef,
