@@ -6,6 +6,10 @@ on:
       - test/affective-homeostasis-quiescence-20261227
     paths:
       - "experiments/affective_homeostasis_integration.test.mjs"
+      - "src/cognition/AffectiveHomeostasisEngine.js"
+      - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/engine/FocusedThoughtChainEngine.js"
+      - "src/engine/ReasoningEngine.js"
       - ".github/workflows/affective-homeostasis-quiescence.yml"
 
 permissions:
