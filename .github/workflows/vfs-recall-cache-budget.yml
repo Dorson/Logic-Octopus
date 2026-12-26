@@ -6,6 +6,7 @@ on:
       - test/vfs-recall-cache-budget-20261226
     paths:
       - "src/tools/LogicTools.js"
+      - "experiments/vfs_storage_diagnostics.test.mjs"
       - "experiments/vfs_recall_cache_budget_candidate_browser.mjs"
       - ".github/workflows/vfs-recall-cache-budget.yml"
 
