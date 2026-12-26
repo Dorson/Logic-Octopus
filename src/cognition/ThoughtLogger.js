@@ -133,8 +133,6 @@ export class ThoughtLogger {
     return this._scratchpadQueue;
   }
 
-  static _legacyCleanupQueue = Promise.resolve();
-
   /**
    * Hash a source path and its exact content for idempotent legacy migration.
    * If WebCrypto is unavailable, migration fails closed and leaves the source.
@@ -166,10 +164,11 @@ export class ThoughtLogger {
    * @returns {Promise<number>} Number of source artifacts retired
    */
   static cleanupLegacyArtifacts() {
-    const queued = this._legacyCleanupQueue
-      .catch(() => {})
-      .then(() => this._cleanupLegacyArtifactsSerial());
-    this._legacyCleanupQueue = queued.catch(() => {});
+    // Share the thought-log queue with ordinary appendThought calls so the
+    // capacity check, batch append, durable commit and source retirement form
+    // one serialized operation with respect to other thought-log writers.
+    const queued = this._thoughtQueue.then(() => this._cleanupLegacyArtifactsSerial());
+    this._thoughtQueue = queued.then(() => true, () => false);
     return queued;
   }
 
@@ -235,9 +234,17 @@ export class ThoughtLogger {
         return 0;
       }
 
-      for (const record of newRecords) {
-        const appended = await this.appendThought(record.entry, "LEGACY_MIGRATION");
-        if (appended !== true) return 0;
+      if (newRecords.length > 0) {
+        const timestamp = new Date().toISOString();
+        const migrationLines = newRecords.map(record =>
+          "[" + timestamp + "] [LEGACY_MIGRATION] " + record.entry
+        );
+        const nextLog = [...existingLines, ...migrationLines].join("\n") + "\n";
+        // Write the whole preflighted batch in one operation while holding the
+        // thought queue. This prevents a concurrent appendThought from using
+        // the same free slots between the capacity check and this replacement.
+        const written = await VFS.write(this.LOG_PATH, nextLog);
+        if (written !== true) return 0;
       }
 
       const destinationContent = await VFS.read(this.LOG_PATH);
