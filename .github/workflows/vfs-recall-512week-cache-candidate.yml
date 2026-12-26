@@ -80,7 +80,7 @@ jobs:
         timeout-minutes: 20
         env:
           PAGES_URL: http://127.0.0.1:4173/
-          VFS_RECALL_SOURCE_SHA: b7d29d29ada0018427ba42a60eae04f33b5afeb8
+          VFS_RECALL_SOURCE_SHA: ${{ github.sha }}
           VFS_RECALL_PROFILE_DIR: /tmp/logic-octopus-vfs-recall-512week-cache-candidate
         run: node experiments/vfs_recall_512week_cache_candidate_browser.mjs
 
