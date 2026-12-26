@@ -16,7 +16,7 @@ import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
 import { MemoryRecallIndex, visitMemoryRecallFileChunks } from "../memory/MemoryRecallIndex.js";
 
-const memoryRecallIndex = new MemoryRecallIndex();
+const memoryRecallIndex = new MemoryRecallIndex({ maxFiles: 512, maxChunks: 16_384, maxBytes: 8 * 1024 * 1024 });
 
 // A VFS write invalidates only the affected in-memory recall snapshot.
 // Deleted paths are reconciled from VFS.list() during the next recall.
