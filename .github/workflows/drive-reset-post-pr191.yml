@@ -22,7 +22,7 @@ concurrency:
 jobs:
   focused-reset-characterization:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - name: Checkout exact isolated test branch
         uses: actions/checkout@v7.0.1
@@ -35,6 +35,12 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run focused complete-reset contract
         run: node --test --test-timeout=20000 --test-force-exit experiments/drive_reset_complete_state.test.mjs
+      - name: Run complete deterministic unit regression suite
+        timeout-minutes: 15
+        run: npm run test:unit
+      - name: Run all deterministic logic benchmark groups
+        timeout-minutes: 15
+        run: npm run test:logic-benchmarks
       - name: Type-check and build the production application
         run: |
           npm run lint
@@ -46,6 +52,9 @@ jobs:
       - name: Install Chromium
         timeout-minutes: 5
         run: npx playwright install --with-deps chromium
+      - name: Run real IndexedDB VFS lifecycle browser suite
+        timeout-minutes: 5
+        run: npm run test:vfs-commit:browser
       - name: Start exact candidate production preview
         timeout-minutes: 3
         run: |
