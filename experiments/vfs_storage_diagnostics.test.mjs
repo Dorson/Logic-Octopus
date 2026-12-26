@@ -390,7 +390,9 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   assert.equal(report.storageGrowthProjection.model, "linear-vfs-mutation-rate-scenarios");
   assert.equal(report.storageGrowthProjection.aggregate.status, "NO_SUCCESSFUL_MUTATION_SAMPLE");
   assert.ok(report.historicalRecallCache);
-  assert.equal(report.historicalRecallCache.maxFiles, 128);
+  assert.equal(report.historicalRecallCache.maxFiles, 640);
+  assert.equal(report.historicalRecallCache.maxChunks, 32_768);
+  assert.equal(report.historicalRecallCache.maxBytes, 16 * 1024 * 1024);
 });
 
 test("mutation history ring retains only the newest 512 events", t => {
