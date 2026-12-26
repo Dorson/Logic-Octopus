@@ -25,6 +25,11 @@
     const SOURCE_PATHS = Array.from({ length: 8 }, (_, index) =>
       "/artifacts/thought_" + (9901001 + index) + ".txt"
     );
+    const BATCH_PATHS = Array.from({ length: 50 }, (_, index) =>
+      "/artifacts/thought_" + (9901101 + index) + ".txt"
+    );
+    const TEST_PATHS = [...SOURCE_PATHS, ...BATCH_PATHS];
+    const benchmarkMeasurements = [];
 
     function assert(condition, message = "assertion failed") {
       assertions++;
@@ -57,7 +62,7 @@
     async function clearState() {
       await ThoughtLogger._thoughtQueue.catch(() => {});
       cancelScheduledSave();
-      for (const path of [...SOURCE_PATHS, LOG_PATH]) {
+      for (const path of [...TEST_PATHS, LOG_PATH]) {
         if (VFS.files.has(path)) await VFS.delete(path);
       }
       cancelScheduledSave();
@@ -65,8 +70,8 @@
       cancelScheduledSave();
       // The test profile is disposable. Clear only the reserved test paths,
       // including a record left behind if an earlier test aborted mid-retirement.
-      for (const path of [...SOURCE_PATHS, LOG_PATH]) await VFS_IDB.delete(path);
-      for (const path of [...SOURCE_PATHS, LOG_PATH]) {
+      for (const path of [...TEST_PATHS, LOG_PATH]) await VFS_IDB.delete(path);
+      for (const path of [...TEST_PATHS, LOG_PATH]) {
         const persisted = await VFS_IDB.readCommittedFromIndexedDB(path);
         assert(persisted === null, "test cleanup left durable state at " + path);
       }
@@ -313,6 +318,138 @@
         assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
           "the source should be retired without dropping the concurrent thought");
       });
+
+      await test("synthetic 1/10/50-file batches report real migration cost without a speed threshold", async () => {
+        for (const count of [1, 10, 50]) {
+          const paths = BATCH_PATHS.slice(0, count);
+          const contents = paths.map((path, index) =>
+            "Measured cohort source " + index + " at " + path + " :: " + "x".repeat(180)
+          );
+          for (let index = 0; index < count; index++) {
+            const written = await VFS.write(paths[index], contents[index], {
+              origin: "self",
+              generatedBySelf: true,
+            });
+            assert(written === true, "cohort source write must succeed");
+          }
+          const seedCommit = await VFS.commitPathsToIndexedDB(paths);
+          assert(seedCommit?.status === "COMMITTED" && seedCommit.count === count,
+            "all cohort source records must be committed before timing");
+
+          const originalWrite = VFS.write;
+          const originalCommit = VFS.commitPathsToIndexedDB;
+          const originalRetire = VFS.deleteManyIfUnchanged;
+          let destinationWrites = 0;
+          let destinationCommits = 0;
+          let sourceRetirementBatches = 0;
+          VFS.write = async (target, content, metadata) => {
+            if (target === LOG_PATH) destinationWrites++;
+            return originalWrite.call(VFS, target, content, metadata);
+          };
+          VFS.commitPathsToIndexedDB = async commitPaths => {
+            if (commitPaths.includes(LOG_PATH)) destinationCommits++;
+            return originalCommit.call(VFS, commitPaths);
+          };
+          VFS.deleteManyIfUnchanged = async snapshots => {
+            sourceRetirementBatches++;
+            return originalRetire.call(VFS, snapshots);
+          };
+
+          const sourceBytes = contents.reduce((sum, value) => sum + value.length, 0);
+          const startedAt = performance.now();
+          let retired;
+          let elapsedMs;
+          try {
+            retired = await ThoughtLogger.cleanupLegacyArtifacts();
+            await VFS.save();
+            elapsedMs = performance.now() - startedAt;
+          } finally {
+            VFS.write = originalWrite;
+            VFS.commitPathsToIndexedDB = originalCommit;
+            VFS.deleteManyIfUnchanged = originalRetire;
+          }
+
+          assert(retired === count, "batch migration must retire every fully verified source");
+          const durableLog = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+          assert(typeof durableLog?.content === "string", "batch destination must be durably readable");
+          assert(markerCount(durableLog.content) === count, "each source must produce one unique migration marker");
+          for (let index = 0; index < count; index++) {
+            assert(durableLog.content.includes(JSON.stringify(contents[index])),
+              "all source contents must be present in the durable destination");
+            assert(await VFS_IDB.readCommittedFromIndexedDB(paths[index]) === null,
+              "every batch source deletion must be durable");
+          }
+          assert(destinationWrites === 1, "a batch should write the destination only once");
+          assert(destinationCommits === 1, "a batch should strictly commit the destination only once");
+          assert(sourceRetirementBatches === 1, "a batch should use one conditional source-retirement transaction");
+
+          benchmarkMeasurements.push({
+            cohortFiles: count,
+            sourceBytes,
+            destinationBytes: durableLog.content.length,
+            elapsedMs: Number(elapsedMs.toFixed(3)),
+            filesPerSecond: Number((count / (elapsedMs / 1000)).toFixed(2)),
+            sourceBytesPerSecond: Number((sourceBytes / (elapsedMs / 1000)).toFixed(2)),
+            destinationWrites,
+            destinationCommits,
+            sourceRetirementBatches,
+            interpretation: "single-run synthetic workload measurement; descriptive only, no latency acceptance threshold",
+          });
+          if (count !== 50) await clearState();
+        }
+      });
+
+      await test("FIFO capacity boundary accepts exactly 950 plus 50 and refuses 951 plus 50", async () => {
+        const paths = BATCH_PATHS.slice(0, 50);
+        const contents = paths.map((path, index) => "Capacity boundary source " + index + " " + "c".repeat(80));
+        for (let index = 0; index < paths.length; index++) {
+          assert(await VFS.write(paths[index], contents[index], { origin: "self", generatedBySelf: true }),
+            "capacity-boundary source must write");
+        }
+        const existingLines = Array.from({ length: ThoughtLogger.MAX_THOUGHTS - paths.length },
+          (_, index) => "preserve-boundary-record-" + index);
+        const existingLog = existingLines.join("\n") + "\n";
+        assert(await VFS.write(LOG_PATH, existingLog, { origin: "self", generatedBySelf: true }),
+          "950-line destination must write");
+        const seeded = await VFS.commitPathsToIndexedDB([...paths, LOG_PATH]);
+        assert(seeded?.status === "COMMITTED", "capacity-boundary fixture must be durable");
+
+        const accepted = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(accepted === 50, "exact capacity fit must migrate all 50 sources");
+        await VFS.save();
+        const acceptedLog = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(acceptedLog.content.split("\n").filter(Boolean).length === ThoughtLogger.MAX_THOUGHTS,
+          "successful boundary migration must end with exactly 1,000 entries");
+        assert(existingLines.every(line => acceptedLog.content.includes(line)),
+          "all 950 pre-existing entries must survive");
+        assert(markerCount(acceptedLog.content) === 50, "all 50 source records must be represented once");
+        for (const path of paths) {
+          assert(await VFS_IDB.readCommittedFromIndexedDB(path) === null,
+            "accepted source retirement should complete");
+        }
+
+        await clearState();
+        const overflowLines = Array.from({ length: ThoughtLogger.MAX_THOUGHTS - paths.length + 1 },
+          (_, index) => "preserve-overflow-record-" + index);
+        const overflowLog = overflowLines.join("\n") + "\n";
+        for (let index = 0; index < paths.length; index++) {
+          assert(await VFS.write(paths[index], contents[index], { origin: "self", generatedBySelf: true }),
+            "overflow source must write");
+        }
+        assert(await VFS.write(LOG_PATH, overflowLog, { origin: "self", generatedBySelf: true }),
+          "951-line destination must write");
+        const overflowSeed = await VFS.commitPathsToIndexedDB([...paths, LOG_PATH]);
+        assert(overflowSeed?.status === "COMMITTED", "overflow fixture must be durable");
+
+        const rejected = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(rejected === 0, "951 plus 50 must be refused rather than evicting older thoughts");
+        assert((await VFS.read(LOG_PATH)) === overflowLog, "overflow must leave the log byte-for-byte unchanged");
+        assert(paths.every(path => VFS.files.has(path)), "overflow must retain all source files");
+        for (const path of paths) {
+          const source = await VFS_IDB.readCommittedFromIndexedDB(path);
+          assert(typeof source?.content === "string", "overflow source must remain durable");
+        }
+      });
     } catch (error) {
       failures.push({ name: "browser harness", message: error?.stack || error?.message || String(error) });
     } finally {
@@ -333,6 +470,7 @@
       failedCount: failures.length,
       completed,
       failures,
+      benchmarkMeasurements,
       sourceRetirementModel: "real IndexedDB with strict commits and persisted deletion flush",
       pageErrors,
       generatedAt: new Date().toISOString(),
