@@ -48,6 +48,7 @@ function classifyVfsStoragePath(path) {
       path.startsWith("/knowledge/") ||
       path.startsWith("/facts/")) return "structured_knowledge";
   if (path === "/memory/semantic_lexical_index.json") return "derived_index";
+  if (path.startsWith("/artifacts/")) return "durable_epistemic_artifact";
   if (path === "/memory/artifacts.json" ||
       path === "/memory/thought_log.txt" ||
       path === "/goals/completed.txt" ||
