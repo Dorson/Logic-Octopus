@@ -1,0 +1,30 @@
+name: VFS path attribution test-first reproduction
+
+on:
+  push:
+    branches:
+      - "test/vfs-path-attribution-20261226"
+    paths:
+      - "experiments/vfs_storage_diagnostics.test.mjs"
+      - ".github/workflows/vfs-path-attribution.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vfs-path-attribution-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-diagnostic-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Run VFS diagnostics tests against unchanged production code
+        run: node --test --test-timeout=20000 --test-force-exit experiments/vfs_storage_diagnostics.test.mjs
