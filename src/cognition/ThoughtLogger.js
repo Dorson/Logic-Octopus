@@ -18,7 +18,7 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * 3. Thought Trend Analysis & Self-Aware Conclusions:
  *    - Analyzes the recent rolling window of 1,000 thoughts for topic frequency, cognitive momentum,
  *      and semantic coherence, synthesizing articulate conclusions regarding the agent's mental trajectory.
- * 4. Automatic Legacy Artifact Cleanup:
+ * 4. Opt-in Legacy Artifact Cleanup:
  *    - Cleans up legacy /artifacts/thought_*.txt files from VFS, migrating their contents into the unified log.
  */
 export class ThoughtLogger {
