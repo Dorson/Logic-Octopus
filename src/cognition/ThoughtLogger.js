@@ -80,8 +80,8 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_THOUGHTS);
         }
 
-        await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
-        return true;
+        const written = await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
+        return written === true;
       } catch (err) {
         console.error("ThoughtLogger append error:", err);
         return false;
@@ -133,34 +133,146 @@ export class ThoughtLogger {
     return this._scratchpadQueue;
   }
 
+  static _legacyCleanupQueue = Promise.resolve();
+
   /**
-   * Cleans up wasteful legacy /artifacts/thought_*.txt files from VFS,
-   * migrating their contents into the unified /memory/thought_log.txt.
-   * @returns {Promise<number>} Number of migrated artifacts
+   * Hash a source path and its exact content for idempotent legacy migration.
+   * If WebCrypto is unavailable, migration fails closed and leaves the source.
    */
-  static async cleanupLegacyArtifacts() {
+  static async _legacyArtifactHash(path, content) {
+    const subtle = globalThis.crypto?.subtle;
+    const Encoder = globalThis.TextEncoder;
+    if (!subtle || typeof Encoder !== "function") return null;
+    const bytes = new Encoder().encode(path + "\0" + content);
+    const digest = await subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest))
+      .map(value => value.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  /**
+   * Migrate bounded legacy thought files without sacrificing source data.
+   *
+   * A source is only retired after:
+   * 1. its exact contents fit as a complete record in the bounded thought log;
+   * 2. the record is visible in the destination log;
+   * 3. the destination receives a strict IndexedDB commit/read-back ack; and
+   * 4. all source files still match the snapshots inspected before migration.
+   *
+   * Deterministic path+content markers make a retry safe when the destination
+   * commit succeeds but source retirement is interrupted. Files that cannot fit
+   * or be read remain untouched for a separate, evidence-based lifecycle plan.
+   *
+   * @returns {Promise<number>} Number of source artifacts retired
+   */
+  static cleanupLegacyArtifacts() {
+    const queued = this._legacyCleanupQueue
+      .catch(() => {})
+      .then(() => this._cleanupLegacyArtifactsSerial());
+    this._legacyCleanupQueue = queued.catch(() => {});
+    return queued;
+  }
+
+  static async _cleanupLegacyArtifactsSerial() {
     try {
       const allFiles = VFS.list("/artifacts/");
-      const thoughtFiles = allFiles.filter((f) => f.match(/\/artifacts\/thought_\d+\.txt$/));
-
+      const thoughtFiles = allFiles.filter(path =>
+        /^\/artifacts\/thought_\d+\.txt$/.test(path)
+      );
       if (thoughtFiles.length === 0) return 0;
 
-      let migratedCount = 0;
+      const logContent = await VFS.read(this.LOG_PATH);
+      if (logContent !== null && typeof logContent !== "string") return 0;
+      const existingLog = typeof logContent === "string" ? logContent : "";
+      const existingLines = existingLog.split("\n").filter(line => line.trim().length > 0);
+      const records = [];
+
       for (const filePath of thoughtFiles) {
-        const text = await VFS.read(filePath);
-        if (text && text.trim().length > 0) {
-          await this.appendThought(text, "LEGACY_MIGRATION");
-          migratedCount++;
+        const sourceContent = await VFS.read(filePath);
+        if (typeof sourceContent !== "string" || sourceContent.trim().length === 0) continue;
+        // appendThought enforces a per-entry cap. Do not migrate text that
+        // cannot be preserved as one complete entry.
+        if (sourceContent.length > this.MAX_THOUGHT_CHARS) continue;
+
+        const sourceFile = VFS.files?.get(filePath);
+        if (!sourceFile ||
+            !Number.isFinite(sourceFile.modified) ||
+            !Number.isFinite(sourceFile.size) ||
+            sourceFile.size !== sourceContent.length) {
+          continue;
         }
-        await VFS.delete(filePath);
+
+        const hash = await this._legacyArtifactHash(filePath, sourceContent);
+        if (!hash) return 0;
+        const marker = "[LEGACY_ARTIFACT|" + encodeURIComponent(filePath) + "|" + hash + "]";
+        const entry = marker + " " + JSON.stringify(sourceContent);
+        if (entry.length > this.MAX_THOUGHT_CHARS) continue;
+
+        const markerPresent = existingLog.includes(marker);
+        const entryPresent = existingLog.includes(entry);
+        // A prior partial/corrupt record is not proof that the full source was
+        // migrated. Stop rather than deleting the only complete copy.
+        if (markerPresent && !entryPresent) return 0;
+
+        records.push({
+          path: filePath,
+          modified: sourceFile.modified,
+          size: sourceFile.size,
+          content: sourceContent,
+          marker,
+          entry,
+          alreadyRecorded: entryPresent,
+        });
       }
 
-      bus.emit("SYS_LOG", {
-        type: "MEM",
-        msg: `ThoughtLogger: Cleaned up ${migratedCount} legacy thought artifact files into ${this.LOG_PATH}.`,
-      });
+      if (records.length === 0) return 0;
 
-      return migratedCount;
+      const newRecords = records.filter(record => !record.alreadyRecorded);
+      if (newRecords.length > 0 &&
+          (existingLines.length > this.MAX_THOUGHTS ||
+           existingLines.length + newRecords.length > this.MAX_THOUGHTS)) {
+        // Never evict existing thought-log entries merely to force migration.
+        return 0;
+      }
+
+      for (const record of newRecords) {
+        const appended = await this.appendThought(record.entry, "LEGACY_MIGRATION");
+        if (appended !== true) return 0;
+      }
+
+      const destinationContent = await VFS.read(this.LOG_PATH);
+      if (typeof destinationContent !== "string" ||
+          !records.every(record => destinationContent.includes(record.entry))) {
+        return 0;
+      }
+
+      if (typeof VFS.commitPathsToIndexedDB !== "function") return 0;
+      const commit = await VFS.commitPathsToIndexedDB([this.LOG_PATH]);
+      if (commit?.status !== "COMMITTED" ||
+          commit?.storage !== "INDEXEDDB" ||
+          !Array.isArray(commit.paths) ||
+          !commit.paths.includes(this.LOG_PATH)) {
+        return 0;
+      }
+
+      if (typeof VFS.deleteManyIfUnchanged !== "function") return 0;
+      const retirement = await VFS.deleteManyIfUnchanged(records.map(record => ({
+        path: record.path,
+        modified: record.modified,
+        size: record.size,
+        content: record.content,
+      })));
+      const deleted = Array.isArray(retirement?.deleted) ? retirement.deleted : [];
+      const retired = records.filter(record => deleted.includes(record.path)).length;
+
+      if (retired > 0) {
+        bus.emit("SYS_LOG", {
+          type: "MEM",
+          msg: "ThoughtLogger: Durably migrated and retired " + retired +
+            " unchanged legacy thought artifact file(s) into " + this.LOG_PATH + ".",
+        });
+      }
+      return retired;
     } catch (err) {
       console.error("ThoughtLogger legacy cleanup error:", err);
       return 0;
