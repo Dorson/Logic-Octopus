@@ -148,6 +148,9 @@ try {
     const artifactInventory = report.artifactDirectory;
     assert.ok(artifactInventory && artifactInventory.pathPrefix === "/artifacts/",
       "native diagnostic must expose the exact artifact directory inventory");
+    assert.equal(artifactInventory.classificationBasis,
+      "path and filename patterns only; file contents are not inspected",
+      "artifact categories must not imply content verification");
     assert.equal(artifactInventory.fileCount,
       artifactInventory.byKind.reduce((sum, group) => sum + group.fileCount, 0),
       "artifact pattern buckets must account for every artifact-directory path exactly once");
