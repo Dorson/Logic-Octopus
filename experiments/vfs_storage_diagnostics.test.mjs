@@ -357,17 +357,24 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   VFS._mutationSequence = 0;
 
   const handlers = new Map();
+  const declarations = new Map();
   registerLogicTools({
-    _nat(name, handler) {
+    _nat(name, handler, description, argsDef) {
       handlers.set(name, handler);
+      declarations.set(name, { description, argsDef });
     }
   });
 
   const handler = handlers.get("vfs_storage_diagnostics");
   assert.equal(typeof handler, "function");
+  assert.equal(declarations.get("vfs_storage_diagnostics").argsDef[0].name, "recentWindowMs");
+  assert.equal(declarations.get("vfs_storage_diagnostics").argsDef[0].type, "number");
   const encoded = handler();
   assert.equal(typeof encoded, "string");
   const report = JSON.parse(encoded);
+  assert.equal(report.recentMutations.windowMs, 60 * 60 * 1000);
+  const oneMinuteReport = JSON.parse(handler("60000"));
+  assert.equal(oneMinuteReport.recentMutations.windowMs, 60_000);
   assert.equal(report.fileCount, 1);
   assert.equal(report.classes[0].storageClass, "long_term_journal");
   assert.equal(report.recentMutations.sampledEventCount, 0);
@@ -521,4 +528,76 @@ test("near-cap VFS diagnostics report remaining capacity without mutation or fab
   assert.equal(VFS.files, filesBefore);
   assert.equal(VFS._mutationTelemetry, telemetryBefore);
   assert.equal(VFS._totalSize, maxBytes - 1);
+});
+
+
+test("complete mutation samples use the full requested window as the rate denominator", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = [{
+    sequence: 1,
+    at: now - 10_000,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: 0,
+    newSize: 100,
+    deltaSize: 100,
+    success: true,
+  }];
+  VFS._mutationSequence = 1;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.sampledEventCount, 1);
+  assert.equal(report.recentMutations.observedWindowMs, 60_000);
+  assert.equal(report.recentMutations.ringSaturated, false);
+  assert.equal(report.recentMutations.ringMayBeTruncated, false);
+});
+
+test("globally saturated mutation ring can still retain a complete one-minute window", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = Array.from({ length: 512 }, (_, index) => ({
+    sequence: index + 1,
+    at: index < 511 ? now - 120_000 : now - 5_000,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: index,
+    newSize: index + 1,
+    deltaSize: 1,
+    success: true,
+  }));
+  VFS._mutationSequence = 512;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.ringEntryCount, 512);
+  assert.equal(report.recentMutations.ringSaturated, true);
+  assert.equal(report.recentMutations.sampledEventCount, 1);
+  assert.equal(report.recentMutations.ringMayBeTruncated, false);
+  assert.equal(report.recentMutations.observedWindowMs, 60_000);
+});
+
+test("a full ring inside the requested window is explicitly marked truncated", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = Array.from({ length: 512 }, (_, index) => ({
+    sequence: index + 1,
+    at: now - 59_000 + index * 50,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: index,
+    newSize: index + 1,
+    deltaSize: 1,
+    success: true,
+  }));
+  VFS._mutationSequence = 512;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.ringSaturated, true);
+  assert.equal(report.recentMutations.sampledEventCount, 512);
+  assert.equal(report.recentMutations.ringMayBeTruncated, true);
+  assert.ok(report.recentMutations.observedWindowMs < 60_000);
+  assert.ok(report.recentMutations.observedWindowMs > 0);
 });

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
-const DURATION_MS = Math.max(10_000, Math.min(300_000, Number(process.env.VFS_STORAGE_AUDIT_MS || 60_000)));
+const DURATION_MS = Math.max(60_000, Math.min(300_000, Number(process.env.VFS_STORAGE_AUDIT_MS || 60_000)));
+const SAMPLE_WINDOW_MS = 60_000;
 const OUTPUT_PATH = process.env.VFS_STORAGE_AUDIT_OUT || "artifacts/vfs-storage-diagnostics/runtime-report.json";
 const SOURCE_SHA = process.env.VFS_STORAGE_SOURCE_SHA || process.env.GITHUB_SHA || null;
 
@@ -27,15 +28,15 @@ page.on("console", message => {
   if (!/WebSocket|ERR_CONNECTION_REFUSED/i.test(value)) consoleErrors.push(value.slice(0, 1000));
 });
 
-async function captureReadOnlyDiagnostic() {
-  return page.evaluate(() => {
+async function captureReadOnlyDiagnostic(recentWindowMs = SAMPLE_WINDOW_MS) {
+  return page.evaluate(requestedWindowMs => {
     const agent = window.Octopus;
     const tool = agent?.ToolForge?.registry?.get?.("vfs_storage_diagnostics");
     if (!tool || typeof tool.fn !== "function") {
       throw new Error("The native vfs_storage_diagnostics tool is not registered.");
     }
     const read = () => {
-      const encoded = tool.fn();
+      const encoded = tool.fn(String(requestedWindowMs));
       return typeof encoded === "string" ? JSON.parse(encoded) : encoded;
     };
     const first = read();
@@ -51,6 +52,9 @@ async function captureReadOnlyDiagnostic() {
         sampledEventCount: value.recentMutations?.sampledEventCount,
         ringEntryCount: value.recentMutations?.ringEntryCount,
         ringCapacity: value.recentMutations?.ringCapacity,
+        ringSaturated: value.recentMutations?.ringSaturated,
+        ringMayBeTruncated: value.recentMutations?.ringMayBeTruncated,
+        observedWindowMs: value.recentMutations?.observedWindowMs,
         byClass: (value.recentMutations?.byClass || []).map(group => ({
           storageClass: group.storageClass,
           eventCount: group.eventCount,
@@ -76,7 +80,16 @@ async function captureReadOnlyDiagnostic() {
         first.recentMutations?.ringEntryCount === second.recentMutations?.ringEntryCount &&
         first.recentMutations?.sampledEventCount === second.recentMutations?.sampledEventCount,
     };
-  });
+  }, recentWindowMs);
+}
+
+function median(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (sorted.length === 0) return null;
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[middle - 1] + sorted[middle]) / 2
+    : sorted[middle];
 }
 
 let output = {
@@ -84,6 +97,7 @@ let output = {
   sourceSha: SOURCE_SHA,
   url: TARGET_URL,
   requestedObservationMs: DURATION_MS,
+  sampleWindowMs: SAMPLE_WINDOW_MS,
   pageErrors,
   consoleErrors,
 };
@@ -101,18 +115,96 @@ try {
     { timeout: 120_000 },
   );
 
+  const initial = await captureReadOnlyDiagnostic(SAMPLE_WINDOW_MS);
   const startedAt = Date.now();
-  const initial = await captureReadOnlyDiagnostic();
-  await page.waitForTimeout(DURATION_MS);
+  const sampleCount = Math.ceil(DURATION_MS / SAMPLE_WINDOW_MS);
+  const windowSamples = [];
+  let final = initial;
+
+  for (let index = 1; index <= sampleCount; index += 1) {
+    const targetAt = startedAt + index * SAMPLE_WINDOW_MS;
+    const waitMs = targetAt - Date.now();
+    if (waitMs > 0) await page.waitForTimeout(waitMs);
+
+    const capturedAt = Date.now();
+    const snapshot = await captureReadOnlyDiagnostic(SAMPLE_WINDOW_MS);
+    const report = snapshot.report;
+    const projection = report.storageGrowthProjection;
+    assert.ok(projection, "native diagnostic tool must include its read-only storage growth scenarios");
+    assert.equal(report.recentMutations.windowMs, SAMPLE_WINDOW_MS,
+      "the native tool must honor the requested rolling observation window");
+    assert.equal(report.recentMutations.observedWindowMs, SAMPLE_WINDOW_MS,
+      "a complete rolling sample must use the full requested window as its rate denominator");
+    assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true,
+      "VFS tracked-size accounting must reconcile with per-file metadata");
+    assert.equal(snapshot.repeatedCallsReadOnly, true,
+      "repeated diagnostic calls must not mutate VFS state");
+    assert.equal(projection.observation.ringMayBeTruncated, false,
+      "the selected one-minute window must fit inside the bounded mutation ring");
+
+    windowSamples.push({
+      sampleIndex: index,
+      capturedAt: new Date(capturedAt).toISOString(),
+      observedWindowMs: report.recentMutations.observedWindowMs,
+      sampledEventCount: report.recentMutations.sampledEventCount,
+      ringEntryCount: report.recentMutations.ringEntryCount,
+      ringCapacity: report.recentMutations.ringCapacity,
+      ringSaturated: projection.observation.ringSaturated,
+      ringMayBeTruncated: projection.observation.ringMayBeTruncated,
+      aggregateRates: projection.aggregate.rates,
+      classRates: projection.classes.filter(group => group.rates).map(group => ({
+        storageClass: group.storageClass,
+        rates: group.rates,
+        eventCount: group.mutationEventCount,
+        successfulMutationCount: group.successfulMutationCount,
+      })),
+      metadataSizeMatchesTrackedSize: report.capacity.metadataSizeMatchesTrackedSize,
+      repeatedCallsReadOnly: snapshot.repeatedCallsReadOnly,
+    });
+    final = snapshot;
+  }
+
   const finishedAt = Date.now();
-  const final = await captureReadOnlyDiagnostic();
   const growthProjection = final.report.storageGrowthProjection;
-  assert.ok(growthProjection, "native diagnostic tool must include its read-only storage growth scenarios");
   const artifactClass = final.report.classes.find(group => group.storageClass === "durable_epistemic_artifact") || {
     storageClass: "durable_epistemic_artifact",
     fileCount: 0,
     accountedSize: 0,
     observed: false,
+  };
+  const aggregateNetRates = windowSamples
+    .map(sample => sample.aggregateRates?.netBytesPerMinute)
+    .filter(Number.isFinite);
+  const aggregatePositiveRates = windowSamples
+    .map(sample => sample.aggregateRates?.grossPositiveBytesPerMinute)
+    .filter(Number.isFinite);
+  const classNames = [...new Set(windowSamples.flatMap(sample => sample.classRates.map(group => group.storageClass)))].sort();
+  const classMedianNetRates = Object.fromEntries(classNames.map(storageClass => {
+    const rates = windowSamples.flatMap(sample => sample.classRates
+      .filter(group => group.storageClass === storageClass)
+      .map(group => group.rates.netBytesPerMinute));
+    return [storageClass, { medianNetBytesPerMinute: median(rates), windowCount: rates.length }];
+  }));
+  const windowSampleSummary = {
+    cadenceMs: SAMPLE_WINDOW_MS,
+    sampleCount: windowSamples.length,
+    completeWindowCount: windowSamples.filter(sample => !sample.ringMayBeTruncated).length,
+    truncatedWindowCount: windowSamples.filter(sample => sample.ringMayBeTruncated).length,
+    allWindowsComplete: windowSamples.length === sampleCount && windowSamples.every(sample => !sample.ringMayBeTruncated),
+    aggregateNetBytesPerMinute: {
+      median: median(aggregateNetRates),
+      minimum: aggregateNetRates.length ? Math.min(...aggregateNetRates) : null,
+      maximum: aggregateNetRates.length ? Math.max(...aggregateNetRates) : null,
+      sampleCount: aggregateNetRates.length,
+    },
+    aggregateGrossPositiveBytesPerMinute: {
+      median: median(aggregatePositiveRates),
+      minimum: aggregatePositiveRates.length ? Math.min(...aggregatePositiveRates) : null,
+      maximum: aggregatePositiveRates.length ? Math.max(...aggregatePositiveRates) : null,
+      sampleCount: aggregatePositiveRates.length,
+    },
+    classMedianNetBytesPerMinute: classMedianNetRates,
+    interpretation: "successive rolling one-minute windows sampled at one-minute cadence; medians/ranges summarize this test workload and are not statistical confidence intervals or long-term forecasts",
   };
 
   output = {
@@ -135,6 +227,8 @@ try {
       fileCount: final.report.fileCount,
       durableArtifactClass: artifactClass,
     },
+    windowSamples,
+    windowSampleSummary,
     readOnlyDiagnosticChecks: {
       initialRepeatedCallsReadOnly: initial.repeatedCallsReadOnly,
       finalRepeatedCallsReadOnly: final.repeatedCallsReadOnly,
@@ -163,6 +257,8 @@ assert.equal(output.status, "PASS", output.error || "storage diagnostic browser 
 assert.equal(output.readOnlyDiagnosticChecks.initialRepeatedCallsReadOnly, true);
 assert.equal(output.readOnlyDiagnosticChecks.finalRepeatedCallsReadOnly, true);
 assert.equal(output.readOnlyDiagnosticChecks.noDiagnosticWritesInferred, true);
+assert.equal(output.windowSampleSummary.allWindowsComplete, true,
+  "all requested rolling sample windows must be complete within the bounded telemetry ring");
 assert.equal(output.vfsDiagnostics.capacity.metadataSizeMatchesTrackedSize, true,
   "VFS tracked-size accounting must reconcile with per-file metadata");
 assert.equal(pageErrors.length, 0, "no uncaught page errors during storage observation");
@@ -175,16 +271,8 @@ console.log(JSON.stringify({
   fileCount: output.vfsDiagnostics.fileCount,
   totalVfsBytes: output.vfsDiagnostics.capacity.accountedSize,
   durableArtifactClass: output.finalRuntime.durableArtifactClass,
-  mutationEvents: output.vfsDiagnostics.recentMutations.sampledEventCount,
-  growthStatus: output.growthProjection.aggregate.status,
-  aggregateGrowthRates: output.growthProjection.aggregate.rates,
-  aggregateOneMonth: output.growthProjection.aggregate.projections?.oneMonth || null,
-  aggregateOneYear: output.growthProjection.aggregate.projections?.oneYear || null,
-  aggregateTenYears: output.growthProjection.aggregate.projections?.tenYears || null,
-  capacity: output.vfsDiagnostics.capacity,
-  storageClasses: output.vfsDiagnostics.classes,
-  mutationRing: output.vfsDiagnostics.recentMutations,
-  classGrowth: output.growthProjection.classes,
+  windowSampleSummary: output.windowSampleSummary,
+  windowSamples: output.windowSamples,
   pageErrors: pageErrors.length,
   consoleErrors: consoleErrors.length,
 }, null, 2));
