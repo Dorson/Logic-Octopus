@@ -67,6 +67,7 @@ try {
 
     const originalPersistenceClearState = octopus.persistence.clearState.bind(octopus.persistence);
     window.__driveResetGateObservation = null;
+    window.__driveResetPersistenceSnapshot = null;
     octopus.persistence.clearState = async (...args) => {
       const schedulerTasks = octopus.scheduler?.getMetrics?.().tasks || [];
       window.__driveResetGateObservation = {
@@ -76,7 +77,63 @@ try {
         simulatedTickSettled: Boolean(window.__driveResetSimulatedTickSettled),
         simulatedSchedulerTaskSettled: Boolean(window.__driveResetSimulatedSchedulerTaskSettled),
       };
-      return originalPersistenceClearState(...args);
+      const result = await originalPersistenceClearState(...args);
+
+      // Capture the reset contract before AgentCore.clearState() restores the
+      // running worker. Resumed autonomous cognition is allowed to evolve the
+      // operational drive immediately after reset has completed.
+      const postEmotions = octopus.emotions;
+      const postDrives = octopus.drives;
+      const intrinsicGoalAfterClear = postDrives.generateIntrinsicGoal();
+      window.__driveResetPersistenceSnapshot = {
+        resetApplicationPaused: Boolean(window.isPaused),
+        operationalEnergy: octopus.energy,
+        operationalCuriosity: octopus.curiosity,
+        operationalBoredom: octopus.boredom,
+        affective: {
+          curiosity: postEmotions.curiosity,
+          boredom: postEmotions.boredom,
+          stress: postEmotions.stress,
+          coherence: postEmotions.coherence,
+          energy: postEmotions.energy,
+          empathy: postEmotions.empathy,
+          valence: postEmotions.valence,
+          arousal: postEmotions.arousal,
+          dominance: postEmotions.dominance,
+          somaticHistoryLength: postEmotions.somaticHistory.length,
+          somaticState: Array.from(postEmotions.state.b),
+          resetClockRestarted: postEmotions.lastTime > 123,
+        },
+        intrinsic: {
+          drives: { ...postDrives.drives },
+          pid: Object.fromEntries(
+            Object.entries(postDrives.pid).map(([name, value]) => [name, { ...value }]),
+          ),
+          historyLength: postDrives.history.length,
+          lastDriveLog: postDrives._lastDriveLog ?? null,
+          noStaleGoal: intrinsicGoalAfterClear === null,
+        },
+        references: {
+          emotionalModel: postEmotions === references.emotionalModel,
+          emotionalState: postEmotions.state === references.emotionalState,
+          somaticHistory: postEmotions.somaticHistory === references.somaticHistory,
+          emotionalMap: postEmotions.EMOTION_MAP === references.emotionalMap,
+          driveEngine: postDrives === references.driveEngine,
+          intrinsicDrives: postDrives.drives === references.intrinsicDrives,
+          intrinsicPid: postDrives.pid === references.intrinsicPid,
+          intrinsicPidEntries: Object.fromEntries(
+            Object.entries(references.intrinsicPidEntries).map(([name, item]) => [
+              name,
+              postDrives.pid[name] === item,
+            ]),
+          ),
+          intrinsicHistory: postDrives.history === references.intrinsicHistory,
+          setPoints: postDrives.setPoints === references.setPoints,
+          decayRates: postDrives.decayRates === references.decayRates,
+          pidGains: postDrives.pidGains === references.pidGains,
+        },
+      };
+      return result;
     };
 
     // Corrupt every dynamic reset domain to make a stale-state pass impossible.
@@ -133,36 +190,12 @@ try {
       window.__driveResetUiCalls += 1;
       try {
         const result = await originalClearState(...args);
-        const postEmotions = octopus.emotions;
-        const postDrives = octopus.drives;
-        const intrinsicGoalAfterClear = postDrives.generateIntrinsicGoal();
+        const resetSnapshot = window.__driveResetPersistenceSnapshot;
+        if (!resetSnapshot) {
+          throw new Error("Persistence reset snapshot was not captured before worker resume.");
+        }
         window.__driveResetUiReport = {
-          operationalEnergy: octopus.energy,
-          operationalCuriosity: octopus.curiosity,
-          operationalBoredom: octopus.boredom,
-          affective: {
-            curiosity: postEmotions.curiosity,
-            boredom: postEmotions.boredom,
-            stress: postEmotions.stress,
-            coherence: postEmotions.coherence,
-            energy: postEmotions.energy,
-            empathy: postEmotions.empathy,
-            valence: postEmotions.valence,
-            arousal: postEmotions.arousal,
-            dominance: postEmotions.dominance,
-            somaticHistoryLength: postEmotions.somaticHistory.length,
-            somaticState: Array.from(postEmotions.state.b),
-            resetClockRestarted: postEmotions.lastTime > 123,
-          },
-          intrinsic: {
-            drives: { ...postDrives.drives },
-            pid: Object.fromEntries(
-              Object.entries(postDrives.pid).map(([name, value]) => [name, { ...value }]),
-            ),
-            historyLength: postDrives.history.length,
-            lastDriveLog: postDrives._lastDriveLog ?? null,
-            noStaleGoal: intrinsicGoalAfterClear === null,
-          },
+          ...resetSnapshot,
           runtimeGate: {
             wasPausedBeforeClear,
             applicationPausedAfterClear: Boolean(window.isPaused),
@@ -172,25 +205,6 @@ try {
             resumeObservedApplicationPaused,
             ...window.__driveResetGateObservation,
           },
-          references: {
-            emotionalModel: postEmotions === references.emotionalModel,
-            emotionalState: postEmotions.state === references.emotionalState,
-            somaticHistory: postEmotions.somaticHistory === references.somaticHistory,
-            emotionalMap: postEmotions.EMOTION_MAP === references.emotionalMap,
-            driveEngine: postDrives === references.driveEngine,
-            intrinsicDrives: postDrives.drives === references.intrinsicDrives,
-            intrinsicPid: postDrives.pid === references.intrinsicPid,
-            intrinsicPidEntries: Object.fromEntries(
-              Object.entries(references.intrinsicPidEntries).map(([name, item]) => [
-                name,
-                postDrives.pid[name] === item,
-              ]),
-            ),
-            intrinsicHistory: postDrives.history === references.intrinsicHistory,
-            setPoints: postDrives.setPoints === references.setPoints,
-            decayRates: postDrives.decayRates === references.decayRates,
-            pidGains: postDrives.pidGains === references.pidGains,
-          },
         };
         return result;
       } catch (error) {
@@ -198,7 +212,6 @@ try {
         throw error;
       }
     };
-  });
 
   // Exercise the real sidebar route and BackupView handler.
   await page.locator('.sb-item[data-view="view-backup"]').click();
@@ -301,6 +314,7 @@ try {
   const runtimeGatePassed =
     runtimeGate.wasPausedBeforeClear === false &&
     runtimeGate.applicationPaused === true &&
+    runtimeGate.resetApplicationPaused === true &&
     runtimeGate.tickInProgressAtWipeStart === false &&
     runtimeGate.schedulerTaskInFlightAtWipeStart === false &&
     runtimeGate.simulatedTickSettled === true &&
