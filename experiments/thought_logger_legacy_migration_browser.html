@@ -399,7 +399,7 @@
         }
       });
 
-      await test("FIFO capacity boundary accepts exactly 950 plus 50 and refuses 951 plus 50", async () => {
+      await test("FIFO capacity boundary accepts exactly 950 plus 50 and migrates only 49 when 951 plus 50 leaves one source over capacity", async () => {
         const paths = BATCH_PATHS.slice(0, 50);
         const contents = paths.map((path, index) => "Capacity boundary source " + index + " " + "c".repeat(80));
         for (let index = 0; index < paths.length; index++) {
@@ -441,14 +441,27 @@
         const overflowSeed = await VFS.commitPathsToIndexedDB([...paths, LOG_PATH]);
         assert(overflowSeed?.status === "COMMITTED", "overflow fixture must be durable");
 
-        const rejected = await ThoughtLogger.cleanupLegacyArtifacts();
-        assert(rejected === 0, "951 plus 50 must be refused rather than evicting older thoughts");
-        assert((await VFS.read(LOG_PATH)) === overflowLog, "overflow must leave the log byte-for-byte unchanged");
-        assert(paths.every(path => VFS.files.has(path)), "overflow must retain all source files");
-        for (const path of paths) {
-          const source = await VFS_IDB.readCommittedFromIndexedDB(path);
-          assert(typeof source?.content === "string", "overflow source must remain durable");
-        }
+        const partial = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(partial === 49, "951 existing entries leave exactly 49 slots for a bounded partial migration");
+        await VFS.save();
+        const partialLog = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
+        assert(partialLog.content.split("\\n").filter(Boolean).length === ThoughtLogger.MAX_THOUGHTS,
+          "partial migration must fill, but never exceed, the 1,000-entry log");
+        assert(overflowLines.every(line => partialLog.content.includes(line)),
+          "all 951 pre-existing entries must survive");
+        assert(markerCount(partialLog.content) === 49, "only the 49 available source records should be migrated");
+        const remainingPaths = paths.filter(path => VFS.files.has(path));
+        assert(remainingPaths.length === 1, "exactly one source should remain after the 49-slot migration");
+        const remaining = await VFS_IDB.readCommittedFromIndexedDB(remainingPaths[0]);
+        assert(typeof remaining?.content === "string", "the unfit source must remain durable");
+
+        const blocked = await ThoughtLogger.cleanupLegacyArtifacts();
+        assert(blocked === 0, "a full thought log must refuse the remaining unrecorded source");
+        assert((await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH)).content === partialLog.content,
+          "a blocked pass must leave the committed log unchanged");
+        assert(VFS.files.has(remainingPaths[0]), "the remaining source must not be deleted");
+        assert(typeof (await VFS_IDB.readCommittedFromIndexedDB(remainingPaths[0]))?.content === "string",
+          "the remaining source must still be durable");
       });
     } catch (error) {
       failures.push({ name: "browser harness", message: error?.stack || error?.message || String(error) });
