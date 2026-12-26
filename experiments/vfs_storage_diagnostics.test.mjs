@@ -639,6 +639,8 @@ test("artifact directory inventory reports real path-pattern counts and bytes wi
   const report = VFS.getStorageDiagnostics({ topFiles: 3 });
   const inventory = report.artifactDirectory;
   assert.ok(inventory, "diagnostics expose a dedicated /artifacts/ directory inventory");
+  assert.equal(inventory.classificationBasis,
+    "path and filename patterns only; file contents are not inspected");
 
   const expectedFiles = files.filter(file => file.path.startsWith("/artifacts/"));
   assert.equal(inventory.fileCount, expectedFiles.length);
@@ -655,12 +657,12 @@ test("artifact directory inventory reports real path-pattern counts and bytes wi
   assert.equal(inventory.newestFile.modified, 130);
 
   const kinds = new Map(inventory.byKind.map(group => [group.kind, group]));
-  assert.equal(kinds.get("catalogue_index").fileCount, 1);
-  assert.equal(kinds.get("verified_json").fileCount, 1);
-  assert.equal(kinds.get("legacy_markdown").fileCount, 1);
-  assert.equal(kinds.get("legacy_thought_text").fileCount, 1);
+  assert.equal(kinds.get("index_json").fileCount, 1);
+  assert.equal(kinds.get("epistemic_brief_json").fileCount, 1);
+  assert.equal(kinds.get("epistemic_brief_markdown").fileCount, 1);
+  assert.equal(kinds.get("thought_text").fileCount, 1);
   assert.equal(kinds.get("other").fileCount, 1);
-  assert.equal(kinds.get("legacy_thought_text").accountedSize, "legacy thought".length);
+  assert.equal(kinds.get("thought_text").accountedSize, "legacy thought".length);
   assert.equal(inventory.largestFiles.length, 3);
   assert.ok(inventory.largestFiles.every(file => file.path.startsWith("/artifacts/")));
   assert.ok(inventory.largestFiles[0].accountedSize >= inventory.largestFiles[1].accountedSize);
