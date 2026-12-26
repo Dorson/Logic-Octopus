@@ -254,6 +254,11 @@ try {
     assert.equal(report.artifactDirectory.accountedSize,
       report.artifactDirectory.byKind.reduce((sum, group) => sum + group.accountedSize, 0));
     assert.equal(report.recentMutations.windowMs, WINDOW_MS);
+    assert.equal(report.recentMutations.observedWindowMs,
+      report.recentMutations.sampledEventCount > 0 ? WINDOW_MS : 0,
+      "complete nonempty one-minute rate samples must use the requested window");
+    assert.equal(report.storageGrowthProjection?.observation?.ringMayBeTruncated, false,
+      "the requested one-minute sample must fit in the bounded mutation ring");
     assert.ok(report.recentMutations.byPath.length <= 25);
     assert.equal(report.recentMutations.omittedPathCount,
       report.recentMutations.pathCount - report.recentMutations.byPath.length);
@@ -267,6 +272,7 @@ try {
       ringCapacity: report.recentMutations.ringCapacity,
       ringSaturated: report.recentMutations.ringSaturated,
       ringMayBeTruncated: report.recentMutations.ringMayBeTruncated,
+      repeatedCallsReadOnly: snapshot.repeatedCallsReadOnly,
       aggregateRates: report.storageGrowthProjection?.aggregate?.rates ?? null,
       classRates: (report.storageGrowthProjection?.classes ?? [])
         .filter(group => group.rates)
@@ -308,7 +314,7 @@ try {
       historicalRecallCache: final.report.historicalRecallCache,
     },
     windowSamples,
-    diagnosticsReadOnly: windowSamples.every(() => final.repeatedCallsReadOnly),
+    diagnosticsReadOnly: windowSamples.every(sample => sample.repeatedCallsReadOnly),
     pageErrors,
     consoleErrors,
     interpretation: "Fixture inventory and post-reload persistence are direct test evidence. The 5-minute runtime rates reflect this isolated synthetic profile plus normal CI app activity; they are not measurements of a user's browser profile or a production workload.",
@@ -326,6 +332,9 @@ try {
 assert.equal(output.status, "PASS", output.error || "aged VFS profile diagnostics failed");
 assert.equal(output.persistenceAfterReload.indexedDbMetadataRestored, true);
 assert.equal(output.persistenceAfterReload.legacyThoughtFileCount, output.fixture.legacyThoughtFileCount);
+assert.equal(output.diagnosticsReadOnly, true, "all paired read-only diagnostic samples must remain stable");
+assert.equal(output.windowSamples.every(sample => !sample.ringMayBeTruncated), true,
+  "every selected sample must fit within the telemetry ring");
 assert.equal(pageErrors.length, 0, "no uncaught page errors during the audit");
 assert.equal(consoleErrors.length, 0, "no browser console errors during the audit");
 
