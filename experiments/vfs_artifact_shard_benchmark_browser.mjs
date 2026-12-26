@@ -341,7 +341,7 @@ try {
         strictCommitMs: layout.strictCommitMs,
         reads: {
           coldSingleLookupMs,
-          coldFullArchiveHydrationMs,
+          coldFullArchiveHydrationMs: coldFullHydrationMs,
           warmInMemoryMapLookup: stats(warmLatencies),
         },
         singleRecordUpdates: {
