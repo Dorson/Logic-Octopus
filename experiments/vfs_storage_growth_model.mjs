@@ -103,7 +103,8 @@ export function projectVfsStorageGrowth(report) {
   aggregateGroup.netDeltaSize = aggregateGroup.positiveDeltaSize - aggregateGroup.negativeDeltaSize;
 
   const aggregateStatus = sampleStatus(aggregateGroup, observedWindowMs);
-  const aggregateRates = aggregateStatus.includes("SAMPLE") || aggregateStatus === "LIMITED_ONE_TO_FIVE_MINUTE_SAMPLE" || aggregateStatus === "VERY_SHORT_OBSERVATION_WINDOW"
+  const hasAggregateObservation = aggregateGroup.succeeded > 0 && observedWindowMs > 0;
+  const aggregateRates = hasAggregateObservation
     ? mutationRates(aggregateGroup, observedWindowMs)
     : null;
   const aggregate = {
