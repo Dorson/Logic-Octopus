@@ -12,6 +12,7 @@ import { MathEngine, CompassionEngine } from "../src/engine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
 import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
+import { AgentCore } from "../src/agent/AgentCore.js";
 
 function instrumentDriveWrites(agent) {
   const events = [];
@@ -408,4 +409,59 @@ test("CognitionWorkerBridge.waitForIdle drains active ticks and late scheduler w
     bridge.waitForIdle(10, 2),
     /Timed out waiting for cognitive work to settle/,
   );
+});
+
+
+test("AgentCore.clearState restores the prior pause state and skips persistence when the cognitive drain times out", async t => {
+  const priorWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const fakeWindow = { isPaused: false };
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: fakeWindow,
+  });
+  t.after(() => {
+    if (priorWindowDescriptor) {
+      Object.defineProperty(globalThis, "window", priorWindowDescriptor);
+    } else {
+      delete globalThis.window;
+    }
+  });
+
+  for (const wasPaused of [false, true]) {
+    await t.test(wasPaused ? "preserves an already-paused application" : "restores a previously-running application", async () => {
+      fakeWindow.isPaused = wasPaused;
+      const calls = [];
+      const agent = Object.create(AgentCore.prototype);
+      agent.workerBridge = {
+        pause() {
+          calls.push(["pause", fakeWindow.isPaused]);
+        },
+        async waitForIdle() {
+          calls.push(["waitForIdle", fakeWindow.isPaused]);
+          throw new Error("simulated cognitive drain timeout");
+        },
+        resume() {
+          calls.push(["resume", fakeWindow.isPaused]);
+        },
+      };
+      agent.persistence = {
+        clearState() {
+          calls.push(["persistence.clearState"]);
+          return true;
+        },
+      };
+
+      await assert.rejects(agent.clearState(), /simulated cognitive drain timeout/);
+      assert.equal(fakeWindow.isPaused, wasPaused, "the previous application pause gate must be restored");
+      assert.deepEqual(
+        calls,
+        wasPaused
+          ? [["pause", true], ["waitForIdle", true]]
+          : [["pause", true], ["waitForIdle", true], ["resume", false]],
+        "persistence must not be cleared after a failed drain, and worker resume must follow the restored gate",
+      );
+    });
+  }
 });
