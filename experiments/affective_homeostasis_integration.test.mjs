@@ -143,3 +143,52 @@ test("each completed inquiry advances homeostasis once without treating unverifi
     selector.destroy();
   }
 });
+
+
+test("a ledger-authenticated active user task wakes restorative quiescence", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.mode = "RESTORATIVE_QUIESCENCE";
+  engine.metabolicEnergy = 12;
+  engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+
+  const goal = {
+    id: "trusted-user-goal",
+    desc: "Complete the requested user task",
+    isExplicitUserTask: true,
+    suspended: false,
+    sdr: { b: new Uint32Array(8) },
+  };
+  const goals = [goal];
+  const agent = {
+    homeostasisEngine: engine,
+    userTaskLedger: {
+      sweep() {},
+      getTaskProvenanceForGoal(candidate, currentGoals) {
+        assert.equal(currentGoals, goals);
+        return candidate === goal ? { taskId: "ticket-1", taskIds: ["ticket-1"] } : { taskId: null, taskIds: [] };
+      },
+    },
+    metaprocess: {
+      goalManager: {
+        goals,
+        getCurrentGoal() { return goal; },
+      },
+    },
+  };
+  const selector = new AutonomousThoughtSelector(agent);
+  let modeAtCandidateGeneration = null;
+  selector.gatherCandidateInquiries = () => {
+    modeAtCandidateGeneration = engine.mode;
+    return [];
+  };
+
+  try {
+    selector.selectNextInquiry();
+    assert.equal(modeAtCandidateGeneration, "ACTIVE_EXPLORATION",
+      "a verified, live user task should explicitly wake the restorative engine before candidate generation");
+    assert.equal(engine.metabolicEnergy, 100);
+    assert.equal(engine.restorativeQuiescenceUntil, null);
+  } finally {
+    selector.destroy();
+  }
+});
