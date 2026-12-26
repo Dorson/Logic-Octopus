@@ -312,3 +312,31 @@ test("legacy cleanup migrates large source directories in bounded resumable batc
       "every source path must have a durable migration marker");
   }
 });
+
+
+test("legacy cleanup can retire an already-recorded source when the FIFO log is full", async t => {
+  const path = "/artifacts/thought_1009.txt";
+  const content = "This exact source was committed during an earlier interrupted retirement.";
+  const hash = await ThoughtLogger._legacyArtifactHash(path, content);
+  const marker = "[LEGACY_ARTIFACT|" + encodeURIComponent(path) + "|" + hash + "]";
+  const entry = marker + " " + JSON.stringify(content);
+  const lines = Array.from({ length: ThoughtLogger.MAX_THOUGHTS - 1 }, (_, index) => "preserved-" + index);
+  lines.push("[2026-12-26T00:00:00.000Z] [LEGACY_MIGRATION] " + entry);
+  const initialLog = lines.join("\n") + "\n";
+  const io = installHarness(t, {
+    sources: [path],
+    contents: { [path]: content },
+    initialLog,
+  });
+
+  const retired = await ThoughtLogger.cleanupLegacyArtifacts();
+
+  assert.equal(retired, 1,
+    "a fully committed destination marker may retire its unchanged source without additional FIFO slots");
+  assert.equal(io.files.has(path), false);
+  assert.equal(io.files.get(ThoughtLogger.LOG_PATH).content, initialLog,
+    "no new destination line is needed when the exact record is already present");
+  assert.equal(io.calls.writes, 0,
+    "full-capacity retry must not rewrite or evict the existing thought log");
+  assert.deepEqual(io.calls.commitPaths, [[ThoughtLogger.LOG_PATH]]);
+});
