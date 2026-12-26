@@ -1,0 +1,62 @@
+name: Affective homeostasis full deterministic validation
+
+on:
+  push:
+    branches:
+      - test/affective-homeostasis-quiescence-20261227
+    paths:
+      - "src/cognition/AffectiveHomeostasisEngine.js"
+      - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/engine/FocusedThoughtChainEngine.js"
+      - "src/engine/ReasoningEngine.js"
+      - "experiments/affective_homeostasis_integration.test.mjs"
+      - ".github/workflows/affective-homeostasis-full-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affective-homeostasis-full-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  full-deterministic-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout exact candidate commit
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Run new homeostasis and quiescence contracts
+        timeout-minutes: 3
+        run: node --test --test-timeout=20000 --test-force-exit experiments/affective_homeostasis_integration.test.mjs
+
+      - name: Run all deterministic regression tests sequentially
+        timeout-minutes: 15
+        run: npm run test:unit
+
+      - name: Run all deterministic logic benchmarks
+        timeout-minutes: 8
+        run: npm run test:logic-benchmarks
+
+      - name: Audit the source-branch GitHub Pages contract
+        timeout-minutes: 2
+        run: npm run audit:pages
+
+      - name: Type-check candidate
+        timeout-minutes: 4
+        run: npm run lint
+
+      - name: Build and audit production bundle
+        timeout-minutes: 5
+        run: npm run build
