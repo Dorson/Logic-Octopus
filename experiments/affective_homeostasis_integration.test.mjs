@@ -192,3 +192,33 @@ test("a ledger-authenticated active user task wakes restorative quiescence", () 
     selector.destroy();
   }
 });
+
+
+test("only an explicit trusted wake may advance homeostasis during a restorative interval", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.mode = "RESTORATIVE_QUIESCENCE";
+  engine.metabolicEnergy = 12;
+  engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+
+  const held = engine.stepCycle({
+    informationGain: 0,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+  assert.equal(held.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(held.stepCount, 0,
+    "untrusted background work must not bypass or consume the restorative interval");
+  assert.equal(held.metabolicEnergy, 12);
+
+  const woken = engine.stepCycle({
+    informationGain: 0,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+    trustedWake: true,
+  });
+  assert.equal(woken.mode, "ACTIVE_EXPLORATION");
+  assert.equal(woken.stepCount, 1,
+    "the explicitly trusted task is accounted as the first post-wake work cycle");
+  assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
+    "the wake restores energy before charging for the trusted task");
+});
