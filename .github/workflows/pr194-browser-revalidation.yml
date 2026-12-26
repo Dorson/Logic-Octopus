@@ -1,0 +1,76 @@
+name: PR 194 VFS diagnostic browser revalidation
+
+on:
+  push:
+    branches:
+      - "test/pr194-browser-revalidation-20261226"
+    paths:
+      - "experiments/vfs_storage_diagnostics_browser.mjs"
+      - ".github/workflows/pr194-browser-revalidation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr194-browser-revalidation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vfs-diagnostic-browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout isolated PR-head test branch
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium and system dependencies
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Build exact PR candidate
+        timeout-minutes: 8
+        run: npm run build
+      - name: Start exact candidate production preview
+        timeout-minutes: 3
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > pr194-preview.log 2>&1 &
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            try {
+              if ((await fetch("http://127.0.0.1:4173/")).ok) {
+                console.log("Candidate preview reachable.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for candidate preview.");
+          NODE
+      - name: Run PR 194 read-only diagnostic in real Chromium
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          VFS_STORAGE_AUDIT_MS: "60000"
+          VFS_STORAGE_AUDIT_OUT: artifacts/pr194/vfs-storage-diagnostics/runtime-report.json
+          VFS_STORAGE_SOURCE_SHA: ${{ github.sha }}
+        run: node experiments/vfs_storage_diagnostics_browser.mjs
+      - name: Upload browser report and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr194-browser-revalidation-evidence
+          path: |
+            artifacts/pr194/
+            pr194-preview.log
+          if-no-files-found: warn
+          retention-days: 14
