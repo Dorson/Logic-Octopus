@@ -193,7 +193,42 @@ async function runBuild(label, url) {
     }
 
     const unitRecall = await sendTurn(turns[2], "unit-recall");
-    const subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+
+    await page.waitForFunction(
+      () => window.Octopus?.actionStream?._isExecutingStream === false,
+      null,
+      { timeout: 30_000 },
+    );
+    const subjectPauseState = await page.evaluate(() => ({
+      hadOwnValue: Object.prototype.hasOwnProperty.call(window, "isPaused"),
+      value: window.isPaused,
+    }));
+    await page.evaluate(() => { window.isPaused = true; });
+
+    let subjectUnitRecall;
+    let subjectRecallIndexDiagnostics;
+    try {
+      subjectUnitRecall = await sendTurn(turns[3], "subject-unit-recall");
+      subjectRecallIndexDiagnostics = await page.evaluate(() => {
+        const agent = window.Octopus;
+        const metrics = agent?.knowledge?._reverseSubjectIndexMetrics;
+        const graph = agent?.graph;
+        return {
+          metrics: metrics ? { ...metrics } : null,
+          graphNodeCount: graph?.nodes?.size ?? null,
+          relationVersion: graph?.relationVersion ?? null,
+          cachedIndexAvailable: graph?._reverseTypedRelationIndexCache?.available === true,
+          cachedIndexRelationVersion: graph?._reverseTypedRelationIndexCache?.relationVersion ?? null,
+          cachedIndexCurrent:
+            graph?._reverseTypedRelationIndexCache?.relationVersion === graph?.relationVersion,
+        };
+      });
+    } finally {
+      await page.evaluate(state => {
+        if (state.hadOwnValue) window.isPaused = state.value;
+        else delete window.isPaused;
+      }, subjectPauseState);
+    }
 
     const locationAcknowledgement = await sendTurn(turns[4], "location-assertion");
     const positiveLocation = await sendTurn(turns[5], "positive-location-where");
@@ -211,6 +246,7 @@ async function runBuild(label, url) {
         unitOnlyWhere,
         unitRecall,
         subjectUnitRecall,
+        subjectRecallIndexDiagnostics,
         locationAcknowledgement,
         positiveLocation,
         resolvedPronoun,
@@ -243,6 +279,17 @@ const assertions = {
   candidateFiltersSubjectRecallByTheRequestedTypedUnit:
     /obsidian anemometer/i.test(candidate.results.subjectUnitRecall) &&
     /knots/i.test(candidate.results.subjectUnitRecall),
+  indexedSubjectRecallMatchesTheBaselineReply:
+    candidate.results.subjectUnitRecall === baseline.results.subjectUnitRecall,
+  candidateUsesTheReverseIndexForSubjectRecall:
+    candidate.results.subjectRecallIndexDiagnostics.metrics?.lastMode === "reverse-index" &&
+    candidate.results.subjectRecallIndexDiagnostics.cachedIndexAvailable === true &&
+    candidate.results.subjectRecallIndexDiagnostics.cachedIndexCurrent === true,
+  candidateIndexNarrowsTheLiveSourceScan:
+    Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastCandidateSubjectCount) &&
+    Number.isFinite(candidate.results.subjectRecallIndexDiagnostics.metrics?.lastSourceNodeCount) &&
+    candidate.results.subjectRecallIndexDiagnostics.metrics.lastCandidateSubjectCount <
+      candidate.results.subjectRecallIndexDiagnostics.metrics.lastSourceNodeCount,
   candidateAnswersWhereWithAnExplicitPhysicalLocation:
     /engine room/i.test(candidate.results.positiveLocation),
   candidateResolvesPronounToTheOriginalSubject:

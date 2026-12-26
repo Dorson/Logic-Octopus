@@ -8,6 +8,11 @@ import { HierarchicalBinder } from "../HierarchicalBinder.js";
 import { KnowledgeAbstraction } from "./KnowledgeAbstraction.js";
 import { bus } from "../bus.js";
 import { BitwiseAttention } from "../memory/BitwiseAttention.js";
+import {
+  buildReverseTypedRelationIndex,
+  getReverseSubjectCandidateIds,
+  isReverseTypedRelationIndexCurrent,
+} from "../memory/ReverseTypedRelationIndex.js";
 import { semanticSpace } from "../core/SemanticSpace.js";
 import { NumeralArithmeticCognition } from "../intel/NumeralArithmeticCognition.js";
 import {
@@ -67,6 +72,110 @@ export class KnowledgeManager {
     };
     this._scopedResolutions = new Map();
     this._handledConflictKeys = new Set();
+    this._reverseSubjectIndexMetrics = {
+      queryCount: 0,
+      rebuildCount: 0,
+      cacheHitCount: 0,
+      fallbackCount: 0,
+      lastMode: "uninitialized",
+      lastBuildDurationMs: 0,
+      lastQueryDurationMs: 0,
+      lastSourceNodeCount: 0,
+      lastScannedEdgeCount: 0,
+      lastIndexedEntryCount: 0,
+      lastCandidateSubjectCount: 0,
+    };
+  }
+
+  _buildReverseSubjectIndex(graph) {
+    return buildReverseTypedRelationIndex(graph);
+  }
+
+  _getReverseSubjectCandidateIds(candidateVerbs, objectCandidates) {
+    const graph = this.agent?.graph;
+    const metrics = this._reverseSubjectIndexMetrics || (this._reverseSubjectIndexMetrics = {
+      queryCount: 0,
+      rebuildCount: 0,
+      cacheHitCount: 0,
+      fallbackCount: 0,
+      lastMode: "uninitialized",
+      lastBuildDurationMs: 0,
+      lastQueryDurationMs: 0,
+      lastSourceNodeCount: 0,
+      lastScannedEdgeCount: 0,
+      lastIndexedEntryCount: 0,
+      lastCandidateSubjectCount: 0,
+    });
+    const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+    metrics.queryCount++;
+
+    if (!graph?.nodes) {
+      metrics.fallbackCount++;
+      metrics.lastMode = "full-scan-no-graph";
+      metrics.lastCandidateSubjectCount = graph?.nodes?.size || 0;
+      metrics.lastQueryDurationMs = 0;
+      return null;
+    }
+
+    let index = graph._reverseTypedRelationIndexCache || null;
+    if (!isReverseTypedRelationIndexCurrent(index, graph)) {
+      try {
+        index = this._buildReverseSubjectIndex(graph);
+        graph._reverseTypedRelationIndexCache = index;
+        metrics.rebuildCount++;
+        metrics.lastBuildDurationMs = Number(index?.buildDurationMs || 0);
+        metrics.lastSourceNodeCount = Number(index?.sourceNodeCount || graph.nodes.size);
+        metrics.lastScannedEdgeCount = Number(index?.scannedEdges || 0);
+        metrics.lastIndexedEntryCount = Number(index?.indexedEntries || 0);
+      } catch (_) {
+        graph._reverseTypedRelationIndexCache = null;
+        metrics.fallbackCount++;
+        metrics.lastMode = "full-scan-index-build-error";
+        metrics.lastCandidateSubjectCount = graph.nodes.size;
+        metrics.lastQueryDurationMs = Math.max(
+          0,
+          (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt,
+        );
+        return null;
+      }
+    } else {
+      metrics.cacheHitCount++;
+    }
+
+    if (!index?.available) {
+      metrics.fallbackCount++;
+      metrics.lastMode = `full-scan-${index?.reason || "index-unavailable"}`;
+      metrics.lastCandidateSubjectCount = graph.nodes.size;
+      metrics.lastQueryDurationMs = Math.max(
+        0,
+        (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt,
+      );
+      return null;
+    }
+
+    const candidateIds = getReverseSubjectCandidateIds(
+      index,
+      candidateVerbs,
+      objectCandidates,
+    );
+    if (candidateIds === null) {
+      metrics.fallbackCount++;
+      metrics.lastMode = "full-scan-candidate-lookup-unavailable";
+      metrics.lastCandidateSubjectCount = graph.nodes.size;
+      metrics.lastQueryDurationMs = Math.max(
+        0,
+        (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt,
+      );
+      return null;
+    }
+
+    metrics.lastMode = "reverse-index";
+    metrics.lastCandidateSubjectCount = candidateIds.size;
+    metrics.lastQueryDurationMs = Math.max(
+      0,
+      (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt,
+    );
+    return candidateIds;
   }
 
   clusterKnowledge() {
@@ -1654,7 +1763,17 @@ export class KnowledgeManager {
       const positiveMatches = [];
       const negativeMatches = [];
 
-      for (const node of graph.nodes.values()) {
+      // Keep the exact full scan as the fallback if the bounded relation index
+      // is stale, unavailable, or exceeds its build budget.
+      const candidateSubjectIds = this._getReverseSubjectCandidateIds(
+        candidateVerbs,
+        objectCandidates,
+      );
+      const subjectNodes = candidateSubjectIds === null
+        ? graph.nodes.values()
+        : Array.from(candidateSubjectIds, id => graph.nodes.get(id)).filter(Boolean);
+
+      for (const node of subjectNodes) {
         if (!node || !node.lbl) continue;
         const subj = normalize(node.lbl);
         if (

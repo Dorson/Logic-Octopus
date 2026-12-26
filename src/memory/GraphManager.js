@@ -40,6 +40,8 @@ export class GraphManager {
     // Dedicated generation for labels and outgoing relation topology. A future
     // derived reverse index can use this separately from scalar-state changes.
     this.relationVersion = 0;
+    // Lazily rebuilt by KnowledgeManager when relationVersion changes.
+    this._reverseTypedRelationIndexCache = null;
     this.lshBuckets = (bitIntel && bitIntel.lsh) ? bitIntel.lsh : new LSHIndex(8, 8);
     this.edgeBloom = new Uint32Array(2048);
     this._levelStatsCache = null;
@@ -578,8 +580,12 @@ export class GraphManager {
   }
 
   clearNodes() {
-    if (this.nodes.size === 0) return false;
+    if (this.nodes.size === 0) {
+      this._reverseTypedRelationIndexCache = null;
+      return false;
+    }
     this.nodes.clear();
+    this._reverseTypedRelationIndexCache = null;
     this.version++;
     this.relationVersion++;
     return true;
