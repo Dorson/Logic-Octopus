@@ -340,3 +340,29 @@ test("legacy cleanup can retire an already-recorded source when the FIFO log is 
     "full-capacity retry must not rewrite or evict the existing thought log");
   assert.deepEqual(io.calls.commitPaths, [[ThoughtLogger.LOG_PATH]]);
 });
+
+
+test("legacy cleanup retains a record when its timestamped destination line would exceed the per-entry limit", async t => {
+  const path = "/artifacts/thought_1010.txt";
+  const markerOnlyContent = "A";
+  const hash = await ThoughtLogger._legacyArtifactHash(path, markerOnlyContent);
+  const marker = "[LEGACY_ARTIFACT|" + encodeURIComponent(path) + "|" + hash + "]";
+  const sourceLength = ThoughtLogger.MAX_THOUGHT_CHARS - marker.length - 3;
+  const content = "A".repeat(sourceLength);
+  const exactEntry = marker + " " + JSON.stringify(content);
+  const finalLine = "[2026-12-26T21:00:00.000Z] [LEGACY_MIGRATION] " + exactEntry;
+  assert.equal(exactEntry.length, ThoughtLogger.MAX_THOUGHT_CHARS,
+    "fixture must fit the old marker+JSON-only check exactly");
+  assert.ok(finalLine.length > ThoughtLogger.MAX_THOUGHT_CHARS,
+    "the timestamp/source prefix makes the actual destination line oversized");
+
+  const io = installHarness(t, { sources: [path], contents: { [path]: content } });
+  const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
+
+  assert.equal(migrated, 0,
+    "migration must refuse a record whose actual timestamped thought-log line exceeds the entry limit");
+  assert.equal(io.files.has(path), true, "oversized destination record must retain its source");
+  assert.equal(io.files.has(ThoughtLogger.LOG_PATH), false,
+    "no invalid oversized thought-log line should be written");
+  assert.deepEqual(io.calls.unsafeDeletes, []);
+});
