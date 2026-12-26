@@ -1,0 +1,148 @@
+name: Post-merge PR191 validation
+
+on:
+  push:
+    branches:
+      - test/post-merge-pr191-validation-20261226
+    paths:
+      - ".github/workflows/post-merge-pr191-validation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: post-merge-pr191-validation
+  cancel-in-progress: false
+
+jobs:
+  post-merge-validation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - name: Checkout exact post-merge validation tree
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Assert validation branch is based on the exact PR191 merge commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          PARENT_SHA="$(git rev-parse HEAD^)"
+          EXPECTED_PARENT="76f7690f40a9ab4a7c87f767958ac5040049ef4c"
+          echo "Validation commit: $HEAD_SHA"
+          echo "Expected integration parent: $EXPECTED_PARENT"
+          echo "Actual parent: $PARENT_SHA"
+          [[ "$PARENT_SHA" == "$EXPECTED_PARENT" ]]
+          git diff --exit-code "$EXPECTED_PARENT" HEAD -- \
+            src experiments public index.html package.json package-lock.json vite.config.ts server.ts
+          echo "Application, experiment and benchmark sources are byte-identical to the merged PR191 tree."
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install exact locked dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+
+      - name: Run complete deterministic regression suite
+        timeout-minutes: 15
+        run: npm run test:unit
+
+      - name: Run deterministic logic benchmark suite
+        timeout-minutes: 15
+        run: npm run test:logic-benchmarks
+
+      - name: Audit GitHub Pages static contract
+        timeout-minutes: 2
+        run: npm run audit:pages
+
+      - name: Type-check exact post-merge tree
+        timeout-minutes: 5
+        run: npm run lint
+
+      - name: Build and audit production bundle
+        timeout-minutes: 6
+        run: npm run build
+
+      - name: Run reflection admission regression
+        timeout-minutes: 2
+        run: npm run test:reflection-admission
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Run real IndexedDB VFS lifecycle browser tests
+        timeout-minutes: 5
+        run: npm run test:vfs-commit:browser
+
+      - name: Start isolated production preview
+        timeout-minutes: 3
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > post-merge-preview.log 2>&1 &
+          echo $! > post-merge-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("Exact post-merge production build is serving locally.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for isolated post-merge production preview.");
+          NODE
+
+      - name: Run real dialogue and cognitive-output browser regression
+        timeout-minutes: 15
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: 76f7690f40a9ab4a7c87f767958ac5040049ef4c
+          COGNITIVE_OBSERVER_HARNESS_SHA: 76f7690f40a9ab4a7c87f767958ac5040049ef4c
+          COGNITIVE_TRIAL_ID: post-merge-pr191-dialogue
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "60000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/post-merge/live-cognitive-output.json
+        run: npm run test:live-cognitive-output
+
+      - name: Run causal-abduction safeguards in Chromium
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: 76f7690f40a9ab4a7c87f767958ac5040049ef4c
+          ABDUCTIVE_BROWSER_REPORT_OUT: artifacts/post-merge/abductive-confounder.json
+        run: node experiments/abductive_confounder_browser.mjs
+
+      - name: Run read-only multi-channel cognitive feed audit
+        timeout-minutes: 8
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: 76f7690f40a9ab4a7c87f767958ac5040049ef4c
+          COGNITIVE_TRIAL_ID: post-merge-pr191-feed
+          COGNITIVE_FEED_AUDIT_MS: "60000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/post-merge/cognitive-feed-audit.json
+        run: node experiments/production_cognitive_feed_audit.mjs
+
+      - name: Upload post-merge reports and logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: post-merge-pr191-validation
+          path: |
+            artifacts/post-merge/
+            post-merge-preview.log
+            dist/
+          if-no-files-found: warn
+          retention-days: 14
