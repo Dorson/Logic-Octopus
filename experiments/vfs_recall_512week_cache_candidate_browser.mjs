@@ -58,6 +58,34 @@ function stats(values) {
   };
 }
 
+async function captureRetainedJsHeap(cdpSession) {
+  const samples = [];
+  for (let index = 0; index < 3; index += 1) {
+    await cdpSession.send("HeapProfiler.collectGarbage");
+    const usage = await cdpSession.send("Runtime.getHeapUsage");
+    assert.ok(Number.isFinite(usage.usedSize), "Chromium must report used JavaScript heap size");
+    samples.push({
+      usedSizeBytes: usage.usedSize,
+      totalSizeBytes: usage.totalSize,
+      embedderHeapUsedBytes: usage.embedderHeapUsedSize,
+      backingStorageBytes: usage.backingStorageSize,
+    });
+  }
+  const medianOf = key => {
+    const values = samples.map(sample => sample[key]).filter(Number.isFinite).sort((a, b) => a - b);
+    return values.length ? values[Math.floor(values.length / 2)] : null;
+  };
+  return {
+    method: "Chromium CDP HeapProfiler.collectGarbage + Runtime.getHeapUsage",
+    sampleCount: samples.length,
+    samples,
+    medianUsedSizeBytes: medianOf("usedSizeBytes"),
+    medianTotalSizeBytes: medianOf("totalSizeBytes"),
+    medianEmbedderHeapUsedBytes: medianOf("embedderHeapUsedBytes"),
+    medianBackingStorageBytes: medianOf("backingStorageBytes"),
+  };
+}
+
 let output = {
   status: "FAIL",
   sourceSha: SOURCE_SHA,
@@ -162,6 +190,10 @@ try {
     bridge?.pause?.();
     if (typeof bridge?.waitForIdle === "function") await bridge.waitForIdle(30_000, 10);
   });
+
+  const heapCdpSession = await context.newCDPSession(page);
+  await heapCdpSession.send("HeapProfiler.enable");
+  const heapBeforeRecall = await captureRetainedJsHeap(heapCdpSession);
 
   const measured = await page.evaluate(async ({ weeklyPaths, corpusSizes, warmRepeats, query }) => {
     const { VFS } = await import("/src/vfs.js");
@@ -272,6 +304,18 @@ try {
     query: COMMON_QUERY,
   });
 
+  // Measure retained page-isolate heap after the final 512-week cohort is warm.
+  // Three forced-GC samples reduce noise from transient benchmark allocations.
+  const heapAfterRecall = await captureRetainedJsHeap(heapCdpSession);
+  await heapCdpSession.detach();
+  const heapMeasurement = {
+    beforeRecall: heapBeforeRecall,
+    afterFullCorpusWarm: heapAfterRecall,
+    retainedJsHeapDeltaBytes:
+      heapAfterRecall.medianUsedSizeBytes - heapBeforeRecall.medianUsedSizeBytes,
+    note: "This is total retained JavaScript heap for the page isolate after explicit GC, not a direct allocation trace of MemoryRecallIndex alone. The same seed, reload, cohort sequence and browser procedure are used in baseline and candidate runs.",
+  };
+
   // Verify instrumentation and cache pressure empirically, not by source-only
   // assumptions: at 64 weekly files the 4,096-chunk cap is reached; larger
   // corpora should continue rereading and re-encoding uncached files on warm recall.
@@ -311,7 +355,8 @@ try {
       allWritesStrictlyCommitted: true,
     },
     cohorts: measured.cohorts,
-    interpretation: "This benchmark calls the real registered bit_recall_memory tool against synthetic weekly archive files in an isolated persistent browser profile. A query encode is subtracted from the encoder counter; archive reads/encodes are counted separately. VFS file contents and metadata persist across app reload; MemoryRecallIndex is process-local and therefore starts cold after reload. Results describe the current bounded-cache implementation and a controlled workload, not user archive content or a production latency forecast.",
+    heapMeasurement,
+    interpretation: "This benchmark calls the real registered bit_recall_memory tool against synthetic weekly archive files in an isolated persistent browser profile. A query encode is subtracted from the encoder counter; archive reads/encodes are counted separately. VFS file contents and metadata persist across app reload; MemoryRecallIndex is process-local and therefore starts cold after reload. The retained-heap measurement uses Chromium CDP explicit garbage collection and Runtime.getHeapUsage before recall and after all cohorts are warm; it measures the whole page isolate, not only the cache. Results describe the current bounded-cache implementation and a controlled workload, not user archive content or a production latency forecast.",
     pageErrors,
     consoleErrors,
   };
@@ -334,6 +379,7 @@ console.log("[VFS historical recall pressure] report saved:", OUTPUT_PATH);
 console.log(JSON.stringify({
   sourceSha: SOURCE_SHA,
   baseline: output.baseline,
+  heapMeasurement: output.heapMeasurement,
   cohorts: output.cohorts.map(cohort => ({
     weeklyArchiveFileCount: cohort.weeklyArchiveFileCount,
     logicalChunkCount: cohort.logicalChunkCount,
