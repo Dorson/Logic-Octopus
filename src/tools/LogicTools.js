@@ -60,7 +60,7 @@ export function registerLogicTools(forge) {
         : null;
       return JSON.stringify(report, null, 2);
     },
-    "Read-only report of VFS-accounted storage by lifecycle class, a bounded /artifacts/ directory inventory (path-pattern counts, sizes and ages), bounded largest-file views, and recent mutation rates grouped by class and exact path. Includes caveated 1-month/1-year/10-year linear growth scenarios. Accepts an optional recentWindowMs argument (60,000 to 86,400,000 ms; default 3,600,000) to scope the rolling mutation sample. A saturated ring is only marked truncated when the requested window itself contains the full ring. Reads VFS metadata only; does not read file contents, write files or delete memories. Sizes use VFS accounting units, not browser quota bytes.",
+    "Read-only report of VFS-accounted storage by lifecycle class, a bounded /artifacts/ directory inventory (path-pattern counts, sizes and ages; contents are not inspected), bounded largest-file views, and recent mutation rates grouped by class and exact path. Includes caveated 1-month/1-year/10-year linear growth scenarios. Accepts an optional recentWindowMs argument (60,000 to 86,400,000 ms; default 3,600,000) to scope the rolling mutation sample. A saturated ring is only marked truncated when the requested window itself contains the full ring. Reads VFS metadata only; does not read file contents, write files or delete memories. Sizes use VFS accounting units, not browser quota bytes.",
     [
       { name: "recentWindowMs", type: "number", required: false, desc: "Rolling mutation sampling window in milliseconds (60,000 to 86,400,000; defaults to 3,600,000)." },
     ],
