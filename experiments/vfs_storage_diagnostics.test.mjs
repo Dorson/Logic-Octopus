@@ -414,3 +414,48 @@ test("storage diagnostics expose accounting mismatch instead of hiding stale tot
   assert.equal(report.capacity.metadataSizeMatchesTrackedSize, false);
   assert.equal(report.capacity.remainingSize, report.capacity.maxSize - 5);
 });
+
+test("durable epistemic artifact paths have their own storage class in reports and mutation telemetry", t => {
+  snapshotVfs(t);
+  const index = metadata("/artifacts/index.json", "[]", 120);
+  const recordContent = JSON.stringify({ id: "sample", evidenceValidated: true });
+  const record = metadata("/artifacts/epistemic_brief_sample.json", recordContent, 130);
+  const lookalike = metadata("/artifacts-neighbor/epistemic_brief_neighbor.json", "external", 140);
+  VFS.files = new Map([
+    [index.path, index],
+    [record.path, record],
+    [lookalike.path, lookalike]
+  ]);
+  VFS._totalSize = index.size + record.size + lookalike.size;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  VFS._recordMutation("write", index.path, 0, index.size, true);
+  VFS._recordMutation("write", record.path, 0, record.size, true);
+  VFS._recordMutation("write", lookalike.path, 0, lookalike.size, true);
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const totalBefore = VFS._totalSize;
+  const report = VFS.getStorageDiagnostics();
+  const groups = new Map(report.classes.map(group => [group.storageClass, group]));
+  const artifactClass = groups.get("durable_epistemic_artifact");
+
+  assert.ok(artifactClass, "the /artifacts/ directory must not fall through to user_or_unclassified");
+  assert.equal(artifactClass.fileCount, 2, "index and verified JSON records share the durable artifact class");
+  assert.equal(artifactClass.accountedSize, index.size + record.size);
+  assert.equal(artifactClass.oldestModified, 120);
+  assert.equal(artifactClass.newestModified, 130);
+
+  const unclassified = groups.get("user_or_unclassified");
+  assert.equal(unclassified.fileCount, 1, "prefix lookalikes outside /artifacts/ remain separately unclassified");
+
+  const mutationGroups = new Map(report.recentMutations.byClass.map(group => [group.storageClass, group]));
+  assert.equal(mutationGroups.get("durable_epistemic_artifact").eventCount, 2);
+  assert.equal(mutationGroups.get("durable_epistemic_artifact").succeeded, 2);
+  assert.equal(mutationGroups.get("user_or_unclassified").eventCount, 1);
+
+  assert.equal(VFS.files, filesBefore, "the diagnostic must preserve the metadata map identity");
+  assert.equal(VFS._mutationTelemetry, telemetryBefore, "the diagnostic must not add its own mutation event");
+  assert.equal(VFS._totalSize, totalBefore, "the diagnostic must not change VFS accounting");
+});

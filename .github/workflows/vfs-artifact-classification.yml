@@ -1,0 +1,92 @@
+name: VFS artifact classification isolated verification
+
+on:
+  push:
+    branches:
+      - "test/vfs-artifact-classification-20261226"
+    paths:
+      - "src/vfs.js"
+      - "experiments/vfs_storage_diagnostics.test.mjs"
+      - "experiments/vfs_storage_diagnostics_browser.mjs"
+      - "experiments/vfs_storage_growth_model.mjs"
+      - "experiments/vfs_storage_growth_model.test.mjs"
+      - ".github/workflows/vfs-artifact-classification.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vfs-artifact-classification-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  storage-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout isolated test branch
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+      - name: Run focused VFS storage diagnostics and growth-model tests
+        timeout-minutes: 3
+        run: node --test --test-timeout=20000 --test-force-exit experiments/vfs_storage_diagnostics.test.mjs experiments/vfs_storage_growth_model.test.mjs
+      - name: Run complete deterministic unit suite
+        timeout-minutes: 15
+        run: npm run test:unit
+      - name: Run all deterministic logic benchmark groups
+        timeout-minutes: 15
+        run: npm run test:logic-benchmarks
+      - name: Run Pages audit, type check and production build
+        timeout-minutes: 8
+        run: |
+          npm run audit:pages
+          npm run lint
+          npm run build
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+      - name: Start exact candidate production preview
+        timeout-minutes: 3
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > vfs-storage-preview.log 2>&1 &
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            try {
+              if ((await fetch("http://127.0.0.1:4173/")).ok) {
+                console.log("Candidate production preview is reachable.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for candidate production preview.");
+          NODE
+      - name: Capture read-only VFS storage diagnostics from initialized runtime
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          VFS_STORAGE_AUDIT_MS: "60000"
+          VFS_STORAGE_AUDIT_OUT: artifacts/vfs-storage-diagnostics/runtime-report.json
+          VFS_STORAGE_SOURCE_SHA: \${{ github.sha }}
+        run: node experiments/vfs_storage_diagnostics_browser.mjs
+      - name: Upload VFS storage measurements and reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vfs-storage-diagnostics-evidence
+          path: |
+            artifacts/vfs-storage-diagnostics/
+            vfs-storage-preview.log
+          if-no-files-found: warn
+          retention-days: 14
