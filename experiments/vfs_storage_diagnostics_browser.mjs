@@ -47,7 +47,6 @@ async function captureReadOnlyDiagnostic() {
       largestFiles: value.largestFiles,
       episodicBacklog: value.episodicBacklog,
       contentCache: value.contentCache,
-      storageGrowthProjection: value.storageGrowthProjection,
       mutationRing: {
         sampledEventCount: value.recentMutations?.sampledEventCount,
         ringEntryCount: value.recentMutations?.ringEntryCount,
