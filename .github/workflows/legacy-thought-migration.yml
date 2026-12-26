@@ -1,0 +1,30 @@
+name: Legacy thought migration test-first reproduction
+
+on:
+  push:
+    branches:
+      - "test/legacy-thought-migration-20261226"
+    paths:
+      - "experiments/thought_logger_legacy_migration.test.mjs"
+      - ".github/workflows/legacy-thought-migration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: legacy-thought-migration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-migration-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Run legacy migration safety tests against unchanged production code
+        run: node --test --test-timeout=20000 --test-force-exit experiments/thought_logger_legacy_migration.test.mjs
