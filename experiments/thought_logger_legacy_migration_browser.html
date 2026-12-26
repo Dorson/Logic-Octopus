@@ -16,6 +16,10 @@
     const failures = [];
     const completed = [];
     const pageErrors = [];
+    window.addEventListener("error", event => pageErrors.push(String(event.message || "window error")));
+    window.addEventListener("unhandledrejection", event =>
+      pageErrors.push(String(event.reason?.stack || event.reason?.message || event.reason))
+    );
     let assertions = 0;
     const LOG_PATH = ThoughtLogger.LOG_PATH;
     const SOURCE_PATHS = Array.from({ length: 8 }, (_, index) =>
@@ -59,6 +63,9 @@
       cancelScheduledSave();
       await VFS.save();
       cancelScheduledSave();
+      // The test profile is disposable. Clear only the reserved test paths,
+      // including a record left behind if an earlier test aborted mid-retirement.
+      for (const path of [...SOURCE_PATHS, LOG_PATH]) await VFS_IDB.delete(path);
       for (const path of [...SOURCE_PATHS, LOG_PATH]) {
         const persisted = await VFS_IDB.readCommittedFromIndexedDB(path);
         assert(persisted === null, "test cleanup left durable state at " + path);
@@ -135,15 +142,18 @@
         const content = "A destination transaction failure must not discard this legacy thought.";
         const path = await seedSource(2, content);
         const originalCommit = VFS.commitPathsToIndexedDB;
+        const originalConsoleError = console.error;
         VFS.commitPathsToIndexedDB = async paths => {
           if (paths.includes(LOG_PATH)) throw new Error("synthetic strict destination commit failure");
           return originalCommit.call(VFS, paths);
         };
+        console.error = () => {};
         let first;
         try {
           first = await ThoughtLogger.cleanupLegacyArtifacts();
         } finally {
           VFS.commitPathsToIndexedDB = originalCommit;
+          console.error = originalConsoleError;
         }
         assert(first === 0, "failed destination commit must retire no sources");
         assert(VFS.files.has(path), "source remains after failed destination commit");
