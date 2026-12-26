@@ -1755,11 +1755,25 @@ export class FocusedThoughtChainEngine {
       const inquirySignatureSDR = SDR.simHash(premiseText);
       try {
         this.agent.thoughtSelector.recordInquiryOutcome(
-          { seed: premiseText, type: options.inquiryType || "FRONTIER_EXPLORATION", sdr: inquirySignatureSDR },
+          {
+            seed: premiseText,
+            type: options.inquiryType || "FRONTIER_EXPLORATION",
+            expectedEvidenceGain: Number.isFinite(options.expectedEvidenceGain)
+              ? options.expectedEvidenceGain
+              : Number.isFinite(options.inputParams?.expectedEvidenceGain)
+                ? options.inputParams.expectedEvidenceGain
+                : 0.30,
+            sdr: inquirySignatureSDR,
+          },
           {
             verificationStatus,
             internalProgressScore,
             evidenceValidation,
+            trustedUserTask: options.trustedUserTask === true,
+            stepComplexity: Math.max(0.1, Math.min(1,
+              (revisionResult.revisedSteps.length / 8) * 0.7 +
+              (branchDecisions.length / 6) * 0.3
+            )),
             dialecticTriads: options.dialecticTriads || [],
             coreUpdatesApplied: {
               logicCore: logicUpdated,
