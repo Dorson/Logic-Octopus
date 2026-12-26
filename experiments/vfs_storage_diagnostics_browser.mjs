@@ -46,6 +46,7 @@ async function captureReadOnlyDiagnostic(recentWindowMs = SAMPLE_WINDOW_MS) {
       capacity: value.capacity,
       classes: value.classes,
       largestFiles: value.largestFiles,
+      artifactDirectory: value.artifactDirectory,
       episodicBacklog: value.episodicBacklog,
       contentCache: value.contentCache,
       mutationRing: {
@@ -54,6 +55,8 @@ async function captureReadOnlyDiagnostic(recentWindowMs = SAMPLE_WINDOW_MS) {
         ringCapacity: value.recentMutations?.ringCapacity,
         ringSaturated: value.recentMutations?.ringSaturated,
         ringMayBeTruncated: value.recentMutations?.ringMayBeTruncated,
+        pathCount: value.recentMutations?.pathCount,
+        omittedPathCount: value.recentMutations?.omittedPathCount,
         byClass: (value.recentMutations?.byClass || []).map(group => ({
           storageClass: group.storageClass,
           eventCount: group.eventCount,
@@ -62,6 +65,18 @@ async function captureReadOnlyDiagnostic(recentWindowMs = SAMPLE_WINDOW_MS) {
           negativeDeltaSize: group.negativeDeltaSize,
           netDeltaSize: group.netDeltaSize,
           operations: group.operations,
+        })),
+        byPath: (value.recentMutations?.byPath || []).map(group => ({
+          path: group.path,
+          storageClass: group.storageClass,
+          eventCount: group.eventCount,
+          succeeded: group.succeeded,
+          rejectedOrStale: group.rejectedOrStale,
+          positiveDeltaSize: group.positiveDeltaSize,
+          negativeDeltaSize: group.negativeDeltaSize,
+          netDeltaSize: group.netDeltaSize,
+          operations: group.operations,
+          lastMutationAt: group.lastMutationAt,
         })),
       },
     });
@@ -130,6 +145,27 @@ try {
     const report = snapshot.report;
     const projection = report.storageGrowthProjection;
     assert.ok(projection, "native diagnostic tool must include its read-only storage growth scenarios");
+    const artifactInventory = report.artifactDirectory;
+    assert.ok(artifactInventory && artifactInventory.pathPrefix === "/artifacts/",
+      "native diagnostic must expose the exact artifact directory inventory");
+    assert.equal(artifactInventory.fileCount,
+      artifactInventory.byKind.reduce((sum, group) => sum + group.fileCount, 0),
+      "artifact pattern buckets must account for every artifact-directory path exactly once");
+    assert.equal(artifactInventory.accountedSize,
+      artifactInventory.byKind.reduce((sum, group) => sum + group.accountedSize, 0),
+      "artifact pattern buckets must reconcile with the directory's accounted size");
+    assert.ok(artifactInventory.largestFiles.length <= 25,
+      "artifact path details must remain bounded");
+    assert.ok(artifactInventory.largestFiles.every(file => file.path.startsWith("/artifacts/")),
+      "artifact inventory must not include prefix-lookalike directories");
+    const mutationPaths = report.recentMutations;
+    assert.ok(Array.isArray(mutationPaths.byPath),
+      "native diagnostic must expose recent per-path mutation attribution");
+    assert.ok(mutationPaths.pathCount >= mutationPaths.byPath.length);
+    assert.ok(mutationPaths.byPath.length <= 25,
+      "per-path mutation detail must remain bounded");
+    assert.equal(mutationPaths.omittedPathCount, mutationPaths.pathCount - mutationPaths.byPath.length,
+      "omitted path count must reconcile exactly with the bounded view");
     assert.equal(report.recentMutations.windowMs, SAMPLE_WINDOW_MS,
       "the native tool must honor the requested rolling observation window");
     assert.equal(
