@@ -1,0 +1,54 @@
+name: Post-merge production VFS diagnostics observation
+
+on:
+  push:
+    branches:
+      - "test/postmerge-vfs-diagnostics-20261226"
+    paths:
+      - ".github/workflows/postmerge-vfs-diagnostics.yml"
+      - "experiments/vfs_storage_diagnostics_browser.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postmerge-vfs-diagnostics-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  production-vfs-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout the merged production source
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium and system dependencies
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Observe the deployed production app for five minutes
+        timeout-minutes: 8
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+          VFS_STORAGE_AUDIT_MS: "300000"
+          VFS_STORAGE_AUDIT_OUT: artifacts/postmerge-vfs-diagnostics/production-report.json
+          VFS_STORAGE_SOURCE_SHA: b7d29d29ada0018427ba42a60eae04f33b5afeb8
+        run: node experiments/vfs_storage_diagnostics_browser.mjs
+      - name: Upload read-only VFS diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: postmerge-production-vfs-diagnostics
+          path: artifacts/postmerge-vfs-diagnostics/
+          if-no-files-found: warn
+          retention-days: 14
