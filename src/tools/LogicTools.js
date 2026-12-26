@@ -1,4 +1,5 @@
 import { VFS } from "../vfs.js";
+import { projectVfsStorageGrowth } from "../vfs_storage_growth.js";
 import { UI } from "../UI.js";
 import { Sys, RNG, Bitwise } from "../utils.js";
 import { BitIntel } from "../BitIntel.js";
@@ -33,12 +34,13 @@ export function registerLogicTools(forge) {
         return "VFS storage diagnostics are unavailable.";
       }
       const report = VFS.getStorageDiagnostics();
+      report.storageGrowthProjection = projectVfsStorageGrowth(report);
       report.historicalRecallCache = typeof memoryRecallIndex?.getStats === "function"
         ? memoryRecallIndex.getStats()
         : null;
       return JSON.stringify(report, null, 2);
     },
-    "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog and bounded recent mutation rates. It reads VFS metadata only and does not read file contents, write files or delete memories. Size units follow the VFS accounting model, not browser quota usage.",
+    "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog, bounded recent mutation rates and explicitly caveated 1-month/1-year/10-year linear growth scenarios. Growth scenarios are not statistical forecasts and flag truncated/single-event samples. It reads VFS metadata only and does not read file contents, write files or delete memories. Size units follow the VFS accounting model, not browser quota usage.",
     [],
     null,
     null,
