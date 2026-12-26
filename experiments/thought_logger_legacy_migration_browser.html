@@ -445,7 +445,7 @@
         assert(partial === 49, "951 existing entries leave exactly 49 slots for a bounded partial migration");
         await VFS.save();
         const partialLog = await VFS_IDB.readCommittedFromIndexedDB(LOG_PATH);
-        assert(partialLog.content.split("\\n").filter(Boolean).length === ThoughtLogger.MAX_THOUGHTS,
+        assert(partialLog.content.split("\n").filter(Boolean).length === ThoughtLogger.MAX_THOUGHTS,
           "partial migration must fill, but never exceed, the 1,000-entry log");
         assert(overflowLines.every(line => partialLog.content.includes(line)),
           "all 951 pre-existing entries must survive");
