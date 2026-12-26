@@ -1,0 +1,87 @@
+name: Historical recall retained JavaScript heap — baseline
+
+on:
+  push:
+    branches:
+      - test/vfs-recall-heap-baseline-20261227
+    paths:
+      - "experiments/vfs_recall_heap_comparison_browser.mjs"
+      - ".github/workflows/vfs-recall-heap-baseline.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vfs-recall-heap-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recall-heap-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact unchanged main baseline
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Run focused recall contracts
+        timeout-minutes: 3
+        run: |
+          node --test --test-timeout=20000 --test-force-exit experiments/memory_recall_index.test.mjs experiments/memory_recall_runtime.test.mjs
+          node experiments/memory_recall_index_logic_bench.mjs
+
+      - name: Type-check and production build
+        timeout-minutes: 5
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated local Vite application
+        run: |
+          nohup env NODE_ENV=development HOST=127.0.0.1 PORT=4173 DISABLE_HMR=true npm run dev > /tmp/logic-octopus-vfs-recall-heap-baseline-server.log 2>&1 &
+          echo $! > /tmp/logic-octopus-vfs-recall-heap-baseline-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              echo "Local Vite application is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/logic-octopus-vfs-recall-heap-baseline-server.log
+          exit 1
+
+      - name: Measure retained JavaScript heap at 512 weekly files
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          VFS_RECALL_SOURCE_SHA: b7d29d29ada0018427ba42a60eae04f33b5afeb8
+          VFS_RECALL_PROFILE_DIR: /tmp/logic-octopus-vfs-recall-heap-baseline
+        run: node experiments/vfs_recall_heap_comparison_browser.mjs
+
+      - name: Upload retained-heap baseline report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vfs-recall-heap-baseline-${{ github.sha }}
+          path: |
+            artifacts/vfs-historical-recall-pressure/report.json
+            /tmp/logic-octopus-vfs-recall-heap-baseline-server.log
+          if-no-files-found: warn
+          retention-days: 30
