@@ -1901,6 +1901,24 @@ test("CognitionManager EXPLORE_AUTONOMIC applies its public-only pre-pulse befor
     );
     assert.equal(selected[0].curiosityDrive, 0.8);
     SDR.release(selected[0].sdr);
+
+    assert.deepEqual(
+      {
+        operationalEnergy: agent.energy,
+        affectiveCuriosity: emotions.curiosity,
+        affectiveBoredom: emotions.boredom,
+        somaticBoredomWord: emotions.state.b[4],
+        operationalAffectiveCuriosityRemainDistinct: agent.curiosity !== emotions.curiosity,
+      },
+      {
+        operationalEnergy: 1.0,
+        affectiveCuriosity: 0.6,
+        affectiveBoredom: 0,
+        somaticBoredomWord: 0,
+        operationalAffectiveCuriosityRemainDistinct: true,
+      },
+      "complete clearState reset must restore energy and affective defaults without aliasing drive domains",
+    );
   } finally {
     selector.destroy();
     emotions.destroy();
@@ -2520,13 +2538,6 @@ test("PersistenceManager clearState resets cognitive state and preserves the ope
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
-    assert.equal(agent.energy, 1.0, "clearState restores operational energy to its AgentCore default");
-    assert.equal(emotions.curiosity, 0.6, "clearState resets affective-model curiosity to its default");
-    assert.equal(emotions.boredom, 0, "clearState resets affective-model boredom to its default");
-    assert.notEqual(agent.curiosity, emotions.curiosity,
-      "the operational and affective curiosity domains remain independent");
-    assert.equal(emotions.state.b[4], 0,
-      "the encoded somatic boredom word must not retain pre-wipe affect");
     assert.equal(agent.coherence, 0.5);
     assert.equal(agent.entropy, 0);
     assert.equal(agent.generation, 1);
