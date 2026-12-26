@@ -1771,7 +1771,7 @@ export class FocusedThoughtChainEngine {
             evidenceValidation,
             trustedUserTask: options.trustedUserTask === true,
             stepComplexity: Math.max(0.1, Math.min(1,
-              (revisionResult.revisedSteps.length / 8) * 0.7 +
+              (revisedSteps.length / 8) * 0.7 +
               (branchDecisions.length / 6) * 0.3
             )),
             dialecticTriads: options.dialecticTriads || [],
