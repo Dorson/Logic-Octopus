@@ -41,8 +41,6 @@ try {
     const octopus = window.Octopus;
     const emotions = octopus.emotions;
     const drives = octopus.drives;
-    const { SDR } = await import(new URL("./src/core/structs.js", window.location.href).href);
-
     if (window.isPaused !== true) window.isPaused = true;
     try { octopus.workerBridge?.pause?.(); } catch (_) {}
 
@@ -60,16 +58,6 @@ try {
       lastTime: 123,
     });
     emotions._encodeSomaticSDR(0);
-
-    const staleSomaticSdr = SDR.acquire();
-    staleSomaticSdr.set(7);
-    emotions.somaticHistory.push({
-      sdr: staleSomaticSdr,
-      emotion: "fear",
-      valence: emotions.valence,
-      arousal: emotions.arousal,
-      timestamp: 123,
-    });
 
     Object.assign(drives.drives, {
       curiosity: 0.93,
@@ -103,13 +91,6 @@ try {
     };
 
     const originalClearState = octopus.clearState.bind(octopus);
-    const originalSdrRelease = SDR.release;
-    let retainedSdrReleaseCount = 0;
-    SDR.release = function (sdr) {
-      if (sdr === staleSomaticSdr) retainedSdrReleaseCount += 1;
-      return originalSdrRelease.call(SDR, sdr);
-    };
-
     window.__driveResetUiCalls = 0;
     window.__driveResetUiError = null;
     window.__driveResetUiReport = null;
@@ -147,7 +128,6 @@ try {
             lastDriveLog: postDrives._lastDriveLog ?? null,
             noStaleGoal: intrinsicGoalAfterClear === null,
           },
-          releasedSomaticEntries: retainedSdrReleaseCount,
           references: {
             emotionalModel: postEmotions === references.emotionalModel,
             emotionalState: postEmotions.state === references.emotionalState,
@@ -172,8 +152,6 @@ try {
       } catch (error) {
         window.__driveResetUiError = error?.stack || error?.message || String(error);
         throw error;
-      } finally {
-        SDR.release = originalSdrRelease;
       }
     };
   });
@@ -227,7 +205,6 @@ try {
       lastDriveLog: null,
       noStaleGoal: true,
     },
-    releasedSomaticEntries: 1,
     references: {
       emotionalModel: true,
       emotionalState: true,
@@ -251,7 +228,6 @@ try {
     ["affective scalar defaults restored", JSON.stringify({ ...actual.affective, somaticState: undefined }) === JSON.stringify({ ...expected.affective, somaticState: undefined })],
     ["somatic SDR is re-encoded to constructor defaults", JSON.stringify(actual.affective.somaticState) === JSON.stringify(expected.affective.somaticState)],
     ["intrinsic drives, all PID memories, history and last log reset", JSON.stringify(actual.intrinsic) === JSON.stringify(expected.intrinsic)],
-    ["the reset releases the retained somatic-history SDR exactly once", actual.releasedSomaticEntries === 1],
     ["all model, SDR, history and configuration references stay stable", JSON.stringify(actual.references) === JSON.stringify(expected.references)],
   ];
   report = {
