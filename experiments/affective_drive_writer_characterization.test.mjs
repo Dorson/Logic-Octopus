@@ -1902,23 +1902,6 @@ test("CognitionManager EXPLORE_AUTONOMIC applies its public-only pre-pulse befor
     assert.equal(selected[0].curiosityDrive, 0.8);
     SDR.release(selected[0].sdr);
 
-    assert.deepEqual(
-      {
-        operationalEnergy: agent.energy,
-        affectiveCuriosity: emotions.curiosity,
-        affectiveBoredom: emotions.boredom,
-        somaticBoredomWord: emotions.state.b[4],
-        operationalAffectiveCuriosityRemainDistinct: agent.curiosity !== emotions.curiosity,
-      },
-      {
-        operationalEnergy: 1.0,
-        affectiveCuriosity: 0.6,
-        affectiveBoredom: 0,
-        somaticBoredomWord: 0,
-        operationalAffectiveCuriosityRemainDistinct: true,
-      },
-      "complete clearState reset must restore energy and affective defaults without aliasing drive domains",
-    );
   } finally {
     selector.destroy();
     emotions.destroy();
@@ -2557,6 +2540,24 @@ test("PersistenceManager clearState resets cognitive state and preserves the ope
     );
     assert.equal(selected[0].curiosityDrive, 0.8);
     SDR.release(selected[0].sdr);
+
+    assert.deepEqual(
+      {
+        operationalEnergy: agent.energy,
+        affectiveCuriosity: emotions.curiosity,
+        affectiveBoredom: emotions.boredom,
+        somaticBoredomWord: emotions.state.b[4],
+        operationalAffectiveCuriosityRemainDistinct: agent.curiosity !== emotions.curiosity,
+      },
+      {
+        operationalEnergy: 1.0,
+        affectiveCuriosity: 0.6,
+        affectiveBoredom: 0,
+        somaticBoredomWord: 0,
+        operationalAffectiveCuriosityRemainDistinct: true,
+      },
+      "complete clearState reset must restore energy and affective defaults without aliasing drive domains",
+    );
   } finally {
     BitIntel.clear = original.bitIntelClear;
     ToolForge.init = original.toolForgeInit;
