@@ -1933,8 +1933,21 @@ export class AgentCore {
   importState(file) {
     return this.persistence.importState(file);
   }
-  clearState() {
-    return this.persistence.clearState();
+  async clearState() {
+    const hasWindow = typeof window !== "undefined";
+    const wasPaused = hasWindow && Boolean(window.isPaused);
+    const bridge = this.workerBridge;
+
+    // Stop new work before waiting for a tick that may already be running.
+    if (hasWindow) window.isPaused = true;
+    try {
+      bridge?.pause?.();
+      await bridge?.waitForIdle?.();
+      return await this.persistence.clearState();
+    } finally {
+      if (hasWindow) window.isPaused = wasPaused;
+      if (!wasPaused) bridge?.resume?.();
+    }
   }
 
   cycle() {

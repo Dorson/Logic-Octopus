@@ -618,6 +618,24 @@ export class CognitionWorkerBridge {
     }
   }
 
+  /**
+   * Wait until an in-flight cognitive tick and its scheduler orchestration settle.
+   * Call pause() and set the application pause gate before waiting, so queued
+   * worker pulses cannot start another cognitive cycle during the drain.
+   */
+  async waitForIdle(timeoutMs = 65_000, pollIntervalMs = 10) {
+    const timeout = Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : 65_000;
+    const pollInterval = Number.isFinite(pollIntervalMs) ? Math.max(1, pollIntervalMs) : 10;
+    const deadline = Date.now() + timeout;
+
+    while (this._isTickInProgress) {
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for cognitive tick to settle after ${timeout}ms.`);
+      }
+      await new Promise(resolve => setTimeout(resolve, pollInterval));
+    }
+  }
+
   resume() {
     if (this.worker && (this.activeTier === IsolationTier.BLOB_WORKER || this.activeTier === IsolationTier.DATA_URI_WORKER)) {
       this.worker.postMessage({ type: "RESUME" });
@@ -639,6 +657,7 @@ export class CognitionWorkerBridge {
         return;
       }
 
+      this._isTickInProgress = true;
       try {
         this.agent.tick();
         if (this.agent.scheduler) {
@@ -649,6 +668,8 @@ export class CognitionWorkerBridge {
         }
       } catch (e) {
         ErrorHandler.handleError("CognitionWorkerBridge", e, { action: "fallbackLoop" });
+      } finally {
+        this._isTickInProgress = false;
       }
 
       const metrics = this.agent.metaprocess?.metrics;

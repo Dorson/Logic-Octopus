@@ -41,8 +41,40 @@ try {
     const octopus = window.Octopus;
     const emotions = octopus.emotions;
     const drives = octopus.drives;
-    if (window.isPaused !== true) window.isPaused = true;
-    try { octopus.workerBridge?.pause?.(); } catch (_) {}
+    const wasPausedBeforeClear = Boolean(window.isPaused);
+    if (wasPausedBeforeClear) {
+      throw new Error("Reset browser test requires the application to start unpaused.");
+    }
+    const workerBridge = octopus.workerBridge;
+    if (!workerBridge) throw new Error("CognitionWorkerBridge must be available for reset drain verification.");
+
+    const originalPause = workerBridge.pause.bind(workerBridge);
+    const originalResume = workerBridge.resume.bind(workerBridge);
+    let workerPauseCalls = 0;
+    let workerResumeCalls = 0;
+    let pauseObservedApplicationPaused = false;
+    let resumeObservedApplicationPaused = null;
+    workerBridge.pause = (...args) => {
+      workerPauseCalls += 1;
+      pauseObservedApplicationPaused = Boolean(window.isPaused);
+      return originalPause(...args);
+    };
+    workerBridge.resume = (...args) => {
+      workerResumeCalls += 1;
+      resumeObservedApplicationPaused = Boolean(window.isPaused);
+      return originalResume(...args);
+    };
+
+    const originalPersistenceClearState = octopus.persistence.clearState.bind(octopus.persistence);
+    window.__driveResetGateObservation = null;
+    octopus.persistence.clearState = async (...args) => {
+      window.__driveResetGateObservation = {
+        applicationPaused: Boolean(window.isPaused),
+        tickInProgressAtWipeStart: Boolean(workerBridge._isTickInProgress),
+        simulatedTickSettled: Boolean(window.__driveResetSimulatedTickSettled),
+      };
+      return originalPersistenceClearState(...args);
+    };
 
     // Corrupt every dynamic reset domain to make a stale-state pass impossible.
     octopus.energy = 0.27;
@@ -128,6 +160,15 @@ try {
             lastDriveLog: postDrives._lastDriveLog ?? null,
             noStaleGoal: intrinsicGoalAfterClear === null,
           },
+          runtimeGate: {
+            wasPausedBeforeClear,
+            applicationPausedAfterClear: Boolean(window.isPaused),
+            workerPauseCalls,
+            workerResumeCalls,
+            pauseObservedApplicationPaused,
+            resumeObservedApplicationPaused,
+            ...window.__driveResetGateObservation,
+          },
           references: {
             emotionalModel: postEmotions === references.emotionalModel,
             emotionalState: postEmotions.state === references.emotionalState,
@@ -167,6 +208,17 @@ try {
   const confirmationText = await page.locator(".modal-body").innerText();
   assert.match(confirmationText, /completely wipe the memory lattice/i);
 
+  // Simulate an already-running scheduler pass. The production clearState
+  // wrapper must pause new work and wait for this execution before wiping.
+  await page.evaluate(() => {
+    const bridge = window.Octopus.workerBridge;
+    window.__driveResetSimulatedTickSettled = false;
+    bridge._isTickInProgress = true;
+    setTimeout(() => {
+      bridge._isTickInProgress = false;
+      window.__driveResetSimulatedTickSettled = true;
+    }, 75);
+  });
   await page.locator(".modal-confirm").click();
   await page.waitForFunction(() =>
     window.__driveResetUiCalls === 1 &&
@@ -222,7 +274,19 @@ try {
   };
 
   const actual = browserReport.state;
+  const runtimeGate = actual.runtimeGate;
+  const runtimeGatePassed =
+    runtimeGate.wasPausedBeforeClear === false &&
+    runtimeGate.applicationPaused === true &&
+    runtimeGate.tickInProgressAtWipeStart === false &&
+    runtimeGate.simulatedTickSettled === true &&
+    runtimeGate.workerPauseCalls === 1 &&
+    runtimeGate.workerResumeCalls === 1 &&
+    runtimeGate.pauseObservedApplicationPaused === true &&
+    runtimeGate.resumeObservedApplicationPaused === false &&
+    runtimeGate.applicationPausedAfterClear === false;
   const assertions = [
+    ["the reset pauses new cognition, drains an active tick, and restores the previous running state", runtimeGatePassed],
     ["confirmation invokes the production clearState path exactly once", browserReport.calls === 1],
     ["operational energy and selector drives return to reset contract", actual.operationalEnergy === 1 && actual.operationalCuriosity === 0.8 && actual.operationalBoredom === 0],
     ["affective scalar defaults restored", JSON.stringify({ ...actual.affective, somaticState: undefined }) === JSON.stringify({ ...expected.affective, somaticState: undefined })],

@@ -11,6 +11,7 @@ import { DB } from "../src/memory.js";
 import { MathEngine, CompassionEngine } from "../src/engine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { SDR } from "../src/core/structs.js";
+import { CognitionWorkerBridge } from "../src/agent/CognitionWorkerBridge.js";
 
 function instrumentDriveWrites(agent) {
   const events = [];
@@ -378,4 +379,22 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
     defaultEmotion.destroy();
     emotions.destroy();
   }
+});
+
+test("CognitionWorkerBridge.waitForIdle drains an active tick and fails closed on timeout", async () => {
+  const bridge = Object.create(CognitionWorkerBridge.prototype);
+  bridge._isTickInProgress = true;
+
+  const drain = bridge.waitForIdle(500, 2);
+  setTimeout(() => {
+    bridge._isTickInProgress = false;
+  }, 20);
+  await drain;
+  assert.equal(bridge._isTickInProgress, false);
+
+  bridge._isTickInProgress = true;
+  await assert.rejects(
+    bridge.waitForIdle(10, 2),
+    /Timed out waiting for cognitive tick to settle/,
+  );
 });
