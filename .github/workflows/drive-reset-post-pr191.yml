@@ -6,6 +6,7 @@ on:
       - "test/drive-reset-post-pr191-20261226"
     paths:
       - "experiments/drive_reset_complete_state.test.mjs"
+      - "experiments/affective_drive_writer_characterization.test.mjs"
       - "experiments/drive_reset_backup_view_browser.mjs"
       - "src/agent/PersistenceManager.js"
       - "src/cognition/BitwiseEmotionalModel.js"
