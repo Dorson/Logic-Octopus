@@ -139,6 +139,25 @@ export const VFS = {
     let newestDaily = null;
     const dailyWeekGroups = new Map();
     const weeklyArchiveKeys = new Set();
+    const artifactKindDefinitions = [
+      { kind: "index_json", matches: path => path === "/artifacts/index.json" },
+      { kind: "epistemic_brief_json", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.json$/i.test(path) },
+      { kind: "epistemic_brief_markdown", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.md$/i.test(path) },
+      { kind: "thought_text", matches: path => /^\/artifacts\/thought_\d+\.txt$/i.test(path) },
+      { kind: "other", matches: () => true },
+    ];
+    const artifactKindGroups = new Map(artifactKindDefinitions.map(({ kind }) => [kind, {
+      kind,
+      fileCount: 0,
+      accountedSize: 0,
+      oldestModified: null,
+      newestModified: null,
+    }]));
+    let artifactFileCount = 0;
+    let artifactAccountedSize = 0;
+    let oldestArtifactFile = null;
+    let newestArtifactFile = null;
+    const largestArtifactFiles = [];
 
     for (const [path, file] of this.files.entries()) {
       const storageClass = classifyVfsStoragePath(path);
@@ -146,6 +165,52 @@ export const VFS = {
       const modified = Number.isFinite(file?.modified) ? file.modified : null;
       const created = Number.isFinite(file?.created) ? file.created : null;
       metadataSizeTotal += size;
+
+      if (path.startsWith("/artifacts/")) {
+        artifactFileCount++;
+        artifactAccountedSize += size;
+        if (modified !== null) {
+          if (!oldestArtifactFile || modified < oldestArtifactFile.modified) {
+            oldestArtifactFile = { path, modified };
+          }
+          if (!newestArtifactFile || modified > newestArtifactFile.modified) {
+            newestArtifactFile = { path, modified };
+          }
+        }
+
+        const kind = artifactKindDefinitions.find(definition => definition.matches(path))?.kind || "other";
+        const kindGroup = artifactKindGroups.get(kind);
+        kindGroup.fileCount++;
+        kindGroup.accountedSize += size;
+        if (modified !== null) {
+          kindGroup.oldestModified = kindGroup.oldestModified === null
+            ? modified : Math.min(kindGroup.oldestModified, modified);
+          kindGroup.newestModified = kindGroup.newestModified === null
+            ? modified : Math.max(kindGroup.newestModified, modified);
+        }
+
+        const artifactCandidate = {
+          path: path.slice(0, 256),
+          storageClass,
+          accountedSize: size,
+          created,
+          modified,
+          origin: typeof file?.origin === "string" ? file.origin.slice(0, 64) : null,
+          isScratchpad: file?.isScratchpad === true,
+          generatedBySelf: file?.generatedBySelf === true,
+        };
+        const insertAt = largestArtifactFiles.findIndex(existing =>
+          artifactCandidate.accountedSize > existing.accountedSize ||
+          (artifactCandidate.accountedSize === existing.accountedSize &&
+            artifactCandidate.path.localeCompare(existing.path) < 0)
+        );
+        if (insertAt >= 0) {
+          largestArtifactFiles.splice(insertAt, 0, artifactCandidate);
+        } else if (largestArtifactFiles.length < topLimit) {
+          largestArtifactFiles.push(artifactCandidate);
+        }
+        if (largestArtifactFiles.length > topLimit) largestArtifactFiles.pop();
+      }
 
       let group = groups.get(storageClass);
       if (!group) {
@@ -226,6 +291,7 @@ export const VFS = {
 
     const recent = this._mutationTelemetry.filter(event => event.at >= now - windowMs);
     const mutationGroups = new Map();
+    const pathMutationGroups = new Map();
     for (const event of recent) {
       let group = mutationGroups.get(event.storageClass);
       if (!group) {
@@ -252,6 +318,42 @@ export const VFS = {
         group.rejectedOrStale++;
       }
       group.operations[event.operation] = (group.operations[event.operation] || 0) + 1;
+
+      const mutationPath = typeof event.path === "string" && event.path
+        ? event.path.slice(0, 256)
+        : "(unknown)";
+      let pathGroup = pathMutationGroups.get(mutationPath);
+      if (!pathGroup) {
+        pathGroup = {
+          path: mutationPath,
+          storageClass: typeof event.storageClass === "string"
+            ? event.storageClass
+            : classifyVfsStoragePath(mutationPath),
+          eventCount: 0,
+          succeeded: 0,
+          rejectedOrStale: 0,
+          positiveDeltaSize: 0,
+          negativeDeltaSize: 0,
+          operations: {},
+          lastMutationAt: null,
+        };
+        pathMutationGroups.set(mutationPath, pathGroup);
+      }
+      pathGroup.eventCount++;
+      if (Number.isFinite(event.at)) {
+        pathGroup.lastMutationAt = pathGroup.lastMutationAt === null
+          ? event.at : Math.max(pathGroup.lastMutationAt, event.at);
+      }
+      if (event.success === true) {
+        pathGroup.succeeded++;
+        const deltaSize = Number.isFinite(event.deltaSize) ? event.deltaSize : 0;
+        if (deltaSize > 0) pathGroup.positiveDeltaSize += deltaSize;
+        else if (deltaSize < 0) pathGroup.negativeDeltaSize += Math.abs(deltaSize);
+      } else {
+        pathGroup.rejectedOrStale++;
+      }
+      const operation = String(event.operation || "unknown").slice(0, 32);
+      pathGroup.operations[operation] = (pathGroup.operations[operation] || 0) + 1;
     }
 
     const ringEntryCount = this._mutationTelemetry.length;
@@ -285,6 +387,35 @@ export const VFS = {
       b.eventCount - a.eventCount ||
       a.storageClass.localeCompare(b.storageClass)
     );
+    const allPathMutationGroups = [...pathMutationGroups.values()].map(group => {
+      const netDeltaSize = group.positiveDeltaSize - group.negativeDeltaSize;
+      return {
+        ...group,
+        netDeltaSize,
+        eventsPerMinute: observedWindowMs
+          ? group.eventCount * 60_000 / observedWindowMs
+          : 0,
+        netDeltaPerMinute: observedWindowMs
+          ? netDeltaSize * 60_000 / observedWindowMs
+          : 0,
+      };
+    }).sort((a, b) =>
+      b.eventCount - a.eventCount ||
+      b.positiveDeltaSize - a.positiveDeltaSize ||
+      a.path.localeCompare(b.path)
+    );
+    const byPath = allPathMutationGroups.slice(0, topLimit);
+
+    const artifactDirectory = {
+      pathPrefix: "/artifacts/",
+      classificationBasis: "path and filename patterns only; file contents are not inspected",
+      fileCount: artifactFileCount,
+      accountedSize: artifactAccountedSize,
+      oldestFile: oldestArtifactFile,
+      newestFile: newestArtifactFile,
+      byKind: [...artifactKindGroups.values()],
+      largestFiles: largestArtifactFiles,
+    };
 
     const cacheQueue = Array.isArray(this._cacheQueue) ? this._cacheQueue : [];
     let residentCacheBytes = 0;
@@ -351,6 +482,7 @@ export const VFS = {
       },
       classes: orderedGroups,
       largestFiles,
+      artifactDirectory,
       episodicBacklog: {
         dailyFileCount: dailyFiles,
         weeklyFileCount: weeklyFiles,
@@ -371,6 +503,9 @@ export const VFS = {
         ringMayBeTruncated,
         earliestSampleAt,
         byClass: recentMutationGroups,
+        pathCount: allPathMutationGroups.length,
+        omittedPathCount: Math.max(0, allPathMutationGroups.length - byPath.length),
+        byPath,
       },
     };
   },
