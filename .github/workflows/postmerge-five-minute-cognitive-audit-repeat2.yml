@@ -1,0 +1,81 @@
+name: Post-merge five-minute production cognitive audit
+
+on:
+  push:
+    branches:
+      - test/postmerge-five-minute-cognitive-audit-repeat2-20261227
+    paths:
+      - ".github/workflows/postmerge-five-minute-cognitive-audit.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postmerge-five-minute-cognitive-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  production-cognitive-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - name: Checkout the audited source snapshot
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Verify the deployed Pages service worker belongs to the merged build
+        timeout-minutes: 2
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs/promises';
+          import assert from 'node:assert/strict';
+          const base = process.env.PAGES_URL;
+          const source = await fs.readFile('public/sw.js', 'utf8');
+          const cacheLine = source.split('\n').find(line => line.startsWith('const CACHE_NAME = '));
+          const match = cacheLine?.match(/'([^']+)'/);
+          assert.ok(match, 'source service worker cache name must be readable');
+          const response = await fetch(new URL('public/sw.js', base), { cache: 'no-store' });
+          assert.equal(response.status, 200, 'deployed service worker must be available');
+          const deployed = await response.text();
+          assert.ok(deployed.includes(match[1]), 'deployed service worker cache name must match merged source');
+          const index = await fetch(base, { cache: 'no-store' });
+          assert.equal(index.status, 200, 'deployed Pages index must be available');
+          console.log(JSON.stringify({ pagesUrl: base, expectedServiceWorkerCache: match[1], deployedServiceWorkerMatches: true }, null, 2));
+          NODE
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+
+      - name: Observe live production cognition for five minutes (read-only)
+        timeout-minutes: 8
+        env:
+          PAGES_URL: https://dorson.github.io/Logic-Octopus/
+          COGNITIVE_SOURCE_SHA: 1185fa72545bebab33f73d09e70263f73e77fef5
+          COGNITIVE_FEED_AUDIT_MS: 300000
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/flywheel/postmerge-five-minute-cognitive-audit-repeat2.json
+        run: node experiments/production_cognitive_feed_audit.mjs
+
+      - name: Upload five-minute post-merge cognitive report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: postmerge-five-minute-cognitive-audit-repeat2-${{ github.sha }}
+          path: artifacts/flywheel/postmerge-five-minute-cognitive-audit-repeat2.json
+          if-no-files-found: warn
+          retention-days: 30
