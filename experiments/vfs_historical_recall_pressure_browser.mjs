@@ -166,6 +166,7 @@ try {
   const measured = await page.evaluate(async ({ weeklyPaths, corpusSizes, warmRepeats, query }) => {
     const { VFS } = await import("/src/vfs.js");
     const { HierarchicalBinder } = await import("/src/HierarchicalBinder.js");
+    const { bus } = await import("/src/bus.js");
     const recallTool = window.Octopus?.ToolForge?.registry?.get?.("bit_recall_memory");
     const diagnosticsTool = window.Octopus?.ToolForge?.registry?.get?.("vfs_storage_diagnostics");
     if (typeof recallTool?.fn !== "function" || typeof diagnosticsTool?.fn !== "function") {
@@ -198,7 +199,7 @@ try {
       const report = typeof encoded === "string" ? JSON.parse(encoded) : encoded;
       return report.historicalRecallCache;
     };
-    const callRecall = async () => {
+    const callRecall = async (isColdCall = false) => {
       readCount = 0;
       encodeCount = 0;
       const start = performance.now();
@@ -212,7 +213,7 @@ try {
       return {
         durationMs,
         reads,
-        archiveReads: Math.max(0, reads - 2),
+        archiveReads: Math.max(0, reads - (isColdCall ? 2 : 0)),
         encodeCalls: encodes,
         archiveChunkEncodes: Math.max(0, encodes - 1),
         resultLength: result.length,
@@ -228,7 +229,12 @@ try {
 
       for (const count of corpusSizes) {
         selectedPaths = weeklyPaths.slice(-count);
-        const cold = await callRecall();
+        // Reset the process-local cache through the same write-invalidation
+        // signal used by production before measuring an independent cold cohort.
+        for (const filePath of ["/memory/long_term.txt", "/memory/scratchpad.txt", ...weeklyPaths]) {
+          bus.emit("VFS_FILE_WRITTEN", { path: filePath });
+        }
+        const cold = await callRecall(true);
         const cacheAfterCold = readStats();
         const warm = [];
         for (let repeat = 0; repeat < warmRepeats; repeat += 1) {
