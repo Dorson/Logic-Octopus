@@ -601,3 +601,104 @@ test("a full ring inside the requested window is explicitly marked truncated", t
   assert.ok(report.recentMutations.observedWindowMs < 60_000);
   assert.ok(report.recentMutations.observedWindowMs > 0);
 });
+
+
+test("artifact directory inventory reports real path-pattern counts and bytes without reading contents", t => {
+  snapshotVfs(t);
+  const files = [
+    metadata("/artifacts/index.json", "[]", 100),
+    metadata("/artifacts/epistemic_brief_fact-1.json", '{"id":"fact-1"}', 120),
+    metadata("/artifacts/epistemic_brief_fact-2.md", "legacy markdown", 130),
+    metadata("/artifacts/thought_42.txt", "legacy thought", 90),
+    metadata("/artifacts/other-note.txt", "other", 110),
+    metadata("/artifacts-neighbor/thought_43.txt", "not in directory", 140),
+  ];
+  VFS.files = new Map(files.map(file => [file.path, file]));
+  VFS._totalSize = files.reduce((sum, file) => sum + file.size, 0);
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  const beforeFiles = VFS.files;
+  const beforeSize = VFS._totalSize;
+  const report = VFS.getStorageDiagnostics({ topFiles: 3 });
+  const inventory = report.artifactDirectory;
+  assert.ok(inventory, "diagnostics expose a dedicated /artifacts/ directory inventory");
+
+  const expectedFiles = files.filter(file => file.path.startsWith("/artifacts/"));
+  assert.equal(inventory.fileCount, expectedFiles.length);
+  assert.equal(inventory.accountedSize, expectedFiles.reduce((sum, file) => sum + file.size, 0));
+  assert.equal(inventory.oldestFile.path, "/artifacts/thought_42.txt");
+  assert.equal(inventory.oldestFile.modified, 90);
+  assert.equal(inventory.newestFile.path, "/artifacts/epistemic_brief_fact-2.md");
+  assert.equal(inventory.newestFile.modified, 130);
+
+  const kinds = new Map(inventory.byKind.map(group => [group.kind, group]));
+  assert.equal(kinds.get("catalogue_index").fileCount, 1);
+  assert.equal(kinds.get("verified_json").fileCount, 1);
+  assert.equal(kinds.get("legacy_markdown").fileCount, 1);
+  assert.equal(kinds.get("legacy_thought_text").fileCount, 1);
+  assert.equal(kinds.get("other").fileCount, 1);
+  assert.equal(kinds.get("legacy_thought_text").accountedSize, "legacy thought".length);
+  assert.equal(inventory.largestFiles.length, 3);
+  assert.ok(inventory.largestFiles.every(file => file.path.startsWith("/artifacts/")));
+  assert.ok(inventory.largestFiles[0].accountedSize >= inventory.largestFiles[1].accountedSize);
+  assert.equal(VFS.files, beforeFiles);
+  assert.equal(VFS._totalSize, beforeSize);
+});
+
+test("recent mutation diagnostics attribute successful and rejected growth to exact VFS paths", t => {
+  snapshotVfs(t);
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  VFS._recordMutation("write", "/artifacts/thought_1.txt", 0, 12, true);
+  VFS._recordMutation("append", "/artifacts/thought_1.txt", 12, 15, true);
+  VFS._recordMutation("delete", "/artifacts/thought_1.txt", 15, 0, true);
+  VFS._recordMutation("write", "/artifacts/thought_2.txt", 0, 7, true);
+  VFS._recordMutation("write", "/artifacts-neighbor/thought_3.txt", 0, 99, true);
+  VFS._recordMutation("write", "/artifacts/thought_4.txt", 0, 100, false);
+
+  const beforeHistory = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  const groups = new Map(report.recentMutations.byPath.map(group => [group.path, group]));
+
+  assert.equal(report.recentMutations.pathCount, 4);
+  assert.equal(report.recentMutations.omittedPathCount, 0);
+  const first = groups.get("/artifacts/thought_1.txt");
+  assert.equal(first.eventCount, 3);
+  assert.equal(first.succeeded, 3);
+  assert.equal(first.positiveDeltaSize, 15);
+  assert.equal(first.negativeDeltaSize, 15);
+  assert.equal(first.netDeltaSize, 0);
+  assert.equal(first.operations.write, 1);
+  assert.equal(first.operations.append, 1);
+  assert.equal(first.operations.delete, 1);
+
+  const rejected = groups.get("/artifacts/thought_4.txt");
+  assert.equal(rejected.eventCount, 1);
+  assert.equal(rejected.succeeded, 0);
+  assert.equal(rejected.rejectedOrStale, 1);
+  assert.equal(rejected.positiveDeltaSize, 0,
+    "rejected attempted bytes must never be reported as actual path growth");
+  assert.equal(rejected.netDeltaSize, 0);
+  assert.ok(groups.has("/artifacts-neighbor/thought_3.txt"),
+    "path attribution preserves the exact path while directory inventory uses a strict prefix");
+  assert.equal(VFS._mutationTelemetry, beforeHistory,
+    "path diagnostics must not add mutation events");
+});
+
+test("path-level mutation report is bounded while retaining an exact omitted-path count", t => {
+  snapshotVfs(t);
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  for (let index = 0; index < 40; index++) {
+    VFS._recordMutation("write", "/artifacts/thought_" + index + ".txt", 0, index + 1, true);
+  }
+
+  const report = VFS.getStorageDiagnostics({ topFiles: 5, recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.pathCount, 40);
+  assert.equal(report.recentMutations.byPath.length, 5);
+  assert.equal(report.recentMutations.omittedPathCount, 35);
+  assert.ok(report.recentMutations.byPath[0].eventCount >=
+    report.recentMutations.byPath[report.recentMutations.byPath.length - 1].eventCount);
+});
