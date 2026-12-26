@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VFS } from "../src/vfs.js";
+import { projectVfsStorageGrowth } from "./vfs_storage_growth_model.mjs";
 import { registerLogicTools } from "../src/tools/LogicTools.js";
 
 const RESTORE_KEYS = [
@@ -356,21 +357,31 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   VFS._mutationSequence = 0;
 
   const handlers = new Map();
+  const declarations = new Map();
   registerLogicTools({
-    _nat(name, handler) {
+    _nat(name, handler, description, argsDef) {
       handlers.set(name, handler);
+      declarations.set(name, { description, argsDef });
     }
   });
 
   const handler = handlers.get("vfs_storage_diagnostics");
   assert.equal(typeof handler, "function");
+  assert.equal(declarations.get("vfs_storage_diagnostics").argsDef[0].name, "recentWindowMs");
+  assert.equal(declarations.get("vfs_storage_diagnostics").argsDef[0].type, "number");
   const encoded = handler();
   assert.equal(typeof encoded, "string");
   const report = JSON.parse(encoded);
+  assert.equal(report.recentMutations.windowMs, 60 * 60 * 1000);
+  const oneMinuteReport = JSON.parse(handler("60000"));
+  assert.equal(oneMinuteReport.recentMutations.windowMs, 60_000);
   assert.equal(report.fileCount, 1);
   assert.equal(report.classes[0].storageClass, "long_term_journal");
   assert.equal(report.recentMutations.sampledEventCount, 0);
   assert.ok(report.contentCache);
+  assert.ok(report.storageGrowthProjection);
+  assert.equal(report.storageGrowthProjection.model, "linear-vfs-mutation-rate-scenarios");
+  assert.equal(report.storageGrowthProjection.aggregate.status, "NO_SUCCESSFUL_MUTATION_SAMPLE");
   assert.ok(report.historicalRecallCache);
   assert.equal(report.historicalRecallCache.maxFiles, 128);
 });
@@ -413,4 +424,180 @@ test("storage diagnostics expose accounting mismatch instead of hiding stale tot
   assert.equal(report.capacity.metadataSizeTotal, 6);
   assert.equal(report.capacity.metadataSizeMatchesTrackedSize, false);
   assert.equal(report.capacity.remainingSize, report.capacity.maxSize - 5);
+});
+
+test("durable epistemic artifact paths have their own storage class in reports and mutation telemetry", t => {
+  snapshotVfs(t);
+  const index = metadata("/artifacts/index.json", "[]", 120);
+  const recordContent = JSON.stringify({ id: "sample", evidenceValidated: true });
+  const record = metadata("/artifacts/epistemic_brief_sample.json", recordContent, 130);
+  const lookalike = metadata("/artifacts-neighbor/epistemic_brief_neighbor.json", "external", 140);
+  VFS.files = new Map([
+    [index.path, index],
+    [record.path, record],
+    [lookalike.path, lookalike]
+  ]);
+  VFS._totalSize = index.size + record.size + lookalike.size;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+
+  VFS._recordMutation("write", index.path, 0, index.size, true);
+  VFS._recordMutation("write", record.path, 0, record.size, true);
+  VFS._recordMutation("write", lookalike.path, 0, lookalike.size, true);
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const totalBefore = VFS._totalSize;
+  const report = VFS.getStorageDiagnostics();
+  const groups = new Map(report.classes.map(group => [group.storageClass, group]));
+  const artifactClass = groups.get("durable_epistemic_artifact");
+
+  assert.ok(artifactClass, "the /artifacts/ directory must not fall through to user_or_unclassified");
+  assert.equal(artifactClass.fileCount, 2, "index and verified JSON records share the durable artifact class");
+  assert.equal(artifactClass.accountedSize, index.size + record.size);
+  assert.equal(artifactClass.oldestModified, 120);
+  assert.equal(artifactClass.newestModified, 130);
+
+  const unclassified = groups.get("user_or_unclassified");
+  assert.equal(unclassified.fileCount, 1, "prefix lookalikes outside /artifacts/ remain separately unclassified");
+
+  const mutationGroups = new Map(report.recentMutations.byClass.map(group => [group.storageClass, group]));
+  assert.equal(mutationGroups.get("durable_epistemic_artifact").eventCount, 2);
+  assert.equal(mutationGroups.get("durable_epistemic_artifact").succeeded, 2);
+  assert.equal(mutationGroups.get("user_or_unclassified").eventCount, 1);
+
+  assert.equal(VFS.files, filesBefore, "the diagnostic must preserve the metadata map identity");
+  assert.equal(VFS._mutationTelemetry, telemetryBefore, "the diagnostic must not add its own mutation event");
+  assert.equal(VFS._totalSize, totalBefore, "the diagnostic must not change VFS accounting");
+});
+
+
+test("empty VFS storage diagnostics remain read-only and do not invent growth rates", t => {
+  snapshotVfs(t);
+  VFS.files = new Map();
+  VFS._totalSize = 0;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._cacheQueue = [];
+  VFS._cacheSize = 0;
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics();
+  const projection = projectVfsStorageGrowth(report);
+
+  assert.equal(report.fileCount, 0);
+  assert.deepEqual(report.classes, []);
+  assert.equal(report.capacity.accountedSize, 0);
+  assert.equal(report.capacity.metadataSizeTotal, 0);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true);
+  assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.equal(projection.aggregate.status, "NO_SUCCESSFUL_MUTATION_SAMPLE");
+  assert.equal(projection.aggregate.projections, null);
+  assert.equal(VFS.files, filesBefore);
+  assert.equal(VFS._mutationTelemetry, telemetryBefore);
+  assert.equal(VFS._totalSize, 0);
+});
+
+test("near-cap VFS diagnostics report remaining capacity without mutation or fabricated forecast", t => {
+  snapshotVfs(t);
+  const maxBytes = VFS.getStorageDiagnostics().capacity.maxSize;
+  const file = metadata("/memory/long_term.txt", "");
+  file.content = null;
+  file.size = maxBytes - 1;
+  VFS.files = new Map([[file.path, file]]);
+  VFS._totalSize = maxBytes - 1;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._cacheQueue = [];
+  VFS._cacheSize = 0;
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics();
+  const projection = projectVfsStorageGrowth(report);
+
+  assert.equal(report.capacity.accountedSize, maxBytes - 1);
+  assert.equal(report.capacity.metadataSizeTotal, maxBytes - 1);
+  assert.equal(report.capacity.remainingSize, 1);
+  assert.ok(report.capacity.utilization > 0.999999);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true);
+  assert.equal(projection.capacity.remainingCapacityBytes, 1);
+  assert.equal(projection.capacity.hardBoundAvailable, true);
+  assert.equal(projection.aggregate.projections, null);
+  assert.equal(VFS.files, filesBefore);
+  assert.equal(VFS._mutationTelemetry, telemetryBefore);
+  assert.equal(VFS._totalSize, maxBytes - 1);
+});
+
+
+test("complete mutation samples use the full requested window as the rate denominator", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = [{
+    sequence: 1,
+    at: now - 10_000,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: 0,
+    newSize: 100,
+    deltaSize: 100,
+    success: true,
+  }];
+  VFS._mutationSequence = 1;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.sampledEventCount, 1);
+  assert.equal(report.recentMutations.observedWindowMs, 60_000);
+  assert.equal(report.recentMutations.ringSaturated, false);
+  assert.equal(report.recentMutations.ringMayBeTruncated, false);
+});
+
+test("globally saturated mutation ring can still retain a complete one-minute window", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = Array.from({ length: 512 }, (_, index) => ({
+    sequence: index + 1,
+    at: index < 511 ? now - 120_000 : now - 5_000,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: index,
+    newSize: index + 1,
+    deltaSize: 1,
+    success: true,
+  }));
+  VFS._mutationSequence = 512;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.ringEntryCount, 512);
+  assert.equal(report.recentMutations.ringSaturated, true);
+  assert.equal(report.recentMutations.sampledEventCount, 1);
+  assert.equal(report.recentMutations.ringMayBeTruncated, false);
+  assert.equal(report.recentMutations.observedWindowMs, 60_000);
+});
+
+test("a full ring inside the requested window is explicitly marked truncated", t => {
+  snapshotVfs(t);
+  const now = Date.now();
+  VFS._mutationTelemetry = Array.from({ length: 512 }, (_, index) => ({
+    sequence: index + 1,
+    at: now - 59_000 + index * 50,
+    operation: "append",
+    path: "/memory/long_term.txt",
+    storageClass: "long_term_journal",
+    oldSize: index,
+    newSize: index + 1,
+    deltaSize: 1,
+    success: true,
+  }));
+  VFS._mutationSequence = 512;
+
+  const report = VFS.getStorageDiagnostics({ recentWindowMs: 60_000 });
+  assert.equal(report.recentMutations.ringSaturated, true);
+  assert.equal(report.recentMutations.sampledEventCount, 512);
+  assert.equal(report.recentMutations.ringMayBeTruncated, true);
+  assert.ok(report.recentMutations.observedWindowMs < 60_000);
+  assert.ok(report.recentMutations.observedWindowMs > 0);
 });

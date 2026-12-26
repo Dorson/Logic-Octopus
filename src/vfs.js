@@ -48,6 +48,7 @@ function classifyVfsStoragePath(path) {
       path.startsWith("/knowledge/") ||
       path.startsWith("/facts/")) return "structured_knowledge";
   if (path === "/memory/semantic_lexical_index.json") return "derived_index";
+  if (path.startsWith("/artifacts/")) return "durable_epistemic_artifact";
   if (path === "/memory/artifacts.json" ||
       path === "/memory/thought_log.txt" ||
       path === "/goals/completed.txt" ||
@@ -253,8 +254,20 @@ export const VFS = {
       group.operations[event.operation] = (group.operations[event.operation] || 0) + 1;
     }
 
+    const ringEntryCount = this._mutationTelemetry.length;
+    const ringCapacity = VFS_MUTATION_HISTORY_LIMIT;
+    const ringSaturated = ringEntryCount >= ringCapacity;
+    const ringMayBeTruncated = ringSaturated && recent.length >= ringCapacity;
+    const earliestSampleAt = recent.length
+      ? Math.min(...recent.map(event => event.at))
+      : null;
+    // A complete sample spans the entire requested window, including time
+    // before its first mutation. A truncated sample can only describe the
+    // retained tail beginning at the earliest surviving event.
     const observedWindowMs = recent.length
-      ? Math.max(1, Math.min(windowMs, now - Math.min(...recent.map(event => event.at))))
+      ? (ringMayBeTruncated
+        ? Math.max(1, Math.min(windowMs, now - earliestSampleAt))
+        : windowMs)
       : 0;
     const recentMutationGroups = [...mutationGroups.values()].map(group => {
       const netDeltaSize = group.positiveDeltaSize - group.negativeDeltaSize;
@@ -352,10 +365,11 @@ export const VFS = {
         windowMs,
         observedWindowMs,
         sampledEventCount: recent.length,
-        ringEntryCount: this._mutationTelemetry.length,
-        ringCapacity: VFS_MUTATION_HISTORY_LIMIT,
-        earliestSampleAt: this._mutationTelemetry.length
-          ? this._mutationTelemetry[0].at : null,
+        ringEntryCount,
+        ringCapacity,
+        ringSaturated,
+        ringMayBeTruncated,
+        earliestSampleAt,
         byClass: recentMutationGroups,
       },
     };

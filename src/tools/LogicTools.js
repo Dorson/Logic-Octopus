@@ -1,4 +1,5 @@
 import { VFS } from "../vfs.js";
+import { projectVfsStorageGrowth } from "../vfs_storage_growth.js";
 import { UI } from "../UI.js";
 import { Sys, RNG, Bitwise } from "../utils.js";
 import { BitIntel } from "../BitIntel.js";
@@ -28,18 +29,41 @@ bus.on("VFS_FILE_WRITTEN", ({ path }) => {
 export function registerLogicTools(forge) {
   forge._nat(
     "vfs_storage_diagnostics",
-    () => {
+    (args = "") => {
       if (typeof VFS.getStorageDiagnostics !== "function") {
         return "VFS storage diagnostics are unavailable.";
       }
-      const report = VFS.getStorageDiagnostics();
+      let requestedWindowMs;
+      if (typeof args === "number") {
+        requestedWindowMs = args;
+      } else if (typeof args === "string" && args.trim()) {
+        const numericArgument = Number(args.trim());
+        if (Number.isFinite(numericArgument)) {
+          requestedWindowMs = numericArgument;
+        } else {
+          try {
+            requestedWindowMs = Number(JSON.parse(args.trim())?.recentWindowMs);
+          } catch {
+            requestedWindowMs = undefined;
+          }
+        }
+      }
+      const diagnosticOptions = Number.isFinite(requestedWindowMs) && requestedWindowMs > 0
+        ? { recentWindowMs: requestedWindowMs }
+        : undefined;
+      const report = diagnosticOptions
+        ? VFS.getStorageDiagnostics(diagnosticOptions)
+        : VFS.getStorageDiagnostics();
+      report.storageGrowthProjection = projectVfsStorageGrowth(report);
       report.historicalRecallCache = typeof memoryRecallIndex?.getStats === "function"
         ? memoryRecallIndex.getStats()
         : null;
       return JSON.stringify(report, null, 2);
     },
-    "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog and bounded recent mutation rates. It reads VFS metadata only and does not read file contents, write files or delete memories. Size units follow the VFS accounting model, not browser quota usage.",
-    [],
+    "Read-only report of current VFS-accounted storage by lifecycle class, largest files, episodic backlog and caveated 1-month/1-year/10-year linear growth scenarios. Accepts an optional recentWindowMs argument (60,000 to 86,400,000 ms; default 3,600,000) to scope the rolling mutation sample. A saturated ring is only marked truncated when the requested window itself contains the full ring. Reads VFS metadata only; does not read file contents, write files or delete memories. Sizes use VFS accounting units, not browser quota bytes.",
+    [
+      { name: "recentWindowMs", type: "number", required: false, desc: "Rolling mutation sampling window in milliseconds (60,000 to 86,400,000; defaults to 3,600,000)." },
+    ],
     null,
     null,
     "LOGIC",
