@@ -686,6 +686,31 @@ export class AutonomousThoughtSelector {
    * @returns {{ hasUsefulWork: boolean, inquiry: object|null, reason: string, topScore: number, wisdomStatus: object }}
    */
   selectNextInquiry(options = {}) {
+    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
+      const goalManager = this.agent?.metaprocess?.goalManager || this.agent?.goalManager;
+      const trustedUserTaskGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager);
+      const hasTrustedActiveUserTask = trustedUserTaskGoals.length > 0;
+      const resumed = typeof homeostasis.completeRestorativeQuiescence === "function"
+        ? homeostasis.completeRestorativeQuiescence(Date.now(), {
+            force: hasTrustedActiveUserTask,
+            wakeReason: hasTrustedActiveUserTask ? "TRUSTED_USER_TASK" : null,
+          })
+        : false;
+
+      if (!resumed && homeostasis.mode === "RESTORATIVE_QUIESCENCE") {
+        this.hasUsefulWork = false;
+        this.consecutiveQuiescentSteps++;
+        return {
+          hasUsefulWork: false,
+          inquiry: null,
+          reason: "RESTORATIVE_QUIESCENCE",
+          topScore: 0,
+          wisdomStatus: this.getWisdomStatus(),
+        };
+      }
+    }
+
     const previousOutput = options.previousOutputParams || this.agent?.thoughtChain?.lastOutputParams || null;
     const candidates = this.gatherCandidateInquiries(previousOutput);
 
@@ -795,6 +820,8 @@ export class AutonomousThoughtSelector {
       sdr: topCandidate.sdr,
       isTempSDR: topCandidate.isTempSDR
     };
+    const candidateProvenance = this.getCandidateProvenance(topCandidate);
+    if (candidateProvenance) this.#candidateProvenance.set(finalInquiry, candidateProvenance);
 
     bus.emit("SYS_LOG", {
       type: "THK_SELECT",
@@ -840,6 +867,32 @@ export class AutonomousThoughtSelector {
       ? Math.max(0, Math.min(1, validation.evidenceGain))
       : 0;
     const coreUpdates = evidenceValidated ? (outcome.coreUpdatesApplied || {}) : {};
+
+    // Homeostasis consumes operational workload for every completed inquiry,
+    // but empirical gain and contradiction only come from an authenticated receipt.
+    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    const candidateProvenance = this.getCandidateProvenance(inquiry);
+    const trustedWake = outcome.trustedUserTask === true ||
+      (Array.isArray(candidateProvenance?.taskIds) && candidateProvenance.taskIds.length > 0);
+    if (typeof homeostasis?.stepCycle === "function") {
+      const expectedGain = Number.isFinite(inquiry.expectedEvidenceGain)
+        ? Math.max(0, Math.min(1, inquiry.expectedEvidenceGain))
+        : 0.30;
+      const stepComplexity = Number.isFinite(outcome.stepComplexity)
+        ? Math.max(0, Math.min(1, outcome.stepComplexity))
+        : 0.5;
+      try {
+        homeostasis.stepCycle({
+          informationGain: evidenceValidated ? actualEvidenceGain : 0,
+          expectedGain,
+          contradictionDetected: evidenceValidated && status === "DISPROVEN",
+          stepComplexity,
+          trustedWake,
+        });
+      } catch (error) {
+        console.warn("Affective homeostasis update failed:", error);
+      }
+    }
 
     // This counter means only that an inquiry cycle was completed. It is not wisdom.
     this.experienceScore = Math.max(0, Number(this.experienceScore) || 0) + 1;
