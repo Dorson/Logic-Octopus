@@ -686,7 +686,7 @@ export class AutonomousThoughtSelector {
    * @returns {{ hasUsefulWork: boolean, inquiry: object|null, reason: string, topScore: number, wisdomStatus: object }}
    */
   selectNextInquiry(options = {}) {
-    const restHomeostasis = this.agent?.restHomeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    const restHomeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
     if (restHomeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
       const goalManager = this.agent?.metaprocess?.goalManager || this.agent?.goalManager;
       const trustedUserTaskGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager);
