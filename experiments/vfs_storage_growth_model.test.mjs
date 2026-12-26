@@ -136,13 +136,31 @@ test("VFS growth model flags a one-event class that dominates the observed posit
   assert.ok(projection.aggregate.sampleQuality.warnings.includes("ONE_EVENT_CLASS_DOMINATES_POSITIVE_BYTES"));
 });
 
-test("VFS growth model warns when the bounded mutation ring is full", () => {
+test("VFS growth model warns when the requested window fills the bounded mutation ring", () => {
   const fixture = reportFixture();
   fixture.recentMutations.ringEntryCount = 512;
+  fixture.recentMutations.sampledEventCount = 512;
 
   const projection = projectVfsStorageGrowth(fixture);
 
+  assert.equal(projection.observation.ringSaturated, true);
   assert.equal(projection.observation.ringMayBeTruncated, true);
   assert.equal(projection.aggregate.sampleQuality.ringMayBeTruncated, true);
   assert.ok(projection.aggregate.sampleQuality.warnings.includes("MUTATION_RING_FULL_OR_TRUNCATED"));
+});
+
+test("VFS growth model permits a complete short window when older entries have saturated the overall ring", () => {
+  const fixture = reportFixture();
+  fixture.recentMutations.ringEntryCount = 512;
+  fixture.recentMutations.sampledEventCount = 16;
+
+  const projection = projectVfsStorageGrowth(fixture);
+
+  assert.equal(projection.observation.ringSaturated, true);
+  assert.equal(projection.observation.ringMayBeTruncated, false);
+  assert.equal(projection.aggregate.sampleQuality.ringMayBeTruncated, false);
+  assert.equal(
+    projection.aggregate.sampleQuality.warnings.includes("MUTATION_RING_FULL_OR_TRUNCATED"),
+    false,
+  );
 });

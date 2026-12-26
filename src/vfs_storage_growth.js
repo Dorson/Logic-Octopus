@@ -80,6 +80,7 @@ export function projectVfsStorageGrowth(report) {
   const observedWindowMs = finiteNumber(recent.observedWindowMs) ? recent.observedWindowMs : 0;
   const ringEntryCount = finiteNumber(recent.ringEntryCount) ? recent.ringEntryCount : 0;
   const ringCapacity = finiteNumber(recent.ringCapacity) ? recent.ringCapacity : 0;
+  const sampledEventCount = finiteNumber(recent.sampledEventCount) ? recent.sampledEventCount : 0;
   const mutationGroups = Array.isArray(recent.byClass) ? recent.byClass : [];
   const mutationByClass = new Map(mutationGroups.map(group => [group.storageClass, group]));
 
@@ -119,7 +120,10 @@ export function projectVfsStorageGrowth(report) {
   const dominantSingleEventShare = dominantSingleEventGroup && totalPositiveDeltaBytes > 0
     ? dominantSingleEventGroup.positiveDeltaSize / totalPositiveDeltaBytes
     : 0;
-  const ringMayBeTruncated = ringCapacity > 0 && ringEntryCount >= ringCapacity;
+  const ringSaturated = recent.ringSaturated === true || (ringCapacity > 0 && ringEntryCount >= ringCapacity);
+  const ringMayBeTruncated = typeof recent.ringMayBeTruncated === "boolean"
+    ? recent.ringMayBeTruncated
+    : ringSaturated && sampledEventCount >= ringCapacity;
   const sampleQualityWarnings = [];
   if (observedWindowMs < 300_000) sampleQualityWarnings.push("OBSERVATION_SHORTER_THAN_FIVE_MINUTES");
   if (ringMayBeTruncated) sampleQualityWarnings.push("MUTATION_RING_FULL_OR_TRUNCATED");
@@ -186,10 +190,11 @@ export function projectVfsStorageGrowth(report) {
     units: "VFS accounting units (string length for text; byteLength for binary), not browser quota bytes",
     observation: {
       observedWindowMs,
-      sampledEventCount: finiteNumber(recent.sampledEventCount) ? recent.sampledEventCount : 0,
+      sampledEventCount,
       ringEntryCount,
       ringCapacity,
-      ringMayBeTruncated: ringCapacity > 0 && ringEntryCount >= ringCapacity,
+      ringSaturated,
+      ringMayBeTruncated,
       sampleWindowLabel: observedWindowMs >= 300_000
         ? "at least five minutes"
         : observedWindowMs >= 60_000
