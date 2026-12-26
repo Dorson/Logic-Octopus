@@ -1,0 +1,33 @@
+name: Post-PR191 drive reset characterization
+
+on:
+  push:
+    branches:
+      - "test/drive-reset-post-pr191-20261226"
+    paths:
+      - "experiments/drive_reset_complete_state.test.mjs"
+      - ".github/workflows/drive-reset-post-pr191.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drive-reset-post-pr191-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  focused-reset-characterization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact isolated test branch
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run focused complete-reset contract
+        run: node --test --test-timeout=20000 --test-force-exit experiments/drive_reset_complete_state.test.mjs
