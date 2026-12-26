@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { projectVfsStorageGrowth } from "./vfs_storage_growth_model.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const DURATION_MS = Math.max(10_000, Math.min(300_000, Number(process.env.VFS_STORAGE_AUDIT_MS || 60_000)));
@@ -48,6 +47,7 @@ async function captureReadOnlyDiagnostic() {
       largestFiles: value.largestFiles,
       episodicBacklog: value.episodicBacklog,
       contentCache: value.contentCache,
+      storageGrowthProjection: value.storageGrowthProjection,
       mutationRing: {
         sampledEventCount: value.recentMutations?.sampledEventCount,
         ringEntryCount: value.recentMutations?.ringEntryCount,
@@ -107,7 +107,8 @@ try {
   await page.waitForTimeout(DURATION_MS);
   const finishedAt = Date.now();
   const final = await captureReadOnlyDiagnostic();
-  const growthProjection = projectVfsStorageGrowth(final.report);
+  const growthProjection = final.report.storageGrowthProjection;
+  assert.ok(growthProjection, "native diagnostic tool must include its read-only storage growth scenarios");
   const artifactClass = final.report.classes.find(group => group.storageClass === "durable_epistemic_artifact") || {
     storageClass: "durable_epistemic_artifact",
     fileCount: 0,

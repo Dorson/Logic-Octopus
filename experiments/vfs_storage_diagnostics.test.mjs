@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { VFS } from "../src/vfs.js";
+import { projectVfsStorageGrowth } from "./vfs_storage_growth_model.mjs";
 import { registerLogicTools } from "../src/tools/LogicTools.js";
 
 const RESTORE_KEYS = [
@@ -371,6 +372,9 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   assert.equal(report.classes[0].storageClass, "long_term_journal");
   assert.equal(report.recentMutations.sampledEventCount, 0);
   assert.ok(report.contentCache);
+  assert.ok(report.storageGrowthProjection);
+  assert.equal(report.storageGrowthProjection.model, "linear-vfs-mutation-rate-scenarios");
+  assert.equal(report.storageGrowthProjection.aggregate.status, "NO_SUCCESSFUL_MUTATION_SAMPLE");
   assert.ok(report.historicalRecallCache);
   assert.equal(report.historicalRecallCache.maxFiles, 128);
 });
@@ -458,4 +462,63 @@ test("durable epistemic artifact paths have their own storage class in reports a
   assert.equal(VFS.files, filesBefore, "the diagnostic must preserve the metadata map identity");
   assert.equal(VFS._mutationTelemetry, telemetryBefore, "the diagnostic must not add its own mutation event");
   assert.equal(VFS._totalSize, totalBefore, "the diagnostic must not change VFS accounting");
+});
+
+
+test("empty VFS storage diagnostics remain read-only and do not invent growth rates", t => {
+  snapshotVfs(t);
+  VFS.files = new Map();
+  VFS._totalSize = 0;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._cacheQueue = [];
+  VFS._cacheSize = 0;
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics();
+  const projection = projectVfsStorageGrowth(report);
+
+  assert.equal(report.fileCount, 0);
+  assert.deepEqual(report.classes, []);
+  assert.equal(report.capacity.accountedSize, 0);
+  assert.equal(report.capacity.metadataSizeTotal, 0);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true);
+  assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.equal(projection.aggregate.status, "NO_SUCCESSFUL_MUTATION_SAMPLE");
+  assert.equal(projection.aggregate.projections, null);
+  assert.equal(VFS.files, filesBefore);
+  assert.equal(VFS._mutationTelemetry, telemetryBefore);
+  assert.equal(VFS._totalSize, 0);
+});
+
+test("near-cap VFS diagnostics report remaining capacity without mutation or fabricated forecast", t => {
+  snapshotVfs(t);
+  const maxBytes = VFS.getStorageDiagnostics().capacity.maxSize;
+  const file = metadata("/memory/long_term.txt", "");
+  file.content = null;
+  file.size = maxBytes - 1;
+  VFS.files = new Map([[file.path, file]]);
+  VFS._totalSize = maxBytes - 1;
+  VFS._mutationTelemetry = [];
+  VFS._mutationSequence = 0;
+  VFS._cacheQueue = [];
+  VFS._cacheSize = 0;
+
+  const filesBefore = VFS.files;
+  const telemetryBefore = VFS._mutationTelemetry;
+  const report = VFS.getStorageDiagnostics();
+  const projection = projectVfsStorageGrowth(report);
+
+  assert.equal(report.capacity.accountedSize, maxBytes - 1);
+  assert.equal(report.capacity.metadataSizeTotal, maxBytes - 1);
+  assert.equal(report.capacity.remainingSize, 1);
+  assert.ok(report.capacity.utilization > 0.999999);
+  assert.equal(report.capacity.metadataSizeMatchesTrackedSize, true);
+  assert.equal(projection.capacity.remainingCapacityBytes, 1);
+  assert.equal(projection.capacity.hardBoundAvailable, true);
+  assert.equal(projection.aggregate.projections, null);
+  assert.equal(VFS.files, filesBefore);
+  assert.equal(VFS._mutationTelemetry, telemetryBefore);
+  assert.equal(VFS._totalSize, maxBytes - 1);
 });

@@ -107,3 +107,42 @@ test("VFS growth model with unreconciled metadata does not claim a hard capacity
   assert.equal(artifacts.hardCapacityCeilingBytes, null);
   assert.equal(artifacts.projections.tenYears.hardCapacityCeilingBytes, null);
 });
+
+
+test("VFS growth model flags a one-event class that dominates the observed positive bytes", () => {
+  const fixture = reportFixture();
+  fixture.classes.push({
+    storageClass: "derived_index",
+    fileCount: 1,
+    accountedSize: 402_348,
+  });
+  fixture.recentMutations.byClass.push({
+    storageClass: "derived_index",
+    eventCount: 1,
+    succeeded: 1,
+    positiveDeltaSize: 402_348,
+    negativeDeltaSize: 0,
+    netDeltaSize: 402_348,
+  });
+  fixture.recentMutations.sampledEventCount += 1;
+  fixture.recentMutations.ringEntryCount += 1;
+
+  const projection = projectVfsStorageGrowth(fixture);
+  const derivedIndex = projection.classes.find(group => group.storageClass === "derived_index");
+
+  assert.equal(derivedIndex.singleEventOnlySample, true);
+  assert.equal(projection.aggregate.sampleQuality.dominantSingleEventClass, "derived_index");
+  assert.ok(projection.aggregate.sampleQuality.dominantSingleEventPositiveByteShare > 0.5);
+  assert.ok(projection.aggregate.sampleQuality.warnings.includes("ONE_EVENT_CLASS_DOMINATES_POSITIVE_BYTES"));
+});
+
+test("VFS growth model warns when the bounded mutation ring is full", () => {
+  const fixture = reportFixture();
+  fixture.recentMutations.ringEntryCount = 512;
+
+  const projection = projectVfsStorageGrowth(fixture);
+
+  assert.equal(projection.observation.ringMayBeTruncated, true);
+  assert.equal(projection.aggregate.sampleQuality.ringMayBeTruncated, true);
+  assert.ok(projection.aggregate.sampleQuality.warnings.includes("MUTATION_RING_FULL_OR_TRUNCATED"));
+});

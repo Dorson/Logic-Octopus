@@ -6,6 +6,8 @@ on:
       - "test/vfs-artifact-classification-20261226"
     paths:
       - "src/vfs.js"
+      - "src/vfs_storage_growth.js"
+      - "src/tools/LogicTools.js"
       - "experiments/vfs_storage_diagnostics.test.mjs"
       - "experiments/vfs_storage_diagnostics_browser.mjs"
       - "experiments/vfs_storage_growth_model.mjs"
@@ -73,10 +75,10 @@ jobs:
           throw new Error("Timed out waiting for candidate production preview.");
           NODE
       - name: Capture read-only VFS storage diagnostics from initialized runtime
-        timeout-minutes: 5
+        timeout-minutes: 8
         env:
           PAGES_URL: http://127.0.0.1:4173/
-          VFS_STORAGE_AUDIT_MS: "60000"
+          VFS_STORAGE_AUDIT_MS: "300000"
           VFS_STORAGE_AUDIT_OUT: artifacts/vfs-storage-diagnostics/runtime-report.json
           VFS_STORAGE_SOURCE_SHA: ${{ github.sha }}
         run: node experiments/vfs_storage_diagnostics_browser.mjs
