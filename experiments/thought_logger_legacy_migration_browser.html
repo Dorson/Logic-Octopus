@@ -322,13 +322,14 @@
 
       await test("timestamped destination line must fit the thought-entry limit", async () => {
         const path = BATCH_PATHS[49];
+        const placeholderMarker = "[LEGACY_ARTIFACT|" + encodeURIComponent(path) + "|" + "0".repeat(64) + "]";
+        const sourceLength = ThoughtLogger.MAX_THOUGHT_CHARS - placeholderMarker.length - 3;
+        const content = "A".repeat(sourceLength);
         const hash = await crypto.subtle.digest("SHA-256",
-          new TextEncoder().encode(path + "\\0" + "A"));
+          new TextEncoder().encode(path + String.fromCharCode(0) + content));
         const hashHex = Array.from(new Uint8Array(hash))
           .map(value => value.toString(16).padStart(2, "0")).join("");
         const marker = "[LEGACY_ARTIFACT|" + encodeURIComponent(path) + "|" + hashHex + "]";
-        const sourceLength = ThoughtLogger.MAX_THOUGHT_CHARS - marker.length - 3;
-        const content = "A".repeat(sourceLength);
         const entry = marker + " " + JSON.stringify(content);
         assert(entry.length === ThoughtLogger.MAX_THOUGHT_CHARS,
           "marker plus JSON content should fit exactly before timestamp prefix");
@@ -336,14 +337,10 @@
         assert(line.length > ThoughtLogger.MAX_THOUGHT_CHARS,
           "the full serialized line should exceed the per-entry limit");
 
-        const source = await seedSource(0, content).catch(async () => {
-          const written = await VFS.write(path, content, { origin: "self", generatedBySelf: true });
-          assert(written === true);
-          const committed = await VFS.commitPathsToIndexedDB([path]);
-          assert(committed?.status === "COMMITTED");
-          return path;
-        });
-        assert(source === path);
+        const written = await VFS.write(path, content, { origin: "self", generatedBySelf: true });
+        assert(written === true, "oversized fixture source must write");
+        const committed = await VFS.commitPathsToIndexedDB([path]);
+        assert(committed?.status === "COMMITTED", "oversized fixture source must be durable in IndexedDB");
         const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
         assert(migrated === 0, "oversized timestamped record must not retire its source");
         assert(VFS.files.has(path), "oversized source remains live");
