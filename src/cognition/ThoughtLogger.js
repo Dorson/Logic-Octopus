@@ -193,6 +193,8 @@ export class ThoughtLogger {
         : 50;
       const records = [];
       let newRecordCount = 0;
+      const migrationTimestamp = new Date().toISOString();
+      const migrationLinePrefix = "[" + migrationTimestamp + "] [LEGACY_MIGRATION] ";
 
       for (const filePath of thoughtFiles) {
         if (records.length >= batchLimit) break;
@@ -221,6 +223,10 @@ export class ThoughtLogger {
         // A prior partial/corrupt record is not proof that the full source was
         // migrated. Stop rather than deleting the only complete copy.
         if (markerPresent && !entryPresent) return 0;
+        const migrationLine = migrationLinePrefix + entry;
+        if (!entryPresent && migrationLine.length > this.MAX_THOUGHT_CHARS) {
+          continue;
+        }
 
         if (!entryPresent && newRecordCount >= availableSlots) {
           // Keep scanning for previously committed records that can be safely
@@ -235,6 +241,7 @@ export class ThoughtLogger {
           content: sourceContent,
           marker,
           entry,
+          migrationLine,
           alreadyRecorded: entryPresent,
         });
         if (!entryPresent) newRecordCount++;
@@ -251,10 +258,7 @@ export class ThoughtLogger {
       }
 
       if (newRecords.length > 0) {
-        const timestamp = new Date().toISOString();
-        const migrationLines = newRecords.map(record =>
-          "[" + timestamp + "] [LEGACY_MIGRATION] " + record.entry
-        );
+        const migrationLines = newRecords.map(record => record.migrationLine);
         const nextLog = [...existingLines, ...migrationLines].join("\n") + "\n";
         // Write the whole preflighted batch in one operation while holding the
         // thought queue. This prevents a concurrent appendThought from using
