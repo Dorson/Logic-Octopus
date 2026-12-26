@@ -1,0 +1,48 @@
+name: Affective homeostasis and restorative quiescence contracts
+
+on:
+  push:
+    branches:
+      - test/affective-homeostasis-quiescence-20261227
+    paths:
+      - "experiments/affective_homeostasis_integration.test.mjs"
+      - ".github/workflows/affective-homeostasis-quiescence.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: affective-homeostasis-quiescence-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  homeostasis-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout exact test-first commit
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Run new failing-first integration contracts
+        timeout-minutes: 3
+        run: node --test --test-timeout=20000 --test-force-exit experiments/affective_homeostasis_integration.test.mjs
+
+      - name: Run affective writer regression contracts
+        timeout-minutes: 4
+        run: node --test --test-timeout=30000 --test-force-exit experiments/affective_drive_writer_characterization.test.mjs experiments/drive_reset_complete_state.test.mjs
+
+      - name: Type-check and production build
+        timeout-minutes: 5
+        run: |
+          npm run lint
+          npm run build
