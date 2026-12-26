@@ -686,19 +686,19 @@ export class AutonomousThoughtSelector {
    * @returns {{ hasUsefulWork: boolean, inquiry: object|null, reason: string, topScore: number, wisdomStatus: object }}
    */
   selectNextInquiry(options = {}) {
-    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
-    if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
+    const restHomeostasis = this.agent?.restHomeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    if (restHomeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
       const goalManager = this.agent?.metaprocess?.goalManager || this.agent?.goalManager;
       const trustedUserTaskGoals = getTrustedActiveUserTaskGoals(this.agent, goalManager);
       const hasTrustedActiveUserTask = trustedUserTaskGoals.length > 0;
-      const resumed = typeof homeostasis.completeRestorativeQuiescence === "function"
-        ? homeostasis.completeRestorativeQuiescence(Date.now(), {
+      const resumed = typeof restHomeostasis.completeRestorativeQuiescence === "function"
+        ? restHomeostasis.completeRestorativeQuiescence(Date.now(), {
             force: hasTrustedActiveUserTask,
             wakeReason: hasTrustedActiveUserTask ? "TRUSTED_USER_TASK" : null,
           })
         : false;
 
-      if (!resumed && homeostasis.mode === "RESTORATIVE_QUIESCENCE") {
+      if (!resumed && restHomeostasis.mode === "RESTORATIVE_QUIESCENCE") {
         this.hasUsefulWork = false;
         this.consecutiveQuiescentSteps++;
         return {
