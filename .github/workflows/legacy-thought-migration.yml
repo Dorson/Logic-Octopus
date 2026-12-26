@@ -1,4 +1,4 @@
-name: Legacy thought migration test-first reproduction
+name: Legacy thought migration evidence validation
 
 on:
   push:
@@ -7,6 +7,8 @@ on:
     paths:
       - "src/cognition/ThoughtLogger.js"
       - "experiments/thought_logger_legacy_migration.test.mjs"
+      - "experiments/thought_logger_legacy_migration_browser.html"
+      - "experiments/thought_logger_legacy_migration_browser.mjs"
       - ".github/workflows/legacy-thought-migration.yml"
 
 permissions:
@@ -17,15 +19,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  focused-migration-contract:
+  migration-validation:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.2.0
+      - name: Checkout isolated migration branch
+        uses: actions/checkout@v7.0.1
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --no-audit --no-fund
-      - name: Run legacy migration safety tests against unchanged production code
+      - name: Install locked repository dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+      - name: Run focused migration safety tests
+        timeout-minutes: 3
         run: node --test --test-timeout=20000 --test-force-exit experiments/thought_logger_legacy_migration.test.mjs
+      - name: Run full deterministic regression suite
+        timeout-minutes: 18
+        run: npm run test:unit
+      - name: Run deterministic logic benchmark groups
+        timeout-minutes: 12
+        run: npm run test:logic-benchmarks
+      - name: Audit Pages, type-check and build production app
+        timeout-minutes: 8
+        run: |
+          npm run audit:pages
+          npm run lint
+          npm run build
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium and system dependencies
+        timeout-minutes: 12
+        run: npx playwright install --with-deps chromium
+      - name: Run real IndexedDB legacy migration integration
+        timeout-minutes: 5
+        env:
+          LEGACY_MIGRATION_BROWSER_OUT: artifacts/legacy-thought-migration/browser-report.json
+          LEGACY_MIGRATION_BROWSER_TIMEOUT_MS: "120000"
+        run: node experiments/thought_logger_legacy_migration_browser.mjs
+      - name: Upload migration browser evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: legacy-thought-migration-evidence
+          path: artifacts/legacy-thought-migration/
+          if-no-files-found: warn
+          retention-days: 14
