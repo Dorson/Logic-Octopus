@@ -382,6 +382,11 @@ export class PersistenceManager {
       a.curiosity = 0.8;
       a.boredom = 0;
     }
+    // Reset the three independent drive domains without replacing their owners.
+    a.energy = 1.0;
+    if (typeof a.emotions?.reset === "function") a.emotions.reset();
+    if (typeof a.drives?.reset === "function") a.drives.reset();
+
     a.coherence = 0.5;
     a.preservation = 0;
     a.entropy = 0;

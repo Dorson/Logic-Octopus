@@ -456,6 +456,37 @@ export class BitwiseEmotionalModel {
     };
   }
 
+  /**
+   * Restore the affective model's constructor defaults without replacing its
+   * state SDR, history array, emotion map, or model instance.
+   */
+  reset() {
+    const released = new Set();
+    if (Array.isArray(this.somaticHistory)) {
+      for (const item of this.somaticHistory) {
+        const sdr = item?.sdr;
+        if (!sdr || sdr === this.state || released.has(sdr)) continue;
+        released.add(sdr);
+        SDR.release(sdr);
+      }
+      this.somaticHistory.length = 0;
+    }
+
+    this.curiosity = 0.6;
+    this.stress = 0.0;
+    this.boredom = 0.0;
+    this.coherence = 1.0;
+    this.energy = 1.0;
+    this.empathy = 0.9;
+    this.valence = 0.5;
+    this.arousal = 0.5;
+    this.dominance = 0.7;
+    this.lastTime = Date.now();
+
+    // Re-encode into the existing SDR so downstream references remain valid.
+    this._encodeSomaticSDR(0);
+  }
+
   destroy() {
     if (this.somaticHistory) {
       for (const item of this.somaticHistory) {

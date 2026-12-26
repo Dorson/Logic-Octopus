@@ -665,6 +665,27 @@ export class DriveEngine {
   /**
    * Complete lifecycle destruction.
    */
+  /**
+   * Restore intrinsic drive dynamics without replacing the state/config objects.
+   */
+  reset() {
+    Object.assign(this.drives, {
+      curiosity: 0.5,
+      social: 0.3,
+      preservation: 0.2,
+      order: 0.4,
+    });
+
+    for (const pidState of Object.values(this.pid)) {
+      if (!pidState || typeof pidState !== "object") continue;
+      pidState.integral = 0;
+      pidState.prevError = 0;
+    }
+
+    this.history.length = 0;
+    this._lastDriveLog = null;
+  }
+
   destroy() {
     this.history = [];
     this.agent = null;

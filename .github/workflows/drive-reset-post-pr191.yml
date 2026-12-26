@@ -6,6 +6,9 @@ on:
       - "test/drive-reset-post-pr191-20261226"
     paths:
       - "experiments/drive_reset_complete_state.test.mjs"
+      - "src/agent/PersistenceManager.js"
+      - "src/cognition/BitwiseEmotionalModel.js"
+      - "src/engine/DriveEngine.js"
       - ".github/workflows/drive-reset-post-pr191.yml"
 
 permissions:
