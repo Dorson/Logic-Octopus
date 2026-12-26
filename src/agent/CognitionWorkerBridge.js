@@ -628,9 +628,14 @@ export class CognitionWorkerBridge {
     const pollInterval = Number.isFinite(pollIntervalMs) ? Math.max(1, pollIntervalMs) : 10;
     const deadline = Date.now() + timeout;
 
-    while (this._isTickInProgress) {
+    const hasInFlightScheduledTask = () => {
+      const tasks = this.agent?.scheduler?.getMetrics?.()?.tasks;
+      return Array.isArray(tasks) && tasks.some(task => task.inFlight === true);
+    };
+
+    while (this._isTickInProgress || hasInFlightScheduledTask()) {
       if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for cognitive tick to settle after ${timeout}ms.`);
+        throw new Error(`Timed out waiting for cognitive work to settle after ${timeout}ms.`);
       }
       await new Promise(resolve => setTimeout(resolve, pollInterval));
     }

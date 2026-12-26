@@ -68,10 +68,13 @@ try {
     const originalPersistenceClearState = octopus.persistence.clearState.bind(octopus.persistence);
     window.__driveResetGateObservation = null;
     octopus.persistence.clearState = async (...args) => {
+      const schedulerTasks = octopus.scheduler?.getMetrics?.().tasks || [];
       window.__driveResetGateObservation = {
         applicationPaused: Boolean(window.isPaused),
         tickInProgressAtWipeStart: Boolean(workerBridge._isTickInProgress),
+        schedulerTaskInFlightAtWipeStart: schedulerTasks.some(task => task.inFlight === true),
         simulatedTickSettled: Boolean(window.__driveResetSimulatedTickSettled),
+        simulatedSchedulerTaskSettled: Boolean(window.__driveResetSimulatedSchedulerTaskSettled),
       };
       return originalPersistenceClearState(...args);
     };
@@ -211,12 +214,32 @@ try {
   // Simulate an already-running scheduler pass. The production clearState
   // wrapper must pause new work and wait for this execution before wiping.
   await page.evaluate(() => {
-    const bridge = window.Octopus.workerBridge;
+    const octopus = window.Octopus;
+    const bridge = octopus.workerBridge;
+    const scheduler = octopus.scheduler;
+    if (!scheduler) throw new Error("Autonomous scheduler must exist for reset-drain verification.");
+
     window.__driveResetSimulatedTickSettled = false;
+    window.__driveResetSimulatedSchedulerTaskSettled = false;
     bridge._isTickInProgress = true;
+
+    const originalGetMetrics = scheduler.getMetrics.bind(scheduler);
+    scheduler.getMetrics = (...args) => {
+      const report = originalGetMetrics(...args);
+      if (window.__driveResetSimulatedSchedulerTaskSettled) return report;
+      return {
+        ...report,
+        tasks: [...(report.tasks || []), {
+          name: "test-in-flight-reset-drain",
+          inFlight: true,
+        }],
+      };
+    };
+
     setTimeout(() => {
       bridge._isTickInProgress = false;
       window.__driveResetSimulatedTickSettled = true;
+      window.__driveResetSimulatedSchedulerTaskSettled = true;
     }, 75);
   });
   await page.locator(".modal-confirm").click();
@@ -279,7 +302,9 @@ try {
     runtimeGate.wasPausedBeforeClear === false &&
     runtimeGate.applicationPaused === true &&
     runtimeGate.tickInProgressAtWipeStart === false &&
+    runtimeGate.schedulerTaskInFlightAtWipeStart === false &&
     runtimeGate.simulatedTickSettled === true &&
+    runtimeGate.simulatedSchedulerTaskSettled === true &&
     runtimeGate.workerPauseCalls === 1 &&
     runtimeGate.workerResumeCalls === 1 &&
     runtimeGate.pauseObservedApplicationPaused === true &&

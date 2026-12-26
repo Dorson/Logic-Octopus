@@ -9,6 +9,8 @@ on:
       - "experiments/affective_drive_writer_characterization.test.mjs"
       - "experiments/drive_reset_backup_view_browser.mjs"
       - "src/agent/PersistenceManager.js"
+      - "src/agent/AgentCore.js"
+      - "src/agent/CognitionWorkerBridge.js"
       - "src/cognition/BitwiseEmotionalModel.js"
       - "src/engine/DriveEngine.js"
       - ".github/workflows/drive-reset-post-pr191.yml"

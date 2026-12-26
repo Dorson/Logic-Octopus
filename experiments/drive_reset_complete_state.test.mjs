@@ -381,20 +381,31 @@ test("PersistenceManager.clearState resets operational, affective and intrinsic 
   }
 });
 
-test("CognitionWorkerBridge.waitForIdle drains an active tick and fails closed on timeout", async () => {
+test("CognitionWorkerBridge.waitForIdle drains active ticks and late scheduler work, then fails closed on timeout", async () => {
+  let schedulerTaskInFlight = false;
   const bridge = Object.create(CognitionWorkerBridge.prototype);
   bridge._isTickInProgress = true;
+  bridge.agent = {
+    scheduler: {
+      getMetrics: () => ({ tasks: [{ name: "late-task", inFlight: schedulerTaskInFlight }] }),
+    },
+  };
 
   const drain = bridge.waitForIdle(500, 2);
   setTimeout(() => {
     bridge._isTickInProgress = false;
-  }, 20);
+    schedulerTaskInFlight = true;
+  }, 10);
+  setTimeout(() => {
+    schedulerTaskInFlight = false;
+  }, 30);
   await drain;
   assert.equal(bridge._isTickInProgress, false);
+  assert.equal(schedulerTaskInFlight, false);
 
   bridge._isTickInProgress = true;
   await assert.rejects(
     bridge.waitForIdle(10, 2),
-    /Timed out waiting for cognitive tick to settle/,
+    /Timed out waiting for cognitive work to settle/,
   );
 });
