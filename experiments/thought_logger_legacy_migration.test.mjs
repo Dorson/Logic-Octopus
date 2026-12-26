@@ -281,3 +281,34 @@ test("legacy cleanup holds the thought-log queue through commit and source retir
   assert.ok(finalLog.includes("LEGACY_ARTIFACT|"));
   assert.ok(finalLog.includes("concurrent thought sentinel"));
 });
+
+
+test("legacy cleanup migrates large source directories in bounded resumable batches", async t => {
+  const sources = Array.from({ length: 101 }, (_, index) =>
+    "/artifacts/thought_" + (9912000 + index) + ".txt"
+  );
+  const io = installHarness(t, { sources });
+
+  const first = await ThoughtLogger.cleanupLegacyArtifacts();
+  assert.equal(first, 50, "one cleanup pass must retire at most 50 source files");
+  assert.equal(sources.filter(path => io.files.has(path)).length, 51,
+    "the first pass should leave the remaining 51 source files intact");
+
+  const firstLog = io.files.get(ThoughtLogger.LOG_PATH)?.content || "";
+  assert.equal(firstLog.split("\n").filter(line => line.includes("[LEGACY_ARTIFACT|")).length, 50);
+
+  const second = await ThoughtLogger.cleanupLegacyArtifacts();
+  assert.equal(second, 50, "the second pass should process the next bounded batch");
+  assert.equal(sources.filter(path => io.files.has(path)).length, 1);
+
+  const third = await ThoughtLogger.cleanupLegacyArtifacts();
+  assert.equal(third, 1, "the final pass should retire the final source file");
+  assert.equal(sources.filter(path => io.files.has(path)).length, 0);
+
+  const finalLog = io.files.get(ThoughtLogger.LOG_PATH)?.content || "";
+  assert.equal(finalLog.split("\n").filter(line => line.includes("[LEGACY_ARTIFACT|")).length, 101);
+  for (const path of sources) {
+    assert.ok(finalLog.includes(encodeURIComponent(path)),
+      "every source path must have a durable migration marker");
+  }
+});
