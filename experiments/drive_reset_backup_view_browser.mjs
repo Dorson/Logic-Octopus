@@ -35,7 +35,7 @@ try {
     window.UI?.viewManager?.views?.has("backup") &&
     document.getElementById("btn-backup-clear") &&
     document.getElementById("tpl-modal"),
-  { timeout: 180_000 });
+  null, { timeout: 180_000 });
 
   await page.evaluate(async () => {
     const octopus = window.Octopus;
@@ -182,10 +182,9 @@ try {
   await page.locator('.sb-item[data-view="view-backup"]').click();
   await page.waitForFunction(() =>
     document.getElementById("view-backup")?.classList.contains("active"),
-  { timeout: 10_000 });
+  null, { timeout: 10_000 });
 
   await page.locator("#btn-backup-clear").click();
-  const modal = page.locator("#tpl-modal").locator("..").locator(".modal-confirm");
   await page.locator(".modal-confirm").waitFor({ state: "visible", timeout: 10_000 });
   const confirmationText = await page.locator(".modal-body").innerText();
   assert.match(confirmationText, /completely wipe the memory lattice/i);
@@ -194,7 +193,7 @@ try {
   await page.waitForFunction(() =>
     window.__driveResetUiCalls === 1 &&
     (window.__driveResetUiReport !== null || window.__driveResetUiError !== null),
-  { timeout: timeoutMs });
+  null, { timeout: timeoutMs });
 
   const browserReport = await page.evaluate(() => ({
     calls: window.__driveResetUiCalls,
