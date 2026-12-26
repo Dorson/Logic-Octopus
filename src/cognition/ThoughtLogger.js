@@ -26,6 +26,7 @@ export class ThoughtLogger {
   static SCRATCHPAD_PATH = "/memory/scratchpad.txt";
   static MAX_THOUGHTS = 1000;
   static MAX_THOUGHT_CHARS = 2048;
+  static MAX_LEGACY_MIGRATION_BATCH = 50;
   static MAX_SCRATCHPAD_LINES = 100;
   static MAX_SCRATCHPAD_CHARS = 2048;
   static _thoughtQueue = Promise.resolve();
@@ -184,9 +185,15 @@ export class ThoughtLogger {
       if (logContent !== null && typeof logContent !== "string") return 0;
       const existingLog = typeof logContent === "string" ? logContent : "";
       const existingLines = existingLog.split("\n").filter(line => line.trim().length > 0);
+      const availableSlots = Math.max(0, this.MAX_THOUGHTS - existingLines.length);
+      const batchLimit = Number.isFinite(this.MAX_LEGACY_MIGRATION_BATCH)
+        ? Math.max(1, Math.floor(this.MAX_LEGACY_MIGRATION_BATCH))
+        : 50;
       const records = [];
+      let newRecordCount = 0;
 
       for (const filePath of thoughtFiles) {
+        if (records.length >= batchLimit) break;
         const sourceContent = await VFS.read(filePath);
         if (typeof sourceContent !== "string" || sourceContent.trim().length === 0) continue;
         // appendThought enforces a per-entry cap. Do not migrate text that
@@ -213,6 +220,12 @@ export class ThoughtLogger {
         // migrated. Stop rather than deleting the only complete copy.
         if (markerPresent && !entryPresent) return 0;
 
+        if (!entryPresent && newRecordCount >= availableSlots) {
+          // Keep scanning for previously committed records that can be safely
+          // retired without consuming additional FIFO capacity.
+          continue;
+        }
+
         records.push({
           path: filePath,
           modified: sourceFile.modified,
@@ -222,6 +235,7 @@ export class ThoughtLogger {
           entry,
           alreadyRecorded: entryPresent,
         });
+        if (!entryPresent) newRecordCount++;
       }
 
       if (records.length === 0) return 0;
