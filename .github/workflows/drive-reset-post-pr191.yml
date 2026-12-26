@@ -6,6 +6,7 @@ on:
       - "test/drive-reset-post-pr191-20261226"
     paths:
       - "experiments/drive_reset_complete_state.test.mjs"
+      - "experiments/drive_reset_backup_view_browser.mjs"
       - "src/agent/PersistenceManager.js"
       - "src/cognition/BitwiseEmotionalModel.js"
       - "src/engine/DriveEngine.js"
@@ -21,7 +22,7 @@ concurrency:
 jobs:
   focused-reset-characterization:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - name: Checkout exact isolated test branch
         uses: actions/checkout@v7.0.1
@@ -34,3 +35,49 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Run focused complete-reset contract
         run: node --test --test-timeout=20000 --test-force-exit experiments/drive_reset_complete_state.test.mjs
+      - name: Type-check and build the production application
+        run: |
+          npm run lint
+          npm run audit:pages
+          npm run build
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+      - name: Start exact candidate production preview
+        timeout-minutes: 3
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > drive-reset-preview.log 2>&1 &
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            try {
+              if ((await fetch("http://127.0.0.1:4173/")).ok) {
+                console.log("Candidate production preview is reachable.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for candidate production preview.");
+          NODE
+      - name: Exercise actual BackupView confirmation and full reset in Chromium
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          DRIVE_RESET_BROWSER_TIMEOUT_MS: "120000"
+          DRIVE_RESET_BROWSER_REPORT_OUT: artifacts/drive-reset/backup-view-browser.json
+        run: node experiments/drive_reset_backup_view_browser.mjs
+      - name: Upload focused reset and real-UI reports
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: drive-reset-post-pr191-evidence
+          path: |
+            artifacts/drive-reset/
+            drive-reset-preview.log
+            dist/
+          if-no-files-found: warn
+          retention-days: 14

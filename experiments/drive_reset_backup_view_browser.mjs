@@ -1,0 +1,287 @@
+import fs from "node:fs";
+import path from "node:path";
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+
+const targetUrl = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
+const outputPath = process.env.DRIVE_RESET_BROWSER_REPORT_OUT ||
+  "artifacts/drive-reset/backup-view-browser.json";
+const timeoutMs = Math.max(30_000, Number(process.env.DRIVE_RESET_BROWSER_TIMEOUT_MS || 120_000));
+
+const browser = await chromium.launch({ headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const pageErrors = [];
+const consoleErrors = [];
+page.on("pageerror", error => pageErrors.push(error.message));
+page.on("console", message => {
+  if (message.type() === "error") consoleErrors.push(message.text());
+});
+
+let report = {
+  status: "FAIL",
+  url: targetUrl,
+  pageErrors,
+  consoleErrors,
+  assertions: [],
+};
+
+try {
+  const response = await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  assert.ok(response?.ok(), `application returned HTTP ${response?.status()}`);
+
+  await page.waitForFunction(() =>
+    window.Octopus &&
+    window.Octopus.state === "ONLINE" &&
+    window.UI?.viewManager?.views?.has("backup") &&
+    document.getElementById("btn-backup-clear") &&
+    document.getElementById("tpl-modal"),
+  { timeout: 180_000 });
+
+  await page.evaluate(async () => {
+    const octopus = window.Octopus;
+    const emotions = octopus.emotions;
+    const drives = octopus.drives;
+    const { SDR } = await import(new URL("./src/core/structs.js", window.location.href).href);
+
+    if (window.isPaused !== true) window.isPaused = true;
+    try { octopus.workerBridge?.pause?.(); } catch (_) {}
+
+    // Corrupt every dynamic reset domain to make a stale-state pass impossible.
+    octopus.energy = 0.27;
+    Object.assign(emotions, {
+      curiosity: 0.23,
+      boredom: 0.87,
+      stress: 0.66,
+      coherence: 0.24,
+      energy: 0.42,
+      valence: -0.38,
+      arousal: 0.93,
+      dominance: 0.18,
+      lastTime: 123,
+    });
+    emotions._encodeSomaticSDR(0);
+
+    const staleSomaticSdr = SDR.acquire();
+    staleSomaticSdr.set(7);
+    emotions.somaticHistory.push({
+      sdr: staleSomaticSdr,
+      emotion: "fear",
+      valence: emotions.valence,
+      arousal: emotions.arousal,
+      timestamp: 123,
+    });
+
+    Object.assign(drives.drives, {
+      curiosity: 0.93,
+      social: 0.77,
+      preservation: 0.88,
+      order: 0.66,
+    });
+    Object.assign(drives.pid.curiosity, { integral: 0.73, prevError: -0.21 });
+    Object.assign(drives.pid.social, { integral: 0.41, prevError: 0.17 });
+    Object.assign(drives.pid.preservation, { integral: 0.22, prevError: -0.31 });
+    Object.assign(drives.pid.order, { integral: 0.37, prevError: 0.19 });
+    drives.history.push({ curiosity: 0.93, timestamp: 123 });
+    drives._lastDriveLog = {
+      curiosity: 0.93, social: 0.77, preservation: 0.88, order: 0.66,
+      load: 0.4, timestamp: 123,
+    };
+
+    const references = {
+      emotionalModel: emotions,
+      emotionalState: emotions.state,
+      somaticHistory: emotions.somaticHistory,
+      emotionalMap: emotions.EMOTION_MAP,
+      driveEngine: drives,
+      intrinsicDrives: drives.drives,
+      intrinsicPid: drives.pid,
+      intrinsicPidEntries: Object.fromEntries(Object.entries(drives.pid)),
+      intrinsicHistory: drives.history,
+      setPoints: drives.setPoints,
+      decayRates: drives.decayRates,
+      pidGains: drives.pidGains,
+    };
+
+    const originalClearState = octopus.clearState.bind(octopus);
+    const originalSdrRelease = SDR.release;
+    let retainedSdrReleaseCount = 0;
+    SDR.release = function (sdr) {
+      if (sdr === staleSomaticSdr) retainedSdrReleaseCount += 1;
+      return originalSdrRelease.call(SDR, sdr);
+    };
+
+    window.__driveResetUiCalls = 0;
+    window.__driveResetUiError = null;
+    window.__driveResetUiReport = null;
+    octopus.clearState = async (...args) => {
+      window.__driveResetUiCalls += 1;
+      try {
+        const result = await originalClearState(...args);
+        const postEmotions = octopus.emotions;
+        const postDrives = octopus.drives;
+        const intrinsicGoalAfterClear = postDrives.generateIntrinsicGoal();
+        window.__driveResetUiReport = {
+          operationalEnergy: octopus.energy,
+          operationalCuriosity: octopus.curiosity,
+          operationalBoredom: octopus.boredom,
+          affective: {
+            curiosity: postEmotions.curiosity,
+            boredom: postEmotions.boredom,
+            stress: postEmotions.stress,
+            coherence: postEmotions.coherence,
+            energy: postEmotions.energy,
+            empathy: postEmotions.empathy,
+            valence: postEmotions.valence,
+            arousal: postEmotions.arousal,
+            dominance: postEmotions.dominance,
+            somaticHistoryLength: postEmotions.somaticHistory.length,
+            somaticState: Array.from(postEmotions.state.b),
+            resetClockRestarted: postEmotions.lastTime > 123,
+          },
+          intrinsic: {
+            drives: { ...postDrives.drives },
+            pid: Object.fromEntries(
+              Object.entries(postDrives.pid).map(([name, value]) => [name, { ...value }]),
+            ),
+            historyLength: postDrives.history.length,
+            lastDriveLog: postDrives._lastDriveLog ?? null,
+            noStaleGoal: intrinsicGoalAfterClear === null,
+          },
+          releasedSomaticEntries: retainedSdrReleaseCount,
+          references: {
+            emotionalModel: postEmotions === references.emotionalModel,
+            emotionalState: postEmotions.state === references.emotionalState,
+            somaticHistory: postEmotions.somaticHistory === references.somaticHistory,
+            emotionalMap: postEmotions.EMOTION_MAP === references.emotionalMap,
+            driveEngine: postDrives === references.driveEngine,
+            intrinsicDrives: postDrives.drives === references.intrinsicDrives,
+            intrinsicPid: postDrives.pid === references.intrinsicPid,
+            intrinsicPidEntries: Object.fromEntries(
+              Object.entries(references.intrinsicPidEntries).map(([name, item]) => [
+                name,
+                postDrives.pid[name] === item,
+              ]),
+            ),
+            intrinsicHistory: postDrives.history === references.intrinsicHistory,
+            setPoints: postDrives.setPoints === references.setPoints,
+            decayRates: postDrives.decayRates === references.decayRates,
+            pidGains: postDrives.pidGains === references.pidGains,
+          },
+        };
+        return result;
+      } catch (error) {
+        window.__driveResetUiError = error?.stack || error?.message || String(error);
+        throw error;
+      } finally {
+        SDR.release = originalSdrRelease;
+      }
+    };
+  });
+
+  // Exercise the real sidebar route and BackupView handler.
+  await page.locator('.sb-item[data-view="view-backup"]').click();
+  await page.waitForFunction(() =>
+    document.getElementById("view-backup")?.classList.contains("active"),
+  { timeout: 10_000 });
+
+  await page.locator("#btn-backup-clear").click();
+  const modal = page.locator("#tpl-modal").locator("..").locator(".modal-confirm");
+  await page.locator(".modal-confirm").waitFor({ state: "visible", timeout: 10_000 });
+  const confirmationText = await page.locator(".modal-body").innerText();
+  assert.match(confirmationText, /completely wipe the memory lattice/i);
+
+  await page.locator(".modal-confirm").click();
+  await page.waitForFunction(() =>
+    window.__driveResetUiCalls === 1 &&
+    (window.__driveResetUiReport !== null || window.__driveResetUiError !== null),
+  { timeout: timeoutMs });
+
+  const browserReport = await page.evaluate(() => ({
+    calls: window.__driveResetUiCalls,
+    error: window.__driveResetUiError,
+    state: window.__driveResetUiReport,
+  }));
+  assert.equal(browserReport.error, null, browserReport.error || "clearState completed without an error");
+  assert.equal(browserReport.calls, 1, "the confirmation invokes clearState exactly once");
+  assert.ok(browserReport.state, "clearState completion snapshot exists");
+
+  const expected = {
+    operationalEnergy: 1,
+    operationalCuriosity: 0.8,
+    operationalBoredom: 0,
+    affective: {
+      curiosity: 0.6, boredom: 0, stress: 0, coherence: 1, energy: 1, empathy: 0.9,
+      valence: 0.5, arousal: 0.5, dominance: 0.7,
+      somaticHistoryLength: 0,
+      somaticState: [31, 3, 255, 511, 0, 31, 127, 0],
+      resetClockRestarted: true,
+    },
+    intrinsic: {
+      drives: { curiosity: 0.5, social: 0.3, preservation: 0.2, order: 0.4 },
+      pid: {
+        curiosity: { integral: 0, prevError: 0 },
+        social: { integral: 0, prevError: 0 },
+        preservation: { integral: 0, prevError: 0 },
+        order: { integral: 0, prevError: 0 },
+      },
+      historyLength: 0,
+      lastDriveLog: null,
+      noStaleGoal: true,
+    },
+    releasedSomaticEntries: 1,
+    references: {
+      emotionalModel: true,
+      emotionalState: true,
+      somaticHistory: true,
+      emotionalMap: true,
+      driveEngine: true,
+      intrinsicDrives: true,
+      intrinsicPid: true,
+      intrinsicPidEntries: { curiosity: true, social: true, preservation: true, order: true },
+      intrinsicHistory: true,
+      setPoints: true,
+      decayRates: true,
+      pidGains: true,
+    },
+  };
+
+  const actual = browserReport.state;
+  const assertions = [
+    ["confirmation invokes the production clearState path exactly once", browserReport.calls === 1],
+    ["operational energy and selector drives return to reset contract", actual.operationalEnergy === 1 && actual.operationalCuriosity === 0.8 && actual.operationalBoredom === 0],
+    ["affective scalar defaults restored", JSON.stringify({ ...actual.affective, somaticState: undefined }) === JSON.stringify({ ...expected.affective, somaticState: undefined })],
+    ["somatic SDR is re-encoded to constructor defaults", JSON.stringify(actual.affective.somaticState) === JSON.stringify(expected.affective.somaticState)],
+    ["intrinsic drives, all PID memories, history and last log reset", JSON.stringify(actual.intrinsic) === JSON.stringify(expected.intrinsic)],
+    ["the reset releases the retained somatic-history SDR exactly once", actual.releasedSomaticEntries === 1],
+    ["all model, SDR, history and configuration references stay stable", JSON.stringify(actual.references) === JSON.stringify(expected.references)],
+  ];
+  report = {
+    status: assertions.every(([, pass]) => pass) && pageErrors.length === 0 && consoleErrors.length === 0 ? "PASS" : "FAIL",
+    url: targetUrl,
+    browser: await browser.version(),
+    testType: "real Backup & Restore navigation, confirmation modal, and production clearState completion",
+    confirmationText,
+    assertions: assertions.map(([name, pass]) => ({ name, pass })),
+    failures: assertions.filter(([, pass]) => !pass).map(([name]) => name),
+    pageErrors,
+    consoleErrors,
+    postClearState: browserReport.state,
+    generatedAt: new Date().toISOString(),
+  };
+
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.writeFileSync(outputPath, JSON.stringify(report, null, 2));
+  console.log(JSON.stringify({ status: report.status, assertions: report.assertions, failures: report.failures, reportPath: outputPath }, null, 2));
+  assert.equal(report.status, "PASS", JSON.stringify(report, null, 2));
+} catch (error) {
+  report.error = error?.stack || error?.message || String(error);
+  report.status = "FAIL";
+  try {
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    fs.writeFileSync(outputPath, JSON.stringify(report, null, 2));
+  } catch (_) {}
+  console.error(JSON.stringify(report, null, 2));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+}
