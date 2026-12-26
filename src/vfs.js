@@ -140,10 +140,10 @@ export const VFS = {
     const dailyWeekGroups = new Map();
     const weeklyArchiveKeys = new Set();
     const artifactKindDefinitions = [
-      { kind: "catalogue_index", matches: path => path === "/artifacts/index.json" },
-      { kind: "verified_json", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.json$/i.test(path) },
-      { kind: "legacy_markdown", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.md$/i.test(path) },
-      { kind: "legacy_thought_text", matches: path => /^\/artifacts\/thought_\d+\.txt$/i.test(path) },
+      { kind: "index_json", matches: path => path === "/artifacts/index.json" },
+      { kind: "epistemic_brief_json", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.json$/i.test(path) },
+      { kind: "epistemic_brief_markdown", matches: path => /^\/artifacts\/epistemic_brief_[A-Za-z0-9_-]+\.md$/i.test(path) },
+      { kind: "thought_text", matches: path => /^\/artifacts\/thought_\d+\.txt$/i.test(path) },
       { kind: "other", matches: () => true },
     ];
     const artifactKindGroups = new Map(artifactKindDefinitions.map(({ kind }) => [kind, {
@@ -408,6 +408,7 @@ export const VFS = {
 
     const artifactDirectory = {
       pathPrefix: "/artifacts/",
+      classificationBasis: "path and filename patterns only; file contents are not inspected",
       fileCount: artifactFileCount,
       accountedSize: artifactAccountedSize,
       oldestFile: oldestArtifactFile,
