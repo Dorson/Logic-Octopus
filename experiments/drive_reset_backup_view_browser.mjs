@@ -90,6 +90,7 @@ try {
         operationalEnergy: octopus.energy,
         operationalCuriosity: octopus.curiosity,
         operationalBoredom: octopus.boredom,
+        operationalDriveDiagnostics: octopus.operationalDriveController?.getDiagnostics?.() ?? null,
         affective: {
           curiosity: postEmotions.curiosity,
           boredom: postEmotions.boredom,
@@ -316,7 +317,7 @@ try {
   const runtimeGatePassed =
     runtimeGate.wasPausedBeforeClear === false &&
     runtimeGate.applicationPaused === true &&
-    runtimeGate.resetApplicationPaused === true &&
+    actual.resetApplicationPaused === true &&
     runtimeGate.tickInProgressAtWipeStart === false &&
     runtimeGate.schedulerTaskInFlightAtWipeStart === false &&
     runtimeGate.simulatedTickSettled === true &&
