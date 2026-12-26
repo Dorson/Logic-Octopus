@@ -151,6 +151,8 @@ export class ThoughtLogger {
 
   /**
    * Migrate bounded legacy thought files without sacrificing source data.
+    * Each call retires at most MAX_LEGACY_MIGRATION_BATCH files; repeated calls
+    * resume safely until available FIFO capacity is exhausted.
    *
    * A source is only retired after:
    * 1. its exact contents fit as a complete record in the bounded thought log;
