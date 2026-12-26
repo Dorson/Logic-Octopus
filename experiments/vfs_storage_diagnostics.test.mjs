@@ -378,6 +378,13 @@ test("vfs_storage_diagnostics is registered as a read-only Logic tool", t => {
   assert.equal(report.fileCount, 1);
   assert.equal(report.classes[0].storageClass, "long_term_journal");
   assert.equal(report.recentMutations.sampledEventCount, 0);
+  assert.equal(report.recentMutations.pathCount, 0);
+  assert.equal(report.recentMutations.omittedPathCount, 0);
+  assert.deepEqual(report.recentMutations.byPath, []);
+  assert.equal(report.artifactDirectory.fileCount, 0);
+  assert.equal(report.artifactDirectory.accountedSize, 0);
+  assert.deepEqual(report.artifactDirectory.largestFiles, []);
+  assert.equal(report.artifactDirectory.byKind.length, 5);
   assert.ok(report.contentCache);
   assert.ok(report.storageGrowthProjection);
   assert.equal(report.storageGrowthProjection.model, "linear-vfs-mutation-rate-scenarios");
