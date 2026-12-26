@@ -2462,7 +2462,7 @@ test("CognitionManager analogy may pulse curiosity but an unproven hypothesis go
 });
 
 
-test("PersistenceManager clearState resets public drives but leaves emotional-model drives unchanged", async () => {
+test("PersistenceManager clearState resets public and affective drives to their independent defaults", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
   const selector = new AutonomousThoughtSelector(agent);
   const original = {
@@ -2508,11 +2508,14 @@ test("PersistenceManager clearState resets public drives but leaves emotional-mo
 
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
-    assert.equal(emotions.curiosity, 0.23, "clearState resets public curiosity but not model curiosity");
-    assert.equal(emotions.boredom, 0.87, "clearState resets public boredom but not model boredom");
-    assert.notEqual(agent.curiosity, emotions.curiosity);
-    assert.notEqual(agent.boredom, emotions.boredom);
-    assert.equal(emotions.state.b[4], 511);
+    assert.equal(emotions.curiosity, 0.6, "clearState restores the affective constructor curiosity");
+    assert.equal(emotions.boredom, 0, "clearState restores affective boredom");
+    assert.notEqual(agent.curiosity, emotions.curiosity, "operational and affective curiosity remain distinct domains");
+    assert.deepEqual(
+      Array.from(emotions.state.b),
+      [31, 3, 255, 511, 0, 31, 127, 0],
+      "the existing somatic SDR is re-encoded to the affective constructor defaults",
+    );
     assert.equal(agent.coherence, 0.5);
     assert.equal(agent.entropy, 0);
     assert.equal(agent.generation, 1);
@@ -2585,7 +2588,7 @@ test("DriveEngine maintains a distinct intrinsic curiosity field from the affect
   }
 });
 
-test("PersistenceManager clearState leaves emotional-model and intrinsic drive stores intact", async () => {
+test("PersistenceManager clearState resets emotional-model and intrinsic drive stores to their independent defaults", async () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.23, boredom: 0.87 });
   const driveController = installOperationalDriveController(agent);
   const selector = new AutonomousThoughtSelector(agent);
@@ -2670,24 +2673,33 @@ test("PersistenceManager clearState leaves emotional-model and intrinsic drive s
     );
     assert.equal(agent.__affectiveDriveWriteTrace.length, 0, "controller-backed reset must not use legacy setters");
 
-    // The affective state is reset, but intrinsic motivation state survives.
+    // The three independent domains each return to their own constructor defaults.
+    assert.equal(agent.energy, 1);
     assert.equal(agent.curiosity, 0.8);
     assert.equal(agent.boredom, 0);
-    assert.equal(emotions.curiosity, 0.23, "clearState must not reset model curiosity");
-    assert.equal(emotions.boredom, 0.87, "clearState must not reset model boredom");
+    assert.equal(emotions.curiosity, 0.6);
+    assert.equal(emotions.boredom, 0);
     assert.notEqual(agent.curiosity, emotions.curiosity);
-    assert.notEqual(agent.boredom, emotions.boredom);
-    assert.equal(driveEngine.drives.curiosity, 0.93);
-    assert.equal(driveEngine.drives.social, 0.77);
-    assert.equal(driveEngine.drives.preservation, 0.88);
-    assert.equal(driveEngine.drives.order, 0.66);
-    assert.equal(driveEngine.pid.curiosity.integral, 0.73);
-    assert.equal(driveEngine.history.length, 1);
+    assert.deepEqual(
+      Array.from(emotions.state.b),
+      [31, 3, 255, 511, 0, 31, 127, 0],
+      "affective reset re-encodes the existing somatic SDR",
+    );
+    assert.deepEqual(driveEngine.drives, {
+      curiosity: 0.5,
+      social: 0.3,
+      preservation: 0.2,
+      order: 0.4,
+    });
+    for (const [name, pidState] of Object.entries(driveEngine.pid)) {
+      assert.equal(pidState.integral, 0, name + " PID integral resets");
+      assert.equal(pidState.prevError, 0, name + " PID previous error resets");
+    }
+    assert.equal(driveEngine.history.length, 0);
+    assert.equal(driveEngine._lastDriveLog, null);
 
-    // Goal generation still sees the pre-clear intrinsic curiosity.
-    const goal = driveEngine.generateIntrinsicGoal();
-    assert.equal(goal.drive, "curiosity");
-    assert.equal(goal.priority, 0.93);
+    // The stale pre-clear intrinsic curiosity goal is no longer generated.
+    assert.equal(driveEngine.generateIntrinsicGoal(), null);
 
     // The ordinary inquiry selector sees the fresh affective curiosity instead.
     const selected = selector.evaluateCandidateInquiries(
