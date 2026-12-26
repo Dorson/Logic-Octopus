@@ -12,6 +12,7 @@ function installHarness(t, {
   commitAcknowledgement = null,
   changeSourceOnLogWrite = false,
   retireResult = null,
+  beforeCommit = null,
 } = {}) {
   const keys = [
     "files", "_dirtySet", "_totalSize", "read", "write", "list",
@@ -113,6 +114,7 @@ function installHarness(t, {
   VFS.commitPathsToIndexedDB = async paths => {
     calls.commits++;
     calls.commitPaths.push([...paths]);
+    if (beforeCommit) await beforeCommit(paths, files, calls);
     if (commitFailure) throw new Error("synthetic destination IndexedDB commit failure");
     if (commitAcknowledgement) return commitAcknowledgement;
     for (const path of paths) {
@@ -236,4 +238,46 @@ test("legacy cleanup is idempotent when destination commit succeeds before sourc
   assert.equal(markerLinesAfterFirst.length, 1);
   assert.equal(markerLinesAfterSecond.length, 1,
     "retry must reuse the already persisted migration marker instead of duplicating the thought");
+});
+
+
+test("legacy cleanup holds the thought-log queue through commit and source retirement", async t => {
+  const path = "/artifacts/thought_1008.txt";
+  let enteredResolve;
+  let releaseResolve;
+  const entered = new Promise(resolve => { enteredResolve = resolve; });
+  const blocked = new Promise(resolve => { releaseResolve = resolve; });
+  const io = installHarness(t, {
+    sources: [path],
+    beforeCommit: async paths => {
+      if (paths.includes(ThoughtLogger.LOG_PATH)) {
+        enteredResolve();
+        await blocked;
+      }
+    },
+  });
+
+  const migration = ThoughtLogger.cleanupLegacyArtifacts();
+  await entered;
+  let concurrentAppendFinished = false;
+  const concurrentAppend = ThoughtLogger.appendThought("concurrent thought sentinel", "CONCURRENT")
+    .then(result => {
+      concurrentAppendFinished = true;
+      return result;
+    });
+
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(concurrentAppendFinished, false,
+    "ordinary thought writes must wait while migration holds the serialized thought-log queue");
+
+  releaseResolve();
+  const migrated = await migration;
+  const appended = await concurrentAppend;
+
+  assert.equal(migrated, 1);
+  assert.equal(appended, true);
+  const finalLog = io.files.get(ThoughtLogger.LOG_PATH).content;
+  assert.ok(finalLog.includes("LEGACY_ARTIFACT|"));
+  assert.ok(finalLog.includes("concurrent thought sentinel"));
 });
