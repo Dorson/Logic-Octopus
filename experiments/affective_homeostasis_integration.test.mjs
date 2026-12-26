@@ -217,7 +217,7 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
     trustedWake: true,
   });
   assert.equal(woken.mode, "ACTIVE_EXPLORATION");
-  assert.equal(woken.stepCount, 1,
+  assert.equal(engine.stepCount, 1,
     "the explicitly trusted task is accounted as the first post-wake work cycle");
   assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
     "the wake restores energy before charging for the trusted task");
