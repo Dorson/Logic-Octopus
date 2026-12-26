@@ -213,6 +213,8 @@ try {
       }
     };
 
+  });
+
   // Exercise the real sidebar route and BackupView handler.
   await page.locator('.sb-item[data-view="view-backup"]').click();
   await page.waitForFunction(() =>
