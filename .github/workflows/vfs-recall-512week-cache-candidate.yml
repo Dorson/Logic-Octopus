@@ -8,6 +8,14 @@ on:
       - "experiments/vfs_recall_512week_cache_candidate_browser.mjs"
       - "experiments/vfs_storage_diagnostics.test.mjs"
       - ".github/workflows/vfs-recall-512week-cache-candidate.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "src/tools/LogicTools.js"
+      - "experiments/vfs_recall_512week_cache_candidate_browser.mjs"
+      - "experiments/vfs_storage_diagnostics.test.mjs"
+      - ".github/workflows/vfs-recall-512week-cache-candidate.yml"
 
 permissions:
   contents: read
