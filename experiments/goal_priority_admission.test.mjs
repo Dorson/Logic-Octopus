@@ -70,14 +70,21 @@ test("curiosity work is enqueued and logged only after asynchronous goal admissi
     new URL("../src/agent/CognitionManager.js", import.meta.url),
     "utf8"
   );
-  const admissionLog = source.indexOf("Context-aligned curiosity goal");
-  const start = source.lastIndexOf("Promise.resolve(", admissionLog);
-  const end = source.indexOf("a.curiosity = Math.min(1, a.curiosity + 0.1)", start);
-  const block = source.slice(start, end);
-  assert.match(block, /addGoal\(selectedGoal,\s*priority,\s*\{/);
+  const admissionStart = source.indexOf("_identifyLogicalGaps() {");
+  const admissionEnd = source.indexOf("\n  _generateHypothesis()", admissionStart);
+  assert.ok(admissionStart >= 0 && admissionEnd > admissionStart,
+    "the exact curiosity-gap admission method must be found");
+  const block = source.slice(admissionStart, admissionEnd);
+
+  assert.match(block, /this\._curiosityGapAdmissionPending = true/);
+  assert.match(block, /Promise\.resolve\(\)\s*\.then\(\(\) => goalManager\.addGoal/);
   assert.match(block, /drive:\s*"internal_curiosity_gap"/);
-  assert.match(block, /then\(\(admittedGoalId\)/);
-  assert.match(block, /if \(!admittedGoalId\) return/);
-  assert.ok(block.indexOf("groundGoalToAction") > block.indexOf("if (!admittedGoalId) return"));
-  assert.ok(block.indexOf("enqueueTask") > block.indexOf("if (!admittedGoalId) return"));
+  assert.match(block, /\.then\(\(admittedGoalId\) => \{/);
+  assert.match(block, /if \(!admittedGoalId\) return;/);
+  assert.ok(block.indexOf("groundGoalToAction") > block.indexOf("if (!admittedGoalId) return;"));
+  assert.ok(block.indexOf("enqueueTask") > block.indexOf("if (!admittedGoalId) return;"));
+  assert.match(block, /\.finally\(\(\) => \{\s*this\._curiosityGapAdmissionPending = false;\s*\}\)/,
+    "success and rejection must both release the pending-admission guard");
+  assert.doesNotMatch(block, /a\.curiosity\s*=\s*Math\.min\(1,\s*a\.curiosity\s*\+\s*0\.1\)/,
+    "admission must not reward curiosity before investigation or learning");
 });

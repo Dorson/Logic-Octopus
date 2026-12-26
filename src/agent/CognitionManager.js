@@ -89,6 +89,7 @@ export class CognitionManager {
     this._isExecutingTask = false;
     this._lastTaskExecutionTime = 0;
     this._lastGapScanTime = -Infinity;
+    this._curiosityGapAdmissionPending = false;
     this._lastGapAlignmentLogTime = -Infinity;
     this._lastPlasticityTime = -Infinity;
     this._gapScanOffset = 0;
@@ -1661,6 +1662,15 @@ export class CognitionManager {
     const a = this.agent;
     if (!a.graph || a.graph.nodes.size === 0) return;
 
+    const goalManager = a.metaprocess?.goalManager || a.goalManager;
+    if (!goalManager || typeof goalManager.addGoal !== "function") return;
+
+    // An unresolved synthetic curiosity goal already owns the exploration slot.
+    // Count suspended goals too: suspension is not completion, and they may resume.
+    const unresolvedCuriosityGapGoalExists = Array.isArray(goalManager.goals) &&
+      goalManager.goals.some(goal => goal?.drive === "internal_curiosity_gap");
+    if (this._curiosityGapAdmissionPending || unresolvedCuriosityGapGoalExists) return;
+
     // Better Computer Science Method: Vietoris-Rips Persistent Homology (Betti-1 Structural Hole Voids) & Epistemic Potential
     let candidateGaps = [];
     let pool = [];
@@ -1749,8 +1759,6 @@ export class CognitionManager {
     if (candidateGaps.length > 0) {
       candidateGaps.sort((x, y) => y.score - x.score);
 
-      const goalManager = a.metaprocess?.goalManager || a.goalManager;
-      if (!goalManager || typeof goalManager.addGoal !== "function") return;
 
       // A structurally interesting node is not automatically relevant to the
       // active mind. Search a bounded top set in score order and select the
@@ -1796,37 +1804,36 @@ export class CognitionManager {
       if (!goalManager.goals.some((g) => g.desc === selectedGoal)) {
         const priority = Math.min(1.0, (selectedGap.node.act || 0.5) + 0.25);
 
-        // Mark gap-derived goals as synthetic internal curiosity. They are
-        // actionable only after relevance admission and must not be ingested
-        // back into the knowledge graph as external user facts.
-        Promise.resolve(
-          goalManager.addGoal(selectedGoal, priority, {
+        // Admission creates one unit of pending internal work; it is not evidence
+        // that the gap was investigated, learned from, or independently resolved.
+        // Set the guard before the asynchronous GoalManager call to prevent
+        // overlapping scans from admitting duplicate unresolved gap goals.
+        this._curiosityGapAdmissionPending = true;
+        Promise.resolve()
+          .then(() => goalManager.addGoal(selectedGoal, priority, {
             drive: "internal_curiosity_gap",
             commitment: "OPEN_MINDED",
-          }),
-        ).then((admittedGoalId) => {
-          if (!admittedGoalId) return;
-          if (a.actionStream) {
-            const grounded = a.actionStream.groundGoalToAction(
-              selectedGoal,
-              selectedGap.node.sdr,
-            );
-            if (grounded && grounded.tool) {
-              goalManager.enqueueTask(selectedGoal, grounded.tool, grounded.args);
+          }))
+          .then((admittedGoalId) => {
+            if (!admittedGoalId) return;
+            if (a.actionStream) {
+              const grounded = a.actionStream.groundGoalToAction(
+                selectedGoal,
+                selectedGap.node.sdr,
+              );
+              if (grounded && grounded.tool) {
+                goalManager.enqueueTask(selectedGoal, grounded.tool, grounded.args);
+              }
             }
-          }
-          UI.log(
-            "ACT",
-            `Context-aligned curiosity goal: ${selectedGoal} (Gap score: ${selectedGap.score.toFixed(2)}, context resonance: ${selectedContextSimilarity.toFixed(3)}).`,
-          );
-          const driveController = a.operationalDriveController;
-          if (typeof driveController?.apply === "function") {
-            driveController.apply("COGNITIONMANAGER_CURIOSITY_GAP_GOAL_ADMITTED_PULSE");
-          } else {
-            // Preserve the plain-agent fallback used by isolated manager doubles.
-            a.curiosity = Math.min(1, a.curiosity + 0.1);
-          }
-        }).catch(() => {});
+            UI.log(
+              "ACT",
+              `Context-aligned curiosity goal: ${selectedGoal} (Gap score: ${selectedGap.score.toFixed(2)}, context resonance: ${selectedContextSimilarity.toFixed(3)}).`,
+            );
+          })
+          .catch(() => {})
+          .finally(() => {
+            this._curiosityGapAdmissionPending = false;
+          });
       }
     }
   }
