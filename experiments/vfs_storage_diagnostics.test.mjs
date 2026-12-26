@@ -625,6 +625,15 @@ test("artifact directory inventory reports real path-pattern counts and bytes wi
   VFS._mutationTelemetry = [];
   VFS._mutationSequence = 0;
 
+  let contentReads = 0;
+  let contentMutations = 0;
+  VFS.read = async () => { contentReads++; throw new Error("artifact inventory must not read file contents"); };
+  VFS.write = async () => { contentMutations++; throw new Error("artifact inventory must not write"); };
+  VFS.append = async () => { contentMutations++; throw new Error("artifact inventory must not append"); };
+  VFS.delete = async () => { contentMutations++; throw new Error("artifact inventory must not delete"); };
+  VFS.save = async () => { contentMutations++; throw new Error("artifact inventory must not save"); };
+  VFS.commitPathsToIndexedDB = async () => { contentMutations++; throw new Error("artifact inventory must not commit"); };
+
   const beforeFiles = VFS.files;
   const beforeSize = VFS._totalSize;
   const report = VFS.getStorageDiagnostics({ topFiles: 3 });
@@ -634,6 +643,12 @@ test("artifact directory inventory reports real path-pattern counts and bytes wi
   const expectedFiles = files.filter(file => file.path.startsWith("/artifacts/"));
   assert.equal(inventory.fileCount, expectedFiles.length);
   assert.equal(inventory.accountedSize, expectedFiles.reduce((sum, file) => sum + file.size, 0));
+  assert.equal(inventory.byKind.reduce((sum, group) => sum + group.fileCount, 0), inventory.fileCount);
+  assert.equal(inventory.byKind.reduce((sum, group) => sum + group.accountedSize, 0), inventory.accountedSize);
+  assert.equal(JSON.stringify(report).includes("legacy thought"), false,
+    "the metadata report must not expose artifact contents");
+  assert.equal(JSON.stringify(report).includes("not in directory"), false,
+    "prefix-lookalike files and their contents must be excluded from the artifact inventory");
   assert.equal(inventory.oldestFile.path, "/artifacts/thought_42.txt");
   assert.equal(inventory.oldestFile.modified, 90);
   assert.equal(inventory.newestFile.path, "/artifacts/epistemic_brief_fact-2.md");
@@ -649,6 +664,8 @@ test("artifact directory inventory reports real path-pattern counts and bytes wi
   assert.equal(inventory.largestFiles.length, 3);
   assert.ok(inventory.largestFiles.every(file => file.path.startsWith("/artifacts/")));
   assert.ok(inventory.largestFiles[0].accountedSize >= inventory.largestFiles[1].accountedSize);
+  assert.equal(contentReads, 0);
+  assert.equal(contentMutations, 0);
   assert.equal(VFS.files, beforeFiles);
   assert.equal(VFS._totalSize, beforeSize);
 });
