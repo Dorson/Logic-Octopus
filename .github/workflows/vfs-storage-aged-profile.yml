@@ -1,0 +1,85 @@
+name: VFS aged-profile storage diagnostics
+
+on:
+  push:
+    branches:
+      - test/vfs-storage-aged-profile-20261226
+    paths:
+      - "experiments/vfs_storage_aged_profile_browser.mjs"
+      - ".github/workflows/vfs-storage-aged-profile.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vfs-aged-profile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aged-profile-diagnostics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact test-branch commit
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Run focused VFS diagnostics and growth-model contracts
+        timeout-minutes: 3
+        run: node --test --test-timeout=20000 --test-force-exit experiments/vfs_storage_diagnostics.test.mjs experiments/vfs_storage_growth_model.test.mjs
+
+      - name: Type-check and production build
+        timeout-minutes: 5
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 4
+        run: npx playwright install --with-deps chromium
+
+      - name: Start isolated local Vite application
+        run: |
+          nohup env NODE_ENV=development HOST=127.0.0.1 PORT=4173 DISABLE_HMR=true npm run dev > /tmp/logic-octopus-vfs-server.log 2>&1 &
+          echo $! > /tmp/logic-octopus-vfs-server.pid
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
+              echo "Local Vite application is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/logic-octopus-vfs-server.log
+          exit 1
+
+      - name: Run isolated persistent-profile IndexedDB diagnostic
+        timeout-minutes: 8
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          VFS_STORAGE_SOURCE_SHA: ${{ github.sha }}
+          VFS_PROFILE_DIR: /tmp/logic-octopus-vfs-aged-profile
+        run: node experiments/vfs_storage_aged_profile_browser.mjs
+
+      - name: Upload aged-profile inventory and observation report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: vfs-aged-profile-diagnostic-${{ github.sha }}
+          path: |
+            artifacts/vfs-storage-aged-profile/runtime-report.json
+            /tmp/logic-octopus-vfs-server.log
+          if-no-files-found: warn
+          retention-days: 30
