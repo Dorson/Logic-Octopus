@@ -1082,7 +1082,10 @@ export class ReasoningEngine {
         const nodeB = this.agent?.graph?.nodes?.get(idB) || this.agent?.graph?.add(cB, 0.8);
         return NaturalLanguageSynthesizer.synthesizeRelationalReasoning(cA, cB, nodeA, nodeB, contextMetrics);
       } else if (this.agent?.thoughtChain) {
-        const chainReport = await this.agent.thoughtChain.formulateThoughtChain(topicRaw, { contextSDR: this.agent.ctxSDR });
+        const chainReport = await this.agent.thoughtChain.formulateThoughtChain(topicRaw, {
+          contextSDR: this.agent.ctxSDR,
+          trustedUserTask: true,
+        });
         if (chainReport && chainReport.success && chainReport.steps?.length > 0) {
           const stepSummary = chainReport.steps
             .map((s, idx) => `${idx + 1}. ${s.tag} (${s.polarity}) **${s.concept}** [${s.selectedMethod || "LOGIC"} -> ${s.branchDecision || "ACCEPTED"}]: ${s.premise}`)
