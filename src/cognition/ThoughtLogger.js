@@ -68,7 +68,7 @@ export class ThoughtLogger {
     const timeStr = new Date().toISOString();
     const entry = `[${timeStr}] [${source}] ${cleanText}`;
 
-    this._thoughtQueue = this._thoughtQueue.then(async () => {
+    this._thoughtQueue = (this._thoughtQueue || Promise.resolve()).then(async () => {
       try {
         let content = (await VFS.read(this.LOG_PATH)) || "";
         let lines = content.split("\n").filter((l) => l.trim().length > 0);
@@ -229,7 +229,17 @@ export class ThoughtLogger {
       }
 
       // Log payload and idempotency receipt become durable in one verified transaction.
-      await VFS.commitPathsToIndexedDB([this.LOG_PATH, this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      const commit = await VFS.commitPathsToIndexedDB([this.LOG_PATH, this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      const committedPaths = new Set(commit?.paths || []);
+      if (
+        commit?.status !== "COMMITTED" ||
+        commit?.storage !== "INDEXEDDB" ||
+        !Array.isArray(commit?.paths) ||
+        ![this.LOG_PATH, this.LEGACY_MIGRATION_MANIFEST_PATH].every(path => committedPaths.has(path))
+      ) {
+        console.error("ThoughtLogger migration commit was not confirmed by IndexedDB.");
+        return false;
+      }
       return true;
     });
   }
@@ -252,7 +262,13 @@ export class ThoughtLogger {
         JSON.stringify({ ...manifest, entries }),
         { origin: "self", generatedBySelf: true },
       ) !== true) return false;
-      await VFS.commitPathsToIndexedDB([this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      const commit = await VFS.commitPathsToIndexedDB([this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      if (
+        commit?.status !== "COMMITTED" ||
+        commit?.storage !== "INDEXEDDB" ||
+        !Array.isArray(commit?.paths) ||
+        !commit.paths.includes(this.LEGACY_MIGRATION_MANIFEST_PATH)
+      ) return false;
       return true;
     });
   }
