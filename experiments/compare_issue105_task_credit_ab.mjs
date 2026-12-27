@@ -256,7 +256,7 @@ function compare(control, treatment) {
     interpretationLimits: [
       "The 13-prompt suite tests dialogue behavior and a bounded autonomous observation, not broad real-world factual competence.",
       "Narrative thought chains are intentionally skipped by SVO QA in both arms; graph growth and fluent prose are not evidence of verified knowledge.",
-      "A task can create global graph/coherence changes unrelated to its declared objective; this candidate fixes missing outcomes and phantom zero-progress reward, not all causal attribution.",
+      "The candidate credits only typed task-local progress fields for SLEEP, MEDITATE, LEARN_SYNTAX and GOAL_EXECUTION. Other task types can complete or output text but receive no positive reinforcement until they expose a task-local progress measure.",
       "Task-context alignment is an internal relevance signal, not independent evidence or proof of task completion.",
       "A single sequential pair does not establish statistical significance. Use A/A variability to judge whether another matched pair is needed.",
     ],

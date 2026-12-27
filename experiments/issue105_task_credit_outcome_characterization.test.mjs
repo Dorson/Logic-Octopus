@@ -105,16 +105,17 @@ test("thrown task errors reach completion and cannot earn task reinforcement", a
 
 test("a completed task with measured progress still earns ROI feedback", async () => {
   const result = await executeDiagnosticTask({
+    type: "MEDITATE",
     action: async (agent) => {
       agent.coherence = 0.8;
-      return { hasProducedOutput: true, progress: { coherenceGain: 0.1 } };
+      return { homeostatic: true, progress: { coherenceGain: 0.1 } };
     },
   });
   assert.deepEqual(result.completion.taskCompletion.outcome, { hasProducedOutput: true });
   assert.equal(result.completion.taskCompletion.error, null);
   assert.ok(result.manager.roi > 0);
   assert.equal(result.reflectionCalls.length, 1);
-  assert.equal(result.reflectionCalls[0][0].type, "ISSUE105_DIAGNOSTIC_TASK");
+  assert.equal(result.reflectionCalls[0][0].type, "MEDITATE");
   assert.equal(result.reflectionCalls[0][1], result.manager.roi);
 });
 
@@ -188,12 +189,13 @@ test("successful output cannot borrow unrelated concurrent coherence or graph gr
 
 test("task-local progress remains eligible despite unrelated concurrent state movement", async () => {
   const result = await executeDiagnosticTask({
+    type: "MEDITATE",
     action: async (agent) => {
       await new Promise(resolve => setTimeout(resolve, 0));
       agent.coherence = 0.95;
       agent.graph.nodes.set("background-write", { id: "background-write" });
       return {
-        hasProducedOutput: true,
+        homeostatic: true,
         progress: { coherenceGain: 0.1 },
       };
     },

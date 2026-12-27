@@ -918,7 +918,6 @@ export class CognitionManager {
     const endTime = performance.now();
     const endEnergy = a.energy;
     const dt = Math.max(1, endTime - taskRecord.startTime);
-    const de = Math.max(0, taskRecord.startEnergy - endEnergy);
 
     this._calcFitness();
 

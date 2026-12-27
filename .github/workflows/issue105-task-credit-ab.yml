@@ -10,6 +10,7 @@ on:
       - experiments/compare_issue105_task_credit_ab.mjs
       - experiments/issue105_task_credit_outcome_characterization.test.mjs
       - src/agent/CognitionManager.js
+      - src/engine/ActionStreamEngine.js
 
 permissions:
   contents: read

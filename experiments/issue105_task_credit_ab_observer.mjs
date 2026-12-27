@@ -254,7 +254,27 @@ try {
         independentEvidence: outcome.independentEvidence === true,
         status: safeValue(outcome.status, 100),
         reason: safeValue(outcome.reason, 180),
+        progress: outcome.progress && typeof outcome.progress === "object" ? {
+          energyRecovered: Number.isFinite(outcome.progress.energyRecovered) ? Number(outcome.progress.energyRecovered.toFixed(6)) : null,
+          coherenceGain: Number.isFinite(outcome.progress.coherenceGain) ? Number(outcome.progress.coherenceGain.toFixed(6)) : null,
+          syntaxReconstructions: Number.isFinite(outcome.progress.syntaxReconstructions) ? Number(outcome.progress.syntaxReconstructions.toFixed(6)) : null,
+          goalProgressDelta: Number.isFinite(outcome.progress.goalProgressDelta) ? Number(outcome.progress.goalProgressDelta.toFixed(6)) : null,
+        } : null,
       };
+    };
+    const measureTaskLocalGain = (taskType, outcome) => {
+      const progress = outcome?.progress && typeof outcome.progress === "object" ? outcome.progress : {};
+      const bounded = value => Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+      if (taskType === "SLEEP") {
+        return bounded(progress.energyRecovered) * 1.5 + bounded(progress.coherenceGain) * 1.5;
+      }
+      if (taskType === "MEDITATE") return bounded(progress.coherenceGain) * 1.5;
+      if (taskType === "LEARN_SYNTAX") {
+        return Math.min(1, Math.max(0, Number.isFinite(progress.syntaxReconstructions)
+          ? progress.syntaxReconstructions : 0)) * 0.1;
+      }
+      if (taskType === "GOAL_EXECUTION") return bounded(progress.goalProgressDelta);
+      return 0;
     };
     const activeSubject = () => {
       const dialogue = agent.dialogue || agent.dialogueManager;
@@ -359,15 +379,13 @@ try {
           entropy: taskRecord?.startEntropy ?? null,
           graphNodes: taskRecord?.startNodeCount ?? null,
         };
-        const measuredGain =
-          Math.max(0, (endState.fitness ?? 0) - (startState.fitness ?? 0)) * 2.0 +
-          Math.max(0, (endState.coherence ?? 0) - (startState.coherence ?? 0)) * 1.5 +
-          Math.max(0, ((endState.graphNodes ?? 0) - (startState.graphNodes ?? 0)) / 200) +
-          Math.max(0, (startState.entropy ?? 0) - (endState.entropy ?? 0)) * 1.2 +
-          (taskRecord?.type === "SLEEP"
-            ? Math.max(0, (endState.energy ?? 0) - (startState.energy ?? 0)) * 1.5
-            : 0);
         const completionOutcome = completion?.outcome;
+        const measuredGain = measureTaskLocalGain(
+          taskRecord?.type,
+          completionOutcome && typeof completionOutcome === "object"
+            ? completionOutcome
+            : trace?.outcome
+        );
         const completionError = completion?.error ?? null;
         const event = {
           t: relativeTime(),
