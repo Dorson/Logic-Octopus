@@ -111,7 +111,10 @@ test("a completed task with measured progress still earns ROI feedback", async (
       return { homeostatic: true, progress: { coherenceGain: 0.1 } };
     },
   });
-  assert.deepEqual(result.completion.taskCompletion.outcome, { hasProducedOutput: true });
+  assert.deepEqual(result.completion.taskCompletion.outcome, {
+    homeostatic: true,
+    progress: { coherenceGain: 0.1 }
+  });
   assert.equal(result.completion.taskCompletion.error, null);
   assert.ok(result.manager.roi > 0);
   assert.equal(result.reflectionCalls.length, 1);
