@@ -5,7 +5,10 @@ on:
     branches:
       - test/issue105-selector-aa-20261227
     paths:
-      - "docs/issue105-selector-aa-trigger-stub.md"
+      - ".github/workflows/issue105-selector-aa.yml"
+      - "experiments/live_cognitive_output_test.mjs"
+      - "experiments/compare_autonomous_selector_baseline_runs.mjs"
+      - "experiments/selector_relevance_baseline_contract.test.mjs"
 
 permissions:
   contents: read
@@ -20,12 +23,12 @@ jobs:
     timeout-minutes: 60
     env:
       BASELINE_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
-      DIAGNOSTIC_SHA: e67eeed0b2ae6a63832281c1d72801a0a5610234
+      DIAGNOSTIC_SHA: ${{ github.sha }}
     steps:
       - name: Checkout exact diagnostics harness
         uses: actions/checkout@v7.0.1
         with:
-          ref: e67eeed0b2ae6a63832281c1d72801a0a5610234
+          ref: ${{ github.sha }}
           path: diagnostics
 
       - name: Checkout exact post-merge main build
@@ -68,7 +71,7 @@ jobs:
           cp diagnostics/experiments/live_cognitive_output_test.mjs current-main/experiments/
           cp diagnostics/experiments/compare_autonomous_selector_baseline_runs.mjs current-main/experiments/
           cp diagnostics/experiments/selector_relevance_baseline_contract.test.mjs current-main/experiments/
-          cp diagnostics/.github/workflows/autonomous-selector-relevance-baseline.yml current-main/.github/workflows/
+          cp diagnostics/.github/workflows/issue105-selector-aa.yml current-main/.github/workflows/
           test -s current-main/dist/index.html
           echo "Built source SHA: $BASELINE_SHA"
           echo "Diagnostics SHA: $ACTUAL_DIAGNOSTIC_SHA"
