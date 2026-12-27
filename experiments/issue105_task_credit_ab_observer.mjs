@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { createHash } from "node:crypto";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
@@ -1194,6 +1195,131 @@ try {
     };
   });
 
+  const vfsOutput = await page.evaluate(async () => {
+    const registry = window.Octopus?.ToolForge?.registry;
+    const listTool = registry?.get?.("fs_list");
+    const readTool = registry?.get?.("fs_read");
+    const diagnosticsTool = registry?.get?.("vfs_storage_diagnostics");
+    if (typeof listTool?.fn !== "function" || typeof readTool?.fn !== "function" ||
+        typeof diagnosticsTool?.fn !== "function") {
+      return { available: false, reason: "One or more native read-only VFS tools are unavailable." };
+    }
+
+    const readDiagnostics = async () => {
+      const value = await diagnosticsTool.fn("60000");
+      return typeof value === "string" ? JSON.parse(value) : value;
+    };
+    const diagnosticsBefore = await readDiagnostics();
+    const listing = await listTool.fn("/");
+    const filePaths = String(listing || "").split(/\\r?\\n/)
+      .slice(1)
+      .map(value => value.trim())
+      .filter(value => value.startsWith("/") && !value.endsWith("/"));
+    const pathSet = new Set(filePaths);
+    const recentDailyLogs = filePaths
+      .filter(value => /^\\/memory\\/logs_\\d{4}-\\d{2}-\\d{2}\\.txt$/.test(value))
+      .sort()
+      .reverse()
+      .slice(0, 3);
+    const structuredKnowledgePaths = filePaths
+      .filter(value => value.startsWith("/knowledge/") || value.startsWith("/facts/"))
+      .sort()
+      .slice(0, 8);
+    const corePaths = [
+      "/memory/thought_log.txt",
+      "/memory/scratchpad.txt",
+      "/memory/artifacts.json",
+      "/memory/long_term_knowledge.json",
+      "/memory/long_term.txt",
+      "/memory/semantic_lexical_index.json",
+      "/artifacts/index.json",
+    ].filter(value => pathSet.has(value));
+    const largestArtifactPaths = (diagnosticsBefore.artifactDirectory?.largestFiles || [])
+      .map(item => item.path)
+      .filter(value => typeof value === "string" && pathSet.has(value));
+    const selectedPaths = [...new Set([
+      ...corePaths,
+      ...recentDailyLogs,
+      ...structuredKnowledgePaths,
+      ...largestArtifactPaths,
+    ])].slice(0, 32);
+
+    const selectedFiles = await Promise.all(selectedPaths.map(async filePath => {
+      try {
+        const raw = await readTool.fn(filePath);
+        const marker = `[${filePath}]:\\n`;
+        const exists = typeof raw === "string" && raw.startsWith(marker);
+        const fileContent = exists ? raw.slice(marker.length) : "";
+        const maxPreviewChars = filePath.endsWith("thought_log.txt") ? 16_000
+          : filePath.endsWith("scratchpad.txt") ? 12_000 : 16_000;
+        const preview = fileContent.length > maxPreviewChars
+          ? (filePath.endsWith("thought_log.txt") || filePath.endsWith("scratchpad.txt")
+            ? fileContent.slice(-maxPreviewChars)
+            : fileContent.slice(0, maxPreviewChars))
+          : fileContent;
+        let sha256 = null;
+        try {
+          const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(fileContent));
+          sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+        } catch {}
+        return {
+          path: filePath,
+          exists,
+          contentChars: fileContent.length,
+          truncated: fileContent.length > maxPreviewChars,
+          previewPolicy: filePath.endsWith("thought_log.txt") || filePath.endsWith("scratchpad.txt")
+            ? "tail" : "head",
+          sha256,
+          contentPreview: preview,
+        };
+      } catch (error) {
+        return { path: filePath, exists: false, readError: String(error?.message || error) };
+      }
+    }));
+
+    const diagnosticsAfter = await readDiagnostics();
+    const pathCounts = {
+      total: filePaths.length,
+      memory: filePaths.filter(value => value.startsWith("/memory/")).length,
+      artifacts: filePaths.filter(value => value.startsWith("/artifacts/")).length,
+      knowledge: filePaths.filter(value => value.startsWith("/knowledge/")).length,
+      facts: filePaths.filter(value => value.startsWith("/facts/")).length,
+      other: filePaths.filter(value =>
+        !value.startsWith("/memory/") && !value.startsWith("/artifacts/") &&
+        !value.startsWith("/knowledge/") && !value.startsWith("/facts/")
+      ).length,
+    };
+    const stableDiagnosticFields =
+      diagnosticsBefore.fileCount === diagnosticsAfter.fileCount &&
+      diagnosticsBefore.capacity?.accountedSize === diagnosticsAfter.capacity?.accountedSize &&
+      diagnosticsBefore.recentMutations?.ringEntryCount === diagnosticsAfter.recentMutations?.ringEntryCount &&
+      diagnosticsBefore.recentMutations?.sampledEventCount === diagnosticsAfter.recentMutations?.sampledEventCount;
+
+    return {
+      available: true,
+      captureMode: "read-only native fs_list, fs_read and vfs_storage_diagnostics tool calls",
+      pathCounts,
+      filePaths: filePaths.slice(0, 1_500),
+      filePathsTruncated: filePaths.length > 1_500,
+      artifactDirectory: diagnosticsBefore.artifactDirectory || null,
+      storageClasses: diagnosticsBefore.classes || [],
+      capacity: diagnosticsBefore.capacity || null,
+      selectedFiles,
+      selectedFileCount: selectedFiles.length,
+      readFailures: selectedFiles.filter(item => item.readError || !item.exists).map(item => item.path),
+      diagnosticReadOnlyCheck: {
+        repeatedMetadataStableDuringCapture: stableDiagnosticFields,
+        beforeFileCount: diagnosticsBefore.fileCount,
+        afterFileCount: diagnosticsAfter.fileCount,
+        beforeAccountedSize: diagnosticsBefore.capacity?.accountedSize ?? null,
+        afterAccountedSize: diagnosticsAfter.capacity?.accountedSize ?? null,
+        beforeMutationRingEntries: diagnosticsBefore.recentMutations?.ringEntryCount ?? null,
+        afterMutationRingEntries: diagnosticsAfter.recentMutations?.ringEntryCount ?? null,
+        note: "Concurrent autonomous writes can change metadata during capture; this field detects, but does not attribute, such changes."
+      },
+    };
+  });
+
   const capture = await page.evaluate(() => window.__liveCognitiveOutputTest);
   const repliesById = Object.fromEntries(dialogueTurns.map(turn => [turn.id, turn.replyText]));
   const contains = (text, value) => String(text || "").toLowerCase().includes(value.toLowerCase());
@@ -1490,6 +1616,12 @@ try {
       capture.cognitivePolicy.hookAvailability.actorCriticLearn === true &&
       capture.cognitivePolicy.taskCompletions.length > 0 &&
       capture.overflow.taskCompletions === 0,
+    vfsNativeReadCaptureAvailable: vfsOutput.available === true,
+    vfsArtifactInventoryHasExplicitContentBoundary:
+      vfsOutput.available === true &&
+      vfsOutput.artifactDirectory?.classificationBasis === "path and filename patterns only; file contents are not inspected",
+    vfsSelectedFileReadsCompleted:
+      vfsOutput.available === true && vfsOutput.selectedFileCount > 0 && vfsOutput.readFailures.length === 0,
     everyThoughtChainHasOneQaDisposition:
       thoughtChains.length > 0 &&
       qaCandidateDispositionCount === thoughtChains.length,
@@ -1559,11 +1691,13 @@ try {
     observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
     promptSet: turns,
+    promptSetSha256: createHash("sha256").update(JSON.stringify(turns)).digest("hex"),
     dialogueTurns,
     qualityChecks,
     qualityPassCount,
     qualityCheckCount: Object.keys(qualityChecks).length,
     finalState,
+    vfsOutput,
     snapshots,
     telemetry: {
       sysLogEventCount: capture.sysLog.length,
