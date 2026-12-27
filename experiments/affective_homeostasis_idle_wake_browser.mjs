@@ -107,8 +107,8 @@ try {
       throw new Error("idle selector generated/scored candidates while it should be resting");
     }
 
-    // Exercise the real ReasoningEngine user-dialogue path. It marks this input
-    // as a trusted user task; that provenance is what may wake the engine early.
+    // The peer answerQuery path has no AgentCore user-ingress ticket and must not
+    // bypass restorative quiescence or execute an unmetered thought chain.
     engine.mode = "RESTORATIVE_QUIESCENCE";
     engine.metabolicEnergy = 12;
     engine.restorativeQuiescenceStartedAt = Date.now();
@@ -116,31 +116,55 @@ try {
     const stepCountBeforeUserTask = engine.stepCount;
     const originalFormulate = agent.thoughtChain.formulateThoughtChain;
     let observedTrustedUserTask = false;
+    let formulateCalls = 0;
     agent.thoughtChain.formulateThoughtChain = function (...args) {
+      formulateCalls += 1;
       observedTrustedUserTask = args[1]?.trustedUserTask === true;
       return originalFormulate.apply(this, args);
     };
 
+    let peerResponse;
     let response;
     try {
-      response = await agent.reasoningEngine.handleConversation(
+      peerResponse = await agent.reasoning.answerQuery(
+        "think carefully about how solar panels convert sunlight into electrical energy"
+      );
+      if (formulateCalls !== 0) {
+        throw new Error("peer answerQuery without a user ticket executed a thought chain during restorative quiescence");
+      }
+      if (engine.mode !== "RESTORATIVE_QUIESCENCE" || engine.stepCount !== stepCountBeforeUserTask) {
+        throw new Error("peer answerQuery without a user ticket bypassed restorative quiescence");
+      }
+
+      // AgentCore.handleUser issues a real unforgeable ingress ticket and passes
+      // it through ReasoningEngine.process; this is the only direct early-wake route.
+      response = await agent.handleUser(
         "think carefully about how solar panels convert sunlight into electrical energy"
       );
     } finally {
       agent.thoughtChain.formulateThoughtChain = originalFormulate;
     }
 
+    if (typeof peerResponse !== "string" || !/restorative quiescence is active/i.test(peerResponse)) {
+      throw new Error("peer request was not explicitly deferred while the agent was resting");
+    }
+    const untrustedPeerState = {
+      formulateCallsBeforeUserTurn: 0,
+      modeStayedResting: true,
+      stepCountUnchanged: stepCountBeforeUserTask,
+      response: peerResponse,
+    };
     if (!observedTrustedUserTask) {
-      throw new Error("real dialogue path did not pass trusted-user-task provenance into thought-chain execution");
+      throw new Error("AgentCore user ingress ticket did not pass trusted-user-task provenance into thought-chain execution");
     }
     if (typeof response !== "string" || !response.includes("Infinite Thought Flow")) {
-      throw new Error("real dialogue path did not complete a focused thought chain");
+      throw new Error("AgentCore user-turn path did not complete a focused thought chain");
     }
     if (engine.mode === "RESTORATIVE_QUIESCENCE" || engine.restorativeQuiescenceUntil !== null) {
-      throw new Error("trusted user task did not wake the restorative engine");
+      throw new Error("authenticated AgentCore user task did not wake the restorative engine");
     }
     if (engine.stepCount <= stepCountBeforeUserTask) {
-      throw new Error("trusted user thought-chain completion did not advance homeostasis");
+      throw new Error("authenticated user thought-chain completion did not advance homeostasis");
     }
 
     const activeTaskState = {
@@ -161,6 +185,7 @@ try {
         hasUsefulWork: idleSelection.hasUsefulWork,
         candidateGatherCalls: gatherCalls,
       },
+      untrustedPeerState,
       activeTaskState,
       finalSelector: {
         validatedEvidenceCount: selector.validatedEvidenceCount,
@@ -177,7 +202,7 @@ try {
     measured,
     pageErrors,
     consoleErrors,
-    interpretation: "This browser test uses a fresh temporary profile. It drives the actual per-agent selector outcome-registration method with synthetic INTERNAL_SUPPORT outcomes that have no evidence receipt, confirms the real selector yields before candidate generation during restorative quiescence, then submits a bounded user thought-chain request through the real ReasoningEngine.handleConversation path and confirms the trusted task wakes and advances the same homeostasis engine. No persistent user profile or production source is mutated.",
+    interpretation: "This browser test uses a fresh temporary profile. It drives the actual per-agent selector outcome-registration method with synthetic INTERNAL_SUPPORT outcomes that have no evidence receipt, confirms the real selector yields before candidate generation during restorative quiescence, then confirms the swarm-style answerQuery path without a user-ingress ticket is deferred during rest, and submits a bounded thought-chain request through AgentCore.handleUser so a real ledger-issued ticket authorizes waking the same homeostasis engine. No persistent user profile or production source is mutated.",
   };
 } catch (error) {
   output.error = String(error?.stack || error?.message || error);

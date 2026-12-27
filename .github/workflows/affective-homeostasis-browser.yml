@@ -8,6 +8,7 @@ on:
       - "experiments/affective_homeostasis_idle_wake_browser.mjs"
       - "src/cognition/AffectiveHomeostasisEngine.js"
       - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/cognition/UserTaskLedger.js"
       - "src/engine/FocusedThoughtChainEngine.js"
       - "src/engine/ReasoningEngine.js"
       - ".github/workflows/affective-homeostasis-browser.yml"

@@ -139,6 +139,17 @@ export class UserTaskLedger {
     return true;
   }
 
+  /**
+   * Returns true only for an unforgeable ticket issued by this ledger while its
+   * originating AgentCore user turn is still active.
+   */
+  isActiveTicket(ticket) {
+    const record = ticket && typeof ticket === "object"
+      ? this.#ticketRecords.get(ticket)
+      : null;
+    return Boolean(record && !record.turnFinished && this.#tasks.get(record.id) === record);
+  }
+
   sweep(activeGoals) {
     if (!this.#isManagerSnapshot(activeGoals)) return 0;
 

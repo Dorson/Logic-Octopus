@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { AffectiveHomeostasisEngine } from "../src/cognition/AffectiveHomeostasisEngine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
+import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
 
 test("homeostasis keeps a restorative interval visible until its cooldown expires", () => {
   const originalNow = Date.now;
@@ -193,6 +194,23 @@ test("a ledger-authenticated active user task wakes restorative quiescence", () 
   }
 });
 
+
+test("only a live ledger-issued ingress ticket is accepted as active user provenance", () => {
+  const authority = Object.freeze({});
+  const goalManager = { goals: [] };
+  const ledger = new UserTaskLedger(authority);
+  assert.equal(ledger.registerGoalManager(authority, goalManager), true);
+
+  const ticket = ledger.issueTicket(authority, goalManager.goals);
+  assert.ok(ticket);
+  assert.equal(ledger.isActiveTicket(ticket), true);
+  assert.equal(ledger.isActiveTicket(Object.freeze({})), false);
+  assert.equal(ledger.isActiveTicket(null), false);
+
+  assert.equal(ledger.finishTurn(ticket, goalManager.goals), true);
+  assert.equal(ledger.isActiveTicket(ticket), false,
+    "a completed user turn must no longer authorize an early wake");
+});
 
 test("only an explicit trusted wake may advance homeostasis during a restorative interval", () => {
   const engine = new AffectiveHomeostasisEngine();

@@ -8,6 +8,7 @@ on:
       - "experiments/affective_homeostasis_live_idle_audit.mjs"
       - "src/cognition/AffectiveHomeostasisEngine.js"
       - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/cognition/UserTaskLedger.js"
       - "src/engine/FocusedThoughtChainEngine.js"
       - "src/engine/ReasoningEngine.js"
       - ".github/workflows/affective-homeostasis-live-idle-audit.yml"

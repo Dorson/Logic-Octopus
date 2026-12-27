@@ -261,7 +261,7 @@ export class ReasoningEngine {
       const tokens = Sys.tokenize(t);
       const isDeicticAction = /^(do it|fix it|continue|proceed|execute it|run it)$/i.test(t);
       if (!isDeicticAction) {
-        const conversationResponse = await this.handleConversation(t);
+        const conversationResponse = await this.handleConversation(t, { ...options, userTaskTicket });
         if (conversationResponse) {
           return { text: conversationResponse, src: "NATIVE" };
         }
@@ -585,7 +585,7 @@ export class ReasoningEngine {
       // Conversational and Dialogic Dispatch (Speech Acts, Conceptual Queries, Natural Explanations)
       if (!options.isInternalThought) {
         Profiler.setDetail("ReasoningEngine._processInternal", `Conversational Analysis: "${summaryPrompt}"`);
-        const conv = await this.handleConversation(txt, options);
+        const conv = await this.handleConversation(txt, { ...options, userTaskTicket });
         if (conv) {
           return { text: epistemicPrefix ? epistemicPrefix + conv : conv, src: "CONV" };
         }
@@ -913,7 +913,7 @@ export class ReasoningEngine {
     return { text: simulationResult + `Tool[${name}]: ${resStr}`, src: "TOOL" };
   }
 
-  async handleConversation(text) {
+  async handleConversation(text, options = {}) {
     if (!text || typeof text !== "string") return null;
     const t = text.trim().toLowerCase();
     if (t.startsWith("action:") || t.startsWith("/") || t.startsWith("help") || t.startsWith("reset")) {
@@ -1082,9 +1082,22 @@ export class ReasoningEngine {
         const nodeB = this.agent?.graph?.nodes?.get(idB) || this.agent?.graph?.add(cB, 0.8);
         return NaturalLanguageSynthesizer.synthesizeRelationalReasoning(cA, cB, nodeA, nodeB, contextMetrics);
       } else if (this.agent?.thoughtChain) {
+        // Only a live AgentCore ingress ticket proves this request came from the
+        // current user turn. Peer TASK_REQUEST/answerQuery calls carry no such ticket.
+        const userTaskTicket = options?.userTaskTicket || null;
+        const taskLedger = this.agent?.userTaskLedger;
+        const trustedUserTask = Boolean(
+          userTaskTicket &&
+          typeof taskLedger?.isActiveTicket === "function" &&
+          taskLedger.isActiveTicket(userTaskTicket)
+        );
+        const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+        if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE" && !trustedUserTask) {
+          return "Restorative quiescence is active; this non-user thought-chain request is deferred.";
+        }
         const chainReport = await this.agent.thoughtChain.formulateThoughtChain(topicRaw, {
           contextSDR: this.agent.ctxSDR,
-          trustedUserTask: true,
+          trustedUserTask,
         });
         if (chainReport && chainReport.success && chainReport.steps?.length > 0) {
           const stepSummary = chainReport.steps

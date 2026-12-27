@@ -7,6 +7,7 @@ on:
     paths:
       - "src/cognition/AffectiveHomeostasisEngine.js"
       - "src/cognition/AutonomousThoughtSelector.js"
+      - "src/cognition/UserTaskLedger.js"
       - "src/engine/FocusedThoughtChainEngine.js"
       - "src/engine/ReasoningEngine.js"
       - "experiments/affective_homeostasis_integration.test.mjs"
