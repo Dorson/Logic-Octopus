@@ -1,0 +1,29 @@
+name: Issue 105 task-credit outcome characterization
+
+on:
+  push:
+    branches:
+      - test/issue105-task-credit-outcomes-20261227
+    paths:
+      - .github/workflows/issue105-task-credit-contract.yml
+      - experiments/issue105_task_credit_outcome_characterization.test.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  task-credit-characterization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout isolated diagnostic branch
+        uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Characterize task outcome propagation and zero-progress reward
+        run: node --test --test-timeout=20000 --test-force-exit experiments/issue105_task_credit_outcome_characterization.test.mjs
