@@ -1092,8 +1092,16 @@ export class ReasoningEngine {
           taskLedger.isActiveTicket(userTaskTicket)
         );
         const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
-        if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE" && !trustedUserTask) {
-          return "Restorative quiescence is active; this non-user thought-chain request is deferred.";
+        if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
+          const resumed = trustedUserTask &&
+            typeof homeostasis.completeRestorativeQuiescence === "function" &&
+            homeostasis.completeRestorativeQuiescence(Date.now(), {
+              force: true,
+              wakeReason: "TRUSTED_USER_TASK",
+            });
+          if (!resumed && homeostasis.mode === "RESTORATIVE_QUIESCENCE") {
+            return "Restorative quiescence is active; this non-user thought-chain request is deferred.";
+          }
         }
         const chainReport = await this.agent.thoughtChain.formulateThoughtChain(topicRaw, {
           contextSDR: this.agent.ctxSDR,

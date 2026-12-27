@@ -122,6 +122,9 @@ try {
     let issuedTicket = null;
     let ticketValidation = null;
     let observedTrustedUserTask = false;
+    let modeAtTrustedChainStart = null;
+    let energyAtTrustedChainStart = null;
+    let quiescenceUntilAtTrustedChainStart = undefined;
     let formulateCalls = 0;
     ledger.issueTicket = function (...args) {
       issuedTicket = originalIssueTicket.apply(this, args);
@@ -135,6 +138,11 @@ try {
     agent.thoughtChain.formulateThoughtChain = function (...args) {
       formulateCalls += 1;
       observedTrustedUserTask = args[1]?.trustedUserTask === true;
+      if (observedTrustedUserTask) {
+        modeAtTrustedChainStart = engine.mode;
+        energyAtTrustedChainStart = engine.metabolicEnergy;
+        quiescenceUntilAtTrustedChainStart = engine.restorativeQuiescenceUntil;
+      }
       return originalFormulate.apply(this, args);
     };
 
@@ -181,6 +189,15 @@ try {
         responsePreview: String(response || "").slice(0, 180),
       }));
     }
+    if (modeAtTrustedChainStart !== "ACTIVE_EXPLORATION" ||
+        energyAtTrustedChainStart !== 100 ||
+        quiescenceUntilAtTrustedChainStart !== null) {
+      throw new Error("authenticated user request did not restore homeostasis before thought-chain execution: " + JSON.stringify({
+        modeAtTrustedChainStart,
+        energyAtTrustedChainStart,
+        quiescenceUntilAtTrustedChainStart,
+      }));
+    }
     if (typeof response !== "string" || !response.includes("Infinite Thought Flow")) {
       throw new Error("AgentCore user-turn path did not complete a focused thought chain");
     }
@@ -195,6 +212,9 @@ try {
       trustedUserTaskObserved: observedTrustedUserTask,
       ticketIssued: Boolean(issuedTicket),
       ticketValidation,
+      modeAtTrustedChainStart,
+      energyAtTrustedChainStart,
+      quiescenceUntilAtTrustedChainStart,
       responseLength: response.length,
       homeostasisStepCountBefore: stepCountBeforeUserTask,
       homeostasisStepCountAfter: engine.stepCount,
