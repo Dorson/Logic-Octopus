@@ -91,23 +91,23 @@ jobs:
         timeout-minutes: 8
         run: npm run build
 
-      - name: Start isolated static control and candidate previews
+      - name: Start isolated Vite control and candidate previews
         shell: bash
         run: |
           set -euo pipefail
-          setsid python3 -m http.server 4173 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/control/dist" > "$GITHUB_WORKSPACE/control-http.log" 2>&1 &
-          echo $! > "$GITHUB_WORKSPACE/control-http.pid"
-          setsid python3 -m http.server 4174 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/candidate/dist" > "$GITHUB_WORKSPACE/candidate-http.log" 2>&1 &
-          echo $! > "$GITHUB_WORKSPACE/candidate-http.pid"
+          setsid bash -c 'cd "$1" && exec npm run preview -- --host 127.0.0.1 --port 4173 --strictPort' _ "$GITHUB_WORKSPACE/control" > "$GITHUB_WORKSPACE/control-preview.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/control-preview.pgid"
+          setsid bash -c 'cd "$1" && exec npm run preview -- --host 127.0.0.1 --port 4174 --strictPort' _ "$GITHUB_WORKSPACE/candidate" > "$GITHUB_WORKSPACE/candidate-preview.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/candidate-preview.pgid"
           for attempt in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
-              echo "Both isolated production bundles are serving."
+              echo "Both Vite production previews are serving."
               exit 0
             fi
             sleep 1
           done
-          cat "$GITHUB_WORKSPACE/control-http.log"
-          cat "$GITHUB_WORKSPACE/candidate-http.log"
+          cat "$GITHUB_WORKSPACE/control-preview.log"
+          cat "$GITHUB_WORKSPACE/candidate-preview.log"
           exit 1
 
       - name: Run A — five-minute exact-main control observation
@@ -161,11 +161,11 @@ jobs:
         if: always()
         shell: bash
         run: |
-          if [ -f "$GITHUB_WORKSPACE/control-http.pid" ]; then
-            kill -- "-$(cat "$GITHUB_WORKSPACE/control-http.pid")" 2>/dev/null || true
+          if [ -f "$GITHUB_WORKSPACE/control-preview.pgid" ]; then
+            kill -- "-$(cat "$GITHUB_WORKSPACE/control-preview.pgid")" 2>/dev/null || true
           fi
-          if [ -f "$GITHUB_WORKSPACE/candidate-http.pid" ]; then
-            kill -- "-$(cat "$GITHUB_WORKSPACE/candidate-http.pid")" 2>/dev/null || true
+          if [ -f "$GITHUB_WORKSPACE/candidate-preview.pgid" ]; then
+            kill -- "-$(cat "$GITHUB_WORKSPACE/candidate-preview.pgid")" 2>/dev/null || true
           fi
 
       - name: Upload control, candidate and comparison evidence
@@ -175,7 +175,7 @@ jobs:
           name: issue105-task-credit-matched-ab
           path: |
             candidate/artifacts/issue105-task-credit/*.json
-            control-http.log
-            candidate-http.log
+            control-preview.log
+            candidate-preview.log
           if-no-files-found: warn
           retention-days: 30
