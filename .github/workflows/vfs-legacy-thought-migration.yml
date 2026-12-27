@@ -31,7 +31,11 @@ jobs:
           cache: npm
       - name: Install locked repository dependencies
         run: npm ci --no-audit --no-fund
+      - name: Install isolated Playwright runner
+        timeout-minutes: 3
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
       - name: Install Chromium for real IndexedDB browser verification
+        timeout-minutes: 5
         run: npx playwright install --with-deps chromium
       - name: Run legacy migration and write-result contracts
         run: node --test --test-concurrency=1 --test-timeout=30000 --test-force-exit experiments/thought_logger_legacy_migration.test.mjs
