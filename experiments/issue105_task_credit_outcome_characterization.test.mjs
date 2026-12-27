@@ -26,7 +26,6 @@ async function executeDiagnosticTask({ type = "ISSUE105_DIAGNOSTIC_TASK", action
     },
   };
 
-  resultAgent = agent;
   const manager = Object.create(CognitionManager.prototype);
   Object.assign(manager, {
     agent,
@@ -61,7 +60,7 @@ async function executeDiagnosticTask({ type = "ISSUE105_DIAGNOSTIC_TASK", action
   console.warn = () => {};
 
   try {
-    manager._executeCognitiveTask({ type, score: 1, action });
+    manager._executeCognitiveTask({ type, score: 1, action: () => action(agent) });
     assert.equal(scheduled.length, 1, "task must be scheduled exactly once");
     await scheduled.shift().fn();
     return { agent, manager, completion, verifierDetails, reflectionCalls };
@@ -73,10 +72,10 @@ async function executeDiagnosticTask({ type = "ISSUE105_DIAGNOSTIC_TASK", action
 
 test("deferred outcomes reach completion and cannot earn task reinforcement", async () => {
   const result = await executeDiagnosticTask({
-    action: async () => {
+    action: async (agent) => {
       // Simulate unrelated/global state movement during a task that explicitly
       // reports deferral. It must not be attributed as completed-task progress.
-      resultAgent.coherence = 0.9;
+      agent.coherence = 0.9;
       return { deferred: true };
     },
   });
@@ -91,8 +90,8 @@ test("deferred outcomes reach completion and cannot earn task reinforcement", as
 
 test("thrown task errors reach completion and cannot earn task reinforcement", async () => {
   const result = await executeDiagnosticTask({
-    action: async () => {
-      resultAgent.coherence = 0.9;
+    action: async (agent) => {
+      agent.coherence = 0.9;
       throw new Error("diagnostic execution failure");
     },
   });
@@ -105,8 +104,8 @@ test("thrown task errors reach completion and cannot earn task reinforcement", a
 
 test("a completed task with measured progress still earns ROI feedback", async () => {
   const result = await executeDiagnosticTask({
-    action: async () => {
-      resultAgent.coherence = 0.8;
+    action: async (agent) => {
+      agent.coherence = 0.8;
       return { hasProducedOutput: true };
     },
   });
@@ -130,8 +129,8 @@ test("a no-progress task receives zero ROI rather than the former unconditional 
 test("measured homeostatic energy recovery remains eligible for learning", async () => {
   const result = await executeDiagnosticTask({
     type: "SLEEP",
-    action: async () => {
-      resultAgent.energy = 0.95;
+    action: async (agent) => {
+      agent.energy = 0.95;
       return { homeostatic: true };
     },
   });
@@ -141,6 +140,3 @@ test("measured homeostatic energy recovery remains eligible for learning", async
   assert.equal(result.reflectionCalls[0][0].type, "SLEEP");
 });
 
-// The action closures above refer to this object only while the scheduled task
-// is executing. The helper replaces it for each isolated task fixture below.
-let resultAgent;
