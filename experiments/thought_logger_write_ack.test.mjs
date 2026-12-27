@@ -31,7 +31,7 @@ function installMemoryVfs(t, { writeAccepted = true, commitAccepted = true, save
   VFS._scratchpadQueue = Promise.resolve();
   VFS._legacyCleanupQueue = Promise.resolve();
 
-  const put = (path, content) => {
+  const put = (path, content, { durable = true } = {}) => {
     const previous = files.get(path);
     const record = {
       path,
@@ -40,14 +40,19 @@ function installMemoryVfs(t, { writeAccepted = true, commitAccepted = true, save
       modified: (previous?.modified || 1000) + 1
     };
     files.set(path, record);
-    dirty.add(path);
+    if (durable) {
+      persisted.set(path, { ...record });
+      dirty.delete(path);
+    } else {
+      dirty.add(path);
+    }
     return record;
   };
 
   VFS.write = async (path, content) => {
     state.writes.push({ path, content });
     if (state.writeAccepted !== true) return false;
-    put(path, content);
+    put(path, content, { durable: false });
     return true;
   };
   VFS.read = async path => files.get(path)?.content ?? null;
@@ -149,7 +154,7 @@ test("legacy cleanup retains the source when destination durability cannot be co
   assert.equal(io.files.has("/artifacts/thought_102.txt"), true);
   assert.equal(io.files.has(ThoughtLogger.LOG_PATH), true, "the attempted destination remains available for retry");
   assert.equal(io.state.deletions.length, 0);
-  assert.equal(io.persisted.has("/artifacts/thought_102.txt"), false);
+  assert.equal(io.persisted.has("/artifacts/thought_102.txt"), true, "the original persisted source must remain");
 });
 
 test("legacy cleanup retains a source when deletion was not durably persisted", async t => {
@@ -173,7 +178,7 @@ test("legacy cleanup retry does not duplicate a committed log entry", async t =>
   const firstAttempt = await ThoughtLogger.cleanupLegacyArtifacts();
   assert.equal(firstAttempt, 0);
   const firstLog = io.files.get(ThoughtLogger.LOG_PATH).content;
-  const markerMatches = firstLog.match(/\\[LEGACY_SOURCE:/g) || [];
+  const markerMatches = firstLog.match(/\[LEGACY_SOURCE:/g) || [];
   assert.equal(markerMatches.length, 1);
 
   // Simulate process restart: rehydrate the still-durable legacy source and
@@ -192,7 +197,7 @@ test("legacy cleanup retry does not duplicate a committed log entry", async t =>
   assert.equal(io.files.has(sourcePath), false);
   assert.equal(io.persisted.has(sourcePath), false);
   const finalLog = io.persisted.get(ThoughtLogger.LOG_PATH).content;
-  assert.equal((finalLog.match(/\\[LEGACY_SOURCE:/g) || []).length, 1);
+  assert.equal((finalLog.match(/\[LEGACY_SOURCE:/g) || []).length, 1);
   assert.equal(finalLog.includes(sourceText), true);
 });
 
@@ -210,5 +215,5 @@ test("successful legacy cleanup counts only confirmed durable migrations", async
   assert.equal(io.persisted.has("/artifacts/thought_106.txt"), false);
   assert.equal(io.persisted.has(ThoughtLogger.LOG_PATH), true);
   const log = io.persisted.get(ThoughtLogger.LOG_PATH).content;
-  assert.equal((log.match(/\\[LEGACY_SOURCE:/g) || []).length, 2);
+  assert.equal((log.match(/\[LEGACY_SOURCE:/g) || []).length, 2);
 });
