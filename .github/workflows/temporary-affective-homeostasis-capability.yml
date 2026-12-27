@@ -49,19 +49,19 @@ jobs:
       - name: Checkout exact baseline build
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ env.BASELINE_SHA }}
+          ref: ${{ env.BASELINE_SHA }}
           path: baseline
 
       - name: Checkout exact candidate production build
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ env.CANDIDATE_SHA }}
+          ref: ${{ env.CANDIDATE_SHA }}
           path: candidate
 
       - name: Checkout exact cognitive observer harness
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ env.OBSERVER_HARNESS_SHA }}
+          ref: ${{ env.OBSERVER_HARNESS_SHA }}
           path: observer-harness
 
       - name: Set up Node.js 22
@@ -145,8 +145,8 @@ jobs:
         timeout-minutes: 220
         shell: bash
         env:
-          BASELINE_LOCK_SHA256: \${{ steps.dependency-locks.outputs.baseline }}
-          CANDIDATE_LOCK_SHA256: \${{ steps.dependency-locks.outputs.candidate }}
+          BASELINE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          CANDIDATE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
         run: |
           set -euo pipefail
           run_trial() {
@@ -226,9 +226,9 @@ jobs:
       - name: Compare all twelve exact-build baseline and candidate reports
         working-directory: candidate
         env:
-          BASELINE_SHA: \${{ env.BASELINE_SHA }}
-          CANDIDATE_SHA: \${{ env.CANDIDATE_SHA }}
-          OBSERVER_HARNESS_SHA: \${{ env.OBSERVER_HARNESS_SHA }}
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
           COGNITIVE_MIN_OBSERVATION_MS: "300000"
           COGNITIVE_BASELINE_REPORTS: '["artifacts/cognitive-capability/baseline-1.json","artifacts/cognitive-capability/baseline-2.json","artifacts/cognitive-capability/baseline-3.json","artifacts/cognitive-capability/baseline-4.json","artifacts/cognitive-capability/baseline-5.json","artifacts/cognitive-capability/baseline-6.json","artifacts/cognitive-capability/baseline-7.json","artifacts/cognitive-capability/baseline-8.json","artifacts/cognitive-capability/baseline-9.json","artifacts/cognitive-capability/baseline-10.json","artifacts/cognitive-capability/baseline-11.json","artifacts/cognitive-capability/baseline-12.json"]'
           COGNITIVE_CANDIDATE_REPORTS: '["artifacts/cognitive-capability/candidate-1.json","artifacts/cognitive-capability/candidate-2.json","artifacts/cognitive-capability/candidate-3.json","artifacts/cognitive-capability/candidate-4.json","artifacts/cognitive-capability/candidate-5.json","artifacts/cognitive-capability/candidate-6.json","artifacts/cognitive-capability/candidate-7.json","artifacts/cognitive-capability/candidate-8.json","artifacts/cognitive-capability/candidate-9.json","artifacts/cognitive-capability/candidate-10.json","artifacts/cognitive-capability/candidate-11.json","artifacts/cognitive-capability/candidate-12.json"]'
