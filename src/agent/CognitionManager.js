@@ -839,26 +839,31 @@ export class CognitionManager {
       expectedScore: task.learnedScore || task.score || 1.0,
     };
 
-    const onComplete = () => {
+    const onComplete = (taskOutcome, taskError) => {
       this._isExecutingTask = false;
-      this._completeCognitiveTask(taskRecord);
+      this._completeCognitiveTask(taskRecord, {
+        outcome: taskOutcome,
+        error: taskError,
+      });
     };
 
     // Schedule wrapped task on the VM
     VM.schedule(async () => {
       const snapshotBefore = a.stateVerifier ? a.stateVerifier.captureSnapshot(a) : null;
       let taskOutcome = null;
+      let taskError = null;
       try {
         const result = task.action();
         taskOutcome = result instanceof Promise ? await result : result;
       } catch (err) {
+        taskError = err;
         console.warn(`[Cognitive Task ${task.type} Error]`, err);
       } finally {
         if (a.stateVerifier && snapshotBefore) {
           const outcomeDetails = taskOutcome && typeof taskOutcome === "object" ? taskOutcome : {};
           a.stateVerifier.verifyInferenceStep(snapshotBefore, `CognitionTask:${task.type}`, outcomeDetails);
         }
-        onComplete();
+        onComplete(taskOutcome, taskError);
       }
     }, task.type);
   }
@@ -866,7 +871,7 @@ export class CognitionManager {
   /**
    * Completed task evaluation and credit assignment.
    */
-  _completeCognitiveTask(taskRecord) {
+  _completeCognitiveTask(taskRecord, completion = {}) {
     const a = this.agent;
     const endTime = performance.now();
     const endEnergy = a.energy;
@@ -881,14 +886,14 @@ export class CognitionManager {
     const de_entropy = Math.max(0, taskRecord.startEntropy - a.entropy);
     const dEnergy = taskRecord.type === "SLEEP" ? Math.max(0, a.energy - taskRecord.startEnergy) : 0;
 
-    // Gain formulation based on actual cognitive progress
-    const gain = df * 2.0 + dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5 + 0.1;
+    // Only measured progress can earn positive credit. The former unconditional
+    // +0.1 made a fast zero-progress task receive ROI=2.0 at the minimum cost.
+    const gain = df * 2.0 + dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5;
     const cost = Math.max(0.05, de * 50 + dt / 300);
-
-    const actualROI = gain / cost;
+    const actualROI = gain > 0 ? gain / cost : 0;
     this.roi = actualROI;
 
-    // Smoothed ROI in history
+    // Smoothed ROI in history remains a measurement, not an instruction to learn.
     this.metrics.history.push(this.roi);
     if (this.metrics.history.length > 50) this.metrics.history.shift();
 
@@ -897,8 +902,26 @@ export class CognitionManager {
     this.metrics.lastNodeCount = a.graph.nodes.size;
     this.metrics.lastEnergy = endEnergy;
 
-    // Reflection & Reinforcement Learning
-    this._reflectOnPerformance(taskRecord, actualROI, dt);
+    const outcome = completion && typeof completion.outcome === "object"
+      ? completion.outcome
+      : null;
+    const taskError = completion?.error ?? null;
+    const explicitlyUncompleted =
+      outcome?.deferred === true ||
+      outcome?.abstained === true ||
+      outcome?.hasProducedOutput === false;
+    const mayReinforce =
+      !taskError &&
+      !explicitlyUncompleted &&
+      gain > 0;
+
+    // Deferred, abstained, failed, and zero-progress tasks must not update the
+    // per-task ROI prior or actor-critic. Explicit homeostatic tasks retain
+    // credit when they produce a measurable state improvement (for example,
+    // a real energy recovery during SLEEP).
+    if (mayReinforce) {
+      this._reflectOnPerformance(taskRecord, actualROI, dt);
+    }
   }
 
   /**
