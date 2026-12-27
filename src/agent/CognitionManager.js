@@ -2738,6 +2738,7 @@ export class CognitionManager {
 
     if (!needsDeepConsolidation) {
       // Light Rest Cycle (Fast, quiet metabolic restoration; preserves active contradiction floor)
+      let lightSleepProgress = { energyRecovered: 0, coherenceGain: 0 };
       try {
         const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
         const energyBeforeRestore = Number.isFinite(a.energy) ? a.energy : 1;
@@ -2752,7 +2753,7 @@ export class CognitionManager {
         } else {
           a.entropy = Math.max(minFloor, a.entropy);
         }
-        var sleepProgress = { energyRecovered, coherenceGain };
+        lightSleepProgress = { energyRecovered, coherenceGain };
         const driveController = a.operationalDriveController;
         if (typeof driveController?.apply === "function") {
           driveController.apply("COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET");
@@ -2764,7 +2765,7 @@ export class CognitionManager {
         a.state = "ONLINE";
         this._isSleeping = false;
       }
-      return { progress: sleepProgress };
+      return { progress: lightSleepProgress };
     }
 
     this.lastDeepConsolidationTime = now;
