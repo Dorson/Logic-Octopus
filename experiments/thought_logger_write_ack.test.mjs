@@ -132,6 +132,22 @@ test("appendScratchpad returns false when VFS rejects the scratchpad write", asy
   assert.equal(io.state.writes.length, 1);
 });
 
+test("legacy cleanup retains an oversized source rather than migrating a truncated entry", async t => {
+  const io = installMemoryVfs(t);
+  const sourcePath = "/artifacts/thought_100.txt";
+  const sourceText = "x".repeat(ThoughtLogger.MAX_THOUGHT_CHARS + 500);
+  io.put(sourcePath, sourceText);
+
+  const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
+
+  assert.equal(migrated, 0);
+  assert.equal(io.files.get(sourcePath).content, sourceText);
+  assert.equal(io.persisted.get(sourcePath).content, sourceText);
+  assert.equal(io.state.writes.length, 0);
+  assert.equal(io.state.commits.length, 0);
+  assert.equal(io.state.deletions.length, 0);
+});
+
 test("legacy cleanup retains the source when the destination log write is rejected", async t => {
   const io = installMemoryVfs(t, { writeAccepted: false });
   io.put("/artifacts/thought_101.txt", "legacy thought that must survive a rejected migration");
