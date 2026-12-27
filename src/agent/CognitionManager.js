@@ -529,7 +529,18 @@ export class CognitionManager {
               if (streamRes && streamRes.deferred) {
                 return { deferred: true };
               }
-              return { hasProducedOutput: Boolean(streamRes && streamRes.executed) };
+              if (!streamRes || streamRes.executed !== true) {
+                return { deferred: true, reason: streamRes?.reason || "action_not_executed" };
+              }
+              const goalProgressDelta = Number(streamRes.progressDelta);
+              return {
+                hasProducedOutput: true,
+                progress: {
+                  goalProgressDelta: Number.isFinite(goalProgressDelta)
+                    ? Math.max(0, Math.min(1, goalProgressDelta))
+                    : 0
+                }
+              };
             } else if (a.metaprocess) {
               await a.metaprocess.decideNextAction();
               return { deferred: true };
@@ -548,8 +559,13 @@ export class CognitionManager {
             UI.log("META", "Energy critical. Restoring energy via sleep.");
           a.state = "SLEEPING";
           try {
-            await a.sleep();
-            return { homeostatic: true };
+            const sleepResult = await a.sleep();
+            return {
+              homeostatic: true,
+              progress: sleepResult?.progress && typeof sleepResult.progress === "object"
+                ? sleepResult.progress
+                : {}
+            };
           } finally {
             a.state = "ONLINE";
           }
@@ -565,9 +581,14 @@ export class CognitionManager {
             if (minFloor > 0) {
               a.entropy = Math.max(minFloor, a.entropy);
             } else {
-              a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+              const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
+              a.coherence = Math.min(0.98, coherenceBefore + 0.05);
+              return {
+                homeostatic: true,
+                progress: { coherenceGain: Math.max(0, a.coherence - coherenceBefore) }
+              };
             }
-            return { homeostatic: true };
+            return { homeostatic: true, progress: {} };
           } finally {
             a.state = "ONLINE";
           }
@@ -607,7 +628,15 @@ export class CognitionManager {
                   a.boredom = Math.max(0, a.boredom - 0.4);
                   a.curiosity = Math.max(0, a.curiosity - 0.15);
                 }
-                return { hasProducedOutput: true };
+                return {
+                  hasProducedOutput: true,
+                  progress: {
+                    syntaxReconstructions: Math.max(
+                      0,
+                      (a.syntaxFlywheel.successfulReconstructions || 0) - prevSuccessful
+                    )
+                  }
+                };
               }
             }
             return { homeostatic: true, deferred: true };
@@ -893,22 +922,37 @@ export class CognitionManager {
 
     this._calcFitness();
 
-    const dc = Math.max(0, a.coherence - taskRecord.startCoherence);
-    const dn = Math.max(0, (a.graph.nodes.size - taskRecord.startNodeCount) / 200);
-    const de_entropy = Math.max(0, taskRecord.startEntropy - a.entropy);
-    const dEnergy = taskRecord.type === "SLEEP" ? Math.max(0, a.energy - taskRecord.startEnergy) : 0;
-
-    // Fitness is a derived aggregate of graph, coherence, tool, peer and shift state.
-    // Graph/coherence already have direct deltas below, while startFitness can be stale
-    // between periodic recalculations; using its delta here double-counts progress.
-    // Only task-window deltas are eligible for reward. The former unconditional +0.1
-    // also made a fast zero-progress task receive ROI=2.0 at the minimum cost.
-    const gain = dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5;
-    const cost = Math.max(0.05, de * 50 + dt / 300);
-
     const outcome = completion && typeof completion.outcome === "object"
       ? completion.outcome
       : null;
+    const progress = outcome?.progress && typeof outcome.progress === "object"
+      ? outcome.progress
+      : {};
+    const boundedProgress = value =>
+      Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+
+    // Credit is derived only from task-local typed outputs. Global coherence,
+    // entropy, graph size and energy can change because other asynchronous
+    // subsystems run during this task window, so they are not causal attribution.
+    let gain = 0;
+    if (taskRecord.type === "SLEEP") {
+      gain =
+        boundedProgress(progress.energyRecovered) * 1.5 +
+        boundedProgress(progress.coherenceGain) * 1.5;
+    } else if (taskRecord.type === "MEDITATE") {
+      gain = boundedProgress(progress.coherenceGain) * 1.5;
+    } else if (taskRecord.type === "LEARN_SYNTAX") {
+      gain = Math.min(1, Math.max(0,
+        Number.isFinite(progress.syntaxReconstructions) ? progress.syntaxReconstructions : 0
+      )) * 0.1;
+    } else if (taskRecord.type === "GOAL_EXECUTION") {
+      gain = boundedProgress(progress.goalProgressDelta);
+    }
+
+    // Elapsed task time is local to this execution; global energy deltas are
+    // not used as cost because unrelated background work can consume energy.
+    const cost = Math.max(0.05, dt / 300);
+
     const hasExplicitSuccessDisposition = outcome?.hasProducedOutput === true ||
       outcome?.homeostatic === true;
     const taskError = completion?.error ?? null;
@@ -2676,7 +2720,7 @@ export class CognitionManager {
   }
 
   async sleep() {
-    if (this._isSleeping) return;
+    if (this._isSleeping) return { progress: {} };
     this._isSleeping = true;
 
     const a = this.agent;
@@ -2696,13 +2740,19 @@ export class CognitionManager {
       // Light Rest Cycle (Fast, quiet metabolic restoration; preserves active contradiction floor)
       try {
         const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
+        const energyBeforeRestore = Number.isFinite(a.energy) ? a.energy : 1;
+        const energyRecovered = Math.max(0, 1.0 - energyBeforeRestore);
         a.energy = 1.0;
+        let coherenceGain = 0;
         if (minFloor === 0) {
-          a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+          const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
+          a.coherence = Math.min(0.98, coherenceBefore + 0.05);
+          coherenceGain = Math.max(0, a.coherence - coherenceBefore);
           a.entropy = Number(Math.max(0.02, Number.isFinite(a.entropy) ? a.entropy : 0.2).toFixed(4));
         } else {
           a.entropy = Math.max(minFloor, a.entropy);
         }
+        var sleepProgress = { energyRecovered, coherenceGain };
         const driveController = a.operationalDriveController;
         if (typeof driveController?.apply === "function") {
           driveController.apply("COGNITIONMANAGER_LIGHT_SLEEP_BOREDOM_RESET");
@@ -2714,10 +2764,11 @@ export class CognitionManager {
         a.state = "ONLINE";
         this._isSleeping = false;
       }
-      return;
+      return { progress: sleepProgress };
     }
 
     this.lastDeepConsolidationTime = now;
+    const sleepProgress = { energyRecovered: 0, coherenceGain: 0 };
     Profiler.start("CognitionManager.deepSleep", "Consolidating memory & metabolic restoration", true);
     UI.log(
       "SYS",
@@ -2826,9 +2877,13 @@ export class CognitionManager {
     } finally {
       // 9. Restore metabolic state (preserving unresolved contradiction floor)
       const minFloor = this._computeConflictFloor(this._collectConflictState().unresolvedCount, this._preConflictEntropy ?? a.entropy);
+      const energyBeforeRestore = Number.isFinite(a.energy) ? a.energy : 1;
+      sleepProgress.energyRecovered = Math.max(0, 1.0 - energyBeforeRestore);
       a.energy = 1.0;
       if (minFloor === 0) {
-        a.coherence = Math.min(0.98, (a.coherence ?? 0.5) + 0.05);
+        const coherenceBefore = Number.isFinite(a.coherence) ? a.coherence : 0.5;
+        a.coherence = Math.min(0.98, coherenceBefore + 0.05);
+        sleepProgress.coherenceGain = Math.max(0, a.coherence - coherenceBefore);
         a.entropy = Number(Math.max(0.02, Number.isFinite(a.entropy) ? a.entropy : 0.2).toFixed(4));
       } else {
         a.entropy = Math.max(minFloor, a.entropy);
@@ -2849,5 +2904,6 @@ export class CognitionManager {
         "Sleep cycle complete. Knowledge graph consolidated and re-indexed.",
       );
     }
+    return { progress: sleepProgress };
   }
 }

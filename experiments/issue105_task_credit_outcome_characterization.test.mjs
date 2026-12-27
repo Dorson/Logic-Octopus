@@ -107,7 +107,7 @@ test("a completed task with measured progress still earns ROI feedback", async (
   const result = await executeDiagnosticTask({
     action: async (agent) => {
       agent.coherence = 0.8;
-      return { hasProducedOutput: true };
+      return { hasProducedOutput: true, progress: { coherenceGain: 0.1 } };
     },
   });
   assert.deepEqual(result.completion.taskCompletion.outcome, { hasProducedOutput: true });
@@ -171,15 +171,49 @@ test("an empty outcome object cannot earn reinforcement", async () => {
   assert.equal(result.manager.metrics.history[0], 0);
 });
 
+test("successful output cannot borrow unrelated concurrent coherence or graph growth", async () => {
+  const result = await executeDiagnosticTask({
+    action: async (agent) => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      agent.coherence = 0.95;
+      agent.graph.nodes.set("background-write", { id: "background-write" });
+      return { hasProducedOutput: true };
+    },
+  });
+  assert.equal(result.manager.roi, 0);
+  assert.equal(result.reflectionCalls.length, 0);
+  assert.equal(result.manager.metrics.taskPerformance.size, 0);
+  assert.equal(result.manager.metrics.history[0], 0);
+});
+
+test("task-local progress remains eligible despite unrelated concurrent state movement", async () => {
+  const result = await executeDiagnosticTask({
+    action: async (agent) => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      agent.coherence = 0.95;
+      agent.graph.nodes.set("background-write", { id: "background-write" });
+      return {
+        hasProducedOutput: true,
+        progress: { coherenceGain: 0.1 },
+      };
+    },
+  });
+  assert.ok(result.manager.roi > 0);
+  assert.equal(result.reflectionCalls.length, 1);
+});
+
 test("measured homeostatic energy recovery remains eligible for learning", async () => {
   const result = await executeDiagnosticTask({
     type: "SLEEP",
     action: async (agent) => {
       agent.energy = 0.95;
-      return { homeostatic: true };
+      return { homeostatic: true, progress: { energyRecovered: 0.15 } };
     },
   });
-  assert.deepEqual(result.completion.taskCompletion.outcome, { homeostatic: true });
+  assert.deepEqual(result.completion.taskCompletion.outcome, {
+    homeostatic: true,
+    progress: { energyRecovered: 0.15 }
+  });
   assert.ok(result.manager.roi > 0);
   assert.equal(result.reflectionCalls.length, 1);
   assert.equal(result.reflectionCalls[0][0].type, "SLEEP");

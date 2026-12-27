@@ -1009,8 +1009,16 @@ export class ActionStreamEngine {
     if (gm.hasTasks()) {
       const task = gm.dequeueTask();
       if (task && task.tool) {
-        await this.executeActionStream(task, currentGoal);
-        return { executed: true, tool: task.tool };
+        const actionResult = await this.executeActionStream(task, currentGoal);
+        return {
+          executed: actionResult?.success === true,
+          deferred: actionResult?.success !== true,
+          reason: actionResult?.success === true ? undefined : "action_failed",
+          tool: task.tool,
+          progressDelta: Number.isFinite(actionResult?.progressDelta)
+            ? Math.max(0, Math.min(1, actionResult.progressDelta))
+            : 0
+        };
       }
     }
 
@@ -1023,8 +1031,16 @@ export class ActionStreamEngine {
           args: actionProposal.args,
           desc: `Advance goal: ${currentGoal.desc}`
         };
-        await this.executeActionStream(executableTask, currentGoal);
-        return { executed: true, tool: executableTask.tool };
+        const actionResult = await this.executeActionStream(executableTask, currentGoal);
+        return {
+          executed: actionResult?.success === true,
+          deferred: actionResult?.success !== true,
+          reason: actionResult?.success === true ? undefined : "action_failed",
+          tool: executableTask.tool,
+          progressDelta: Number.isFinite(actionResult?.progressDelta)
+            ? Math.max(0, Math.min(1, actionResult.progressDelta))
+            : 0
+        };
       }
     }
 
@@ -1124,8 +1140,17 @@ export class ActionStreamEngine {
       }
 
       this._recordProactiveProposalOutcome(proactiveAction, outcome);
-      await this.executeActionStream(proactiveAction, newGoal);
-      return { executed: true, tool: proactiveAction.tool, goalId: newGoalId };
+      const actionResult = await this.executeActionStream(proactiveAction, newGoal);
+      return {
+        executed: actionResult?.success === true,
+        deferred: actionResult?.success !== true,
+        reason: actionResult?.success === true ? undefined : "action_failed",
+        tool: proactiveAction.tool,
+        goalId: newGoalId,
+        progressDelta: Number.isFinite(actionResult?.progressDelta)
+          ? Math.max(0, Math.min(1, actionResult.progressDelta))
+          : 0
+      };
     }
     return {
       executed: false,
