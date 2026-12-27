@@ -5,10 +5,7 @@ on:
     branches:
       - test/issue105-selector-aa-20261227
     paths:
-      - ".github/workflows/issue105-selector-aa.yml"
-      - "experiments/live_cognitive_output_test.mjs"
-      - "experiments/compare_autonomous_selector_baseline_runs.mjs"
-      - "experiments/selector_relevance_baseline_contract.test.mjs"
+      - "docs/issue105-selector-aa-trigger-stub.md"
 
 permissions:
   contents: read
