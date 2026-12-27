@@ -191,22 +191,34 @@ export class ThoughtLogger {
           // delete idempotent while the source remains in the legacy directory.
           const fingerprint = await legacyContentFingerprint(text);
           const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}:${fingerprint}]`;
+          const migrationPayload = `${marker} ${text}`;
+          const normalizedPayload = migrationPayload.trim().replace(/\\r?\\n/g, " ");
+          // appendThought enforces a 2,048-character entry ceiling. Never
+          // delete an oversized source after an implicitly truncated append.
+          if (normalizedPayload.length > this.MAX_THOUGHT_CHARS) continue;
+
           const existingLog = await VFS.read(this.LOG_PATH);
           if (typeof existingLog !== "string" || !existingLog.includes(marker)) {
             const appended = await this.appendThought(
-              `${marker} ${text}`,
+              migrationPayload,
               "LEGACY_MIGRATION",
             );
             if (appended !== true) continue;
           }
 
           // Never retire the legacy source until the destination log is
-          // committed to IndexedDB and its contents have been read back.
+          // committed to IndexedDB and the full marker + source are read back.
           const commit = await VFS.commitPathsToIndexedDB([this.LOG_PATH]);
           if (commit?.status !== "COMMITTED" ||
               commit?.storage !== "INDEXEDDB" ||
               !Array.isArray(commit.paths) ||
               !commit.paths.includes(this.LOG_PATH)) {
+            continue;
+          }
+          const persistedLog = await VFS_IDB.readCommittedFromIndexedDB(this.LOG_PATH);
+          if (typeof persistedLog?.content !== "string" ||
+              !persistedLog.content.includes(marker) ||
+              !persistedLog.content.includes(normalizedPayload)) {
             continue;
           }
         }
