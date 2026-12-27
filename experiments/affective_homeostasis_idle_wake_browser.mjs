@@ -114,9 +114,24 @@ try {
     engine.restorativeQuiescenceStartedAt = Date.now();
     engine.restorativeQuiescenceUntil = Date.now() + 60_000;
     const stepCountBeforeUserTask = engine.stepCount;
+    const userTaskPrompt = "Can you reason carefully about a hypothetical lumiflex capacitor's thermal feedback loop?";
     const originalFormulate = agent.thoughtChain.formulateThoughtChain;
+    const ledger = agent.userTaskLedger;
+    const originalIssueTicket = ledger.issueTicket;
+    const originalIsActiveTicket = ledger.isActiveTicket;
+    let issuedTicket = null;
+    let ticketValidation = null;
     let observedTrustedUserTask = false;
     let formulateCalls = 0;
+    ledger.issueTicket = function (...args) {
+      issuedTicket = originalIssueTicket.apply(this, args);
+      return issuedTicket;
+    };
+    ledger.isActiveTicket = function (ticket) {
+      const active = originalIsActiveTicket.call(this, ticket);
+      ticketValidation = { matchesIssuedTicket: ticket === issuedTicket, active };
+      return active;
+    };
     agent.thoughtChain.formulateThoughtChain = function (...args) {
       formulateCalls += 1;
       observedTrustedUserTask = args[1]?.trustedUserTask === true;
@@ -126,9 +141,7 @@ try {
     let peerResponse;
     let response;
     try {
-      peerResponse = await agent.reasoning.answerQuery(
-        "think carefully about how solar panels convert sunlight into electrical energy"
-      );
+      peerResponse = await agent.reasoning.answerQuery(userTaskPrompt);
       if (formulateCalls !== 0) {
         throw new Error("peer answerQuery without a user ticket executed a thought chain during restorative quiescence");
       }
@@ -138,11 +151,11 @@ try {
 
       // AgentCore.handleUser issues a real unforgeable ingress ticket and passes
       // it through ReasoningEngine.process; this is the only direct early-wake route.
-      response = await agent.handleUser(
-        "think carefully about how solar panels convert sunlight into electrical energy"
-      );
+      response = await agent.handleUser(userTaskPrompt);
     } finally {
       agent.thoughtChain.formulateThoughtChain = originalFormulate;
+      ledger.issueTicket = originalIssueTicket;
+      ledger.isActiveTicket = originalIsActiveTicket;
     }
 
     if (typeof peerResponse !== "string" || !/restorative quiescence is active/i.test(peerResponse)) {
@@ -154,8 +167,19 @@ try {
       stepCountUnchanged: stepCountBeforeUserTask,
       response: peerResponse,
     };
+    if (!issuedTicket || !ticketValidation?.matchesIssuedTicket || ticketValidation.active !== true) {
+      throw new Error("AgentCore user ingress ticket issuance/validation failed: " + JSON.stringify({
+        ticketIssued: Boolean(issuedTicket),
+        ticketValidation,
+        responsePreview: String(response || "").slice(0, 180),
+      }));
+    }
     if (!observedTrustedUserTask) {
-      throw new Error("AgentCore user ingress ticket did not pass trusted-user-task provenance into thought-chain execution");
+      throw new Error("AgentCore user ingress ticket did not pass trusted-user-task provenance into thought-chain execution: " + JSON.stringify({
+        ticketIssued: Boolean(issuedTicket),
+        ticketValidation,
+        responsePreview: String(response || "").slice(0, 180),
+      }));
     }
     if (typeof response !== "string" || !response.includes("Infinite Thought Flow")) {
       throw new Error("AgentCore user-turn path did not complete a focused thought chain");
@@ -169,6 +193,8 @@ try {
 
     const activeTaskState = {
       trustedUserTaskObserved: observedTrustedUserTask,
+      ticketIssued: Boolean(issuedTicket),
+      ticketValidation,
       responseLength: response.length,
       homeostasisStepCountBefore: stepCountBeforeUserTask,
       homeostasisStepCountAfter: engine.stepCount,
