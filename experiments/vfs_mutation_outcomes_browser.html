@@ -44,6 +44,21 @@
       }
     }
 
+    async function captureExpectedConsoleError(fn) {
+      const original = console.error;
+      const messages = [];
+      console.error = (...args) => {
+        messages.push(args.map(value =>
+          value instanceof Error ? value.message : String(value)
+        ).join(" "));
+      };
+      try {
+        return { result: await fn(), messages };
+      } finally {
+        console.error = original;
+      }
+    }
+
     const originalVfs = {
       read: VFS.read,
       write: VFS.write,
@@ -232,16 +247,22 @@
       await test("ThoughtLogger appendThought reports a rejected VFS write", async () => {
         clearMockFiles();
         writeResult = false;
-        const result = await ThoughtLogger.appendThought("browser rejected thought", "TEST");
-        equal(result, false);
+        const captured = await captureExpectedConsoleError(() =>
+          ThoughtLogger.appendThought("browser rejected thought", "TEST")
+        );
+        equal(captured.result, false);
+        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
         equal(mockFiles.has(ThoughtLogger.LOG_PATH), false);
       });
 
       await test("ThoughtLogger appendScratchpad reports a rejected VFS write", async () => {
         clearMockFiles();
         writeResult = false;
-        const result = await ThoughtLogger.appendScratchpad("browser rejected scratchpad");
-        equal(result, false);
+        const captured = await captureExpectedConsoleError(() =>
+          ThoughtLogger.appendScratchpad("browser rejected scratchpad")
+        );
+        equal(captured.result, false);
+        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
         equal(mockFiles.has(ThoughtLogger.SCRATCHPAD_PATH), false);
       });
 
@@ -252,8 +273,11 @@
         listImpl = () => [source];
         writeResult = false;
         const deletesBefore = deleteManyCalls;
-        const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
-        equal(migrated, 0);
+        const captured = await captureExpectedConsoleError(() =>
+          ThoughtLogger.cleanupLegacyArtifacts()
+        );
+        equal(captured.result, 0);
+        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
         equal(mockFiles.has(source), true);
         equal(persistedFiles.has(source), true);
         equal(deleteManyCalls, deletesBefore);
