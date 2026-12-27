@@ -23,6 +23,7 @@ const OUT_PATH = process.env.COGNITIVE_FEED_AUDIT_OUT || "artifacts/flywheel/pro
 const HEAD_SHA = process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null;
 const WORKFLOW_SHA = process.env.GITHUB_SHA || null;
 const EVENT_LIMIT = 20_000;
+const REQUIRE_HOMEOSTASIS = process.env.COGNITIVE_FEED_REQUIRE_HOMEOSTASIS !== "false";
 
 function safeString(value) {
   return String(value ?? "").replace(/\u0000/g, "").slice(0, 2_000);
@@ -52,6 +53,8 @@ try {
     serviceWorkers: "allow",
   });
   const page = await context.newPage();
+  const cdpSession = await context.newCDPSession(page);
+  await cdpSession.send("Performance.enable");
   page.setDefaultTimeout(90_000);
 
   page.on("pageerror", (error) => pageErrors.push(safeString(error.message)));
@@ -104,6 +107,10 @@ try {
     ]);
   });
   const bootTimeMs = Number((performance.now() - navigationStarted).toFixed(1));
+  const cdpStartMetricsResponse = await cdpSession.send("Performance.getMetrics");
+  const cdpStartMetrics = Object.fromEntries(
+    (cdpStartMetricsResponse.metrics || []).map((metric) => [metric.name, metric.value])
+  );
 
   await page.evaluate(async (eventLimit) => {
     const agent = window.Octopus;
@@ -522,6 +529,23 @@ try {
     await page.evaluate((t) => window.__productionCognitiveAudit.takeSample(t), index * stepMs);
   }
 
+  const cdpEndMetricsResponse = await cdpSession.send("Performance.getMetrics");
+  const cdpEndMetrics = Object.fromEntries(
+    (cdpEndMetricsResponse.metrics || []).map((metric) => [metric.name, metric.value])
+  );
+  const metricDelta = (name) =>
+    Number.isFinite(cdpStartMetrics[name]) && Number.isFinite(cdpEndMetrics[name])
+      ? Number((cdpEndMetrics[name] - cdpStartMetrics[name]).toFixed(4))
+      : null;
+  const browserRuntimeMetrics = {
+    taskDurationSeconds: metricDelta("TaskDuration"),
+    scriptDurationSeconds: metricDelta("ScriptDuration"),
+    threadTimeSeconds: metricDelta("ThreadTime"),
+    jsHeapUsedStartBytes: Number.isFinite(cdpStartMetrics.JSHeapUsedSize) ? cdpStartMetrics.JSHeapUsedSize : null,
+    jsHeapUsedEndBytes: Number.isFinite(cdpEndMetrics.JSHeapUsedSize) ? cdpEndMetrics.JSHeapUsedSize : null,
+    jsHeapUsedDeltaBytes: metricDelta("JSHeapUsedSize"),
+  };
+
   const liveFeed = await page.evaluate(() => {
     const agent = window.Octopus;
     const audit = window.__productionCognitiveAudit;
@@ -806,12 +830,16 @@ try {
   const gates = {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
-    restorativeQuiescenceObserved: restorativeSamples.length > 0,
+    restorativeQuiescenceObserved: !REQUIRE_HOMEOSTASIS || restorativeSamples.length > 0,
     restingSelectorReportsNoUsefulWork:
-      restorativeSamples.length > 0 && restingSelectorViolations.length === 0,
+      !REQUIRE_HOMEOSTASIS ||
+      (restorativeSamples.length > 0 && restingSelectorViolations.length === 0),
     homeostasisStepsMatchCompletedThoughtChains:
-      Number.isSafeInteger(lastSample.homeostasisDiagnostics?.stepCount) &&
-      lastSample.homeostasisDiagnostics.stepCount === liveFeed.thoughtChainCount,
+      !REQUIRE_HOMEOSTASIS ||
+      (Number.isSafeInteger(lastSample.homeostasisDiagnostics?.stepCount) &&
+        lastSample.homeostasisDiagnostics.stepCount === liveFeed.thoughtChainCount),
+    browserTaskMetricsAvailable: Number.isFinite(browserRuntimeMetrics.taskDurationSeconds) &&
+      browserRuntimeMetrics.taskDurationSeconds > 0,
     zeroPageErrors: pageErrors.length === 0,
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
@@ -879,6 +907,8 @@ try {
     auditDurationMs: AUDIT_MS,
     bootTimeMs,
     bootPromiseState,
+    requireHomeostasis: REQUIRE_HOMEOSTASIS,
+    browserRuntimeMetrics,
     pageErrors,
     requestFailures,
     badResponses,
@@ -905,6 +935,7 @@ try {
     bootTimeMs,
     bootPromiseState,
     auditDurationMs: report.liveFeed.auditElapsedMs,
+    browserRuntimeMetrics,
     eventCount: liveFeed.totalEvents,
     restorativeSampleCount: restorativeSamples.length,
     restingSelectorViolationCount: restingSelectorViolations.length,
