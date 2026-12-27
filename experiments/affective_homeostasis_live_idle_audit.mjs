@@ -797,9 +797,21 @@ try {
 
   const lastSample = liveFeed.scalarSeries.at(-1) || {};
   const firstSample = liveFeed.scalarSeries[0] || {};
+  const restorativeSamples = liveFeed.scalarSeries.filter((sample) =>
+    sample.homeostasisDiagnostics?.mode === "RESTORATIVE_QUIESCENCE"
+  );
+  const restingSelectorViolations = restorativeSamples.filter((sample) =>
+    sample.selectorDiagnostics?.hasUsefulWork !== false
+  );
   const gates = {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
+    restorativeQuiescenceObserved: restorativeSamples.length > 0,
+    restingSelectorReportsNoUsefulWork:
+      restorativeSamples.length > 0 && restingSelectorViolations.length === 0,
+    homeostasisStepsMatchCompletedThoughtChains:
+      Number.isSafeInteger(lastSample.homeostasisDiagnostics?.stepCount) &&
+      lastSample.homeostasisDiagnostics.stepCount === liveFeed.thoughtChainCount,
     zeroPageErrors: pageErrors.length === 0,
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
@@ -894,6 +906,10 @@ try {
     bootPromiseState,
     auditDurationMs: report.liveFeed.auditElapsedMs,
     eventCount: liveFeed.totalEvents,
+    restorativeSampleCount: restorativeSamples.length,
+    restingSelectorViolationCount: restingSelectorViolations.length,
+    homeostasisStepCount: lastSample.homeostasisDiagnostics?.stepCount ?? null,
+    completedThoughtChainCount: liveFeed.thoughtChainCount,
     tagCounts: liveFeed.tagCounts,
     newGoalSum: liveFeed.newGoalSum,
     evictedGoalSum: liveFeed.evictedGoalSum,
