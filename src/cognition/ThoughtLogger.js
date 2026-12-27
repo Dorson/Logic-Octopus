@@ -192,7 +192,7 @@ export class ThoughtLogger {
           const fingerprint = await legacyContentFingerprint(text);
           const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}:${fingerprint}]`;
           const migrationPayload = `${marker} ${text}`;
-          const normalizedPayload = migrationPayload.trim().replace(/\\r?\\n/g, " ");
+          const normalizedPayload = migrationPayload.trim().replace(/\r?\n/g, " ");
           // appendThought enforces a 2,048-character entry ceiling. Never
           // delete an oversized source after an implicitly truncated append.
           if (normalizedPayload.length > this.MAX_THOUGHT_CHARS) continue;
