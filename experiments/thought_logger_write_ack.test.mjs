@@ -82,7 +82,7 @@ test("appendThought reports success after a confirmed VFS write", async t => {
 
   assert.equal(result, true);
   assert.equal(io.files.has(ThoughtLogger.LOG_PATH), true);
-  assert.match(io.files.get(ThoughtLogger.LOG_PATH).content, /confirmed thought$/);
+  assert.match(io.files.get(ThoughtLogger.LOG_PATH).content, /\[TEST\] confirmed thought\n$/);
 });
 
 test("appendScratchpad reports success after a confirmed VFS write", async t => {
@@ -91,5 +91,5 @@ test("appendScratchpad reports success after a confirmed VFS write", async t => 
 
   assert.equal(result, true);
   assert.equal(io.files.has(ThoughtLogger.SCRATCHPAD_PATH), true);
-  assert.match(io.files.get(ThoughtLogger.SCRATCHPAD_PATH).content, /confirmed active context$/);
+  assert.match(io.files.get(ThoughtLogger.SCRATCHPAD_PATH).content, /confirmed active context\n$/);
 });
