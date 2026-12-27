@@ -162,8 +162,11 @@ export class ThoughtLogger {
   static async _runLegacyArtifactCleanup() {
     try {
       const allFiles = VFS.list("/artifacts/");
+      const legacyPrefix = "/artifacts/";
       const thoughtFiles = allFiles.filter((filePath) =>
-        filePath.match(/\\/artifacts\\/thought_\\d+\\.txt$/)
+        typeof filePath === "string" &&
+        filePath.startsWith(legacyPrefix) &&
+        /^thought_\d+\.txt$/.test(filePath.slice(legacyPrefix.length))
       );
 
       if (thoughtFiles.length === 0) return 0;
