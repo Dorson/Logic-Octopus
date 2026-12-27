@@ -152,6 +152,7 @@ jobs:
           name: live-cognitive-output-and-memory-lifecycle-browser
           path: |
             artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
+            artifacts/vfs-mutation-outcomes/vfs-mutation-outcomes-browser.json
             artifacts/flywheel/live-cognitive-output-test.json
             artifacts/flywheel/abductive-confounder-browser.json
             artifacts/flywheel/production-cognitive-feed-audit.json
