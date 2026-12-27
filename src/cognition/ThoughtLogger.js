@@ -5,6 +5,15 @@ import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 
+async function legacyContentFingerprint(text) {
+  if (!globalThis.crypto?.subtle || typeof TextEncoder === "undefined") {
+    throw new Error("Secure SHA-256 support is required for idempotent legacy migration");
+  }
+  const bytes = new TextEncoder().encode(text);
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 /**
  * ThoughtLogger
  * 
@@ -177,7 +186,8 @@ export class ThoughtLogger {
         if (hasContent) {
           // A stable source-version marker makes a retry after an interrupted
           // delete idempotent while the source remains in the legacy directory.
-          const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}]`;
+          const fingerprint = await legacyContentFingerprint(text);
+          const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}:${fingerprint}]`;
           const existingLog = await VFS.read(this.LOG_PATH);
           if (typeof existingLog !== "string" || !existingLog.includes(marker)) {
             const appended = await this.appendThought(
