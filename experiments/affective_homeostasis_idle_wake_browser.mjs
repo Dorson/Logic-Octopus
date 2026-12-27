@@ -223,6 +223,16 @@ try {
       restorativeUntil: engine.restorativeQuiescenceUntil,
     };
 
+    const finalSelector = {
+      validatedEvidenceCount: selector.validatedEvidenceCount,
+      wisdomScore: selector.wisdomScore,
+      idleUnverifiedAttemptsRemainUnverified: selector.yieldByType.get("BROWSER_IDLE_PROBE")?.unverified || 0,
+    };
+    if (finalSelector.idleUnverifiedAttemptsRemainUnverified !== idleState.unverifiedAttempts ||
+        finalSelector.validatedEvidenceCount !== 0 ||
+        finalSelector.wisdomScore !== 0) {
+      throw new Error("unverified idle outcomes or epistemic credit changed during the user-task wake test: " + JSON.stringify(finalSelector));
+    }
     selector.destroy?.();
     return {
       idleState,
@@ -233,11 +243,7 @@ try {
       },
       untrustedPeerState,
       activeTaskState,
-      finalSelector: {
-        validatedEvidenceCount: selector.validatedEvidenceCount,
-        wisdomScore: selector.wisdomScore,
-        idleUnverifiedAttemptsRemainUnverified: selector.yieldByType.get("BROWSER_IDLE_PROBE")?.unverified || 0,
-      },
+      finalSelector,
       sourceSha: agent.homeostasisEngine === engine ? "per-agent instance attached" : "unexpected engine identity",
     };
   }, { maxSyntheticAttempts: MAX_SYNTHETIC_ATTEMPTS });
