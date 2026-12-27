@@ -153,7 +153,10 @@ test("A/A workflow uses the exact base SHA and runs A then B sequentially for fi
   assert.match(workflow, /COGNITIVE_OUTPUT_BUILD_SHA/);
   assert.match(workflow, /BASE_SHA/);
   assert.match(workflow, /compare_autonomous_selector_baseline_runs\.mjs/);
-  assert.ok(workflow.indexOf("run A") < workflow.indexOf("run B"), "run A must precede run B");
+  const runAIndex = workflow.indexOf("- name: Run A — five-minute post-merge main observation");
+  const runBIndex = workflow.indexOf("- name: Run B — five-minute post-merge main observation in a fresh context");
+  assert.ok(runAIndex >= 0, "five-minute run A step must exist");
+  assert.ok(runBIndex > runAIndex, "five-minute run B step must exist after run A");
 });
 
 
