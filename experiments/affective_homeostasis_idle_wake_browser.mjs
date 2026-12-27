@@ -50,13 +50,22 @@ try {
 
   const measured = await page.evaluate(async ({ maxSyntheticAttempts }) => {
     const agent = window.Octopus;
-    const { AffectiveHomeostasisEngine } = await import("/src/cognition/AffectiveHomeostasisEngine.js");
-    const { AutonomousThoughtSelector } = await import("/src/cognition/AutonomousThoughtSelector.js");
+    const productionEngine = agent?.homeostasisEngine || agent?.affectiveHomeostasisEngine;
+    const productionSelector = agent?.thoughtSelector || agent?.inquirySelector;
+    if (!productionEngine || typeof productionEngine.stepCycle !== "function" ||
+        !productionSelector || typeof productionSelector.recordInquiryOutcome !== "function" ||
+        typeof productionSelector.selectNextInquiry !== "function") {
+      throw new Error("The production bundle did not expose the expected per-agent homeostasis and selector instances");
+    }
 
-    // Attach fresh per-agent instances inside this disposable browser profile.
-    // The test intentionally avoids the user's profile and persistent memory.
-    const engine = new AffectiveHomeostasisEngine(agent);
-    const selector = new AutonomousThoughtSelector(agent);
+    // Reconstruct fresh disposable instances from constructors already loaded by
+    // the production bundle. Do not import /src modules: Vite preview serves only
+    // built assets. This preserves test isolation without bypassing production code.
+    const engine = new productionEngine.constructor(agent);
+    const selector = new productionSelector.constructor(agent);
+    if (engine.agent !== agent || selector.agent !== agent) {
+      throw new Error("Fresh production-bundle instances were not bound to the live AgentCore");
+    }
     agent.homeostasisEngine = engine;
     agent.affectiveHomeostasisEngine = engine;
     agent.thoughtSelector = selector;
