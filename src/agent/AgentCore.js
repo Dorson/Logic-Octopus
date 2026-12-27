@@ -1565,6 +1565,7 @@ export class AgentCore {
 
       try {
         await VFS.init();
+        await ThoughtLogger.cleanupLegacyArtifacts();
       } catch (e) {
         UI.log("ERR", `VFS initialization notice: ${e.message}`);
       }
