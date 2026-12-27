@@ -162,7 +162,7 @@ export class ThoughtLogger {
   }
 
   static async _withThoughtQueue(operation) {
-    this._thoughtQueue = this._thoughtQueue.then(async () => {
+    this._thoughtQueue = (this._thoughtQueue || Promise.resolve()).then(async () => {
       try {
         return await operation();
       } catch (error) {
