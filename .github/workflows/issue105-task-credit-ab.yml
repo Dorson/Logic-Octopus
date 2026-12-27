@@ -1,0 +1,181 @@
+name: Issue 105 task-credit matched browser A/B
+
+on:
+  push:
+    branches:
+      - test/issue105-task-credit-outcomes-20261227
+    paths:
+      - .github/workflows/issue105-task-credit-ab.yml
+      - experiments/issue105_task_credit_ab_observer.mjs
+      - experiments/compare_issue105_task_credit_ab.mjs
+      - experiments/issue105_task_credit_outcome_characterization.test.mjs
+      - src/agent/CognitionManager.js
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue105-task-credit-ab
+  cancel-in-progress: false
+
+jobs:
+  task-credit-ab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      CONTROL_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+      CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - name: Checkout task-credit candidate
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+
+      - name: Checkout exact production-main control
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+          path: control
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install candidate locked dependencies
+        working-directory: candidate
+        timeout-minutes: 8
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        working-directory: candidate
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        working-directory: candidate
+        timeout-minutes: 6
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify identical dependency locks and syntax-check observer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp control/package-lock.json candidate/package-lock.json
+          node --check candidate/experiments/issue105_task_credit_ab_observer.mjs
+          node --check candidate/experiments/compare_issue105_task_credit_ab.mjs
+          echo "Control lock SHA256: $(sha256sum control/package-lock.json | cut -d' ' -f1)"
+          echo "Candidate source SHA: $CANDIDATE_SHA"
+
+      - name: Reuse the exact locked dependency tree for both builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE/candidate/node_modules" "$GITHUB_WORKSPACE/control/node_modules"
+
+      - name: Run task-credit outcome and adjacent lifecycle contracts
+        working-directory: candidate
+        timeout-minutes: 8
+        run: |
+          node --test --test-timeout=20000 --test-force-exit experiments/issue105_task_credit_outcome_characterization.test.mjs
+          node --test --test-timeout=20000 --test-force-exit experiments/async_execution_lifecycle.test.mjs
+
+      - name: Build exact main control
+        working-directory: control
+        timeout-minutes: 8
+        run: npm run build
+
+      - name: Build task-credit candidate
+        working-directory: candidate
+        timeout-minutes: 8
+        run: npm run build
+
+      - name: Start isolated static control and candidate previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid python3 -m http.server 4173 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/control/dist" > "$GITHUB_WORKSPACE/control-http.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/control-http.pid"
+          setsid python3 -m http.server 4174 --bind 127.0.0.1 --directory "$GITHUB_WORKSPACE/candidate/dist" > "$GITHUB_WORKSPACE/candidate-http.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/candidate-http.pid"
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              echo "Both isolated production bundles are serving."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat "$GITHUB_WORKSPACE/control-http.log"
+          cat "$GITHUB_WORKSPACE/candidate-http.log"
+          exit 1
+
+      - name: Run A — five-minute exact-main control observation
+        working-directory: candidate
+        timeout-minutes: 22
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: A
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/issue105-task-credit/task-credit-run-A-main.json
+          COGNITIVE_OUTPUT_BUILD_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+          COGNITIVE_SOURCE_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ github.sha }}
+          COGNITIVE_TRIAL_ID: issue105-task-credit-control-A
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+        run: |
+          mkdir -p artifacts/issue105-task-credit
+          node experiments/issue105_task_credit_ab_observer.mjs
+
+      - name: Run B — five-minute task-credit candidate observation in a fresh context
+        working-directory: candidate
+        timeout-minutes: 22
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: B
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/issue105-task-credit/task-credit-run-B-candidate.json
+          COGNITIVE_OUTPUT_BUILD_SHA: ${{ github.sha }}
+          COGNITIVE_SOURCE_SHA: ${{ github.sha }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ github.sha }}
+          COGNITIVE_TRIAL_ID: issue105-task-credit-treatment-B
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+        run: node experiments/issue105_task_credit_ab_observer.mjs
+
+      - name: Compare matched main and candidate runs
+        working-directory: candidate
+        timeout-minutes: 4
+        env:
+          ISSUE105_CANDIDATE_SHA: ${{ github.sha }}
+        run: |
+          node experiments/compare_issue105_task_credit_ab.mjs \
+            artifacts/issue105-task-credit/task-credit-run-A-main.json \
+            artifacts/issue105-task-credit/task-credit-run-B-candidate.json \
+            artifacts/issue105-task-credit/task-credit-ab-comparison.json
+
+      - name: Stop isolated previews
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "$GITHUB_WORKSPACE/control-http.pid" ]; then
+            kill -- "-$(cat "$GITHUB_WORKSPACE/control-http.pid")" 2>/dev/null || true
+          fi
+          if [ -f "$GITHUB_WORKSPACE/candidate-http.pid" ]; then
+            kill -- "-$(cat "$GITHUB_WORKSPACE/candidate-http.pid")" 2>/dev/null || true
+          fi
+
+      - name: Upload control, candidate and comparison evidence
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue105-task-credit-matched-ab
+          path: |
+            candidate/artifacts/issue105-task-credit/*.json
+            control-http.log
+            candidate-http.log
+          if-no-files-found: warn
+          retention-days: 30
