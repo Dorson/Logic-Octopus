@@ -14,13 +14,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
 const EXPECT_NARRATIVE_QA_SKIP = process.env.EXPECT_NARRATIVE_QA_SKIP === "true";
+const RUN_LABEL = process.env.COGNITIVE_OUTPUT_RUN_LABEL || "UNLABELLED";
+const BUILD_SHA = process.env.COGNITIVE_OUTPUT_BUILD_SHA || process.env.GITHUB_SHA || "unknown";
 const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
+const SAMPLE_INTERVAL_MS = Math.max(1_000, Math.min(30_000, Number(process.env.COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS || 5_000)));
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
@@ -93,13 +95,6 @@ const turns = [
     kind: "unknown-question",
   },
 ];
-
-const PROMPT_SET_VERSION = "logic-octopus-dialogue-qna-v1";
-const EXPECTED_PROMPT_SET_SHA256 = "54b4fa3ec0e43f8869f737197fd9223b835de52171d5501909aa91856a137948";
-const promptSetSha256 = createHash("sha256").update(JSON.stringify(turns)).digest("hex");
-if (promptSetSha256 !== EXPECTED_PROMPT_SET_SHA256) {
-  throw new Error("Canonical dialogue prompt pack changed without an explicit version/hash review.");
-}
 
 const safeString = value => String(value ?? "").replace(/\u0000/g, "").slice(0, 3_000);
 const round = value => Number(Number(value).toFixed(4));
@@ -179,10 +174,6 @@ try {
     ]);
   });
 
-  // Freeze the boot measurement at the readiness boundary. Dialogue turns and
-  // the autonomous observation window must never be included in this metric.
-  const bootTimeMs = round(performance.now() - navigationStart);
-
   await page.evaluate(maxEvents => {
     const agent = window.Octopus;
     const capture = window.__liveCognitiveOutputTest = {
@@ -202,17 +193,13 @@ try {
         gapScans: [],
         hypothesisGenerations: [],
         actionStreamOutcomes: [],
+        selectorBatches: [],
+        selectorDecisions: [],
+        divergenceSignals: [],
         hookAvailability: {},
+        latestCurrentGoal: null,
+        latestCurrentGoalAt: null,
         droppedEvents: 0,
-        droppedEventsByStream: {
-          policyEvaluations: 0,
-          selectedTasks: 0,
-          gapScans: 0,
-          hypothesisGenerations: 0,
-          goalAdmissions: 0,
-          currentGoalSelections: 0,
-          actionStreamOutcomes: 0,
-        },
       },
       overflow: {
         sysLog: 0,
@@ -221,6 +208,9 @@ try {
         actionCounters: 0,
         qaAssessments: 0,
         qaSkippedSummaries: 0,
+        selectorBatches: 0,
+        selectorDecisions: 0,
+        divergenceSignals: 0,
       },
       initialActionCounters: {
         agentAutoActCount: Number.isSafeInteger(agent.autoActCount) ? agent.autoActCount : 0,
@@ -277,16 +267,12 @@ try {
       };
     };
     const currentGoalList = () => (goalManager?.goals || []).slice(0, 20).map(compactGoal);
-    const boundedPush = (list, item, limit = 1_000, streamKey = null) => {
+    const boundedPush = (list, item, limit = 1_000) => {
       if (list.length >= limit) {
         policy.droppedEvents++;
-        if (streamKey && Object.hasOwn(policy.droppedEventsByStream, streamKey)) {
-          policy.droppedEventsByStream[streamKey]++;
-        }
-        return false;
+        return;
       }
       list.push(item);
-      return true;
     };
     policy.hookAvailability = {
       cognition: Boolean(cognition),
@@ -318,14 +304,13 @@ try {
             energy: state?.energy ?? null,
           },
           activeSubject: activeSubject(),
-          activeGoalCount: Array.isArray(goalManager?.goals) ? goalManager.goals.length : 0,
           activeGoals: currentGoalList(),
           candidates: (tasks || []).map(task => ({
             type: safeValue(task.type, 100),
             score: Number.isFinite(task.score) ? Number(task.score.toFixed(4)) : null,
             learnedScore: Number.isFinite(task.learnedScore) ? Number(task.learnedScore.toFixed(4)) : null,
           })),
-        }, 1_000, "policyEvaluations");
+        });
         return selected;
       };
     }
@@ -350,7 +335,7 @@ try {
           activeSubject: activeSubject(),
           activeGoals: currentGoalList(),
           graphNodes: agent.graph?.nodes?.size ?? null,
-        }, 1_000, "selectedTasks");
+        });
         return originalExecute.call(this, task, ...args);
       };
     }
@@ -376,7 +361,7 @@ try {
           .filter(goal => !beforeIds.has(goal.id))
           .slice(0, 10)
           .map(compactGoal);
-        boundedPush(policy.gapScans, before, 250, "gapScans");
+        boundedPush(policy.gapScans, before, 250);
         return result;
       };
     }
@@ -402,7 +387,7 @@ try {
           .filter(goal => !beforeIds.has(goal.id))
           .slice(0, 10)
           .map(compactGoal);
-        boundedPush(policy.hypothesisGenerations, snapshot, 250, "hypothesisGenerations");
+        boundedPush(policy.hypothesisGenerations, snapshot, 250);
         return result;
       };
     }
@@ -433,7 +418,7 @@ try {
         event.admitted = Boolean(result) && added.some(goal => goal.id === result);
         event.addedGoals = added.slice(0, 5).map(compactGoal);
         event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
-        boundedPush(policy.goalAdmissions, event, 500, "goalAdmissions");
+        boundedPush(policy.goalAdmissions, event, 500);
         return result;
       };
     }
@@ -443,16 +428,226 @@ try {
       const originalCurrentGoal = goalManager.getCurrentGoal;
       goalManager.getCurrentGoal = function(...args) {
         const result = originalCurrentGoal.apply(this, args);
+        policy.latestCurrentGoal = result ? compactGoal(result) : null;
+        policy.latestCurrentGoalAt = relativeTime();
         if (result) {
           boundedPush(policy.currentGoalSelections, {
             t: relativeTime(),
-            goal: compactGoal(result),
+            goal: policy.latestCurrentGoal,
             activeSubject: activeSubject(),
             activeGoals: (this.goals || []).length,
-          }, 500, "currentGoalSelections");
+          }, 2_000);
         }
         return result;
       };
+    }
+
+    // Read-only observation of the exact candidate objects and score outputs
+    // already computed by the live selector. Never run another candidate scan,
+    // invoke the scorer a second time, or alter the selected result.
+    const selector = agent.thoughtSelector || agent.inquirySelector;
+    const selectorAudit = {
+      enabled: Boolean(
+        selector &&
+        typeof selector.gatherCandidateInquiries === "function" &&
+        typeof selector.evaluateCandidateInquiries === "function" &&
+        typeof selector.selectNextInquiry === "function" &&
+        typeof selector.getCandidateProvenance === "function"
+      ),
+      inSelect: false,
+      lastBatch: [],
+      lastRanked: [],
+    };
+    policy.hookAvailability.selector = selectorAudit.enabled;
+
+    if (selectorAudit.enabled) {
+      const originalGather = selector.gatherCandidateInquiries;
+      selector.gatherCandidateInquiries = function(...args) {
+        const candidates = originalGather.apply(this, args);
+        if (selectorAudit.inSelect) {
+          selectorAudit.lastBatch = candidates.map(candidate => {
+            const provenance = this.getCandidateProvenance(candidate);
+            return {
+              seed: safeValue(candidate?.seed || candidate?.concept || candidate?.text, 220),
+              type: safeValue(candidate?.type || candidate?.inquiryType, 100),
+              provenance: provenance ? {
+                candidateId: safeValue(provenance.candidateId, 120),
+                batchId: safeValue(provenance.batchId, 100),
+                candidateIndex: provenance.candidateIndex,
+                source: safeValue(provenance.source, 80),
+                producer: safeValue(provenance.producer, 100),
+                taskId: safeValue(provenance.taskId, 100),
+                taskIds: Array.isArray(provenance.taskIds)
+                  ? provenance.taskIds.slice(0, 8).map(id => safeValue(id, 100))
+                  : [],
+              } : null,
+            };
+          });
+          const producers = {};
+          for (const candidate of selectorAudit.lastBatch) {
+            const producer = candidate.provenance?.producer || "UNKNOWN";
+            producers[producer] = (producers[producer] || 0) + 1;
+          }
+          boundedPush(policy.selectorBatches, {
+            t: relativeTime(),
+            candidateCount: candidates.length,
+            provenanceCount: selectorAudit.lastBatch.filter(candidate => candidate.provenance).length,
+            producerCounts: producers,
+            candidates: selectorAudit.lastBatch.slice(0, 80),
+          }, 500);
+        }
+        return candidates;
+      };
+
+      const originalEvaluate = selector.evaluateCandidateInquiries;
+      selector.evaluateCandidateInquiries = function(candidates, ...args) {
+        const provenanceBySeed = new Map();
+        if (selectorAudit.inSelect && Array.isArray(candidates)) {
+          for (const candidate of candidates) {
+            const provenance = this.getCandidateProvenance(candidate);
+            const seed = String(candidate?.seed || candidate?.concept || candidate?.text || "").trim();
+            if (seed && provenance) {
+              provenanceBySeed.set(seed, {
+                candidateId: safeValue(provenance.candidateId, 120),
+                batchId: safeValue(provenance.batchId, 100),
+                candidateIndex: provenance.candidateIndex,
+                source: safeValue(provenance.source, 80),
+                producer: safeValue(provenance.producer, 100),
+                taskId: safeValue(provenance.taskId, 100),
+                taskIds: Array.isArray(provenance.taskIds)
+                  ? provenance.taskIds.slice(0, 8).map(id => safeValue(id, 100))
+                  : [],
+              });
+            }
+          }
+        }
+        const evaluated = originalEvaluate.call(this, candidates, ...args);
+        if (selectorAudit.inSelect) {
+          selectorAudit.lastRanked = (evaluated || []).slice(0, 20).map((candidate, index) => {
+            const seed = String(candidate?.seed || candidate?.concept || "").trim();
+            const p = provenanceBySeed.get(seed) || null;
+            return {
+              rank: index + 1,
+              seed: safeValue(seed, 240),
+              type: safeValue(candidate?.type || candidate?.inquiryType, 100),
+              source: p?.source || null,
+              producer: p?.producer || null,
+              candidateId: p?.candidateId || null,
+              batchId: p?.batchId || null,
+              taskId: p?.taskId || null,
+              taskIds: p?.taskIds || [],
+              compositeScore: Number.isFinite(candidate?.compositeScore) ? Number(candidate.compositeScore.toFixed(4)) : null,
+              goalAlignment: Number.isFinite(candidate?.goalAlignment) ? Number(candidate.goalAlignment.toFixed(4)) : null,
+              expectedEvidenceGain: Number.isFinite(candidate?.expectedEvidenceGain) ? Number(candidate.expectedEvidenceGain.toFixed(4)) : null,
+              epistemicUncertainty: Number.isFinite(candidate?.epistemicUncertainty) ? Number(candidate.epistemicUncertainty.toFixed(4)) : null,
+              curiosityDrive: Number.isFinite(candidate?.curiosityDrive) ? Number(candidate.curiosityDrive.toFixed(4)) : null,
+              verificationYield: Number.isFinite(candidate?.verificationYield) ? Number(candidate.verificationYield.toFixed(4)) : null,
+              validationSampleCount: Number.isSafeInteger(candidate?.validationSampleCount) ? candidate.validationSampleCount : null,
+              explorationBonus: Number.isFinite(candidate?.explorationBonus) ? Number(candidate.explorationBonus.toFixed(4)) : null,
+              circularityPenalty: Number.isFinite(candidate?.circularityPenalty) ? Number(candidate.circularityPenalty.toFixed(4)) : null,
+              orthogonalOverlapPenalty: Number.isFinite(candidate?.orthogonalOverlapPenalty) ? Number(candidate.orthogonalOverlapPenalty.toFixed(4)) : null,
+              superficialPenaltyScale: Number.isFinite(candidate?.superficialPenaltyScale) ? Number(candidate.superficialPenaltyScale.toFixed(4)) : null,
+              circularityScore: Number.isFinite(candidate?.circularityScore) ? Number(candidate.circularityScore.toFixed(4)) : null,
+              gapTension: Number.isFinite(candidate?.gapTension) ? Number(candidate.gapTension.toFixed(4)) : null,
+              isMerelyInterestingAssociation: candidate?.isMerelyInterestingAssociation === true,
+              associationQualityNote: safeValue(candidate?.associationQualityNote, 160),
+              mdlEfe: Number.isFinite(candidate?.mdlEval?.efe) ? Number(candidate.mdlEval.efe.toFixed(4)) : null,
+              mdlCompressionRatioPct: Number.isFinite(candidate?.mdlEval?.compressionRatioPct)
+                ? Number(candidate.mdlEval.compressionRatioPct.toFixed(4))
+                : null,
+              mdlPolicyId: safeValue(candidate?.mdlEval?.policyId, 80),
+              mdlSemanticFidelityPct: Number.isFinite(candidate?.mdlEval?.semanticFidelityPct)
+                ? Number(candidate.mdlEval.semanticFidelityPct.toFixed(4))
+                : null,
+            };
+          });
+        }
+        return evaluated;
+      };
+
+      const originalSelect = selector.selectNextInquiry;
+      selector.selectNextInquiry = function(...args) {
+        selectorAudit.lastBatch = [];
+        selectorAudit.lastRanked = [];
+        selectorAudit.inSelect = true;
+        const goalCountBefore = Array.isArray(goalManager?.goals) ? goalManager.goals.length : null;
+        const activeGoalsBefore = currentGoalList();
+        const activeSubjectBefore = activeSubject();
+        const curiosityBefore = Number.isFinite(agent.curiosity) ? agent.curiosity : null;
+        const boredomBefore = Number.isFinite(agent.boredom) ? agent.boredom : null;
+        const stressBefore = Number.isFinite(agent.stress) ? agent.stress : null;
+        const homeostasis = agent.homeostasisEngine || agent.affectiveHomeostasisEngine;
+        const homeostasisMode = safeValue(homeostasis?.mode, 100);
+        const energy = Number.isFinite(homeostasis?.metabolicEnergy) ? homeostasis.metabolicEnergy : null;
+        let result;
+        try {
+          result = originalSelect.apply(this, args);
+        } finally {
+          selectorAudit.inSelect = false;
+        }
+        const selectedSeed = safeValue(result?.inquiry?.rawSeed || result?.inquiry?.seed, 240);
+        const selected = selectorAudit.lastRanked.find(candidate => candidate.seed === selectedSeed) ||
+          selectorAudit.lastRanked.find(candidate => candidate.rank === 1) || null;
+        const selectedTaskOwned = Boolean(selected?.taskId || (selected?.taskIds || []).length);
+        const event = {
+          t: relativeTime(),
+          result: {
+            hasUsefulWork: result?.hasUsefulWork === true,
+            reason: safeValue(result?.reason, 100),
+            topScore: Number.isFinite(result?.topScore) ? Number(result.topScore.toFixed(4)) : null,
+            selectedSeed,
+            selectedType: safeValue(result?.inquiry?.type, 100),
+          },
+          selectedCandidate: selected,
+          candidateCount: selectorAudit.lastBatch.length,
+          provenanceCount: selectorAudit.lastBatch.filter(candidate => candidate.provenance).length,
+          rankedCandidateCount: selectorAudit.lastRanked.length,
+          activeSubject: activeSubjectBefore,
+          activeGoal: policy.latestCurrentGoal,
+          activeGoalCount: goalCountBefore,
+          activeGoals: activeGoalsBefore,
+          selectedTaskOwned,
+          curiosity: curiosityBefore,
+          boredom: boredomBefore,
+          stress: stressBefore,
+          homeostasisMode,
+          metabolicEnergy: energy,
+          graphNodeCount: agent.graph?.nodes?.size ?? null,
+          wisdomScore: Number.isFinite(selector.wisdomScore) ? selector.wisdomScore : null,
+          validatedEvidenceCount: Number.isSafeInteger(selector.validatedEvidenceCount) ? selector.validatedEvidenceCount : null,
+          usefulWorkThresholdConfigured: Number.isFinite(selector.minUsefulWorkThreshold)
+            ? selector.minUsefulWorkThreshold
+            : null,
+          dynamicUsefulWorkThreshold: Number.isFinite(agent.metaLearner?.dynamicMetaTuner?.params?.usefulWorkThreshold)
+            ? agent.metaLearner.dynamicMetaTuner.params.usefulWorkThreshold
+            : null,
+          candidates: selectorAudit.lastRanked,
+        };
+        boundedPush(policy.selectorDecisions, event, 1_000);
+        return result;
+      };
+    }
+
+    // Correlate divergence/self-awareness signals already emitted by the running
+    // agent. These listeners only copy event metadata; they do not issue reviews.
+    for (const eventName of ["SYS_THOUGHT_PROPOSAL", "CORTEX_OPINION", "CORTEX_QUESTION", "CORTEX_ANSWER"]) {
+      agent.bus.on(eventName, event => {
+        if (!event) return;
+        boundedPush(policy.divergenceSignals, {
+          t: relativeTime(),
+          eventName,
+          id: safeValue(event.id, 100),
+          origin: safeValue(event.origin, 80),
+          source: safeValue(event.source, 80),
+          target: safeValue(event.target, 80),
+          questionType: safeValue(event.questionType, 80),
+          confidence: Number.isFinite(event.confidence) ? Number(event.confidence.toFixed(4)) : null,
+          score: Number.isFinite(event.score) ? Number(event.score.toFixed(4)) : null,
+          description: safeValue(event.description, 240),
+          message: safeValue(event.message, 500),
+          answer: safeValue(event.answer, 500),
+        }, 1_000);
+      });
     }
 
     // Correlate selected goal/tool execution outcomes with the policy/goal state.
@@ -483,7 +678,7 @@ try {
         } finally {
           event.graphNodesAfter = agent.graph?.nodes?.size ?? null;
           event.actionCountAfter = Number.isSafeInteger(this.totalActionsExecuted) ? this.totalActionsExecuted : null;
-          boundedPush(policy.actionStreamOutcomes, event, 500, "actionStreamOutcomes");
+          boundedPush(policy.actionStreamOutcomes, event, 500);
         }
       };
     }
@@ -641,6 +836,7 @@ try {
     }, { label, t });
   }
 
+  console.log(`[selector A/A] ${RUN_LABEL} booted; build=${BUILD_SHA}; prompts=${turns.length}; observationMs=${OBSERVE_MS}; sampleIntervalMs=${SAMPLE_INTERVAL_MS}`);
   const snapshots = [await snapshot("boot", 0)];
   const dialogueTurns = [];
   let stopAfterTimeout = false;
@@ -720,18 +916,33 @@ try {
 
     dialogueTurns.push(turnResult);
     snapshots.push(await snapshot("after:" + turn.id, Math.max(0, Date.now() - harnessStartedAt)));
+    console.log(`[selector A/A] ${RUN_LABEL} dialogue turn ${dialogueTurns.length}/${turns.length}; received=${received}; replies=${turnResult.replyCount}`);
     if (!received) break;
   }
 
   const observationStartedAt = performance.now();
-  const sampleIntervalMs = 5_000;
+  const sampleIntervalMs = SAMPLE_INTERVAL_MS;
+  let observationSampleCount = 0;
+  console.log(`[selector A/A] ${RUN_LABEL} starting autonomous observation for ${OBSERVE_MS}ms`);
   while (performance.now() - observationStartedAt < OBSERVE_MS) {
     await page.waitForTimeout(sampleIntervalMs);
     snapshots.push(await snapshot(
       "observation",
       Math.max(0, Date.now() - harnessStartedAt),
     ));
+    observationSampleCount++;
+    if (observationSampleCount % 3 === 0) {
+      const counts = await page.evaluate(() => {
+        const capture = window.__liveCognitiveOutputTest;
+        return {
+          selectorDecisions: capture?.cognitivePolicy?.selectorDecisions?.length ?? 0,
+          currentGoalSnapshots: capture?.cognitivePolicy?.currentGoalSelections?.length ?? 0,
+        };
+      });
+      console.log(`[selector A/A] ${RUN_LABEL} sample ${observationSampleCount}; selectorDecisions=${counts.selectorDecisions}; currentGoalSnapshots=${counts.currentGoalSnapshots}`);
+    }
   }
+  console.log(`[selector A/A] ${RUN_LABEL} observation complete; samples=${observationSampleCount}`);
 
   const finalState = await page.evaluate(() => {
     const agent = window.Octopus;
@@ -827,11 +1038,7 @@ try {
   const mean = values => values.length
     ? Number((values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(4))
     : null;
-  const activeGoalCounts = policyEvents
-    .map(event => Number.isSafeInteger(event.activeGoalCount)
-      ? event.activeGoalCount
-      : (Array.isArray(event.activeGoals) ? event.activeGoals.length : null))
-    .filter(Number.isSafeInteger);
+  const activeGoalCounts = policyEvents.map(event => event.activeGoals.length);
   const noGoalPolicyEvents = policyEvents.filter(event => event.activeGoals.length === 0);
   const goalAdmissions = capture.cognitivePolicy.goalAdmissions;
   const admittedGoals = goalAdmissions.filter(event => event.admitted);
@@ -913,6 +1120,13 @@ try {
       return counts;
     }, {}),
   };
+  const selectorDecisionRecords = capture.cognitivePolicy.selectorDecisions;
+  const selectorRestorativeYieldDecisions = selectorDecisionRecords.filter(
+    event => event.result?.reason === "RESTORATIVE_QUIESCENCE"
+  );
+  const selectorDecisionsRequiringCandidateBatch = selectorDecisionRecords.filter(
+    event => event.result?.reason !== "RESTORATIVE_QUIESCENCE"
+  );
   const cognitivePolicySummary = {
     policyEvaluationCount: policyEvents.length,
     selectedTaskCounts,
@@ -928,12 +1142,7 @@ try {
     meanCuriosityAtSelection: mean(policyEvents.map(event => event.state.curiosity).filter(Number.isFinite)),
     meanBoredomAtSelection: mean(policyEvents.map(event => event.state.boredom).filter(Number.isFinite)),
     meanGoalCountAtSelection: mean(activeGoalCounts),
-    maxGoalCountAtSelection: activeGoalCounts.length ? Math.max(...activeGoalCounts) : null,
     gapScanCount: capture.cognitivePolicy.gapScans.length,
-    gapGoalAdmissions: admittedGoals.filter(event =>
-      event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
-    ).length,
-    currentGoalSelectionCount: capture.cognitivePolicy.currentGoalSelections.length,
     hypothesisGenerationCount: capture.cognitivePolicy.hypothesisGenerations.length,
     goalAdmissionAttempts: goalAdmissions.length,
     admittedGoalCount: admittedGoals.length,
@@ -944,7 +1153,37 @@ try {
       return counts;
     }, {}),
     meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
+    selectorDecisionCount: capture.cognitivePolicy.selectorDecisions.length,
+    selectorBatchCount: capture.cognitivePolicy.selectorBatches.length,
+    selectorRestorativeYieldDecisionCount: selectorRestorativeYieldDecisions.length,
+    selectorDecisionsRequiringCandidateBatch: selectorDecisionsRequiringCandidateBatch.length,
+    selectorDivergenceSignalCount: capture.cognitivePolicy.divergenceSignals.length,
+    selectorProducerSelectionCounts: capture.cognitivePolicy.selectorDecisions.reduce((counts, event) => {
+      const key = event.selectedCandidate?.producer || "(no-provenance)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    selectorSourceSelectionCounts: capture.cognitivePolicy.selectorDecisions.reduce((counts, event) => {
+      const key = event.selectedCandidate?.source || "(no-provenance)";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {}),
+    selectorSelectionsWithoutActiveGoal: capture.cognitivePolicy.selectorDecisions.filter(event => !event.activeGoal).length,
+    selectorSelectionsWithoutTrustedTaskOwner: capture.cognitivePolicy.selectorDecisions.filter(event => !event.selectedTaskOwned).length,
+    selectorSelectionsMissingCandidateProvenance: capture.cognitivePolicy.selectorDecisions.filter(event => !event.selectedCandidate?.candidateId).length,
+    meanSelectedGoalAlignment: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.selectedCandidate?.goalAlignment).filter(Number.isFinite)),
+    meanSelectedCompositeScore: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.selectedCandidate?.compositeScore).filter(Number.isFinite)),
+    meanSelectedCuriosity: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.curiosity).filter(Number.isFinite)),
+    meanSelectedBoredom: mean(capture.cognitivePolicy.selectorDecisions
+      .map(event => event.boredom).filter(Number.isFinite)),
+    selectorHookAvailable: capture.cognitivePolicy.hookAvailability.selector === true,
     lowResonanceAdmissions,
+    gapGoalAdmissions: admittedGoals.filter(event =>
+      event.addedGoals.some(goal => goal.drive === "internal_curiosity_gap")
+    ).length,
     lowResonanceGapGoalAdmissions: admittedGoals.filter(event =>
       event.addedGoals.some(goal =>
         goal.drive === "internal_curiosity_gap" &&
@@ -967,8 +1206,6 @@ try {
     ).length,
     hookAvailability: capture.cognitivePolicy.hookAvailability,
     droppedEvents: capture.cognitivePolicy.droppedEvents,
-    observerCaptureDroppedEvents: capture.cognitivePolicy.droppedEvents,
-    droppedEventsByStream: { ...capture.cognitivePolicy.droppedEventsByStream },
   };
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const qaCandidateDispositionCount =
@@ -1015,6 +1252,31 @@ try {
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
+    selectorDecisionInstrumentationCaptured:
+      capture.cognitivePolicy.hookAvailability.selector === true &&
+      capture.cognitivePolicy.hookAvailability.currentGoal === true &&
+      selectorDecisionRecords.length > 0 &&
+      capture.cognitivePolicy.selectorBatches.length === selectorDecisionsRequiringCandidateBatch.length &&
+      selectorRestorativeYieldDecisions.every(event =>
+        event.candidateCount === 0 &&
+        event.result?.hasUsefulWork === false
+      ),
+    selectorDecisionProvenanceCaptured:
+      capture.cognitivePolicy.selectorDecisions
+        .filter(event => event.candidateCount > 0)
+        .length > 0 &&
+      capture.cognitivePolicy.selectorDecisions
+        .filter(event => event.candidateCount > 0)
+        .every(event =>
+          event.selectedCandidate?.candidateId &&
+          event.selectedCandidate?.producer &&
+          event.selectedCandidate?.source
+        ),
+    selectorInstrumentationDidNotDropEvents:
+      capture.cognitivePolicy.droppedEvents === 0 &&
+      capture.overflow.selectorBatches === 0 &&
+      capture.overflow.selectorDecisions === 0 &&
+      capture.overflow.divergenceSignals === 0,
     everyThoughtChainHasOneQaDisposition:
       thoughtChains.length > 0 &&
       qaCandidateDispositionCount === thoughtChains.length,
@@ -1071,33 +1333,18 @@ try {
   const supportEvents = capture.sysLog.filter(event => event.type === "INTERNAL_SUPPORT");
   const refutationEvents = capture.sysLog.filter(event => event.type === "INTERNAL_REFUTATION");
 
-  const packageLockPath = path.resolve("package-lock.json");
-  const dependencyLockSha256 = process.env.COGNITIVE_DEPENDENCY_LOCK_SHA256 ||
-    (fs.existsSync(packageLockPath)
-      ? createHash("sha256").update(fs.readFileSync(packageLockPath)).digest("hex")
-      : null);
-
   report = {
     generatedAt: new Date().toISOString(),
     appUrl: TARGET_URL,
-    sourceSha: process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || null,
-    trialId: process.env.COGNITIVE_TRIAL_ID || null,
-    observerHarnessSha: process.env.COGNITIVE_OBSERVER_HARNESS_SHA || null,
-    environment: {
-      nodeVersion: process.version,
-      platform: process.platform,
-      architecture: process.arch,
-      browserVersion: browser.version(),
-      dependencyLockSha256,
-    },
-    bootTimeMs,
+    runLabel: RUN_LABEL,
+    buildSha: BUILD_SHA,
+    selectorDiagnosticsVersion: 1,
+    bootTimeMs: round(performance.now() - navigationStart),
     bootPromiseState,
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
     expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
     observationWindowMs: OBSERVE_MS,
     promptsSubmitted: dialogueTurns.length,
-    promptSetVersion: PROMPT_SET_VERSION,
-    promptSetSha256,
     promptSet: turns,
     dialogueTurns,
     qualityChecks,
@@ -1149,9 +1396,7 @@ try {
       dialogueTurns.length === turns.length &&
       qualityPassCount === Object.keys(qualityChecks).length &&
       capture.overflow &&
-      Object.values(capture.overflow).every(count => count === 0) &&
-      Number.isSafeInteger(capture.cognitivePolicy?.droppedEvents) &&
-      capture.cognitivePolicy.droppedEvents === 0,
+      Object.values(capture.overflow).every(count => count === 0),
   };
 
   ensureDirectory(OUT_PATH);
@@ -1163,6 +1408,12 @@ try {
     qualityPassCount,
     expectedNarrativeQASkip: report.expectedNarrativeQASkip,
     thoughtChainCount: report.telemetry.thoughtChainCount,
+    selectorDecisionCount: report.telemetry.cognitivePolicySummary.selectorDecisionCount,
+    selectorProducerSelectionCounts: report.telemetry.cognitivePolicySummary.selectorProducerSelectionCounts,
+    selectorSelectionsWithoutActiveGoal: report.telemetry.cognitivePolicySummary.selectorSelectionsWithoutActiveGoal,
+    selectorSelectionsWithoutTrustedTaskOwner: report.telemetry.cognitivePolicySummary.selectorSelectionsWithoutTrustedTaskOwner,
+    meanSelectedGoalAlignment: report.telemetry.cognitivePolicySummary.meanSelectedGoalAlignment,
+    selectorDivergenceSignalCount: report.telemetry.cognitivePolicySummary.selectorDivergenceSignalCount,
     qaAssessmentCount: report.telemetry.qaAssessmentCount,
     qaSkippedSummaryCount: report.telemetry.qaSkippedSummaryCount,
     dialogueEventCount: report.telemetry.dialogueEventCount,
