@@ -890,17 +890,6 @@ export class CognitionManager {
     // +0.1 made a fast zero-progress task receive ROI=2.0 at the minimum cost.
     const gain = df * 2.0 + dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5;
     const cost = Math.max(0.05, de * 50 + dt / 300);
-    const actualROI = gain > 0 ? gain / cost : 0;
-    this.roi = actualROI;
-
-    // Smoothed ROI in history remains a measurement, not an instruction to learn.
-    this.metrics.history.push(this.roi);
-    if (this.metrics.history.length > 50) this.metrics.history.shift();
-
-    this.metrics.lastFitness = a.fitness;
-    this.metrics.lastCoherence = a.coherence;
-    this.metrics.lastNodeCount = a.graph.nodes.size;
-    this.metrics.lastEnergy = endEnergy;
 
     const outcome = completion && typeof completion.outcome === "object"
       ? completion.outcome
@@ -914,6 +903,17 @@ export class CognitionManager {
       !taskError &&
       !explicitlyUncompleted &&
       gain > 0;
+    const actualROI = mayReinforce ? gain / cost : 0;
+    this.roi = actualROI;
+
+    // Smoothed ROI in history remains a measurement, not an instruction to learn.
+    this.metrics.history.push(this.roi);
+    if (this.metrics.history.length > 50) this.metrics.history.shift();
+
+    this.metrics.lastFitness = a.fitness;
+    this.metrics.lastCoherence = a.coherence;
+    this.metrics.lastNodeCount = a.graph.nodes.size;
+    this.metrics.lastEnergy = endEnergy;
 
     // Deferred, abstained, failed, and zero-progress tasks must not update the
     // per-task ROI prior or actor-critic. Explicit homeostatic tasks retain
