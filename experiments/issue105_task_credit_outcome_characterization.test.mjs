@@ -157,6 +157,20 @@ test("null task outcomes cannot earn reinforcement from unrelated state movement
   assert.equal(result.manager.metrics.history[0], 0);
 });
 
+test("an empty outcome object cannot earn reinforcement", async () => {
+  const result = await executeDiagnosticTask({
+    action: async (agent) => {
+      agent.coherence = 0.9;
+      return {};
+    },
+  });
+  assert.deepEqual(result.completion.taskCompletion.outcome, {});
+  assert.equal(result.manager.roi, 0);
+  assert.equal(result.reflectionCalls.length, 0);
+  assert.equal(result.manager.metrics.taskPerformance.size, 0);
+  assert.equal(result.manager.metrics.history[0], 0);
+});
+
 test("measured homeostatic energy recovery remains eligible for learning", async () => {
   const result = await executeDiagnosticTask({
     type: "SLEEP",

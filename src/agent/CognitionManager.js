@@ -909,17 +909,18 @@ export class CognitionManager {
     const outcome = completion && typeof completion.outcome === "object"
       ? completion.outcome
       : null;
-    const hasRecognizedOutcome = outcome !== null;
+    const hasExplicitSuccessDisposition = outcome?.hasProducedOutput === true ||
+      outcome?.homeostatic === true;
     const taskError = completion?.error ?? null;
     const explicitlyUncompleted =
       outcome?.deferred === true ||
       outcome?.abstained === true ||
       outcome?.hasProducedOutput === false;
-    // A task without a returned outcome is not evidence that it completed.
-    // In particular, unrelated background graph/coherence changes must not
-    // turn an undefined/null task result into positive reinforcement.
+    // A task must return an explicit output or homeostatic disposition.
+    // Missing, empty, deferred, or abstained results are not completion evidence.
+    // Unrelated background graph/coherence changes must never earn their reward.
     const mayReinforce =
-      hasRecognizedOutcome &&
+      hasExplicitSuccessDisposition &&
       !taskError &&
       !explicitlyUncompleted &&
       gain > 0;
