@@ -1,18 +1,9 @@
 import { VFS } from "../vfs.js";
 import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
-import { VFS_IDB } from "../vfs_idb.js";
 import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
 
-async function legacyContentFingerprint(text) {
-  if (!globalThis.crypto?.subtle || typeof TextEncoder === "undefined") {
-    throw new Error("Secure SHA-256 support is required for idempotent legacy migration");
-  }
-  const bytes = new TextEncoder().encode(text);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", bytes);
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-}
 
 /**
  * ThoughtLogger
@@ -41,7 +32,6 @@ export class ThoughtLogger {
   static MAX_SCRATCHPAD_CHARS = 2048;
   static _thoughtQueue = Promise.resolve();
   static _scratchpadQueue = Promise.resolve();
-  static _legacyCleanupQueue = Promise.resolve();
 
   /**
    * Non-blocking telemetry & unified thought log dispatcher used across cognitive modules.
@@ -152,117 +142,6 @@ export class ThoughtLogger {
    * migrating their contents into the unified /memory/thought_log.txt.
    * @returns {Promise<number>} Number of migrated artifacts
    */
-  static cleanupLegacyArtifacts() {
-    const cleanup = this._legacyCleanupQueue.catch(() => {})
-      .then(() => this._runLegacyArtifactCleanup());
-    this._legacyCleanupQueue = cleanup.catch(() => {});
-    return cleanup;
-  }
-
-  static async _runLegacyArtifactCleanup() {
-    try {
-      const allFiles = VFS.list("/artifacts/");
-      const legacyPrefix = "/artifacts/";
-      const thoughtFiles = allFiles.filter((filePath) =>
-        typeof filePath === "string" &&
-        filePath.startsWith(legacyPrefix) &&
-        /^thought_\d+\.txt$/.test(filePath.slice(legacyPrefix.length))
-      );
-
-      if (thoughtFiles.length === 0) return 0;
-
-      let migratedCount = 0;
-      for (const filePath of thoughtFiles) {
-        const text = await VFS.read(filePath);
-        if (typeof text !== "string") continue;
-
-        const sourceFile = VFS.files?.get(filePath);
-        if (!sourceFile ||
-            sourceFile.content !== text ||
-            !Number.isFinite(sourceFile.modified) ||
-            !Number.isFinite(sourceFile.size) ||
-            sourceFile.size !== (text.byteLength ?? text.length)) {
-          continue;
-        }
-
-        const hasContent = text.trim().length > 0;
-        if (hasContent) {
-          // A stable source-version marker makes a retry after an interrupted
-          // delete idempotent while the source remains in the legacy directory.
-          const fingerprint = await legacyContentFingerprint(text);
-          const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}:${fingerprint}]`;
-          const migrationPayload = `${marker} ${text}`;
-          const normalizedPayload = migrationPayload.trim().replace(/\r?\n/g, " ");
-          // appendThought enforces a 2,048-character entry ceiling. Never
-          // delete an oversized source after an implicitly truncated append.
-          if (normalizedPayload.length > this.MAX_THOUGHT_CHARS) continue;
-
-          const existingLog = await VFS.read(this.LOG_PATH);
-          if (typeof existingLog !== "string" || !existingLog.includes(marker)) {
-            const appended = await this.appendThought(
-              migrationPayload,
-              "LEGACY_MIGRATION",
-            );
-            if (appended !== true) continue;
-          }
-
-          // Never retire the legacy source until the destination log is
-          // committed to IndexedDB and the full marker + source are read back.
-          const commit = await VFS.commitPathsToIndexedDB([this.LOG_PATH]);
-          if (commit?.status !== "COMMITTED" ||
-              commit?.storage !== "INDEXEDDB" ||
-              !Array.isArray(commit.paths) ||
-              !commit.paths.includes(this.LOG_PATH)) {
-            continue;
-          }
-          const persistedLog = await VFS_IDB.readCommittedFromIndexedDB(this.LOG_PATH);
-          if (typeof persistedLog?.content !== "string" ||
-              !persistedLog.content.includes(marker) ||
-              !persistedLog.content.includes(normalizedPayload)) {
-            continue;
-          }
-        }
-
-        // Conditional retirement prevents deleting a legacy file that changed
-        // after the migration snapshot was read.
-        const retirement = await VFS.deleteManyIfUnchanged([{
-          path: filePath,
-          modified: sourceFile.modified,
-          size: sourceFile.size,
-          content: text,
-        }]);
-        if (!Array.isArray(retirement?.deleted) ||
-            !retirement.deleted.includes(filePath)) {
-          continue;
-        }
-
-        // Persist the source deletion. VFS.save restores failed paths to its
-        // dirty set; do not report migration success while deletion is pending.
-        await VFS.save();
-        if (!VFS._dirtySet || typeof VFS._dirtySet.has !== "function" ||
-            VFS._dirtySet.has(filePath)) {
-          continue;
-        }
-        // Confirm that the legacy record is absent from IndexedDB itself;
-        // the in-memory deletion and a resolved best-effort save are not enough.
-        const persistedSource = await VFS_IDB.readCommittedFromIndexedDB(filePath);
-        if (persistedSource !== null) continue;
-
-        if (hasContent) migratedCount++;
-      }
-
-      bus.emit("SYS_LOG", {
-        type: "MEM",
-        msg: `ThoughtLogger: Cleaned up ${migratedCount} legacy thought artifact files into ${this.LOG_PATH}.`,
-      });
-
-      return migratedCount;
-    } catch (err) {
-      console.error("ThoughtLogger legacy cleanup error:", err);
-      return 0;
-    }
-  }
-
   /**
    * Analyzes the last 1,000 thoughts from /memory/thought_log.txt to discover cognitive trends,
    * temporal topic acceleration, entropy dynamics, and focus shifts, synthesizing self-aware conclusions.
