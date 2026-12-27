@@ -30,6 +30,6 @@ jobs:
       - name: Install locked repository dependencies
         run: npm ci --no-audit --no-fund
       - name: Run legacy migration and write-result contracts
-        run: node --test --test-concurrency=1 --test-timeout=30000 experiments/thought_logger_legacy_migration.test.mjs
+        run: node --test --test-concurrency=1 --test-timeout=30000 --test-force-exit experiments/thought_logger_legacy_migration.test.mjs
       - name: Build production bundle
         run: npm run build
