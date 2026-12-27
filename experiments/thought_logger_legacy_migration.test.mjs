@@ -10,6 +10,7 @@ function stubVfs(t, options = {}) {
   const state = {
     failWritePaths: new Set(options.failWritePaths || []),
     failCommits: options.failCommits || 0,
+    unconfirmedCommits: options.unconfirmedCommits || 0,
     failDeletes: options.failDeletes || 0,
     failSaves: options.failSaves || 0,
     changeBeforeDelete: false,
@@ -57,6 +58,10 @@ function stubVfs(t, options = {}) {
   };
   VFS.commitPathsToIndexedDB = async paths => {
     if (state.failCommits > 0) { state.failCommits--; throw new Error("synthetic strict commit failure"); }
+    if (state.unconfirmedCommits > 0) {
+      state.unconfirmedCommits--;
+      return { status: "COMMITTED", storage: "MEMORY", paths: [...paths], count: paths.length };
+    }
     for (const path of paths) if (!files.has(path)) throw new Error("strict commit path missing: " + path);
     commits.push([...paths]);
     for (const path of paths) dirty.delete(path);
@@ -148,6 +153,24 @@ test("strict commit failure retains source and retry does not duplicate migrated
   assert.equal(await ThoughtLogger.cleanupLegacyArtifacts(), 1);
   assert.equal(io.files.has(path), false);
   assert.equal(extractContent(io.files.get(ThoughtLogger.LOG_PATH).content, key), original);
+});
+
+test("an unconfirmed non-IndexedDB commit never deletes a legacy source", async t => {
+  const io = stubVfs(t, { unconfirmedCommits: 1 });
+  const path = "/artifacts/thought_131.txt";
+  addSource(io, path, "retain until IndexedDB confirms");
+  assert.equal(await ThoughtLogger.cleanupLegacyArtifacts(), 0);
+  assert.equal(io.files.has(path), true);
+  assert.equal(io.deletions.length, 0);
+});
+
+test("migration queue initializes safely on a fresh module state", async t => {
+  const io = stubVfs(t);
+  delete ThoughtLogger._thoughtQueue;
+  const path = "/artifacts/thought_132.txt";
+  addSource(io, path, "fresh startup queue");
+  assert.equal(await ThoughtLogger.cleanupLegacyArtifacts(), 1);
+  assert.equal(io.files.has(path), false);
 });
 
 test("failed conditional deletion keeps receipt and source; retry does not duplicate content", async t => {
