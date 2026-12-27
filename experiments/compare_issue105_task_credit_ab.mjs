@@ -5,6 +5,7 @@
  * This is a first A/B estimate; differences are not conclusive without repeats.
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
@@ -15,6 +16,7 @@ const mean = values => {
   return clean.length ? clean.reduce((sum, value) => sum + value, 0) / clean.length : null;
 };
 const round = value => Number.isFinite(value) ? Number(value.toFixed(4)) : null;
+const hashPromptSet = promptSet => createHash("sha256").update(JSON.stringify(promptSet)).digest("hex");
 const counts = items => items.reduce((result, item) => {
   const key = String(item || "(none)");
   result[key] = (result[key] || 0) + 1;
@@ -41,7 +43,10 @@ function validateRun(report, label, expectedBuildSha) {
   for (const key of ["pageErrors", "consoleErrors", "requestFailures", "badResponses"]) {
     assert.equal(report.browser?.[key]?.length, 0, label + ": browser errors in " + key);
   }
-  assert.ok(report.promptSetSha256, label + ": missing prompt hash");
+  assert.ok(Array.isArray(report.promptSet) && report.promptSet.length === 13, label + ": fixed prompt set missing");
+  if (report.promptSetSha256) {
+    assert.equal(report.promptSetSha256, hashPromptSet(report.promptSet), label + ": recorded prompt hash mismatch");
+  }
   assert.equal(report.telemetry?.qaAssessmentCount, 0, label + ": narrative-only run entered SVO QA");
   assert.equal(report.telemetry?.qaSkippedSummaryCount, report.telemetry?.thoughtChainCount,
     label + ": each thought chain must have a typed QA skip disposition");
@@ -102,7 +107,7 @@ function summarize(report) {
     buildSha: report.buildSha,
     sourceSha: report.sourceSha,
     observerHarnessSha: report.observerHarnessSha,
-    promptSetSha256: report.promptSetSha256,
+    promptSetSha256: report.promptSetSha256 || hashPromptSet(report.promptSet),
     observationWindowMs: report.observationWindowMs,
     browser: {
       pageErrors: report.browser.pageErrors.length,
@@ -188,7 +193,9 @@ function summarize(report) {
 function compare(control, treatment) {
   validateRun(control, "A", CONTROL_SHA);
   validateRun(treatment, "B", process.env.ISSUE105_CANDIDATE_SHA);
-  assert.equal(control.promptSetSha256, treatment.promptSetSha256, "A/B prompt sets differ");
+  const controlPromptHash = hashPromptSet(control.promptSet);
+  const treatmentPromptHash = hashPromptSet(treatment.promptSet);
+  assert.equal(controlPromptHash, treatmentPromptHash, "A/B prompt sets differ");
   assert.deepEqual(control.promptSet, treatment.promptSet, "A/B prompts differ");
 
   const a = summarize(control);
