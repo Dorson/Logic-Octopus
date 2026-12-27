@@ -1,4 +1,5 @@
 import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
@@ -30,6 +31,7 @@ export class ThoughtLogger {
   static MAX_SCRATCHPAD_CHARS = 2048;
   static _thoughtQueue = Promise.resolve();
   static _scratchpadQueue = Promise.resolve();
+  static _legacyCleanupQueue = Promise.resolve();
 
   /**
    * Non-blocking telemetry & unified thought log dispatcher used across cognitive modules.
@@ -80,7 +82,8 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_THOUGHTS);
         }
 
-        await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
+        const writeResult = await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
+        requireVfsMutationSucceeded(writeResult, "write", this.LOG_PATH);
         return true;
       } catch (err) {
         console.error("ThoughtLogger append error:", err);
@@ -122,7 +125,8 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_SCRATCHPAD_LINES);
         }
 
-        await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n");
+        const writeResult = await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n");
+        requireVfsMutationSucceeded(writeResult, "write", this.SCRATCHPAD_PATH);
         return true;
       } catch (err) {
         console.error("ThoughtLogger scratchpad append error:", err);
@@ -138,21 +142,83 @@ export class ThoughtLogger {
    * migrating their contents into the unified /memory/thought_log.txt.
    * @returns {Promise<number>} Number of migrated artifacts
    */
-  static async cleanupLegacyArtifacts() {
+  static cleanupLegacyArtifacts() {
+    const cleanup = this._legacyCleanupQueue.catch(() => {})
+      .then(() => this._runLegacyArtifactCleanup());
+    this._legacyCleanupQueue = cleanup.catch(() => {});
+    return cleanup;
+  }
+
+  static async _runLegacyArtifactCleanup() {
     try {
       const allFiles = VFS.list("/artifacts/");
-      const thoughtFiles = allFiles.filter((f) => f.match(/\/artifacts\/thought_\d+\.txt$/));
+      const thoughtFiles = allFiles.filter((filePath) =>
+        filePath.match(/\\/artifacts\\/thought_\\d+\\.txt$/)
+      );
 
       if (thoughtFiles.length === 0) return 0;
 
       let migratedCount = 0;
       for (const filePath of thoughtFiles) {
         const text = await VFS.read(filePath);
-        if (text && text.trim().length > 0) {
-          await this.appendThought(text, "LEGACY_MIGRATION");
-          migratedCount++;
+        if (typeof text !== "string") continue;
+
+        const sourceFile = VFS.files?.get(filePath);
+        if (!sourceFile ||
+            sourceFile.content !== text ||
+            !Number.isFinite(sourceFile.modified) ||
+            !Number.isFinite(sourceFile.size) ||
+            sourceFile.size !== (text.byteLength ?? text.length)) {
+          continue;
         }
-        await VFS.delete(filePath);
+
+        const hasContent = text.trim().length > 0;
+        if (hasContent) {
+          // A stable source-version marker makes a retry after an interrupted
+          // delete idempotent while the source remains in the legacy directory.
+          const marker = `[LEGACY_SOURCE:${filePath}:${sourceFile.modified}:${sourceFile.size}]`;
+          const existingLog = await VFS.read(this.LOG_PATH);
+          if (typeof existingLog !== "string" || !existingLog.includes(marker)) {
+            const appended = await this.appendThought(
+              `${marker} ${text}`,
+              "LEGACY_MIGRATION",
+            );
+            if (appended !== true) continue;
+          }
+
+          // Never retire the legacy source until the destination log is
+          // committed to IndexedDB and its contents have been read back.
+          const commit = await VFS.commitPathsToIndexedDB([this.LOG_PATH]);
+          if (commit?.status !== "COMMITTED" ||
+              commit?.storage !== "INDEXEDDB" ||
+              !Array.isArray(commit.paths) ||
+              !commit.paths.includes(this.LOG_PATH)) {
+            continue;
+          }
+        }
+
+        // Conditional retirement prevents deleting a legacy file that changed
+        // after the migration snapshot was read.
+        const retirement = await VFS.deleteManyIfUnchanged([{
+          path: filePath,
+          modified: sourceFile.modified,
+          size: sourceFile.size,
+          content: text,
+        }]);
+        if (!Array.isArray(retirement?.deleted) ||
+            !retirement.deleted.includes(filePath)) {
+          continue;
+        }
+
+        // Persist the source deletion. VFS.save restores failed paths to its
+        // dirty set; do not report migration success while deletion is pending.
+        await VFS.save();
+        if (!VFS._dirtySet || typeof VFS._dirtySet.has !== "function" ||
+            VFS._dirtySet.has(filePath)) {
+          continue;
+        }
+
+        if (hasContent) migratedCount++;
       }
 
       bus.emit("SYS_LOG", {
