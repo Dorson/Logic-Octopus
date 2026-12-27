@@ -23,6 +23,7 @@ jobs:
     timeout-minutes: 60
     env:
       BASELINE_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+      BASE_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
       DIAGNOSTIC_SHA: ${{ github.sha }}
     steps:
       - name: Checkout exact diagnostics harness

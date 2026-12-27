@@ -189,7 +189,10 @@ export function validateSelectorRun(report, label) {
     label + ": every non-restorative selector decision must have one gather batch");
   assert.equal(summary.selector.decisionCountWithoutCandidateBatch, summary.selector.restorativeYieldDecisionCount,
     label + ": only restorative-yield decisions may bypass candidate gathering");
-  assert.ok(decisionsWithoutCandidateBatch.every(event =>
+  const restorativeYieldDecisions = (policy.selectorDecisions || []).filter(
+    event => event.result?.reason === "RESTORATIVE_QUIESCENCE"
+  );
+  assert.ok(restorativeYieldDecisions.every(event =>
     event.candidateCount === 0 && event.result?.hasUsefulWork === false
   ), label + ": restorative-yield decisions must return without candidate work");
   assert.ok(summary.selector.decisionsWithCandidateCloud > 0, label + ": no candidate clouds captured");
