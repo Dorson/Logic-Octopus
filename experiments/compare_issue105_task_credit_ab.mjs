@@ -224,6 +224,8 @@ function compare(control, treatment) {
     "candidate must never reward a task without an explicit output or homeostatic disposition");
   assert.equal(b.taskCredit.noProgressWithPositiveROICount, 0,
     "candidate must never reward a zero-measured-progress task");
+  assert.equal(b.taskCredit.performanceByType.GOAL_EXECUTION?.positiveROI || 0, 0,
+    "candidate must not reward fixed per-action goal progress as if it were goal quality");
   assert.equal(b.taskCredit.uncompletedWithPositiveROICount, 0,
     "candidate must never reward explicitly deferred, abstained, failed, or no-output tasks");
 
@@ -256,7 +258,7 @@ function compare(control, treatment) {
     interpretationLimits: [
       "The 13-prompt suite tests dialogue behavior and a bounded autonomous observation, not broad real-world factual competence.",
       "Narrative thought chains are intentionally skipped by SVO QA in both arms; graph growth and fluent prose are not evidence of verified knowledge.",
-      "The candidate credits only typed task-local progress fields for SLEEP, MEDITATE, LEARN_SYNTAX and GOAL_EXECUTION. Other task types can complete or output text but receive no positive reinforcement until they expose a task-local progress measure.",
+      "The candidate credits only typed task-local progress fields for SLEEP, MEDITATE and LEARN_SYNTAX. GOAL_EXECUTION receives no reward from the fixed per-action 0.35 progress heuristic; other unsupported task types receive no positive reinforcement until they expose task-local outcome-quality measures.",
       "Task-context alignment is an internal relevance signal, not independent evidence or proof of task completion.",
       "A single sequential pair does not establish statistical significance. Use A/A variability to judge whether another matched pair is needed.",
     ],

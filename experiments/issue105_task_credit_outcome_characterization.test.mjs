@@ -207,6 +207,63 @@ test("task-local progress remains eligible despite unrelated concurrent state mo
   assert.equal(result.reflectionCalls.length, 1);
 });
 
+test("fixed action-count goal progress is not credited as goal outcome quality", async () => {
+  const result = await executeDiagnosticTask({
+    type: "GOAL_EXECUTION",
+    action: async () => ({
+      hasProducedOutput: true,
+      progress: { goalProgressDelta: 0.35 },
+    }),
+  });
+  assert.equal(result.manager.roi, 0);
+  assert.equal(result.reflectionCalls.length, 0);
+  assert.equal(result.manager.metrics.taskPerformance.size, 0);
+  assert.equal(result.manager.metrics.history[0], 0);
+});
+
+test("actor-critic reward is invariant to unrelated global state movement", () => {
+  const evaluate = ({ coherence, entropy, energy, graphSize }) => {
+    let learnedReward = null;
+    const agent = {
+      curiosity: 0.5,
+      preservation: 0.6,
+      boredom: 0.4,
+      coherence,
+      entropy,
+      energy,
+      graph: {
+        nodes: new Map(Array.from({ length: graphSize }, (_, index) => [index, { id: index }]))
+      },
+    };
+    const manager = Object.create(CognitionManager.prototype);
+    Object.assign(manager, {
+      agent,
+      reflectionHistory: [],
+      metrics: { taskPerformance: new Map() },
+      rl: { learn: reward => { learnedReward = reward; } },
+    });
+    manager._reflectOnPerformance(
+      {
+        type: "SLEEP",
+        expectedScore: 1,
+        startCoherence: 0.5,
+        startNodeCount: 400,
+        startEntropy: 0.7,
+        startEnergy: 0.2,
+      },
+      1.5,
+      1000,
+      { energyRecovered: 0.4, coherenceGain: 0.1 },
+    );
+    return learnedReward;
+  };
+
+  const baseline = evaluate({ coherence: 0.6, entropy: 0.65, energy: 0.6, graphSize: 400 });
+  const unrelatedGrowth = evaluate({ coherence: 0.98, entropy: 0.1, energy: 1, graphSize: 1200 });
+  assert.equal(unrelatedGrowth, baseline);
+  assert.ok(baseline > 0);
+});
+
 test("measured homeostatic energy recovery remains eligible for learning", async () => {
   const result = await executeDiagnosticTask({
     type: "SLEEP",
@@ -220,6 +277,7 @@ test("measured homeostatic energy recovery remains eligible for learning", async
     progress: { energyRecovered: 0.15 }
   });
   assert.ok(result.manager.roi > 0);
+  assert.ok(result.manager.roi <= 3, "ROI must remain inside the calibrated learning scale");
   assert.equal(result.reflectionCalls.length, 1);
   assert.equal(result.reflectionCalls[0][0].type, "SLEEP");
 });

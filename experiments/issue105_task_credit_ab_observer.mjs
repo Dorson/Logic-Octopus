@@ -273,7 +273,6 @@ try {
         return Math.min(1, Math.max(0, Number.isFinite(progress.syntaxReconstructions)
           ? progress.syntaxReconstructions : 0)) * 0.1;
       }
-      if (taskType === "GOAL_EXECUTION") return bounded(progress.goalProgressDelta);
       return 0;
     };
     const activeSubject = () => {
@@ -1250,6 +1249,14 @@ try {
       "/memory/long_term_knowledge.json",
       "/memory/long_term.txt",
       "/memory/semantic_lexical_index.json",
+      "/memory/thought_stream.json",
+      "/memory/autobiography.json",
+      "/memory/autobiography.md",
+      "/memory/hierarchical_plan.json",
+      "/memory/learning_desires.json",
+      "/memory/memoir_book.json",
+      "/memory/memoir_book.md",
+      "/memory/system_log.txt",
       "/artifacts/index.json",
     ].filter(value => pathSet.has(value));
     const largestArtifactPaths = (diagnosticsBefore.artifactDirectory?.largestFiles || [])
@@ -1268,8 +1275,15 @@ try {
         const marker = `[${filePath}]:\n`;
         const exists = typeof raw === "string" && raw.startsWith(marker);
         const fileContent = exists ? raw.slice(marker.length) : "";
-        const maxPreviewChars = filePath.endsWith("thought_log.txt") ? 16_000
-          : filePath.endsWith("scratchpad.txt") ? 12_000 : 16_000;
+        const maxPreviewChars = filePath.endsWith("thought_log.txt") ? 24_000
+          : filePath.endsWith("scratchpad.txt") ? 12_000
+          : filePath.endsWith("long_term_knowledge.json") ? 64_000
+          : filePath.endsWith("long_term.txt") ? 40_000
+          : filePath.endsWith("thought_stream.json") ? 24_000
+          : filePath.endsWith("autobiography.json") ? 32_000
+          : filePath.endsWith("memoir_book.json") ? 40_000
+          : filePath.endsWith("semantic_lexical_index.json") ? 8_000
+          : 20_000;
         const preview = fileContent.length > maxPreviewChars
           ? (filePath.endsWith("thought_log.txt") || filePath.endsWith("scratchpad.txt")
             ? fileContent.slice(-maxPreviewChars)

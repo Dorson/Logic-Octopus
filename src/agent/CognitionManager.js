@@ -532,15 +532,9 @@ export class CognitionManager {
               if (!streamRes || streamRes.executed !== true) {
                 return { deferred: true, reason: streamRes?.reason || "action_not_executed" };
               }
-              const goalProgressDelta = Number(streamRes.progressDelta);
-              return {
-                hasProducedOutput: true,
-                progress: {
-                  goalProgressDelta: Number.isFinite(goalProgressDelta)
-                    ? Math.max(0, Math.min(1, goalProgressDelta))
-                    : 0
-                }
-              };
+              // A successful tool call is an execution outcome, not proof that
+              // the goal's quality or completion state improved.
+              return { hasProducedOutput: true };
             } else if (a.metaprocess) {
               await a.metaprocess.decideNextAction();
               return { deferred: true };
@@ -913,6 +907,31 @@ export class CognitionManager {
   /**
    * Completed task evaluation and credit assignment.
    */
+  _calculateTaskLocalGain(taskRecord, progress = {}) {
+    if (!taskRecord || !progress || typeof progress !== "object") return 0;
+    const bounded = value =>
+      Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
+
+    if (taskRecord.type === "SLEEP") {
+      return bounded(progress.energyRecovered) * 1.5 +
+        bounded(progress.coherenceGain) * 1.5;
+    }
+    if (taskRecord.type === "MEDITATE") {
+      return bounded(progress.coherenceGain) * 1.5;
+    }
+    if (taskRecord.type === "LEARN_SYNTAX") {
+      return Math.min(1, Math.max(0,
+        Number.isFinite(progress.syntaxReconstructions)
+          ? progress.syntaxReconstructions
+          : 0
+      )) * 0.1;
+    }
+
+    // GOAL_EXECUTION currently exposes a fixed +0.35 per successful tool call.
+    // That is execution volume, not evidence that the goal outcome improved.
+    return 0;
+  }
+
   _completeCognitiveTask(taskRecord, completion = {}) {
     const a = this.agent;
     const endTime = performance.now();
@@ -927,26 +946,10 @@ export class CognitionManager {
     const progress = outcome?.progress && typeof outcome.progress === "object"
       ? outcome.progress
       : {};
-    const boundedProgress = value =>
-      Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0;
-
     // Credit is derived only from task-local typed outputs. Global coherence,
     // entropy, graph size and energy can change because other asynchronous
     // subsystems run during this task window, so they are not causal attribution.
-    let gain = 0;
-    if (taskRecord.type === "SLEEP") {
-      gain =
-        boundedProgress(progress.energyRecovered) * 1.5 +
-        boundedProgress(progress.coherenceGain) * 1.5;
-    } else if (taskRecord.type === "MEDITATE") {
-      gain = boundedProgress(progress.coherenceGain) * 1.5;
-    } else if (taskRecord.type === "LEARN_SYNTAX") {
-      gain = Math.min(1, Math.max(0,
-        Number.isFinite(progress.syntaxReconstructions) ? progress.syntaxReconstructions : 0
-      )) * 0.1;
-    } else if (taskRecord.type === "GOAL_EXECUTION") {
-      gain = boundedProgress(progress.goalProgressDelta);
-    }
+    const gain = this._calculateTaskLocalGain(taskRecord, progress);
 
     // Elapsed task time is local to this execution; global energy deltas are
     // not used as cost because unrelated background work can consume energy.
@@ -967,7 +970,8 @@ export class CognitionManager {
       !taskError &&
       !explicitlyUncompleted &&
       gain > 0;
-    const actualROI = mayReinforce ? gain / cost : 0;
+    // Keep the learning signal on the same calibrated scale as expected ROI [0.5, 3].
+    const actualROI = mayReinforce ? Math.min(3, gain / cost) : 0;
     this.roi = actualROI;
 
     // Smoothed ROI in history remains a measurement, not an instruction to learn.
@@ -984,7 +988,7 @@ export class CognitionManager {
     // credit when they produce a measurable state improvement (for example,
     // a real energy recovery during SLEEP).
     if (mayReinforce) {
-      this._reflectOnPerformance(taskRecord, actualROI, dt);
+      this._reflectOnPerformance(taskRecord, actualROI, dt, progress);
     }
   }
 
@@ -992,7 +996,7 @@ export class CognitionManager {
    * Step 181: Calibrated Self-Reflection Loop
    * Evaluates grounded divergence between predicted ROI and actual results.
    */
-  _reflectOnPerformance(taskRecord, actualROI, dt = 10) {
+  _reflectOnPerformance(taskRecord, actualROI, dt = 10, taskProgress = {}) {
     if (!taskRecord || taskRecord.type === "NONE") return;
 
     const taskType = taskRecord.type;
@@ -1035,15 +1039,13 @@ export class CognitionManager {
       );
     }
 
-    // IR (Intelligence Return) Evaluation based on true temporal delta
+    // Actor-critic reward must use the same task-local evidence as task ROI.
+    // The global state below is still provided as the next policy state, but
+    // concurrent graph/coherence/entropy/energy changes cannot inflate reward.
     const a = this.agent;
-    const coherenceGain = Math.max(0, a.coherence - taskRecord.startCoherence);
-    const structureGain = Math.max(0, (a.graph.nodes.size - taskRecord.startNodeCount) / 100);
-    const entropyReduction = Math.max(0, taskRecord.startEntropy - a.entropy);
-    const energyGain = Math.max(0, a.energy - taskRecord.startEnergy);
+    const taskLocalGain = this._calculateTaskLocalGain(taskRecord, taskProgress);
     const timeSpentSec = Math.max(0.01, dt / 1000);
-
-    const ir = ((coherenceGain * 2.0 + structureGain * 1.5 + entropyReduction * 1.5 + energyGain * 1.0) / timeSpentSec) + (actualROI * 0.2);
+    const ir = (taskLocalGain / timeSpentSec) + (actualROI * 0.2);
 
     if (ir > 1.5 && RNG.next() < 0.1) {
       UI.log(
