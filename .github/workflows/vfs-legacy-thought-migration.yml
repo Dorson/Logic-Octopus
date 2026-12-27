@@ -8,6 +8,8 @@ on:
       - "src/cognition/ThoughtLogger.js"
       - "src/agent/AgentCore.js"
       - "experiments/thought_logger_legacy_migration.test.mjs"
+      - "experiments/vfs_indexeddb_commit_browser.html"
+      - "experiments/vfs_indexeddb_commit_browser.mjs"
       - ".github/workflows/vfs-legacy-thought-migration.yml"
 
 permissions:
