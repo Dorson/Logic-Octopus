@@ -880,15 +880,17 @@ export class CognitionManager {
 
     this._calcFitness();
 
-    const df = Math.max(0, a.fitness - taskRecord.startFitness);
     const dc = Math.max(0, a.coherence - taskRecord.startCoherence);
     const dn = Math.max(0, (a.graph.nodes.size - taskRecord.startNodeCount) / 200);
     const de_entropy = Math.max(0, taskRecord.startEntropy - a.entropy);
     const dEnergy = taskRecord.type === "SLEEP" ? Math.max(0, a.energy - taskRecord.startEnergy) : 0;
 
-    // Only measured progress can earn positive credit. The former unconditional
-    // +0.1 made a fast zero-progress task receive ROI=2.0 at the minimum cost.
-    const gain = df * 2.0 + dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5;
+    // Fitness is a derived aggregate of graph, coherence, tool, peer and shift state.
+    // Graph/coherence already have direct deltas below, while startFitness can be stale
+    // between periodic recalculations; using its delta here double-counts progress.
+    // Only task-window deltas are eligible for reward. The former unconditional +0.1
+    // also made a fast zero-progress task receive ROI=2.0 at the minimum cost.
+    const gain = dc * 1.5 + dn * 1.0 + de_entropy * 1.2 + dEnergy * 1.5;
     const cost = Math.max(0.05, de * 50 + dt / 300);
 
     const outcome = completion && typeof completion.outcome === "object"

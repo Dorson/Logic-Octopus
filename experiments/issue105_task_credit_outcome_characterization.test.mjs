@@ -20,6 +20,8 @@ async function executeDiagnosticTask({ type = "ISSUE105_DIAGNOSTIC_TASK", action
     graph: {
       nodes: new Map(Array.from({ length: 400 }, (_, index) => [index, { id: index }])),
     },
+    swarm: { peers: new Map() },
+    shifts: 0,
     stateVerifier: {
       captureSnapshot: () => ({ marker: "issue105" }),
       verifyInferenceStep: (_snapshot, _label, details) => verifierDetails.push(details),
@@ -38,7 +40,6 @@ async function executeDiagnosticTask({ type = "ISSUE105_DIAGNOSTIC_TASK", action
       lastNodeCount: agent.graph.nodes.size,
       lastEnergy: agent.energy,
     },
-    _calcFitness: () => {},
     _reflectOnPerformance: (...args) => reflectionCalls.push(args),
   });
 
@@ -122,6 +123,8 @@ test("a no-progress task receives zero ROI rather than the former unconditional 
     action: async () => ({ hasProducedOutput: true }),
   });
   assert.equal(result.manager.roi, 0);
+  assert.ok(result.agent.fitness > result.completion.taskRecord.startFitness,
+    "the real fitness recalculation changes the stale composite snapshot despite no task-window progress");
   assert.equal(result.reflectionCalls.length, 0);
   assert.equal(result.manager.metrics.history[0], 0);
 });
