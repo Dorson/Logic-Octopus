@@ -1,0 +1,35 @@
+name: Legacy thought artifact migration safety
+
+on:
+  push:
+    branches:
+      - "test/vfs-legacy-thought-migration-*"
+    paths:
+      - "src/cognition/ThoughtLogger.js"
+      - "src/agent/AgentCore.js"
+      - "experiments/thought_logger_legacy_migration.test.mjs"
+      - ".github/workflows/vfs-legacy-thought-migration.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vfs-legacy-thought-migration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  migration-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run legacy migration and write-result contracts
+        run: node --test experiments/thought_logger_legacy_migration.test.mjs
+      - name: Build production bundle
+        run: npm run build
