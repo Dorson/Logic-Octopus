@@ -1,5 +1,6 @@
 import { VFS } from "../vfs.js";
 import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
+import { VFS_IDB } from "../vfs_idb.js";
 import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
@@ -217,6 +218,10 @@ export class ThoughtLogger {
             VFS._dirtySet.has(filePath)) {
           continue;
         }
+        // Confirm that the legacy record is absent from IndexedDB itself;
+        // the in-memory deletion and a resolved best-effort save are not enough.
+        const persistedSource = await VFS_IDB.readCommittedFromIndexedDB(filePath);
+        if (persistedSource !== null) continue;
 
         if (hasContent) migratedCount++;
       }
