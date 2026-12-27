@@ -1,0 +1,154 @@
+name: Issue 105 selector relevance same-main A/A baseline
+
+on:
+  push:
+    branches:
+      - test/issue105-selector-aa-20261227
+    paths:
+      - ".github/workflows/issue105-selector-aa.yml"
+      - "experiments/live_cognitive_output_test.mjs"
+      - "experiments/compare_autonomous_selector_baseline_runs.mjs"
+      - "experiments/selector_relevance_baseline_contract.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue105-selector-aa-20261227
+  cancel-in-progress: false
+
+jobs:
+  selector-aa-baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASELINE_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+      DIAGNOSTIC_SHA: e67eeed0b2ae6a63832281c1d72801a0a5610234
+    steps:
+      - name: Checkout exact diagnostics harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: e67eeed0b2ae6a63832281c1d72801a0a5610234
+          path: diagnostics
+
+      - name: Checkout exact post-merge main build
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+          path: current-main
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install exact main dependencies
+        working-directory: current-main
+        timeout-minutes: 8
+        run: npm ci --no-audit --no-fund
+
+      - name: Install isolated Playwright runner
+        working-directory: current-main
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        working-directory: current-main
+        timeout-minutes: 6
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact post-merge main production bundle
+        working-directory: current-main
+        timeout-minutes: 8
+        run: npm run build
+
+      - name: Verify and stage pinned diagnostic harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_DIAGNOSTIC_SHA="$(git -C diagnostics rev-parse HEAD)"
+          [[ "$ACTUAL_DIAGNOSTIC_SHA" == "$DIAGNOSTIC_SHA" ]]
+          cp diagnostics/experiments/live_cognitive_output_test.mjs current-main/experiments/
+          cp diagnostics/experiments/compare_autonomous_selector_baseline_runs.mjs current-main/experiments/
+          cp diagnostics/experiments/selector_relevance_baseline_contract.test.mjs current-main/experiments/
+          test -s current-main/dist/index.html
+          echo "Built source SHA: $BASELINE_SHA"
+          echo "Diagnostics SHA: $ACTUAL_DIAGNOSTIC_SHA"
+
+      - name: Run selector A/A contracts
+        working-directory: current-main
+        run: node --test experiments/selector_relevance_baseline_contract.test.mjs
+
+      - name: Start exact main production preview
+        working-directory: current-main
+        timeout-minutes: 3
+        run: |
+          setsid npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > selector-aa-preview.log 2>&1 &
+          echo $! > selector-aa-preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null; then
+              echo "Exact main production preview is serving."
+              exit 0
+            fi
+            sleep 1
+          done
+          cat selector-aa-preview.log
+          exit 1
+
+      - name: Run A — five-minute post-merge main observation
+        working-directory: current-main
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: A
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-A.json
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_BUILD_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+        run: |
+          mkdir -p artifacts/selector-relevance
+          node experiments/live_cognitive_output_test.mjs
+
+      - name: Run B — five-minute post-merge main observation in a fresh context
+        working-directory: current-main
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_SAMPLE_INTERVAL_MS: "15000"
+          COGNITIVE_OUTPUT_RUN_LABEL: B
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/selector-relevance/selector-relevance-run-B.json
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_BUILD_SHA: 3ebf8d13b16fe426c69c98ca69e7cc6e130d38b8
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Compare same-main selector distributions
+        working-directory: current-main
+        timeout-minutes: 3
+        run: |
+          node experiments/compare_autonomous_selector_baseline_runs.mjs \
+            artifacts/selector-relevance/selector-relevance-run-A.json \
+            artifacts/selector-relevance/selector-relevance-run-B.json \
+            artifacts/selector-relevance/selector-relevance-aa-comparison.json
+
+      - name: Stop isolated production preview
+        if: always()
+        working-directory: current-main
+        run: |
+          if [ -f selector-aa-preview.pgid ]; then
+            kill -- "-$(cat selector-aa-preview.pgid)" 2>/dev/null || true
+          fi
+
+      - name: Upload both observations, comparison and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue105-selector-current-main-aa
+          path: |
+            current-main/artifacts/selector-relevance/*.json
+            current-main/selector-aa-preview.log
+          if-no-files-found: warn
+          retention-days: 30
