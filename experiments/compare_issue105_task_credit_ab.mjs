@@ -22,7 +22,10 @@ const counts = items => items.reduce((result, item) => {
   result[key] = (result[key] || 0) + 1;
   return result;
 }, {});
+const hasMissingOutcome = event =>
+  !event.rawOutcome || event.rawOutcome.kind === "null";
 const isUncompleted = event =>
+  hasMissingOutcome(event) ||
   event.rawOutcome?.deferred === true ||
   event.rawOutcome?.abstained === true ||
   event.rawOutcome?.hasProducedOutput === false ||
@@ -96,6 +99,8 @@ function summarize(report) {
   const goalAlignment = decisions.map(event => event.selectedCandidate?.goalAlignment).filter(Number.isFinite);
   const taskOutcomeCaptured = completions.filter(event => event.taskOutcomeCaptured).length;
   const errors = completions.filter(event => event.rawError);
+  const missingOutcomes = completions.filter(hasMissingOutcome);
+  const missingOutcomePositiveROI = missingOutcomes.filter(event => (event.roiAfter ?? 0) > 0);
   const noProgress = completions.filter(event => event.noMeasuredProgress);
   const uncompleted = completions.filter(isUncompleted);
   const noProgressPositiveROI = noProgress.filter(event => (event.roiAfter ?? 0) > 0);
@@ -133,6 +138,8 @@ function summarize(report) {
       outcomeForwardedToCompletionCount: completions.filter(event => event.outcomeForwardedToCompletion).length,
       errorCount: errors.length,
       errorForwardedToCompletionCount: completions.filter(event => event.errorForwardedToCompletion).length,
+      missingOutcomeCount: missingOutcomes.length,
+      missingOutcomeWithPositiveROICount: missingOutcomePositiveROI.length,
       deferredCount: completions.filter(event => event.rawOutcome?.deferred === true).length,
       abstainedCount: completions.filter(event => event.rawOutcome?.abstained === true).length,
       explicitNoOutputCount: completions.filter(event => event.rawOutcome?.hasProducedOutput === false).length,
@@ -204,6 +211,8 @@ function compare(control, treatment) {
     "candidate must forward every task outcome to credit assignment");
   assert.equal(b.taskCredit.errorForwardedToCompletionCount, b.taskCredit.errorCount,
     "candidate must forward every captured task error");
+  assert.equal(b.taskCredit.missingOutcomeWithPositiveROICount, 0,
+    "candidate must never reward a task with a null or missing outcome");
   assert.equal(b.taskCredit.noProgressWithPositiveROICount, 0,
     "candidate must never reward a zero-measured-progress task");
   assert.equal(b.taskCredit.uncompletedWithPositiveROICount, 0,
@@ -222,6 +231,7 @@ function compare(control, treatment) {
     differences: {
       uncompletedWithPositiveROI: delta(a.taskCredit.uncompletedWithPositiveROICount, b.taskCredit.uncompletedWithPositiveROICount),
       zeroProgressWithPositiveROI: delta(a.taskCredit.noProgressWithPositiveROICount, b.taskCredit.noProgressWithPositiveROICount),
+      missingOutcomeWithPositiveROI: delta(a.taskCredit.missingOutcomeWithPositiveROICount, b.taskCredit.missingOutcomeWithPositiveROICount),
       meanROI: delta(a.taskCredit.meanROI, b.taskCredit.meanROI),
       meanTaskPerformanceMultiplier: delta(a.taskCredit.meanTaskPerformanceMultiplierAfter, b.taskCredit.meanTaskPerformanceMultiplierAfter),
       noGoalExploreAutonomicSelections: delta(

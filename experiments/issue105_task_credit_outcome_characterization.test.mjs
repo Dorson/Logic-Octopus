@@ -129,6 +129,34 @@ test("a no-progress task receives zero ROI rather than the former unconditional 
   assert.equal(result.manager.metrics.history[0], 0);
 });
 
+test("undefined task outcomes cannot earn reinforcement from unrelated state movement", async () => {
+  const result = await executeDiagnosticTask({
+    action: async (agent) => {
+      agent.coherence = 0.9;
+      // Deliberately return undefined after an unrelated state change.
+    },
+  });
+  assert.equal(result.completion.taskCompletion.outcome, undefined);
+  assert.equal(result.manager.roi, 0);
+  assert.equal(result.reflectionCalls.length, 0);
+  assert.equal(result.manager.metrics.taskPerformance.size, 0);
+  assert.equal(result.manager.metrics.history[0], 0);
+});
+
+test("null task outcomes cannot earn reinforcement from unrelated state movement", async () => {
+  const result = await executeDiagnosticTask({
+    action: async (agent) => {
+      agent.coherence = 0.9;
+      return null;
+    },
+  });
+  assert.equal(result.completion.taskCompletion.outcome, null);
+  assert.equal(result.manager.roi, 0);
+  assert.equal(result.reflectionCalls.length, 0);
+  assert.equal(result.manager.metrics.taskPerformance.size, 0);
+  assert.equal(result.manager.metrics.history[0], 0);
+});
+
 test("measured homeostatic energy recovery remains eligible for learning", async () => {
   const result = await executeDiagnosticTask({
     type: "SLEEP",

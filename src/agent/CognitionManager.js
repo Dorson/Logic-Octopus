@@ -677,6 +677,8 @@ export class CognitionManager {
               }
               const candidateActions = [];
               const allocatedActionSDRs = [];
+              let toolOutputProduced = false;
+              let outputToolName = null;
               if (ToolForge && ToolForge.registry) {
                 for (const [toolName, tool] of ToolForge.registry.entries()) {
                   let actionSDR = tool.sdr;
@@ -709,9 +711,17 @@ export class CognitionManager {
                     if (firstActionId && ToolForge && ToolForge.registry.has(firstActionId)) {
                       const param = currentGoal ? (currentGoal.desc || currentGoal.text || "goal") : "epistemic";
                       try {
-                        await ToolForge.use(firstActionId, param);
+                        const toolResult = await ToolForge.use(firstActionId, param);
+                        const normalizedResult = typeof toolResult === "string" ? toolResult.trim() : "";
+                        if (
+                          normalizedResult.length > 0 &&
+                          !/^(?:Fault:|Error:|Usage:|Args required:)/i.test(normalizedResult)
+                        ) {
+                          toolOutputProduced = true;
+                          outputToolName = firstActionId;
+                        }
                       } catch (toolErr) {
-                        // Non-blocking telemetry
+                        // A failed tool call is not a completed epistemic action.
                       }
                     }
                   }
@@ -734,6 +744,9 @@ export class CognitionManager {
               for (const sdr of allocatedActionSDRs) {
                 SDR.release(sdr);
               }
+              return toolOutputProduced
+                ? { hasProducedOutput: true, toolName: outputToolName }
+                : { deferred: true, reason: "No usable tool result was produced" };
             } else {
               return { deferred: true };
             }
@@ -896,12 +909,17 @@ export class CognitionManager {
     const outcome = completion && typeof completion.outcome === "object"
       ? completion.outcome
       : null;
+    const hasRecognizedOutcome = outcome !== null;
     const taskError = completion?.error ?? null;
     const explicitlyUncompleted =
       outcome?.deferred === true ||
       outcome?.abstained === true ||
       outcome?.hasProducedOutput === false;
+    // A task without a returned outcome is not evidence that it completed.
+    // In particular, unrelated background graph/coherence changes must not
+    // turn an undefined/null task result into positive reinforcement.
     const mayReinforce =
+      hasRecognizedOutcome &&
       !taskError &&
       !explicitlyUncompleted &&
       gain > 0;
