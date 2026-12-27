@@ -72,7 +72,7 @@ jobs:
           npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
           npx playwright install --with-deps chromium
 
-      - name: Run two counterbalanced five-minute A/B pairs
+      - name: Run two counterbalanced five-minute A/B pairs against production preview bundles
         timeout-minutes: 35
         run: |
           set -euo pipefail
@@ -97,7 +97,7 @@ jobs:
             local out_path="artifacts/affective-homeostasis-ab/$label.json"
 
             stop_server
-            setsid bash -c 'cd "$1" && exec env NODE_ENV=development HOST=127.0.0.1 PORT=4173 DISABLE_HMR=true npm run dev' _ "$app_dir" > "$log_path" 2>&1 &
+            setsid bash -c 'cd "$1" && exec npm run preview -- --host 127.0.0.1 --port 4173 --strictPort' _ "$app_dir" > "$log_path" 2>&1 &
             SERVER_PID=$!
 
             local ready=0
