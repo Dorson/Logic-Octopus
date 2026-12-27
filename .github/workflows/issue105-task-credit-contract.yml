@@ -27,3 +27,5 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Characterize task outcome propagation and zero-progress reward
         run: node --test --test-timeout=20000 --test-force-exit experiments/issue105_task_credit_outcome_characterization.test.mjs
+      - name: Build production bundle with the candidate credit-assignment path
+        run: npm run build
