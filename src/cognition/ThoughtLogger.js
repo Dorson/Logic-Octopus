@@ -12,7 +12,7 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * 
  * Key Principles:
  * 1. Single Unified Thought Log (/memory/thought_log.txt):
- *    - Replaces wasteful individual thought files in /artifacts/ with a single FIFO rolling log.
+ *    - Stores thoughts in one rolling log rather than separate per-thought artifact files.
  *    - Strictly enforces a maximum of 1,000 thoughts and 2,048 characters per entry (FIFO pruning) to prevent memory bloat.
  * 2. Self-Reasoning Scratchpad (/memory/scratchpad.txt):
  *    - Maintained as the dedicated, clean file for active trains of thought and chain-of-thought self-reasoning.
@@ -20,8 +20,6 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * 3. Thought Trend Analysis & Self-Aware Conclusions:
  *    - Analyzes the recent rolling window of 1,000 thoughts for topic frequency, cognitive momentum,
  *      and semantic coherence, synthesizing articulate conclusions regarding the agent's mental trajectory.
- * 4. Automatic Legacy Artifact Cleanup:
- *    - Cleans up legacy /artifacts/thought_*.txt files from VFS, migrating their contents into the unified log.
  */
 export class ThoughtLogger {
   static LOG_PATH = "/memory/thought_log.txt";
@@ -137,11 +135,6 @@ export class ThoughtLogger {
     return this._scratchpadQueue;
   }
 
-  /**
-   * Cleans up wasteful legacy /artifacts/thought_*.txt files from VFS,
-   * migrating their contents into the unified /memory/thought_log.txt.
-   * @returns {Promise<number>} Number of migrated artifacts
-   */
   /**
    * Analyzes the last 1,000 thoughts from /memory/thought_log.txt to discover cognitive trends,
    * temporal topic acceleration, entropy dynamics, and focus shifts, synthesizing self-aware conclusions.
