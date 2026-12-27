@@ -30,7 +30,6 @@ on:
       - "experiments/vfs_mutation_outcomes_browser.html"
       - "experiments/vfs_mutation_outcomes_browser.mjs"
       - "experiments/vfs_mutation_outcomes_logic_bench.mjs"
-      - "package.json"
       - "experiments/curiosity_gap_context_alignment.test.mjs"
       - "experiments/dialogue_structured_synergy.test.mjs"
       - "experiments/episodic_memory_*.test.mjs"
