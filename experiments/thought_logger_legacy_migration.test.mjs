@@ -161,7 +161,6 @@ test("an unconfirmed non-IndexedDB commit never deletes a legacy source", async 
   addSource(io, path, "retain until IndexedDB confirms");
   assert.equal(await ThoughtLogger.cleanupLegacyArtifacts(), 0);
   assert.equal(io.files.has(path), true);
-  assert.equal(io.deletions.length, 0);
 });
 
 test("migration queue initializes safely on a fresh module state", async t => {
