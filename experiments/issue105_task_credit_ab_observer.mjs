@@ -1211,13 +1211,13 @@ try {
     };
     const diagnosticsBefore = await readDiagnostics();
     const listing = await listTool.fn("/");
-    const filePaths = String(listing || "").split(/\\r?\\n/)
+    const filePaths = String(listing || "").split(/\r?\n/)
       .slice(1)
       .map(value => value.trim())
       .filter(value => value.startsWith("/") && !value.endsWith("/"));
     const pathSet = new Set(filePaths);
     const recentDailyLogs = filePaths
-      .filter(value => /^\\/memory\\/logs_\\d{4}-\\d{2}-\\d{2}\\.txt$/.test(value))
+      .filter(value => value.startsWith("/memory/logs_") && /^\d{4}-\d{2}-\d{2}\.txt$/.test(value.slice("/memory/logs_".length)))
       .sort()
       .reverse()
       .slice(0, 3);
@@ -1247,7 +1247,7 @@ try {
     const selectedFiles = await Promise.all(selectedPaths.map(async filePath => {
       try {
         const raw = await readTool.fn(filePath);
-        const marker = `[${filePath}]:\\n`;
+        const marker = `[${filePath}]:\n`;
         const exists = typeof raw === "string" && raw.startsWith(marker);
         const fileContent = exists ? raw.slice(marker.length) : "";
         const maxPreviewChars = filePath.endsWith("thought_log.txt") ? 16_000
