@@ -6,6 +6,7 @@ import { VFS } from "/src/vfs.js";
 import { VFS_IDB } from "/src/vfs_idb.js";
 import { EpisodicMemory } from "/src/agent/EpisodicMemory.js";
 import { MemoryCondenser } from "/src/cognition/MemoryCondenser.js";
+import { ThoughtLogger } from "/src/cognition/ThoughtLogger.js";
 import { bus } from "/src/bus.js";
 const failures=[],completed=[],pageErrors=[];let assertions=0;
 bus.emit("SYS_METRICS",{ent:0.5});
@@ -24,8 +25,10 @@ const condenserPaths=condenserDates.map(date=>"/memory/logs_"+date+".txt");
 const condenserWeekPath="/memory/week_2099-W"+MemoryCondenser.getWeekNumber(new Date("2099-12-01"))+".txt";
 const scratchpadPath="/memory/scratchpad.txt";
 const longTermPath="/memory/long_term.txt";
+const legacyThoughtPath="/artifacts/thought_"+Date.now()+".txt";
+const rejectedManifestThoughtPath="/artifacts/thought_"+(Date.now()+1)+".txt";
 
-paths.push(archivePath,...condenserPaths,condenserWeekPath,scratchpadPath,longTermPath);
+paths.push(archivePath,...condenserPaths,condenserWeekPath,scratchpadPath,longTermPath,legacyThoughtPath,rejectedManifestThoughtPath);
 const originalDb=VFS_IDB.db;
 const originalCommit=VFS_IDB.commitManyToIndexedDB;
 const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
@@ -406,6 +409,63 @@ try{
    VFS.writeIfUnchanged=originalConditional;VFS.append=originalAppend;MemoryCondenser.scoreSentence=originalScore;MemoryCondenser.generateSummaryFromScored=originalSummary;cancelScheduledSave();
    for(const path of [scratchpadPath,longTermPath])await VFS.delete(path);await VFS.save();cancelScheduledSave();
   }
+ });
+ await test("legacy thought migration round-trips full content and deletes only after real IndexedDB commit",async()=>{
+  const source="legacy thought: line one\nline two\t"+ "🧭".repeat(4000);
+  equal(await VFS.write(legacyThoughtPath,source),true);
+  cancelScheduledSave();
+  await VFS.commitPathsToIndexedDB([legacyThoughtPath]);
+  const migrated=await ThoughtLogger.cleanupLegacyArtifacts();
+  equal(migrated,1);
+  equal(VFS.files.has(legacyThoughtPath),false,"source path should be removed from VFS only after durable migration");
+  const deletedSource=await originalReadCommitted.call(VFS_IDB,legacyThoughtPath);
+  equal(deletedSource,null,"source deletion must be durable in IndexedDB");
+  const durableLog=await originalReadCommitted.call(VFS_IDB,ThoughtLogger.LOG_PATH);
+  assert(typeof durableLog?.content==="string","the unified thought log must be durably present");
+  const firstLine=durableLog.content.split("\n").find(line=>line.includes("[LEGACY_MIGRATION id="));
+  assert(firstLine,"migrated content marker must exist in the durable thought log");
+  const key=firstLine.match(/\[LEGACY_MIGRATION id=([a-f0-9]{16}) part=/)?.[1];
+  assert(key,"migration marker must carry an idempotency key");
+  const prefix="[LEGACY_MIGRATION id="+key+" part=";
+  const chunks=durableLog.content.split("\n").filter(line=>line.includes(prefix)).map(line=>{
+   const match=line.match(/\[LEGACY_MIGRATION id=[a-f0-9]+ part=(\d+)\/(\d+) path=[^\]]+\] (.*)$/);
+   assert(match,"every persisted migration chunk must have a valid marker");
+   return {part:Number(match[1]),total:Number(match[2]),payload:match[3]};
+  }).sort((a,b)=>a.part-b.part);
+  assert(chunks.length>1,"large legacy source must be preserved as bounded chunks");
+  equal(chunks.length,chunks[0].total,"all migration chunks must be retained");
+  equal(chunks.map(part=>part.part).join(","),Array.from({length:chunks.length},(_,i)=>i+1).join(","),"migration chunks must be contiguous");
+  equal(JSON.parse('"'+chunks.map(part=>part.payload).join("")+'"'),source,"migration must preserve exact Unicode, tabs and newlines");
+  const durableManifest=await originalReadCommitted.call(VFS_IDB,ThoughtLogger.LEGACY_MIGRATION_MANIFEST_PATH);
+  assert(typeof durableManifest?.content==="string","migration receipt file must be durable");
+  equal(JSON.parse(durableManifest.content).entries.length,0,"receipt is retired only after persisted source deletion");
+  equal(VFS._dirtySet.has(legacyThoughtPath),false,"source deletion must leave no dirty deletion");
+  cancelScheduledSave();
+ });
+ await test("rejected migration-manifest write retains legacy source and restores the previous durable thought log",async()=>{
+  const source="must retain original source when receipt cannot be written";
+  equal(await VFS.write(rejectedManifestThoughtPath,source),true);
+  cancelScheduledSave();
+  await VFS.commitPathsToIndexedDB([rejectedManifestThoughtPath]);
+  const originalWrite=VFS.write;
+  let blocked=false;
+  try{
+   VFS.write=async function(path,content,metadata){
+    if(path===ThoughtLogger.LEGACY_MIGRATION_MANIFEST_PATH){blocked=true;return false;}
+    return originalWrite.call(VFS,path,content,metadata);
+   };
+   equal(await ThoughtLogger.cleanupLegacyArtifacts(),0);
+  }finally{
+   VFS.write=originalWrite;
+  }
+  assert(blocked,"the manifest rejection branch must have been exercised");
+  assert(VFS.files.has(rejectedManifestThoughtPath),"legacy source must remain in memory when the manifest write is rejected");
+  const persisted=await originalReadCommitted.call(VFS_IDB,ThoughtLogger.LOG_PATH);
+  const current=await VFS.read(ThoughtLogger.LOG_PATH);
+  equal(persisted?.content,current,"the prior thought log must be restored durably after manifest rejection");
+  const sourceRecord=await originalReadCommitted.call(VFS_IDB,rejectedManifestThoughtPath);
+  equal(sourceRecord?.content,source,"the original legacy source remains durable");
+  cancelScheduledSave();
  });
 }catch(error){failures.push({name:"browser harness setup",message:error?.stack||error?.message||String(error)});}
 finally{
