@@ -80,8 +80,7 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_THOUGHTS);
         }
 
-        await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
-        return true;
+        return (await VFS.write(this.LOG_PATH, lines.join("\n") + "\n")) === true;
       } catch (err) {
         console.error("ThoughtLogger append error:", err);
         return false;
@@ -122,8 +121,7 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_SCRATCHPAD_LINES);
         }
 
-        await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n");
-        return true;
+        return (await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n")) === true;
       } catch (err) {
         console.error("ThoughtLogger scratchpad append error:", err);
         return false;
@@ -133,36 +131,204 @@ export class ThoughtLogger {
     return this._scratchpadQueue;
   }
 
+  static LEGACY_MIGRATION_MANIFEST_PATH = "/memory/legacy_thought_migrations.json";
+  static MAX_PENDING_LEGACY_MIGRATIONS = 500;
+  static LEGACY_MIGRATION_CHUNK_CHARS = 1400;
+
+  static _legacyContentFingerprint(filePath, modified, size, content) {
+    const input = JSON.stringify([filePath, modified, size, content]);
+    let first = 2166136261;
+    let second = 0x9e3779b9;
+    for (let index = 0; index < input.length; index++) {
+      const code = input.charCodeAt(index);
+      first = Math.imul(first ^ code, 16777619) >>> 0;
+      second = Math.imul(second ^ code, 2246822519) >>> 0;
+    }
+    return first.toString(16).padStart(8, "0") + second.toString(16).padStart(8, "0");
+  }
+
+  static _makeLegacyMigrationChunks(filePath, key, content) {
+    const encoded = JSON.stringify(content).slice(1, -1);
+    const segments = [];
+    for (let offset = 0; offset < encoded.length; offset += this.LEGACY_MIGRATION_CHUNK_CHARS) {
+      segments.push(encoded.slice(offset, offset + this.LEGACY_MIGRATION_CHUNK_CHARS));
+    }
+    if (segments.length === 0) segments.push("");
+    if (segments.length > this.MAX_THOUGHTS) return null;
+    return segments.map((segment, index) => {
+      const marker = `[LEGACY_MIGRATION id=${key} part=${index + 1}/${segments.length} path=${filePath}]`;
+      return { marker, line: marker + " " + segment };
+    });
+  }
+
+  static async _withThoughtQueue(operation) {
+    this._thoughtQueue = this._thoughtQueue.then(async () => {
+      try {
+        return await operation();
+      } catch (error) {
+        console.error("ThoughtLogger queued migration error:", error);
+        return false;
+      }
+    });
+    return this._thoughtQueue;
+  }
+
+  static async _persistLegacyMigration(filePath, snapshot, key, chunks) {
+    return this._withThoughtQueue(async () => {
+      const rawManifest = await VFS.read(this.LEGACY_MIGRATION_MANIFEST_PATH);
+      let manifest;
+      if (rawManifest === null) {
+        manifest = { schemaVersion: 1, entries: [] };
+      } else {
+        try {
+          manifest = JSON.parse(rawManifest);
+        } catch (error) {
+          console.error("ThoughtLogger migration manifest is invalid; retaining source files.", error);
+          return false;
+        }
+        if (!manifest || manifest.schemaVersion !== 1 || !Array.isArray(manifest.entries)) return false;
+      }
+
+      const existing = manifest.entries.find(entry => entry?.key === key);
+      if (existing && (existing.sourcePath !== filePath || existing.chunkCount !== chunks.length)) return false;
+      if (!existing && manifest.entries.length >= this.MAX_PENDING_LEGACY_MIGRATIONS) return false;
+
+      const logText = (await VFS.read(this.LOG_PATH)) || "";
+      const oldLines = logText.split("\n").filter(line => line.trim().length > 0);
+      // Replace any earlier partial copy, then append all parts contiguously.
+      const lines = oldLines.filter(line => !chunks.some(chunk => line.includes(chunk.marker)));
+      const timestamp = new Date().toISOString();
+      for (const chunk of chunks) lines.push(`[${timestamp}] [LEGACY_MIGRATION] ${chunk.line}`);
+      const retained = lines.slice(-this.MAX_THOUGHTS);
+      if (chunks.some(chunk => !retained.some(line => line.includes(chunk.marker)))) return false;
+      const nextLog = retained.join("\n") + "\n";
+
+      const nextManifest = existing ? manifest : {
+        schemaVersion: 1,
+        entries: [...manifest.entries, {
+          key,
+          sourcePath: filePath,
+          sourceModified: snapshot.modified,
+          sourceSize: snapshot.size,
+          chunkCount: chunks.length,
+          committedAt: new Date().toISOString(),
+        }],
+      };
+
+      if (await VFS.write(this.LOG_PATH, nextLog, { origin: "self", generatedBySelf: true }) !== true) return false;
+      if (!existing) {
+        if (await VFS.write(
+          this.LEGACY_MIGRATION_MANIFEST_PATH,
+          JSON.stringify(nextManifest),
+          { origin: "self", generatedBySelf: true },
+        ) !== true) {
+          const restored = await VFS.write(this.LOG_PATH, logText, { origin: "self", generatedBySelf: true });
+          if (restored !== true) console.error("ThoughtLogger could not restore the log after a rejected manifest write.");
+          return false;
+        }
+      }
+
+      // Log payload and idempotency receipt become durable in one verified transaction.
+      await VFS.commitPathsToIndexedDB([this.LOG_PATH, this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      return true;
+    });
+  }
+
+  static async _removeLegacyMigrationRecord(key) {
+    return this._withThoughtQueue(async () => {
+      const raw = await VFS.read(this.LEGACY_MIGRATION_MANIFEST_PATH);
+      if (raw === null) return true;
+      let manifest;
+      try {
+        manifest = JSON.parse(raw);
+      } catch {
+        return false;
+      }
+      if (!manifest || manifest.schemaVersion !== 1 || !Array.isArray(manifest.entries)) return false;
+      const entries = manifest.entries.filter(entry => entry?.key !== key);
+      if (entries.length === manifest.entries.length) return true;
+      if (await VFS.write(
+        this.LEGACY_MIGRATION_MANIFEST_PATH,
+        JSON.stringify({ ...manifest, entries }),
+        { origin: "self", generatedBySelf: true },
+      ) !== true) return false;
+      await VFS.commitPathsToIndexedDB([this.LEGACY_MIGRATION_MANIFEST_PATH]);
+      return true;
+    });
+  }
+
   /**
-   * Cleans up wasteful legacy /artifacts/thought_*.txt files from VFS,
-   * migrating their contents into the unified /memory/thought_log.txt.
-   * @returns {Promise<number>} Number of migrated artifacts
+   * Safely migrates legacy per-thought artifacts to the unified rolling log.
+   * The log and migration receipt are committed together before source deletion.
+   * Receipts and per-chunk markers make retries idempotent after delete or save
+   * failures. Ambiguous reads, rejected writes, failed commits and changed
+   * source snapshots are retained rather than deleted.
+   *
+   * @returns {Promise<number>} Number of source files durably migrated and deleted
    */
   static async cleanupLegacyArtifacts() {
     try {
-      const allFiles = VFS.list("/artifacts/");
-      const thoughtFiles = allFiles.filter((f) => f.match(/\/artifacts\/thought_\d+\.txt$/));
+      if (
+        typeof VFS.list !== "function" ||
+        typeof VFS.read !== "function" ||
+        typeof VFS.write !== "function" ||
+        typeof VFS.deleteIfUnchanged !== "function" ||
+        typeof VFS.commitPathsToIndexedDB !== "function" ||
+        typeof VFS.save !== "function" ||
+        typeof VFS._dirtySet?.has !== "function"
+      ) return 0;
 
+      const thoughtFiles = VFS.list("/artifacts/")
+        .filter(filePath => /\/artifacts\/thought_\d+\.txt$/.test(filePath))
+        .sort();
       if (thoughtFiles.length === 0) return 0;
 
       let migratedCount = 0;
       for (const filePath of thoughtFiles) {
-        const text = await VFS.read(filePath);
-        if (text && text.trim().length > 0) {
-          await this.appendThought(text, "LEGACY_MIGRATION");
-          migratedCount++;
+        const content = await VFS.read(filePath);
+        const sourceFile = VFS.files?.get(filePath);
+        if (
+          typeof content !== "string" ||
+          !sourceFile ||
+          !Number.isFinite(sourceFile.modified) ||
+          !Number.isFinite(sourceFile.size) ||
+          !content.trim()
+        ) continue;
+
+        const snapshot = {
+          path: filePath,
+          modified: sourceFile.modified,
+          size: sourceFile.size,
+          content,
+        };
+        const key = this._legacyContentFingerprint(filePath, snapshot.modified, snapshot.size, content);
+        const chunks = this._makeLegacyMigrationChunks(filePath, key, content);
+        if (!chunks) continue;
+
+        if (await this._persistLegacyMigration(filePath, snapshot, key, chunks) !== true) continue;
+        if (await VFS.deleteIfUnchanged(filePath, snapshot) !== true) continue;
+
+        await VFS.save();
+        if (VFS._dirtySet.has(filePath)) continue;
+
+        migratedCount++;
+        try {
+          await this._removeLegacyMigrationRecord(key);
+        } catch (error) {
+          // A stale receipt is harmless; it only prevents duplicate appends.
+          console.warn("ThoughtLogger migrated a file but could not retire its receipt.", error);
         }
-        await VFS.delete(filePath);
       }
 
-      bus.emit("SYS_LOG", {
-        type: "MEM",
-        msg: `ThoughtLogger: Cleaned up ${migratedCount} legacy thought artifact files into ${this.LOG_PATH}.`,
-      });
-
+      if (migratedCount > 0) {
+        bus.emit("SYS_LOG", {
+          type: "MEM",
+          msg: `ThoughtLogger: Safely migrated and retired ${migratedCount} legacy thought artifact files into ${this.LOG_PATH}.`,
+        });
+      }
       return migratedCount;
-    } catch (err) {
-      console.error("ThoughtLogger legacy cleanup error:", err);
+    } catch (error) {
+      console.error("ThoughtLogger legacy cleanup error; source files retained where possible:", error);
       return 0;
     }
   }
