@@ -1,11 +1,12 @@
-name: Affective homeostasis idle and trusted-task browser validation
+name: Affective homeostasis production-browser verification
 
 on:
-  push:
-    branches:
-      - test/affective-homeostasis-quiescence-20261227
+  pull_request:
+    branches: [main]
     paths:
       - "experiments/affective_homeostasis_idle_wake_browser.mjs"
+      - "experiments/affective_homeostasis_live_idle_audit.mjs"
+      - "src/agent/AgentCore.js"
       - "src/cognition/AffectiveHomeostasisEngine.js"
       - "src/cognition/AutonomousThoughtSelector.js"
       - "src/cognition/UserTaskLedger.js"
@@ -17,15 +18,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: affective-homeostasis-browser-${{ github.ref }}
+  group: affective-homeostasis-browser-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  idle-and-wake-browser:
+  production-browser:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
-      - name: Checkout exact candidate commit
+      - name: Checkout exact PR candidate
         uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js 22
@@ -38,49 +39,63 @@ jobs:
         timeout-minutes: 5
         run: npm ci --no-audit --no-fund
 
-      - name: Type-check and production build
-        timeout-minutes: 5
+      - name: Type-check and build the production bundle
+        timeout-minutes: 7
         run: |
           npm run lint
           npm run build
 
-      - name: Install isolated Playwright runner
-        timeout-minutes: 3
-        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
-
-      - name: Install Chromium
+      - name: Install isolated Playwright Chromium
         timeout-minutes: 5
-        run: npx playwright install --with-deps chromium
-
-      - name: Start isolated local Vite application
         run: |
-          nohup env NODE_ENV=development HOST=127.0.0.1 PORT=4173 DISABLE_HMR=true npm run dev > /tmp/logic-octopus-homeostasis-browser-server.log 2>&1 &
-          echo $! > /tmp/logic-octopus-homeostasis-browser-server.pid
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npx playwright install --with-deps chromium
+
+      - name: Verify idle yield, peer denial, trusted wake and five-minute production idle
+        timeout-minutes: 20
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          HOMEOSTASIS_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          HOMEOSTASIS_PROFILE_DIR: /tmp/logic-octopus-homeostasis-idle-wake
+          COGNITIVE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/affective-homeostasis/live-idle-audit.json
+        run: |
+          set -euo pipefail
+          SERVER_LOG=/tmp/logic-octopus-homeostasis-preview.log
+          setsid bash -c 'exec npm run preview -- --host 127.0.0.1 --port 4173 --strictPort' > "$SERVER_LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
           for attempt in $(seq 1 60); do
-            if curl --fail --silent http://127.0.0.1:4173/ > /dev/null; then
-              echo "Local Vite application is ready."
-              exit 0
+            if curl --fail --silent "$PAGES_URL" > /dev/null; then
+              ready=1
+              break
             fi
             sleep 2
           done
-          cat /tmp/logic-octopus-homeostasis-browser-server.log
-          exit 1
+          if [ "$ready" -ne 1 ]; then
+            cat "$SERVER_LOG"
+            echo "Production preview did not become ready."
+            exit 1
+          fi
 
-      - name: Verify idle yield and trusted user-task wake in Chromium
-        timeout-minutes: 15
-        env:
-          PAGES_URL: http://127.0.0.1:4173/
-          HOMEOSTASIS_SOURCE_SHA: ${{ github.sha }}
-          HOMEOSTASIS_PROFILE_DIR: /tmp/logic-octopus-homeostasis-idle-wake
-        run: node experiments/affective_homeostasis_idle_wake_browser.mjs
+          node experiments/affective_homeostasis_idle_wake_browser.mjs
+          node experiments/affective_homeostasis_live_idle_audit.mjs
 
-      - name: Upload idle and wake browser report
+      - name: Upload production-browser reports
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: affective-homeostasis-idle-wake-${{ github.sha }}
+          name: affective-homeostasis-production-browser-${{ github.event.pull_request.head.sha }}
           path: |
             artifacts/affective-homeostasis/idle-wake-browser-report.json
-            /tmp/logic-octopus-homeostasis-browser-server.log
+            artifacts/affective-homeostasis/live-idle-audit.json
+            /tmp/logic-octopus-homeostasis-preview.log
           if-no-files-found: warn
           retention-days: 30
