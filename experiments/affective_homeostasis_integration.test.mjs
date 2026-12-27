@@ -77,6 +77,28 @@ test("selector pauses before candidate generation during restorative quiescence"
   }
 });
 
+test("an inquiry that enters restorative quiescence immediately clears the active-work indicator", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.metabolicEnergy = 21;
+  const selector = new AutonomousThoughtSelector({ homeostasisEngine: engine });
+
+  try {
+    assert.equal(selector.hasUsefulWork, true);
+    selector.recordInquiryOutcome(
+      { seed: "workload exhaustion boundary", type: "CAUSAL_TEST", expectedEvidenceGain: 0.3 },
+      { verificationStatus: "INTERNAL_SUPPORT", stepComplexity: 0.5 },
+    );
+
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+    assert.equal(selector.hasUsefulWork, false,
+      "the UI and diagnostics must reflect the REST transition immediately, before the next selection tick");
+    assert.equal(selector.validatedEvidenceCount, 0);
+    assert.equal(selector.wisdomScore, 0);
+  } finally {
+    selector.destroy();
+  }
+});
+
 test("each completed inquiry advances homeostasis once without treating unverified claims as evidence", () => {
   const calls = [];
   const trustedReceipt = Object.freeze({

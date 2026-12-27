@@ -893,6 +893,12 @@ export class AutonomousThoughtSelector {
         console.warn("Affective homeostasis update failed:", error);
       }
     }
+    // The just-completed inquiry may itself exhaust the metabolic budget. Reflect
+    // the resulting pause immediately so UI telemetry does not show active inquiry
+    // while the homeostasis engine has already entered restorative quiescence.
+    if (homeostasis?.mode === "RESTORATIVE_QUIESCENCE") {
+      this.hasUsefulWork = false;
+    }
 
     // This counter means only that an inquiry cycle was completed. It is not wisdom.
     this.experienceScore = Math.max(0, Number(this.experienceScore) || 0) + 1;
