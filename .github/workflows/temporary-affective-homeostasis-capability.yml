@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cognitive-capability-profile-${{ env.BASELINE_SHA }}-${{ env.CANDIDATE_SHA }}
+  group: cognitive-capability-profile-affective-homeostasis-20261227
   cancel-in-progress: false
 
 jobs:
