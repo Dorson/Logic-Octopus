@@ -283,6 +283,25 @@
         equal(deleteManyCalls, deletesBefore);
       });
 
+      await test("legacy migration retains oversized source files instead of truncating them", async () => {
+        clearMockFiles();
+        const source = "/artifacts/thought_903.txt";
+        const sourceText = "x".repeat(ThoughtLogger.MAX_THOUGHT_CHARS + 500);
+        seedPersistedFile(source, sourceText);
+        listImpl = () => [source];
+        writeResult = true;
+        const writesBefore = writeCalls;
+        const commitsBefore = commitCalls.length;
+        const deletesBefore = deleteManyCalls;
+        const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
+        equal(migrated, 0);
+        equal(mockFiles.get(source)?.content, sourceText);
+        equal(persistedFiles.get(source)?.content, sourceText);
+        equal(writeCalls, writesBefore);
+        equal(commitCalls.length, commitsBefore);
+        equal(deleteManyCalls, deletesBefore);
+      });
+
       await test("legacy migration retries without duplicating a committed thought", async () => {
         clearMockFiles();
         const source = "/artifacts/thought_902.txt";
