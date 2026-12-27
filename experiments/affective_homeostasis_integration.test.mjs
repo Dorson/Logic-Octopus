@@ -1,0 +1,264 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { AffectiveHomeostasisEngine } from "../src/cognition/AffectiveHomeostasisEngine.js";
+import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
+import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
+
+test("homeostasis keeps a restorative interval visible until its cooldown expires", () => {
+  const originalNow = Date.now;
+  let now = 10_000;
+  Date.now = () => now;
+  const engine = new AffectiveHomeostasisEngine();
+
+  try {
+    for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index += 1) {
+      engine.stepCycle({
+        informationGain: 0,
+        expectedGain: 0.35,
+        contradictionDetected: false,
+        stepComplexity: 0.5,
+      });
+    }
+
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE",
+      "energy exhaustion must leave the engine in restorative quiescence after stepCycle returns");
+    assert.ok(engine.metabolicEnergy < 20, "quiescence must retain the depleted energy state");
+    assert.ok(engine.quiescenceCyclesCount >= 1);
+    assert.ok(engine.getTelemetry().restorativeQuiescenceRemainingMs > 0,
+      "telemetry must expose the remaining restorative interval");
+
+    const energyBeforeExpiry = engine.metabolicEnergy;
+    assert.equal(engine.completeRestorativeQuiescence(now + engine.restorativeQuiescenceDurationMs - 1), false,
+      "rest must not complete before its deadline");
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+    assert.equal(engine.metabolicEnergy, energyBeforeExpiry);
+
+    now += engine.restorativeQuiescenceDurationMs;
+    assert.equal(engine.completeRestorativeQuiescence(now), true,
+      "rest must complete once the monotonic deadline expires");
+    assert.equal(engine.mode, "ACTIVE_EXPLORATION");
+    assert.equal(engine.metabolicEnergy, 100);
+    assert.ok(engine.getTelemetry().restorativeQuiescenceRemainingMs === 0);
+  } finally {
+    Date.now = originalNow;
+  }
+});
+
+test("selector pauses before candidate generation during restorative quiescence", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.mode = "RESTORATIVE_QUIESCENCE";
+  engine.metabolicEnergy = 12;
+  engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+
+  const selector = new AutonomousThoughtSelector({
+    homeostasisEngine: engine,
+    metaLearner: { dynamicMetaTuner: { params: { usefulWorkThreshold: 0.25 } } },
+  });
+  let gatherCalls = 0;
+  let evaluateCalls = 0;
+  selector.gatherCandidateInquiries = () => {
+    gatherCalls += 1;
+    return [];
+  };
+  selector.evaluateCandidateInquiries = () => {
+    evaluateCalls += 1;
+    return [];
+  };
+
+  try {
+    const result = selector.selectNextInquiry();
+    assert.equal(result.hasUsefulWork, false);
+    assert.equal(result.reason, "RESTORATIVE_QUIESCENCE");
+    assert.equal(gatherCalls, 0, "the selector must not generate work while homeostasis is resting");
+    assert.equal(evaluateCalls, 0, "the selector must not score candidates while homeostasis is resting");
+  } finally {
+    selector.destroy();
+  }
+});
+
+test("an inquiry that enters restorative quiescence immediately clears the active-work indicator", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.metabolicEnergy = 21;
+  const selector = new AutonomousThoughtSelector({ homeostasisEngine: engine });
+
+  try {
+    assert.equal(selector.hasUsefulWork, true);
+    selector.recordInquiryOutcome(
+      { seed: "workload exhaustion boundary", type: "CAUSAL_TEST", expectedEvidenceGain: 0.3 },
+      { verificationStatus: "INTERNAL_SUPPORT", stepComplexity: 0.5 },
+    );
+
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+    assert.equal(selector.hasUsefulWork, false,
+      "the UI and diagnostics must reflect the REST transition immediately, before the next selection tick");
+    assert.equal(selector.validatedEvidenceCount, 0);
+    assert.equal(selector.wisdomScore, 0);
+  } finally {
+    selector.destroy();
+  }
+});
+
+test("each completed inquiry advances homeostasis once without treating unverified claims as evidence", () => {
+  const calls = [];
+  const trustedReceipt = Object.freeze({
+    validated: true,
+    status: "DISPROVEN",
+    evidenceGain: 0.65,
+  });
+  const agent = {
+    homeostasisEngine: {
+      stepCycle(params) {
+        calls.push(params);
+        return params;
+      },
+    },
+    epistemicEvidenceLedger: {
+      isValidationRecord(record) {
+        return record === trustedReceipt;
+      },
+    },
+  };
+  const selector = new AutonomousThoughtSelector(agent);
+
+  try {
+    const unverified = selector.recordInquiryOutcome(
+      { seed: "unverified internal support", type: "CAUSAL_TEST", expectedEvidenceGain: 0.4 },
+      {
+        verificationStatus: "INTERNAL_SUPPORT",
+        evidenceValidation: { validated: true, status: "VERIFIED", evidenceGain: 0.99 },
+        stepComplexity: 0.75,
+      },
+    );
+
+    assert.equal(unverified.evidenceValidated, false);
+    assert.equal(calls.length, 1, "an unverified completed inquiry still consumes metabolic work");
+    assert.equal(calls[0].informationGain, 0,
+      "unverified internal support must contribute zero empirical gain to homeostasis");
+    assert.equal(calls[0].expectedGain, 0.4);
+    assert.equal(calls[0].contradictionDetected, false);
+    assert.equal(calls[0].stepComplexity, 0.75);
+    assert.equal(selector.validatedEvidenceCount, 0);
+    assert.equal(selector.wisdomScore, 0);
+
+    const disproven = selector.recordInquiryOutcome(
+      { seed: "independently disproven inquiry", type: "CAUSAL_TEST", expectedEvidenceGain: 0.5 },
+      {
+        verificationStatus: "INTERNAL_SUPPORT",
+        evidenceValidation: trustedReceipt,
+        stepComplexity: 0.5,
+      },
+    );
+
+    assert.equal(disproven.evidenceValidated, true);
+    assert.equal(calls.length, 2, "each completed inquiry must advance homeostasis exactly once");
+    assert.equal(calls[1].informationGain, 0.65,
+      "only the authenticated receipt contributes observed information gain");
+    assert.equal(calls[1].expectedGain, 0.5);
+    assert.equal(calls[1].contradictionDetected, true,
+      "only an authenticated DISPROVEN result may signal a contradiction");
+    assert.equal(calls[1].stepComplexity, 0.5);
+    assert.equal(selector.validatedEvidenceCount, 1);
+    assert.equal(selector.wisdomScore, 0);
+    assert.equal(selector.yieldByType.get("CAUSAL_TEST").unverified, 1);
+    assert.equal(selector.yieldByType.get("CAUSAL_TEST").disproven, 1);
+  } finally {
+    selector.destroy();
+  }
+});
+
+
+test("a ledger-authenticated active user task wakes restorative quiescence", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.mode = "RESTORATIVE_QUIESCENCE";
+  engine.metabolicEnergy = 12;
+  engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+
+  const goal = {
+    id: "trusted-user-goal",
+    desc: "Complete the requested user task",
+    isExplicitUserTask: true,
+    suspended: false,
+    sdr: { b: new Uint32Array(8) },
+  };
+  const goals = [goal];
+  const agent = {
+    homeostasisEngine: engine,
+    userTaskLedger: {
+      sweep() {},
+      getTaskProvenanceForGoal(candidate, currentGoals) {
+        assert.equal(currentGoals, goals);
+        return candidate === goal ? { taskId: "ticket-1", taskIds: ["ticket-1"] } : { taskId: null, taskIds: [] };
+      },
+    },
+    metaprocess: {
+      goalManager: {
+        goals,
+        getCurrentGoal() { return goal; },
+      },
+    },
+  };
+  const selector = new AutonomousThoughtSelector(agent);
+  let modeAtCandidateGeneration = null;
+  selector.gatherCandidateInquiries = () => {
+    modeAtCandidateGeneration = engine.mode;
+    return [];
+  };
+
+  try {
+    selector.selectNextInquiry();
+    assert.equal(modeAtCandidateGeneration, "ACTIVE_EXPLORATION",
+      "a verified, live user task should explicitly wake the restorative engine before candidate generation");
+    assert.equal(engine.metabolicEnergy, 100);
+    assert.equal(engine.restorativeQuiescenceUntil, null);
+  } finally {
+    selector.destroy();
+  }
+});
+
+
+test("only a live ledger-issued ingress ticket is accepted as active user provenance", () => {
+  const authority = Object.freeze({});
+  const goalManager = { goals: [] };
+  const ledger = new UserTaskLedger(authority);
+  assert.equal(ledger.registerGoalManager(authority, goalManager), true);
+
+  const ticket = ledger.issueTicket(authority, goalManager.goals);
+  assert.ok(ticket);
+  assert.equal(ledger.isActiveTicket(ticket), true);
+  assert.equal(ledger.isActiveTicket(Object.freeze({})), false);
+  assert.equal(ledger.isActiveTicket(null), false);
+
+  assert.equal(ledger.finishTurn(ticket, goalManager.goals), true);
+  assert.equal(ledger.isActiveTicket(ticket), false,
+    "a completed user turn must no longer authorize an early wake");
+});
+
+test("only an explicit trusted wake may advance homeostasis during a restorative interval", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  engine.mode = "RESTORATIVE_QUIESCENCE";
+  engine.metabolicEnergy = 12;
+  engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+
+  const held = engine.stepCycle({
+    informationGain: 0,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+  assert.equal(held.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(held.stepCount, 0,
+    "untrusted background work must not bypass or consume the restorative interval");
+  assert.equal(held.metabolicEnergy, 12);
+
+  const woken = engine.stepCycle({
+    informationGain: 0,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+    trustedWake: true,
+  });
+  assert.equal(woken.mode, "ACTIVE_EXPLORATION");
+  assert.equal(engine.stepCount, 1,
+    "the explicitly trusted task is accounted as the first post-wake work cycle");
+  assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
+    "the wake restores energy before charging for the trusted task");
+});

@@ -32,6 +32,9 @@ export class AffectiveHomeostasisEngine {
     this.mode = "ACTIVE_EXPLORATION"; // ACTIVE_EXPLORATION | FOCUSED_REASONING | RESTORATIVE_QUIESCENCE
     this.quiescenceCyclesCount = 0;
     this.stepCount = 0;
+    this.restorativeQuiescenceDurationMs = 10_000;
+    this.restorativeQuiescenceStartedAt = null;
+    this.restorativeQuiescenceUntil = null;
   }
 
   /**
@@ -45,6 +48,15 @@ export class AffectiveHomeostasisEngine {
    * @returns {{ dopamine: number, noradrenaline: number, serotonin: number, metabolicEnergy: number, mode: string, searchRadiusMultiplier: number }}
    */
   stepCycle(params = {}) {
+    const now = Number.isFinite(params.now) ? params.now : Date.now();
+    if (this.mode === "RESTORATIVE_QUIESCENCE") {
+      const completed = this.completeRestorativeQuiescence(now, {
+        force: params.trustedWake === true,
+        wakeReason: params.trustedWake === true ? "TRUSTED_USER_TASK" : null,
+      });
+      if (!completed) return this.getTelemetry();
+    }
+
     const t0 = performance.now();
     this.stepCount++;
 
@@ -82,8 +94,7 @@ export class AffectiveHomeostasisEngine {
 
     // 5. Mode Transitions & Quiescence Evaluation
     if (this.metabolicEnergy < 20.0) {
-      this.mode = "RESTORATIVE_QUIESCENCE";
-      this.triggerRestorativeQuiescence();
+      this.triggerRestorativeQuiescence(now);
     } else if (this.noradrenaline > 0.60) {
       this.mode = "FOCUSED_REASONING";
     } else {
@@ -113,33 +124,82 @@ export class AffectiveHomeostasisEngine {
   }
 
   /**
-   * Triggers an autonomous restorative sleep and compaction cycle.
+   * Begins a bounded restorative interval. Energy and mode remain depleted after
+   * this method returns so the selector can observe and honor the pause.
    */
-  triggerRestorativeQuiescence() {
+  triggerRestorativeQuiescence(now = Date.now()) {
+    if (this.mode === "RESTORATIVE_QUIESCENCE" &&
+        Number.isFinite(this.restorativeQuiescenceUntil) &&
+        now < this.restorativeQuiescenceUntil) {
+      return {
+        recharged: false,
+        resting: true,
+        energy: this.metabolicEnergy,
+        remainingMs: this.restorativeQuiescenceUntil - now,
+      };
+    }
+
     this.quiescenceCyclesCount++;
+    const priorEnergy = this.metabolicEnergy;
+    this.mode = "RESTORATIVE_QUIESCENCE";
+    this.restorativeQuiescenceStartedAt = now;
+    this.restorativeQuiescenceUntil = now + this.restorativeQuiescenceDurationMs;
+
+    ThoughtLogger.log(
+      "REST_QUIESCENCE",
+      `[Restorative Quiescence] Metabolic budget depleted to ${priorEnergy.toFixed(1)}%. Autonomous inquiry selection paused for ${this.restorativeQuiescenceDurationMs}ms.`,
+      "wisdom"
+    );
+
+    bus.emit("HOMEOSTASIS_QUIESCENCE_TRIGGERED", {
+      priorEnergy,
+      restorativeQuiescenceStartedAt: this.restorativeQuiescenceStartedAt,
+      restorativeQuiescenceUntil: this.restorativeQuiescenceUntil,
+      restorativeQuiescenceDurationMs: this.restorativeQuiescenceDurationMs,
+      quiescenceCyclesCount: this.quiescenceCyclesCount,
+    });
+
+    return {
+      recharged: false,
+      resting: true,
+      energy: this.metabolicEnergy,
+      remainingMs: this.restorativeQuiescenceDurationMs,
+    };
+  }
+
+  /**
+   * Completes an elapsed restorative interval. A trusted active user task may
+   * explicitly wake the agent before the cooldown expires.
+   */
+  completeRestorativeQuiescence(now = Date.now(), { force = false, wakeReason = null } = {}) {
+    if (this.mode !== "RESTORATIVE_QUIESCENCE") return false;
+    if (!force && (!Number.isFinite(this.restorativeQuiescenceUntil) || now < this.restorativeQuiescenceUntil)) {
+      return false;
+    }
+
     const priorEnergy = this.metabolicEnergy;
     this.metabolicEnergy = 100.0;
     this.noradrenaline = 0.20;
     this.serotonin = Math.min(1.0, this.serotonin + 0.15);
     this.dopamine = 0.55;
     this.mode = "ACTIVE_EXPLORATION";
+    this.restorativeQuiescenceUntil = null;
+    this.restorativeQuiescenceStartedAt = null;
 
     ThoughtLogger.log(
       "REST_QUIESCENCE",
-      `[Restorative Quiescence] Metabolic exhaustion prevented. Energy recharged (+${(100.0 - priorEnergy).toFixed(1)} ➔ 100%). Serotonin stabilized to ${this.serotonin.toFixed(2)}.`,
+      `[Restorative Quiescence Complete] Energy restored from ${priorEnergy.toFixed(1)}% to 100%. Serotonin stabilized to ${this.serotonin.toFixed(2)}.`,
       "wisdom"
     );
 
-    bus.emit("HOMEOSTASIS_QUIESCENCE_TRIGGERED", {
-      rechargedEnergy: 100.0,
+    bus.emit("HOMEOSTASIS_QUIESCENCE_COMPLETED", {
       priorEnergy,
-      quiescenceCyclesCount: this.quiescenceCyclesCount
+      restoredEnergy: 100.0,
+      wakeReason: force ? (wakeReason || "EXPLICIT_WAKE") : "COOLDOWN_ELAPSED",
+      quiescenceCyclesCount: this.quiescenceCyclesCount,
     });
 
-    return {
-      recharged: true,
-      energy: 100.0
-    };
+    return true;
   }
 
   /**
@@ -158,7 +218,13 @@ export class AffectiveHomeostasisEngine {
       mode: this.mode,
       searchRadiusMultiplier: Number(this.getSearchRadiusMultiplier().toFixed(2)),
       quiescenceCyclesCount: this.quiescenceCyclesCount,
-      stepCount: this.stepCount
+      stepCount: this.stepCount,
+      restorativeQuiescenceStartedAt: this.restorativeQuiescenceStartedAt,
+      restorativeQuiescenceUntil: this.restorativeQuiescenceUntil,
+      restorativeQuiescenceRemainingMs: this.mode === "RESTORATIVE_QUIESCENCE" &&
+        Number.isFinite(this.restorativeQuiescenceUntil)
+        ? Math.max(0, this.restorativeQuiescenceUntil - Date.now())
+        : 0
     };
   }
 }
