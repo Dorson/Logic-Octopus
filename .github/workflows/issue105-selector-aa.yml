@@ -71,6 +71,7 @@ jobs:
           cp diagnostics/experiments/live_cognitive_output_test.mjs current-main/experiments/
           cp diagnostics/experiments/compare_autonomous_selector_baseline_runs.mjs current-main/experiments/
           cp diagnostics/experiments/selector_relevance_baseline_contract.test.mjs current-main/experiments/
+          cp diagnostics/.github/workflows/autonomous-selector-relevance-baseline.yml current-main/.github/workflows/
           test -s current-main/dist/index.html
           echo "Built source SHA: $BASELINE_SHA"
           echo "Diagnostics SHA: $ACTUAL_DIAGNOSTIC_SHA"
