@@ -14,7 +14,6 @@
     import { FileExplorer } from "../src/FileExplorer.js";
     import { MemoryCondenser } from "../src/cognition/MemoryCondenser.js";
     import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
-    import { VFS_IDB } from "../src/vfs_idb.js";
     import { registerFSTools } from "../src/tools/FSTools.js";
 
     const failures = [];
@@ -68,16 +67,12 @@
       files: VFS.files,
       commitPathsToIndexedDB: VFS.commitPathsToIndexedDB,
       deleteManyIfUnchanged: VFS.deleteManyIfUnchanged,
-      writeIfUnchanged: VFS.writeIfUnchanged,
-      save: VFS.save,
-      dirtySet: VFS._dirtySet
+      writeIfUnchanged: VFS.writeIfUnchanged
     };
     const originalThoughtLogger = {
       thoughtQueue: ThoughtLogger._thoughtQueue,
-      scratchpadQueue: ThoughtLogger._scratchpadQueue,
-      legacyCleanupQueue: ThoughtLogger._legacyCleanupQueue
+      scratchpadQueue: ThoughtLogger._scratchpadQueue
     };
-    const originalReadCommitted = VFS_IDB.readCommittedFromIndexedDB;
     const originalRenderTree = FileExplorer.renderTree;
     const originalScoreSentence = MemoryCondenser.scoreSentence;
     const originalGenerateSummary = MemoryCondenser.generateSummaryFromScored;
@@ -95,24 +90,16 @@
     let virtualClock = 1000;
     let commitCalls = [];
     let commitImpl = async paths => ({ status: "COMMITTED", storage: "INDEXEDDB", paths: [...paths] });
-    let saveAccepted = true;
-    const persistedFiles = new Map();
     const virtualFiles = new Map();
     const mockFiles = new Map();
     const clearMockFiles = () => {
       virtualFiles.clear();
       mockFiles.clear();
-      persistedFiles.clear();
-      if (VFS._dirtySet) VFS._dirtySet.clear();
     };
     const setMockFile = (path, content) => {
       virtualClock += 1;
       virtualFiles.set(path, content);
-      mockFiles.set(path, { path, content, modified: virtualClock, size: content.length });
-    };
-    const seedPersistedFile = (path, content) => {
-      setMockFile(path, content);
-      persistedFiles.set(path, { ...mockFiles.get(path) });
+      mockFiles.set(path, { content, modified: virtualClock, size: content.length });
     };
     const deleteMockFile = path => {
       virtualFiles.delete(path);
@@ -146,15 +133,11 @@
       registerFSTools(ToolForge);
       FileExplorer.renderTree = () => {};
       VFS.files = mockFiles;
-      VFS._dirtySet = new Set();
       VFS.read = (...args) => readImpl(...args);
       VFS.list = (...args) => listImpl(...args);
       VFS.write = async (path, content) => {
         writeCalls += 1;
-        if (writeResult === true) {
-          setMockFile(path, content);
-          VFS._dirtySet.add(path);
-        }
+        if (writeResult === true) setMockFile(path, content);
         return writeResult;
       };
       VFS.append = async (path, content) => {
@@ -162,7 +145,6 @@
         if (appendResult === true) {
           const previous = virtualFiles.has(path) ? virtualFiles.get(path) : "";
           setMockFile(path, previous + content);
-          VFS._dirtySet.add(path);
         }
         return appendResult;
       };
@@ -176,15 +158,7 @@
       VFS.commitPathsToIndexedDB = async paths => {
         const list = Array.isArray(paths) ? [...paths] : [];
         commitCalls.push(list);
-        const result = await commitImpl(list);
-        if (result?.status === "COMMITTED" && result?.storage === "INDEXEDDB") {
-          for (const path of list) {
-            const record = mockFiles.get(path);
-            if (record) persistedFiles.set(path, { ...record });
-            VFS._dirtySet.delete(path);
-          }
-        }
-        return result;
+        return commitImpl(list);
       };
       VFS.deleteManyIfUnchanged = async snapshots => {
         deleteManyCalls += 1;
@@ -200,25 +174,10 @@
             deleteCalls += 1;
             deleteSawSummary = deleteSawSummary || virtualFiles.has("/memory/week_2026-W50.txt");
             deleteMockFile(snap.path);
-            VFS._dirtySet.add(snap.path);
             deleted.push(snap.path);
           }
         }
         return { deleted };
-      };
-      VFS.save = async () => {
-        if (saveAccepted !== true) return false;
-        for (const path of VFS._dirtySet) {
-          const record = mockFiles.get(path);
-          if (record) persistedFiles.set(path, { ...record });
-          else persistedFiles.delete(path);
-        }
-        VFS._dirtySet.clear();
-        return true;
-      };
-      VFS_IDB.readCommittedFromIndexedDB = async path => {
-        const record = persistedFiles.get(path);
-        return record ? { ...record } : null;
       };
       VFS.writeIfUnchanged = async (path, expected, nextContent) => {
         writeIfUnchangedCalls += 1;
@@ -266,75 +225,20 @@
         equal(mockFiles.has(ThoughtLogger.SCRATCHPAD_PATH), false);
       });
 
-      await test("legacy migration keeps its source after the destination write is rejected", async () => {
+      await test("ThoughtLogger appendThought reports success after a VFS write", async () => {
         clearMockFiles();
-        const source = "/artifacts/thought_901.txt";
-        seedPersistedFile(source, "legacy browser thought remains recoverable");
-        listImpl = () => [source];
-        writeResult = false;
-        const deletesBefore = deleteManyCalls;
-        const captured = await captureExpectedConsoleError(() =>
-          ThoughtLogger.cleanupLegacyArtifacts()
-        );
-        equal(captured.result, 0);
-        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
-        equal(mockFiles.has(source), true);
-        equal(persistedFiles.has(source), true);
-        equal(deleteManyCalls, deletesBefore);
+        writeResult = true;
+        const result = await ThoughtLogger.appendThought("browser confirmed thought", "TEST");
+        equal(result, true);
+        assert(mockFiles.get(ThoughtLogger.LOG_PATH)?.content?.includes("browser confirmed thought"));
       });
 
-      await test("legacy migration retains oversized source files instead of truncating them", async () => {
+      await test("ThoughtLogger appendScratchpad reports success after a VFS write", async () => {
         clearMockFiles();
-        const source = "/artifacts/thought_903.txt";
-        const sourceText = "x".repeat(ThoughtLogger.MAX_THOUGHT_CHARS + 500);
-        seedPersistedFile(source, sourceText);
-        listImpl = () => [source];
         writeResult = true;
-        const writesBefore = writeCalls;
-        const commitsBefore = commitCalls.length;
-        const deletesBefore = deleteManyCalls;
-        const migrated = await ThoughtLogger.cleanupLegacyArtifacts();
-        equal(migrated, 0);
-        equal(mockFiles.get(source)?.content, sourceText);
-        equal(persistedFiles.get(source)?.content, sourceText);
-        equal(writeCalls, writesBefore);
-        equal(commitCalls.length, commitsBefore);
-        equal(deleteManyCalls, deletesBefore);
-      });
-
-      await test("legacy migration retries without duplicating a committed thought", async () => {
-        clearMockFiles();
-        const source = "/artifacts/thought_902.txt";
-        const sourceText = "legacy browser retry remains idempotent";
-        seedPersistedFile(source, sourceText);
-        listImpl = () => [...virtualFiles.keys()].filter(file => file.startsWith("/artifacts/"));
-        writeResult = true;
-        saveAccepted = false;
-        const first = await ThoughtLogger.cleanupLegacyArtifacts();
-        equal(first, 0);
-        assert(persistedFiles.has(source), "failed durable source deletion must retain IndexedDB source");
-        const stagedLog = mockFiles.get(ThoughtLogger.LOG_PATH)?.content || "";
-        equal((stagedLog.match(/\[LEGACY_SOURCE:/g) || []).length, 1);
-
-        // Simulate reload after the deletion write failed: rehydrate the
-        // still-persisted source and the already committed destination log.
-        virtualFiles.clear();
-        mockFiles.clear();
-        for (const [file, record] of persistedFiles) {
-          mockFiles.set(file, { ...record });
-          virtualFiles.set(file, record.content);
-        }
-        VFS._dirtySet.clear();
-        saveAccepted = true;
-        const writesBeforeRetry = writeCalls;
-        const second = await ThoughtLogger.cleanupLegacyArtifacts();
-        equal(second, 1);
-        equal(writeCalls, writesBeforeRetry, "retry must reuse the committed log marker");
-        equal(mockFiles.has(source), false);
-        equal(persistedFiles.has(source), false);
-        const durableLog = persistedFiles.get(ThoughtLogger.LOG_PATH)?.content || "";
-        equal((durableLog.match(/\[LEGACY_SOURCE:/g) || []).length, 1);
-        assert(durableLog.includes(sourceText));
+        const result = await ThoughtLogger.appendScratchpad("browser confirmed context");
+        equal(result, true);
+        assert(mockFiles.get(ThoughtLogger.SCRATCHPAD_PATH)?.content?.includes("browser confirmed context"));
       });
 
       await test("quota-rejected fs_write is reported as an execution failure", async () => {
@@ -588,12 +492,8 @@
       VFS.commitPathsToIndexedDB = originalVfs.commitPathsToIndexedDB;
       VFS.deleteManyIfUnchanged = originalVfs.deleteManyIfUnchanged;
       VFS.writeIfUnchanged = originalVfs.writeIfUnchanged;
-      VFS.save = originalVfs.save;
-      VFS._dirtySet = originalVfs.dirtySet;
-      VFS_IDB.readCommittedFromIndexedDB = originalReadCommitted;
       ThoughtLogger._thoughtQueue = originalThoughtLogger.thoughtQueue;
       ThoughtLogger._scratchpadQueue = originalThoughtLogger.scratchpadQueue;
-      ThoughtLogger._legacyCleanupQueue = originalThoughtLogger.legacyCleanupQueue;
       FileExplorer.renderTree = originalRenderTree;
       MemoryCondenser.scoreSentence = originalScoreSentence;
       MemoryCondenser.generateSummaryFromScored = originalGenerateSummary;
