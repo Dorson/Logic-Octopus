@@ -726,14 +726,16 @@ export class LivingMemoirManager {
         md += `*Awaiting developmental consolidation.*  \n\n`;
       } else {
         for (const entry of chapter.entries) {
-          const evidenceValidated = hasAuthenticatedMemoirEvidence(entry) && Number.isFinite(entry.confidence);
+          const evidenceValidated = hasAuthenticatedMemoirEvidence(entry);
           const status = evidenceValidated
             ? (entry.epistemicStatus || entry.status || "EVIDENCE_VALIDATED")
             : UNVERIFIED_MEMOIR_STATUS;
           const statusBadge = ` [${status}]`;
           const graphBelief = normalizeGraphBelief(entry.graphBelief);
           const measurement = evidenceValidated
-            ? `Evidence confidence: ${(entry.confidence * 100).toFixed(0)}%`
+            ? (Number.isFinite(entry.confidence)
+                ? `Evidence confidence: ${(entry.confidence * 100).toFixed(0)}%`
+                : "Evidence validation recorded; confidence not quantified")
             : graphBelief === null
               ? "Internal association; graph belief not recorded; not independently validated"
               : `Graph belief: ${Math.round(graphBelief * 100)}% (internal; not independently validated)`;
@@ -837,13 +839,15 @@ export class LivingMemoirManager {
         return `Chapter "${chapterKey}" not found. Available chapters: ${Object.keys(this.data.chapters).join(", ")}`;
       }
       return "### Chapter: " + ch.title + "\n" + ch.entries.map(entry => {
-        const evidenceValidated = hasAuthenticatedMemoirEvidence(entry) && Number.isFinite(entry.confidence);
+        const evidenceValidated = hasAuthenticatedMemoirEvidence(entry);
         const status = evidenceValidated
           ? (entry.epistemicStatus || entry.status || "EVIDENCE_VALIDATED")
           : UNVERIFIED_MEMOIR_STATUS;
         const graphBelief = normalizeGraphBelief(entry.graphBelief);
         const measurement = evidenceValidated
-          ? "evidence confidence " + Math.round(entry.confidence * 100) + "%"
+          ? (Number.isFinite(entry.confidence)
+              ? "evidence confidence " + Math.round(entry.confidence * 100) + "%"
+              : "evidence validation recorded; confidence not quantified")
           : graphBelief === null
             ? "internal association; graph belief not recorded"
             : "graph belief " + Math.round(graphBelief * 100) + "% (internal)";
