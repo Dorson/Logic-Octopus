@@ -47,7 +47,8 @@ function isPersistedEvidenceProvenance(entry) {
     provenance.outcome.length > 0 &&
     typeof provenance.confounder === "string" &&
     provenance.confounder.length > 0 &&
-    entry.claimId === "causal-revision:" + provenance.treatment + " -> " + provenance.outcome;
+    entry.claimId === "causal-revision:" + provenance.treatment + " -> " +
+      provenance.outcome + " | " + provenance.confounder;
 }
 
 /**
@@ -727,7 +728,7 @@ export class LivingMemoirManager {
         );
 
         const now = new Date().toISOString();
-        const claimId = "causal-revision:" + conceptKey;
+        const claimId = "causal-revision:" + conceptKey + " | " + confounder;
         const evidenceProvenance = {
           source: "CausalInterventionVerifier",
           validatedClaimId: claimId,
