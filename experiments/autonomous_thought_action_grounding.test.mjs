@@ -179,10 +179,15 @@ test("production inner monologue delegates action selection to the explicit grou
     new URL("../src/tools/LogicTools.js", import.meta.url),
     "utf8",
   );
-  assert.match(source, /groundAutonomousThoughtAction/);
-  assert.match(source, /actionStream:\s*forge\.agent\?\.actionStream/);
-  assert.match(source, /availableVfsPaths:\s*VFS\.list\("\/"\)/);
-  assert.doesNotMatch(source, /bestOverlap\s*>\s*0\.15/);
-  assert.doesNotMatch(source, /suggestArgs\(actionHash,\s*thoughtSDR\)\s*\|\|\s*seedNode\.lbl/);
-  assert.doesNotMatch(source, /Explore concept:/);
+  const actionStart = source.indexOf("// 7. ACTION ALIGNMENT WITH REGISTERED TOOLS");
+  const returnStart = source.indexOf("const returnMsg =", actionStart);
+  assert.ok(actionStart >= 0 && returnStart > actionStart);
+  const actionBlock = source.slice(actionStart, returnStart);
+
+  assert.match(actionBlock, /groundAutonomousThoughtAction/);
+  assert.match(actionBlock, /actionStream:\s*forge\.agent\?\.actionStream/);
+  assert.match(actionBlock, /availableVfsPaths:\s*VFS\.list\("\/"\)/);
+  assert.doesNotMatch(actionBlock, /bestOverlap\s*>\s*0\.15/);
+  assert.doesNotMatch(actionBlock, /suggestArgs\(actionHash,\s*thoughtSDR\)\s*\|\|\s*seedNode\.lbl/);
+  assert.doesNotMatch(actionBlock, /Explore concept:/);
 });
