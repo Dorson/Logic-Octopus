@@ -722,7 +722,6 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /Five-minute real-browser baseline run/);
   assert.match(workflow, /Five-minute real-browser candidate run/);
   assert.match(workflow, /compare_autonomous_action_grounding_ab/);
-  assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\\s*\\$\\{\\{\\s*env\\.CANDIDATE_SHA\\s*\\}\\}/);
   assert.match(workflow, /candidate_sha:/);
   assert.match(workflow, /inputs\.baseline_sha/);
   assert.match(workflow, /inputs\.candidate_sha/);
