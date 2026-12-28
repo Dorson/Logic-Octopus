@@ -130,12 +130,7 @@ export function groundAutonomousThoughtAction({
     : String(proposal.args);
   if (!validateToolArguments(tool, args).valid) return null;
 
-  if (
-    proposal.tool === "fs_read" ||
-    proposal.tool === "fs_list" ||
-    proposal.tool === "fs_write" ||
-    proposal.tool === "fs_append"
-  ) {
+  if (proposal.tool.startsWith("fs_")) {
     if (!validateVfsProposal({
       toolName: proposal.tool,
       args,
