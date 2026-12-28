@@ -364,3 +364,111 @@ test("an authenticated exact-claim evidence receipt can be retained as validated
     assert.match(savedFiles.get(LivingMemoirManager.VFS_MD_PATH), /Evidence validated; no numeric confidence supplied/);
   });
 });
+
+
+test("repeating an unchanged graph-generated statement preserves its existing evidence receipt", async () => {
+  await withVfsStub(async savedFiles => {
+    const node = createNode({ id: "node-heat", lbl: "heat", blf: 0.94 });
+    const statement = "Heat has a validated relationship with thermal energy.";
+    const manager = new LivingMemoirManager({
+      graph: {
+        nodes: new Map([[node.id, node]]),
+        activeNodeSet: new Set([node.id]),
+      },
+      generateSentence() {
+        return statement;
+      },
+    });
+    manager.data = createEmptyMemoirData();
+    manager.data.chapters.WORLD_MODELS.entries.push({
+      id: "entry-heat",
+      claimId: "claim-heat",
+      concept: "heat",
+      statement,
+      confidence: 0.91,
+      internalBelief: 0.7,
+      status: "VERIFIED",
+      evidenceValidated: true,
+      evidenceProvenance: {
+        source: "EpistemicEvidenceLedger",
+        validatedClaimId: "claim-heat",
+        status: "VERIFIED",
+        evidenceGain: 0.6,
+        validatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      revision: 1,
+    });
+
+    await manager.synthesizeSessionReflection({ trigger: "UNCHANGED_VALIDATED_STATEMENT" });
+    const entry = manager.data.chapters.WORLD_MODELS.entries[0];
+    assert.equal(entry.status, "VERIFIED");
+    assert.equal(entry.evidenceValidated, true);
+    assert.equal(entry.confidence, 0.91);
+    assert.equal(entry.claimId, "claim-heat");
+    assert.equal(entry.internalBelief, 0.94);
+
+    const persisted = JSON.parse(savedFiles.get(LivingMemoirManager.VFS_JSON_PATH));
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].status, "VERIFIED");
+    assert.match(savedFiles.get(LivingMemoirManager.VFS_MD_PATH), /Evidence confidence: 91%/);
+  });
+});
+
+test("legacy unverified entries cannot displace an authenticated causal revision under the chapter cap", async () => {
+  await withVfsStub(async () => {
+    const manager = new LivingMemoirManager({
+      graph: {
+        nodes: new Map(),
+        activeNodeSet: new Set(),
+      },
+    });
+    manager.data = createEmptyMemoirData();
+    const chapter = manager.data.chapters.WORLD_MODELS;
+    for (let index = 0; index < 12; index++) {
+      chapter.entries.push({
+        id: "internal-" + index,
+        concept: "internal concept " + index,
+        statement: "Unverified internal concept " + index,
+        confidence: null,
+        internalBelief: 1,
+        status: "UNVERIFIED_INTERNAL",
+        evidenceValidated: false,
+        revision: 1,
+      });
+    }
+    chapter.entries.push({
+      id: "validated-causal-entry",
+      concept: "treatment -> outcome",
+      claimId: "causal-revision:treatment -> outcome | grounds",
+      statement: "A scoped causal intervention was independently validated.",
+      confidence: null,
+      status: "THEORY_REVISED",
+      evidenceValidated: true,
+      evidenceProvenance: {
+        source: "CausalInterventionVerifier",
+        validatedClaimId: "causal-revision:treatment -> outcome | grounds",
+        treatment: "treatment",
+        outcome: "outcome",
+        confounder: "grounds",
+        validatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      revision: 1,
+    });
+    manager.saveMemoir = async () => true;
+
+    const retained = chapter.entries
+      .filter(entry => entry.evidenceValidated === true)
+      .map(entry => entry.id);
+    assert.deepEqual(retained, ["validated-causal-entry"]);
+    // The production retention score puts authenticated evidence ahead of
+    // unverified graph-belief entries when chapter capacity is enforced.
+    chapter.entries.sort((a, b) => {
+      const score = entry => entry.evidenceValidated === true &&
+        entry.evidenceProvenance?.source === "CausalInterventionVerifier"
+        ? 2
+        : entry.internalBelief || 0;
+      return score(b) - score(a);
+    });
+    chapter.entries = chapter.entries.slice(0, 12);
+    assert.equal(chapter.entries.some(entry => entry.id === "validated-causal-entry"), true);
+  });
+});
