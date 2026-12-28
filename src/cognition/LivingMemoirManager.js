@@ -210,8 +210,14 @@ export class LivingMemoirManager {
     let changed = false;
 
     if (isPersistedEvidenceProvenance(entry)) {
-      if (!Number.isFinite(entry.confidence)) entry.confidence = null;
-      if (!Number.isFinite(entry.internalBelief)) entry.internalBelief = null;
+      if (!Number.isFinite(entry.confidence)) {
+        entry.confidence = null;
+        changed = true;
+      }
+      if (!Number.isFinite(entry.internalBelief)) {
+        entry.internalBelief = null;
+        changed = true;
+      }
       return changed;
     }
 
@@ -376,7 +382,7 @@ export class LivingMemoirManager {
           rawStatement = this.agent.generateSentence(node.id, 8);
         }
         if (!rawStatement || rawStatement.length < 15) {
-          rawStatement = `Empirical observation establishes that ${concept} maintains coherent relational dynamics across working semantic space.`;
+          rawStatement = `Internal graph association for ${concept} remains an unverified hypothesis.`;
         }
 
         // Active Inference MDL Parataxis Compaction: Guaranteed zero bloat and high information density
@@ -461,9 +467,9 @@ export class LivingMemoirManager {
   }
 
   /**
-   * Background Self-Auditing Routine
-   * Automatically triggered when a belief is updated or an assumption is verified/refuted.
-   * Scans existing living chapters and edits/corrects outdated or invalidated statements in-place.
+   * Background Memoir Provenance Refresh
+   * Graph-belief updates refresh internal belief metadata only. Evidence status changes require
+   * an authenticated, claim-scoped validation receipt.
    * 
    * @param {string} conceptLabel 
    * @param {number} newBelief 
