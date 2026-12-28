@@ -413,12 +413,16 @@ test("repeating an unchanged graph-generated statement preserves its existing ev
   });
 });
 
-test("legacy unverified entries cannot displace an authenticated causal revision under the chapter cap", async () => {
+test("reflection compaction retains authenticated causal revisions ahead of unverified entries", async () => {
   await withVfsStub(async () => {
+    const node = createNode({ id: "node-thermo", lbl: "thermodynamics", blf: 0.94 });
     const manager = new LivingMemoirManager({
       graph: {
-        nodes: new Map(),
-        activeNodeSet: new Set(),
+        nodes: new Map([[node.id, node]]),
+        activeNodeSet: new Set([node.id]),
+      },
+      generateSentence() {
+        return "Thermodynamics relates to energy transfer in physical systems.";
       },
     });
     manager.data = createEmptyMemoirData();
@@ -453,22 +457,13 @@ test("legacy unverified entries cannot displace an authenticated causal revision
       },
       revision: 1,
     });
-    manager.saveMemoir = async () => true;
 
-    const retained = chapter.entries
-      .filter(entry => entry.evidenceValidated === true)
-      .map(entry => entry.id);
-    assert.deepEqual(retained, ["validated-causal-entry"]);
-    // The production retention score puts authenticated evidence ahead of
-    // unverified graph-belief entries when chapter capacity is enforced.
-    chapter.entries.sort((a, b) => {
-      const score = entry => entry.evidenceValidated === true &&
-        entry.evidenceProvenance?.source === "CausalInterventionVerifier"
-        ? 2
-        : entry.internalBelief || 0;
-      return score(b) - score(a);
-    });
-    chapter.entries = chapter.entries.slice(0, 12);
-    assert.equal(chapter.entries.some(entry => entry.id === "validated-causal-entry"), true);
+    await manager.synthesizeSessionReflection({ trigger: "MEMOIR_CHAPTER_CAP_TEST" });
+    assert.equal(chapter.entries.length, 12);
+    const retained = chapter.entries.find(entry => entry.id === "validated-causal-entry");
+    assert.ok(retained, "authenticated evidence should survive the chapter capacity prune");
+    assert.equal(retained.status, "THEORY_REVISED");
+    assert.equal(retained.evidenceValidated, true);
+    assert.equal(retained.evidenceProvenance.source, "CausalInterventionVerifier");
   });
 });
