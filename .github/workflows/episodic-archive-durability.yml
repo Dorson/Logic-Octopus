@@ -44,6 +44,7 @@ on:
       - "src/cognition/AutonomousThoughtActionGrounder.js"
       - "src/tools/LogicTools.js"
       - "experiments/autonomous_thought_action_grounding.test.mjs"
+      - "experiments/compare_autonomous_action_grounding_ab.mjs"
       - "experiments/abductive_confounder_browser.mjs"
       - "experiments/abductive_confounder_world_model_characterization.test.mjs"
       - ".github/workflows/episodic-archive-durability.yml"
@@ -307,6 +308,140 @@ jobs:
             candidate/artifacts/flywheel/reflection-baseline.json
             candidate/artifacts/flywheel/reflection-candidate.json
             candidate/artifacts/flywheel/reflection-ab-comparison.json
+            baseline-preview.log
+            candidate-preview.log
+          if-no-files-found: warn
+
+
+  autonomous-action-grounding-ab:
+    if: always() && github.event_name == 'pull_request' && needs.durable-archive-browser.result == 'success'
+    needs: durable-archive-browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout exact PR base (baseline)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+
+      - name: Checkout exact PR head (candidate)
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install locked dependencies for both exact builds
+        timeout-minutes: 8
+        run: |
+          npm ci --prefix baseline --no-audit --no-fund
+          npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Hash exact baseline and candidate dependency locks
+        id: dependency-locks
+        run: |
+          echo "baseline=$(sha256sum baseline/package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "candidate=$(sha256sum candidate/package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Install the same isolated Playwright runner into both checkouts
+        timeout-minutes: 6
+        run: |
+          npm install --prefix baseline --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npm install --prefix candidate --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+
+      - name: Install Chromium
+        timeout-minutes: 5
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+
+      - name: Build exact baseline production bundle
+        timeout-minutes: 6
+        run: npm run build --prefix baseline
+
+      - name: Build exact candidate production bundle
+        timeout-minutes: 6
+        run: npm run build --prefix candidate
+
+      - name: Start isolated baseline and candidate previews
+        timeout-minutes: 2
+        run: |
+          npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pid
+          npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          const urls = ["http://127.0.0.1:4173/", "http://127.0.0.1:4174/"];
+          for (let attempt = 1; attempt <= 90; attempt++) {
+            const statuses = await Promise.all(urls.map(async url => {
+              try { return (await fetch(url)).ok; } catch { return false; }
+            }));
+            if (statuses.every(Boolean)) {
+              console.log("Both exact main/candidate production bundles are serving.");
+              process.exit(0);
+            }
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the baseline and candidate production previews.");
+          NODE
+
+      - name: Five-minute real-browser baseline run
+        timeout-minutes: 14
+        working-directory: candidate
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          COGNITIVE_TRIAL_ID: issue106-grounding-ab-01
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/action-grounding-baseline.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Five-minute real-browser candidate run
+        timeout-minutes: 14
+        working-directory: candidate
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          COGNITIVE_TRIAL_ID: issue106-grounding-ab-01
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/action-grounding-candidate.json
+        run: node experiments/live_cognitive_output_test.mjs
+
+      - name: Compare exact baseline and candidate outcomes
+        working-directory: candidate
+        env:
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          ACTION_GROUNDING_BASELINE_REPORT: artifacts/flywheel/action-grounding-baseline.json
+          ACTION_GROUNDING_CANDIDATE_REPORT: artifacts/flywheel/action-grounding-candidate.json
+          ACTION_GROUNDING_AB_REPORT: artifacts/flywheel/action-grounding-ab-comparison.json
+        run: node experiments/compare_autonomous_action_grounding_ab.mjs
+
+      - name: Upload exact-SHA baseline/candidate reports and comparison
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: autonomous-action-grounding-baseline-candidate-ab
+          path: |
+            candidate/artifacts/flywheel/action-grounding-baseline.json
+            candidate/artifacts/flywheel/action-grounding-candidate.json
+            candidate/artifacts/flywheel/action-grounding-ab-comparison.json
             baseline-preview.log
             candidate-preview.log
           if-no-files-found: warn

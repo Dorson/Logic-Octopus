@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { groundAutonomousThoughtAction } from "../src/cognition/AutonomousThoughtActionGrounder.js";
+import { ActionStreamEngine } from "../src/engine/ActionStreamEngine.js";
+import { ToolForge } from "../src/ToolForge.js";
 
 const scratchpad = {
   argsDef: [{ name: "path", type: "string" }],
@@ -247,4 +249,58 @@ test("production inner monologue delegates action selection to the explicit grou
   assert.doesNotMatch(actionBlock, /bestOverlap\s*>\s*0\.15/);
   assert.doesNotMatch(actionBlock, /suggestArgs\(actionHash,\s*thoughtSDR\)\s*\|\|\s*seedNode\.lbl/);
   assert.doesNotMatch(actionBlock, /Explore concept:/);
+});
+
+
+test("real ActionStreamEngine broad directory matcher is bounded by the autonomous action gate", () => {
+  const previousRegistry = ToolForge.registry;
+  const registry = new Map([
+    ["fs_list", { argsDef: [{ name: "path" }] }],
+    ["fs_read", { argsDef: [{ name: "path" }] }],
+  ]);
+  ToolForge.registry = registry;
+
+  try {
+    const actionStream = new ActionStreamEngine({});
+    const availableVfsPaths = ["/memory/scratchpad.txt", "/goals/active.json"];
+    const evaluate = (thought) => ({
+      proposal: actionStream.groundGoalToAction(thought),
+      action: groundAutonomousThoughtAction({
+        thought,
+        actionStream,
+        registry,
+        availableVfsPaths,
+      }),
+    });
+
+    const analogy = evaluate(
+      "A list of concepts can reveal an analogy between thermal models and memory."
+    );
+    assert.equal(analogy.proposal.tool, "fs_list");
+    assert.equal(analogy.proposal.args, "/of");
+    assert.equal(analogy.action, null);
+
+    const listIdeas = evaluate("List the advantages of associative memory.");
+    assert.equal(listIdeas.proposal.tool, "fs_list");
+    assert.equal(listIdeas.proposal.args, "/the");
+    assert.equal(listIdeas.action, null);
+
+    const explicitDirectory = evaluate("List directory /memory to inspect the local memory inventory.");
+    assert.equal(explicitDirectory.proposal.tool, "fs_list");
+    assert.equal(explicitDirectory.action?.tool, "fs_list");
+    assert.equal(explicitDirectory.action?.args, "/memory");
+
+    const goalsAudit = evaluate("Audit active and completed goal records in VFS.");
+    assert.equal(goalsAudit.proposal.tool, "fs_read");
+    assert.equal(goalsAudit.proposal.args, "/goals/active.json");
+    assert.equal(goalsAudit.action?.tool, "fs_read");
+    assert.equal(goalsAudit.action?.args, "/goals/active.json");
+
+    const scratchpadReview = evaluate("Review scratchpad.txt before continuing.");
+    assert.equal(scratchpadReview.proposal.tool, "fs_read");
+    assert.equal(scratchpadReview.action?.tool, "fs_read");
+    assert.equal(scratchpadReview.action?.args, "/memory/scratchpad.txt");
+  } finally {
+    ToolForge.registry = previousRegistry;
+  }
 });
