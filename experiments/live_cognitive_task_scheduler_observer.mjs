@@ -288,7 +288,12 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           syntaxReady = true;
         } else {
           const elapsedSinceSyntaxCycle = startedAt - syntaxFlywheel._lastCycleTime;
-          syntaxReady = elapsedSinceSyntaxCycle >= 3000;
+          // The production score is computed a few instructions before this observer
+          // runs. Mark the 15ms boundary as unmodelled rather than misclassifying a
+          // legitimate readiness transition as a score-reconstruction defect.
+          syntaxReady = Math.abs(elapsedSinceSyntaxCycle - 3000) <= 15
+            ? null
+            : elapsedSinceSyntaxCycle >= 3000;
         }
         const formula = decomposeHeuristic(
           task && task.type, state, app,
