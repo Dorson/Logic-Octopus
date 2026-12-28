@@ -41,7 +41,7 @@ function setup({ maxEvents = 20 } = {}) {
   const probabilities = [0.1, 0.12, 0.08, 0.2, 0.15, 0.05, 0.1, 0.1, 0.1];
   const rl = {
     baseTemperature: 0.4,
-    _probs: new Float32Array(3),
+    _probs: new Float32Array(probabilities.length),
     lastEntropy: 0,
     evaluatePolicy(inputState, inputTasks, ...args) {
       calls.policy++;
