@@ -145,7 +145,7 @@ test("bounded graph-support telemetry records outgoing relation types and target
       nodeLabel: "graph frontier item",
       activeGraphNode: true,
       outgoingRelationCount: 3,
-      outgoingRelationTypes: { causes: 1, assoc: 1, synonymous_octet: 1 },
+      outgoingRelationTypes: ["causes", "assoc", "synonymous_octet"],
       outgoingTargets: [
         { exists: true, label: "causal target", relation: "causes" },
         { exists: true, label: "associated target", relation: "assoc" },
