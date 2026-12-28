@@ -219,6 +219,7 @@ test("legacy unreceipted confidence and verification labels migrate to internal 
   await withVfsStub(async savedFiles => {
     const legacy = createEmptyMemoirData();
     legacy.description = "A self-curated chronicle of verified insights.";
+    legacy.chapters.FOUNDATIONS.title = "Epistemic Foundations & Semantic Axioms";
     legacy.chapters.FOUNDATIONS.entries.push({
       id: "legacy-four",
       concept: "four",
@@ -239,6 +240,10 @@ test("legacy unreceipted confidence and verification labels migrate to internal 
     assert.equal(entry.evidenceValidated, false);
     assert.equal(entry.legacyStatus, "VERIFIED");
     assert.equal(manager.data.schemaVersion, 2);
+    assert.equal(
+      manager.data.chapters.FOUNDATIONS.title,
+      "Epistemic Foundations & Provisional Models"
+    );
 
     const persisted = JSON.parse(savedFiles.get(LivingMemoirManager.VFS_JSON_PATH));
     assert.equal(persisted.chapters.FOUNDATIONS.entries[0].status, "UNVERIFIED_INTERNAL");
