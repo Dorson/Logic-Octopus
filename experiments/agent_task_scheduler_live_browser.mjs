@@ -296,8 +296,8 @@ try {
   check("the real application rendered a response to the task prompt", Boolean(ingress.renderedReply), ingress.renderedReply);
   check(
     "the real HTN complexity classifier was actually invoked and admitted the user task as complex",
-    ingress.complexityEvents.some(event => event.result === true),
-    ingress.complexityEvents,
+    ingress.taskPromptComplexityEvents.some(event => event.result === true),
+    ingress.taskPromptComplexityEvents,
   );
   check(
     "real AgentCore/ReasoningEngine created an explicit user-task goal",
