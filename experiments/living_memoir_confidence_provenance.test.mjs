@@ -153,8 +153,8 @@ test("BELIEF_UPDATED preserves a separately validated causal revision and its co
     manager.data = createEmptyMemoirData();
     const validatedEntry = {
       id: "validated-causal-entry",
-      concept: "rainfall -> erosion",
-      statement: "Independently evaluated intervention supports the causal revision.",
+      concept: "heat",
+      statement: "Independently evaluated intervention supports this causal revision.",
       confidence: 0.95,
       graphBelief: 0.6,
       status: "THEORY_REVISED",
@@ -177,6 +177,14 @@ test("BELIEF_UPDATED preserves a separately validated causal revision and its co
     assert.equal(entry.status, "THEORY_REVISED");
     assert.equal(entry.evidenceValidated, true);
     assert.equal(entry.evidenceProvenance.type, "CAUSAL_INTERVENTION_VERIFIER");
+
+    const originalStatement = entry.statement;
+    await manager.synthesizeSessionReflection({ trigger: "VALIDATED_ENTRY_PRESERVATION" });
+    const afterReflection = manager.data.chapters.WORLD_MODELS.entries[0];
+    assert.equal(afterReflection.statement, originalStatement);
+    assert.equal(afterReflection.confidence, 0.95);
+    assert.equal(afterReflection.status, "THEORY_REVISED");
+    assert.equal(afterReflection.evidenceValidated, true);
   });
 });
 
@@ -239,7 +247,8 @@ test("legacy confidence and factual status are migrated to graph belief and hist
     assert.equal(verified.legacyStatus, "VERIFIED");
     assert.equal(verified.evidenceValidated, false);
 
-    assert.equal(theory.graphBelief, 0.95);
+    assert.equal(theory.graphBelief, undefined);
+    assert.equal(theory.legacyConfidence, 0.95);
     assert.equal(theory.confidence, undefined);
     assert.equal(theory.status, "UNVERIFIED_INTERNAL");
     assert.equal(theory.legacyStatus, "THEORY_REVISED");
@@ -325,7 +334,8 @@ test("editing a previously validated memoir entry withdraws its evidence status"
     assert.equal(entry.epistemicStatus, "UNVERIFIED_INTERNAL");
     assert.equal(entry.evidenceValidated, false);
     assert.equal(entry.legacyStatus, "VERIFIED");
-    assert.equal(entry.graphBelief, 0.95);
+    assert.equal(entry.graphBelief, undefined);
+    assert.equal(entry.legacyConfidence, 0.95);
   });
 });
 
