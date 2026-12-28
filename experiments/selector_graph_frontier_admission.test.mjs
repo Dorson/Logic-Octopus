@@ -16,7 +16,7 @@ function createHarness(t) {
     graph,
     grammarClassifier: classifier,
     workingMemory: { nodes: new Map(), buffer: [] },
-    metaprocess: { goalManager: { goals: [] } },
+    metaprocess: { goalManager: { goals: [], getCurrentGoal: () => null } },
     thoughtChain: { learningDesires: [], lastOutputParams: null },
     curiosity: 0.1,
   };
