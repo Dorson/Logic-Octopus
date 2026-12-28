@@ -681,6 +681,10 @@ test("World Models revision remains durable when only the Markdown projection fa
       persisted.chapters.WORLD_MODELS.entries[0].evidenceProvenance.source,
       "CausalInterventionVerifier"
     );
+    assert.equal(
+      persisted.chapters.WORLD_MODELS.entries[0].claimId,
+      "causal-revision:" + TREATMENT + " -> " + OUTCOME + " | " + CONFOUNDER
+    );
     assert.equal(events.some(event => event?.type === "THEORY_REVISED"), true);
     assert.equal(events.some(event => event?.type === "WARN"), true);
     const repeated = await manager.recordScientificRevision(
