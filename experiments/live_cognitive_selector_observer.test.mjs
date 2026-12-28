@@ -1,0 +1,175 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+
+function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates = 64, candidateCount = 1 } = {}) {
+  const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const calls = { gather: 0, evaluate: 0, select: 0, chain: 0, tools: 0 };
+  const provenance = new WeakMap();
+  const candidates = Array.from({ length: candidateCount }, (_, index) => {
+    const candidate = Object.freeze({
+      seed: index ? "Graph frontier item " + index : "Investigate airflow calibration against active user goal",
+      type: "EMPIRICAL_GROUNDING", source: "SPOOFED", producer: "SPOOFED",
+    });
+    provenance.set(candidate, Object.freeze({
+      candidateId: "trusted-" + index, batchId: "batch-7", candidateIndex: index,
+      source: "AUTONOMOUS", producer: index ? "GRAPH_FRONTIER" : "ACTIVE_GOAL",
+      taskId: index ? null : "task-17", taskIds: index ? [] : ["task-17"], taskGoalId: index ? null : "goal-1",
+    }));
+    return candidate;
+  });
+  const selector = {
+    minUsefulWorkThreshold: 0.32,
+    getCandidateProvenance(candidate) { return provenance.get(candidate) || null; },
+    gatherCandidateInquiries(...args) { calls.gather++; this.gatherArgs = args; return candidates; },
+    evaluateCandidateInquiries(items, ...args) {
+      calls.evaluate++; this.evaluationArgs = [items, ...args];
+      return items.map((item, index) => ({
+        ...item, compositeScore: 0.91 - index / 100, expectedEvidenceGain: 0.62,
+        epistemicUncertainty: 0.71, curiosityDrive: 0.21, verificationYield: 0.5,
+        goalAlignment: 0.83, taskContextAlignment: 0.76, circularityScore: 0.12,
+        circularityPenalty: 0, orthogonalOverlapPenalty: 0.04, superficialPenaltyScale: 0,
+        mdlEval: { policyId: "MDL_PARATAXIS", efe: 0.2, compressionRatioPct: 25, semanticFidelityPct: 94 },
+        sdr: { b: new Uint8Array(32).fill(255) },
+      }));
+    },
+    selectNextInquiry(...args) {
+      calls.select++; this.selectArgs = args;
+      const candidates = this.gatherCandidateInquiries({ unchanged: true });
+      const best = this.evaluateCandidateInquiries(candidates)[0];
+      const inquiry = Object.freeze({
+        seed: best.seed, rawSeed: best.seed, type: best.type,
+        compositeScore: best.compositeScore, expectedEvidenceGain: best.expectedEvidenceGain,
+        epistemicUncertainty: best.epistemicUncertainty, curiosityDrive: best.curiosityDrive,
+        verificationYield: best.verificationYield, goalAlignment: best.goalAlignment,
+        taskContextAlignment: best.taskContextAlignment, circularityScore: best.circularityScore,
+        circularityPenalty: best.circularityPenalty, orthogonalOverlapPenalty: best.orthogonalOverlapPenalty,
+        superficialPenaltyScale: best.superficialPenaltyScale, sdr: best.sdr,
+      });
+      provenance.set(inquiry, provenance.get(candidates[0]));
+      return { hasUsefulWork: true, inquiry, reason: "HIGH_EVIDENCE_INQUIRY_SELECTED", topScore: best.compositeScore };
+    },
+  };
+  let resolveOriginal;
+  const originalPromise = new Promise(resolve => { resolveOriginal = resolve; });
+  const chain = { formulateThoughtChain(...args) { calls.chain++; this.chainArgs = args; return originalPromise; } };
+  const capture = {
+    startedAt: performance.now(), sysLog: [], qaAssessments: [], qaSkippedSummaries: [],
+    cognitivePolicy: { hookAvailability: {} },
+  };
+  globalThis.window = {
+    Octopus: {
+      thoughtSelector: selector, thoughtChain: chain, curiosity: 0.21, boredom: 0.97,
+      dialogue: { activeSubject: "test subject" },
+      metaprocess: { goalManager: { goals: [{ id: "goal-1", desc: "test goal", drive: "user_task", priority: 0.9 }] } },
+      graph: { nodes: new Map([["one", {}]]) },
+    },
+    __liveCognitiveOutputTest: capture,
+  };
+  const installation = installLiveCognitiveSelectorObserver({ maxEvents, maxCandidatesPerBatch, maxRankedCandidates, maxSeedChars: 80 });
+  return {
+    selector, chain, calls, candidates, capture, installation, originalPromise, resolveOriginal,
+    restore() { if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow); else delete globalThis.window; },
+  };
+}
+
+test("trusted provenance, score decomposition and selection-to-chain lineage are captured", async () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    const args = { marker: "selection" };
+    const selection = env.selector.selectNextInquiry(args);
+    assert.equal(env.selector.selectArgs[0], args);
+    assert.equal(env.calls.select, 1);
+    assert.equal(env.calls.gather, 1);
+    assert.equal(env.calls.evaluate, 1);
+    const options = { marker: "chain-options" };
+    const returned = env.chain.formulateThoughtChain(selection.inquiry.seed, options);
+    assert.equal(returned, env.originalPromise);
+    assert.equal(env.chain.chainArgs[1], options);
+    assert.equal(env.calls.tools, 0);
+    env.resolveOriginal({
+      success: true, chainId: 42, verificationStatus: "INTERNAL_SUPPORT",
+      internalProgressScore: 0.77, mindChangedCount: 0,
+      toolsSelected: ["EPISTEMIC_GAP", "CAUSAL_LOGIC"],
+      conclusion: "internally supported, not independently verified",
+      nextThoughtSeed: "find independent evidence", elapsedMs: 42,
+    });
+    await env.originalPromise;
+    await Promise.resolve();
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.candidateBatches[0].candidates[0].candidateId, "trusted-0");
+    assert.equal(trace.candidateBatches[0].candidates[0].producer, "ACTIVE_GOAL");
+    assert.equal(trace.candidateBatches[0].candidates[0].source, "AUTONOMOUS");
+    assert.notEqual(trace.candidateBatches[0].candidates[0].source, "SPOOFED");
+    assert.equal(trace.evaluationBatches[0].rankedCandidates[0].taskContextAlignment, 0.76);
+    assert.equal(trace.selections[0].selected.candidateId, "trusted-0");
+    assert.equal(trace.selections[0].selected.taskId, "task-17");
+    assert.equal(trace.selections[0].selected.goalAlignment, 0.83);
+    assert.equal(trace.selections[0].selected.curiosityDrive, 0.21);
+    assert.equal(trace.selections[0].selected.verificationYield, 0.5);
+    assert.equal(trace.selections[0].linkedChainId, 42);
+    assert.equal(trace.thoughtChains[0].selectionId, trace.selections[0].selectionId);
+    assert.equal(trace.thoughtChains[0].selectedProducer, "ACTIVE_GOAL");
+    assert.equal(trace.thoughtChains[0].verificationStatus, "INTERNAL_SUPPORT");
+    assert.deepEqual(trace.thoughtChains[0].toolsSelected, ["EPISTEMIC_GAP", "CAUSAL_LOGIC"]);
+    assert.equal(trace.instrumentationErrors.length, 0);
+    assert.equal(JSON.stringify(trace).includes("255,255,255"), false);
+  } finally { env.restore(); }
+});
+
+test("capture limits are enforced and truncation is counted", () => {
+  const env = setup({ maxEvents: 1, maxCandidatesPerBatch: 2, maxRankedCandidates: 1, candidateCount: 4 });
+  try {
+    env.selector.gatherCandidateInquiries();
+    env.selector.gatherCandidateInquiries();
+    env.selector.evaluateCandidateInquiries(env.candidates);
+    env.selector.evaluateCandidateInquiries(env.candidates);
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.candidateBatches.length, 1);
+    assert.equal(trace.evaluationBatches.length, 1);
+    assert.equal(trace.droppedEvents.candidateBatches, 1);
+    assert.equal(trace.droppedEvents.evaluationBatches, 1);
+    assert.equal(trace.droppedCandidates.gathered, 4);
+    assert.equal(trace.droppedCandidates.evaluated, 6);
+    assert.equal(trace.candidateBatches[0].candidates.length, 2);
+    assert.equal(trace.evaluationBatches[0].rankedCandidates.length, 1);
+  } finally { env.restore(); }
+});
+
+test("wrappers preserve this, arguments, original results and do not call tools", async () => {
+  const env = setup();
+  try {
+    const marker = { exact: true };
+    const list = env.selector.gatherCandidateInquiries(marker);
+    assert.equal(list, env.candidates);
+    assert.equal(env.selector.gatherArgs[0], marker);
+    const context = Object.freeze({ semanticContext: true });
+    env.selector.evaluateCandidateInquiries(list, context);
+    assert.equal(env.selector.evaluationArgs[0], list);
+    assert.equal(env.selector.evaluationArgs[1], context);
+    const selected = env.selector.selectNextInquiry({ pass: 1 });
+    const promise = env.chain.formulateThoughtChain(selected.inquiry.seed, { preserve: true });
+    assert.equal(promise, env.originalPromise);
+    assert.equal(env.calls.gather, 2);
+    assert.equal(env.calls.evaluate, 2);
+    assert.equal(env.calls.select, 1);
+    assert.equal(env.calls.chain, 1);
+    assert.equal(env.calls.tools, 0);
+    env.resolveOriginal({ success: true, chainId: 1, toolsSelected: [] });
+    await env.originalPromise;
+    await Promise.resolve();
+    assert.equal(env.capture.cognitivePolicy.selectorTrace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+test("repeat installation is idempotent and missing hooks stay visible", () => {
+  const env = setup();
+  try {
+    const second = installLiveCognitiveSelectorObserver();
+    assert.equal(second.alreadyInstalled, true);
+    assert.equal(second.installed, true);
+    env.selector.gatherCandidateInquiries();
+    assert.equal(env.capture.cognitivePolicy.selectorTrace.candidateBatches.length, 1);
+  } finally { env.restore(); }
+});
