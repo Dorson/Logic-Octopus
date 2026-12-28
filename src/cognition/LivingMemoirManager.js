@@ -27,9 +27,15 @@ function hasAuthenticatedMemoirEvidence(entry) {
 function markMemoirEntryUnverified(entry) {
   if (!entry || typeof entry !== "object") return false;
   let changed = false;
+  const hadAuthenticatedEvidence = hasAuthenticatedMemoirEvidence(entry);
+  const previousStatus = entry.status || entry.legacyStatus;
 
   if (Number.isFinite(entry.confidence)) {
-    if (!Number.isFinite(entry.graphBelief)) {
+    // A verified causal revision's confidence is not a graph-belief value.
+    // Preserve it as legacy confidence when its claim text is later edited.
+    if (hadAuthenticatedEvidence || previousStatus === "THEORY_REVISED") {
+      entry.legacyConfidence ??= entry.confidence;
+    } else if (!Number.isFinite(entry.graphBelief)) {
       entry.graphBelief = normalizeGraphBelief(entry.confidence);
     }
     delete entry.confidence;
@@ -720,12 +726,17 @@ export class LivingMemoirManager {
         md += `*Awaiting developmental consolidation.*  \n\n`;
       } else {
         for (const entry of chapter.entries) {
-          const status = entry.epistemicStatus || entry.status || UNVERIFIED_MEMOIR_STATUS;
-          const statusBadge = ` [${status}]`;
           const evidenceValidated = hasAuthenticatedMemoirEvidence(entry) && Number.isFinite(entry.confidence);
+          const status = evidenceValidated
+            ? (entry.epistemicStatus || entry.status || "EVIDENCE_VALIDATED")
+            : UNVERIFIED_MEMOIR_STATUS;
+          const statusBadge = ` [${status}]`;
+          const graphBelief = normalizeGraphBelief(entry.graphBelief);
           const measurement = evidenceValidated
             ? `Evidence confidence: ${(entry.confidence * 100).toFixed(0)}%`
-            : `Graph belief: ${Math.round((normalizeGraphBelief(entry.graphBelief) ?? 0.5) * 100)}% (internal; not independently validated)`;
+            : graphBelief === null
+              ? "Internal association; graph belief not recorded; not independently validated"
+              : `Graph belief: ${Math.round(graphBelief * 100)}% (internal; not independently validated)`;
           md += `- **${entry.concept}**${statusBadge} (${measurement}, Rev ${entry.revision || 1}): ${entry.statement}\n`;
         }
         md += `\n`;
@@ -826,10 +837,16 @@ export class LivingMemoirManager {
         return `Chapter "${chapterKey}" not found. Available chapters: ${Object.keys(this.data.chapters).join(", ")}`;
       }
       return "### Chapter: " + ch.title + "\n" + ch.entries.map(entry => {
-        const status = entry.epistemicStatus || entry.status || UNVERIFIED_MEMOIR_STATUS;
-        const measurement = hasAuthenticatedMemoirEvidence(entry) && Number.isFinite(entry.confidence)
+        const evidenceValidated = hasAuthenticatedMemoirEvidence(entry) && Number.isFinite(entry.confidence);
+        const status = evidenceValidated
+          ? (entry.epistemicStatus || entry.status || "EVIDENCE_VALIDATED")
+          : UNVERIFIED_MEMOIR_STATUS;
+        const graphBelief = normalizeGraphBelief(entry.graphBelief);
+        const measurement = evidenceValidated
           ? "evidence confidence " + Math.round(entry.confidence * 100) + "%"
-          : "graph belief " + Math.round((normalizeGraphBelief(entry.graphBelief) ?? 0.5) * 100) + "% (internal)";
+          : graphBelief === null
+            ? "internal association; graph belief not recorded"
+            : "graph belief " + Math.round(graphBelief * 100) + "% (internal)";
         return "- [" + status + "] [" + entry.concept + "] (" + measurement + ") " + entry.statement;
       }).join("\n");
     }
