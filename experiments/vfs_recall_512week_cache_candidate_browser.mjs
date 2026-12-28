@@ -7,9 +7,9 @@ const TARGET_URL = process.env.PAGES_URL || "http://127.0.0.1:4173/";
 const SOURCE_SHA = process.env.VFS_RECALL_SOURCE_SHA || process.env.GITHUB_SHA || null;
 const PROFILE_DIR = process.env.VFS_RECALL_PROFILE_DIR || "/tmp/logic-octopus-vfs-recall-pressure";
 const OUTPUT_PATH = "artifacts/vfs-historical-recall-pressure/report.json";
-const TOTAL_WEEKLY_FILES = 512;
+const TOTAL_WEEKLY_FILES = 520;
 const CHUNKS_PER_FILE = 64;
-const CORPUS_SIZES = [16, 64, 128, 256, 512];
+const CORPUS_SIZES = [16, 64, 128, 256, 512, 520];
 const WARM_REPEATS = 3;
 const COMMON_QUERY = "A silver observatory measured the recurring comet and recorded orbital evidence.";
 
@@ -90,7 +90,7 @@ let output = {
   status: "FAIL",
   sourceSha: SOURCE_SHA,
   url: TARGET_URL,
-  profileType: "isolated persistent Chromium profile with synthetic weekly archives",
+  profileType: "isolated persistent Chromium profile with synthetic weekly archives including the 10-year cache-overflow boundary",
   totalWeeklyFiles: TOTAL_WEEKLY_FILES,
   chunksPerFile: CHUNKS_PER_FILE,
   corpusSizes: CORPUS_SIZES,
@@ -304,7 +304,7 @@ try {
     query: COMMON_QUERY,
   });
 
-  // Measure retained page-isolate heap after the final 512-week cohort is warm.
+  // Measure retained page-isolate heap after the final 520-week (10-year) cohort is warm.
   // Three forced-GC samples reduce noise from transient benchmark allocations.
   const heapAfterRecall = await captureRetainedJsHeap(heapCdpSession);
   await heapCdpSession.detach();
@@ -317,7 +317,7 @@ try {
   };
 
   // Verify instrumentation and cache pressure empirically, not by source-only
-  // assumptions: at 64 weekly files the 4,096-chunk cap is reached; larger
+  // assumptions: at 520 weekly files the 32,768-chunk cap is exceeded; larger
   // corpora should continue rereading and re-encoding uncached files on warm recall.
   for (const cohort of measured.cohorts) {
     assert.equal(cohort.cold.archiveReads, cohort.weeklyArchiveFileCount,

@@ -1,9 +1,9 @@
-name: Historical VFS recall 512-week cache candidate
+name: Historical VFS recall 10-year cache boundary
 
 on:
   push:
     branches:
-      - test/vfs-recall-512week-cache-candidate-20261226
+      - test/issue86-10year-recall-boundary-20261228
     paths:
       - "experiments/vfs_recall_512week_cache_candidate_browser.mjs"
       - "experiments/vfs_storage_diagnostics.test.mjs"
@@ -81,14 +81,14 @@ jobs:
         env:
           PAGES_URL: http://127.0.0.1:4173/
           VFS_RECALL_SOURCE_SHA: ${{ github.sha }}
-          VFS_RECALL_PROFILE_DIR: /tmp/logic-octopus-vfs-recall-512week-cache-candidate
+          VFS_RECALL_PROFILE_DIR: /tmp/logic-octopus-vfs-recall-10year-cache-boundary
         run: node experiments/vfs_recall_512week_cache_candidate_browser.mjs
 
       - name: Upload historical recall pressure report
         if: always()
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: vfs-recall-512week-cache-candidate-${{ github.sha }}
+          name: vfs-recall-10year-cache-boundary-${{ github.sha }}
           path: |
             artifacts/vfs-historical-recall-pressure/report.json
             /tmp/logic-octopus-vfs-recall-server.log
