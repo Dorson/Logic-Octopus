@@ -350,8 +350,6 @@ test("an authenticated exact-claim evidence receipt can be retained as validated
       evidenceValidated: false,
       revision: 1,
     });
-    manager.saveMemoir = async () => true;
-
     const changed = await manager.auditAgainstBeliefs(
       "heat", 0.1, "ASSUMPTION_VERIFIED", "claim-level validation", receipt,
     );
