@@ -295,3 +295,70 @@ test("manual memoir edits do not invent confidence and invalidate prior evidence
     assert.equal(created.evidenceValidated, false);
   });
 });
+
+
+test("chapter-specific memoir reads expose internal-only status and graph-belief label", async () => {
+  await withVfsStub(async () => {
+    const manager = new LivingMemoirManager({});
+    manager.data = createEmptyMemoirData();
+    manager.data.chapters.FOUNDATIONS.entries.push({
+      id: "entry-four",
+      concept: "four",
+      statement: "An internally generated semantic association.",
+      status: "UNVERIFIED_INTERNAL",
+      evidenceValidated: false,
+      confidence: null,
+      internalBelief: 1,
+      revision: 1,
+    });
+    const text = await manager.readMemoir("FOUNDATIONS");
+    assert.match(text, /UNVERIFIED_INTERNAL/);
+    assert.match(text, /internal graph belief 100%/);
+    assert.match(text, /not independently validated/);
+  });
+});
+
+test("an authenticated exact-claim evidence receipt can be retained as validated provenance", async () => {
+  await withVfsStub(async () => {
+    const node = createNode({ id: "node-heat", lbl: "heat", blf: 0.92 });
+    const receipt = {
+      validated: true,
+      status: "VERIFIED",
+      validatedClaimIds: ["claim-heat"],
+      evidenceGain: 0.61,
+      confidence: 0.93,
+    };
+    const manager = new LivingMemoirManager({
+      graph: { nodes: new Map([[node.id, node]]) },
+      epistemicEvidenceLedger: {
+        isValidationRecord: record => record === receipt,
+      },
+    });
+    manager.data = createEmptyMemoirData();
+    manager.data.chapters.WORLD_MODELS.entries.push({
+      id: "entry-heat",
+      claimId: "claim-heat",
+      concept: "heat",
+      statement: "A claim with a matching evidence receipt.",
+      confidence: null,
+      internalBelief: 0.6,
+      status: "UNVERIFIED_INTERNAL",
+      evidenceValidated: false,
+      revision: 1,
+    });
+    manager.saveMemoir = async () => true;
+
+    const changed = await manager.auditAgainstBeliefs(
+      "heat", 0.1, "ASSUMPTION_VERIFIED", "claim-level validation", receipt,
+    );
+    assert.equal(changed, true);
+    const entry = manager.data.chapters.WORLD_MODELS.entries[0];
+    assert.equal(entry.status, "VERIFIED");
+    assert.equal(entry.evidenceValidated, true);
+    assert.equal(entry.confidence, 0.93);
+    assert.equal(entry.evidenceProvenance.source, "EpistemicEvidenceLedger");
+    assert.equal(entry.evidenceProvenance.validatedClaimId, "claim-heat");
+    assert.equal(entry.evidenceProvenance.status, "VERIFIED");
+    assert.equal(entry.evidenceProvenance.evidenceGain, 0.61);
+  });
+});
