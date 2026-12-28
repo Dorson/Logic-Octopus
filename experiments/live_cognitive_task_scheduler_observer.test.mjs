@@ -1,0 +1,192 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
+
+function setup({ maxEvents = 20 } = {}) {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const calls = { meta: 0, policy: 0, currentGoal: 0, execute: 0, complete: 0 };
+  const goal = {
+    id: "goal-current", desc: "Complete the calibration task", priority: 0.8,
+    suspended: false, attempts: 1, drive: "user_task", isExplicitUserTask: true,
+  };
+  const goals = [
+    goal,
+    { id: "goal-blocked", desc: "Blocked child", priority: 0.4, suspended: false, dependsOn: "goal-current" },
+    { id: "goal-suspended", desc: "Suspended", priority: 0.2, suspended: true },
+  ];
+  const goalManager = {
+    goals,
+    getCurrentGoal(...args) {
+      calls.currentGoal++;
+      this.currentGoalArgs = args;
+      return goal;
+    },
+  };
+  const state = {
+    curiosity: 0.2, boredom: 0.8, energy: 0.6, stress: 0.4,
+    coherence: 0.7, entropy: 0.3, preservation: 0.5,
+  };
+  const tasks = [
+    { type: "GOAL_EXECUTION", score: 4.34, action() { calls.execute++; } },
+    { type: "LEARN_SYNTAX", score: 2.6, action() { calls.execute++; } },
+    { type: "EXPLORE_AUTONOMIC", score: 1.18, action() { calls.execute++; } },
+  ];
+  const qValues = [0.2, 0.7, 0.4];
+  const probabilities = [0.2, 0.5, 0.3];
+  const rl = {
+    baseTemperature: 0.4,
+    _probs: new Float32Array(3),
+    lastEntropy: 0,
+    evaluatePolicy(inputState, inputTasks, ...args) {
+      calls.policy++;
+      this.policyThis = this;
+      this.policyArgs = [inputState, inputTasks, ...args];
+      inputTasks.forEach((task, index) => {
+        task.learnedScore = task.score * 0.4 + qValues[index] * 0.6;
+        this._probs[index] = probabilities[index];
+      });
+      this.lastEntropy = probabilities.reduce((sum, p) => sum - p * Math.log(p), 0);
+      return "EXPLORE_AUTONOMIC";
+    },
+  };
+  const cognition = {
+    rl,
+    metrics: {
+      taskPerformance: new Map([
+        ["LEARN_SYNTAX", { avgROI: 3.5, count: 4 }],
+      ]),
+    },
+    _isExecutingTask: false,
+    _lastTaskExecutionTime: -100000,
+    _executeCognitiveTask(task, ...args) { calls.execute++; this.executeArgs = [task, ...args]; return "scheduled"; },
+    _completeCognitiveTask(record) { calls.complete++; this.completedRecord = record; this.roi = 2.75; return "completed"; },
+    metaReasoning(...args) {
+      calls.meta++;
+      this.metaArgs = args;
+      this.agent.goalManager.getCurrentGoal({ from: "goal-score" });
+      return this.rl.evaluatePolicy(state, tasks, { from: "test-cycle" });
+    },
+    agent: null,
+  };
+  const agent = {
+    cognition,
+    goalManager,
+    metaprocess: { goalManager },
+    curiosity: state.curiosity,
+    boredom: state.boredom,
+    energy: state.energy,
+    stress: state.stress,
+    coherence: state.coherence,
+    entropy: state.entropy,
+    preservation: state.preservation,
+    graph: { nodes: new Map([["a", {}], ["b", {}]]) },
+  };
+  cognition.agent = agent;
+  const capture = {
+    startedAt: performance.now(),
+    cognitivePolicy: { policyEvaluations: [], selectedTasks: [], currentGoalSelections: [] },
+  };
+  globalThis.window = { Octopus: agent, __liveCognitiveOutputTest: capture };
+  const installation = installLiveCognitiveTaskSchedulerObserver({ maxEvents });
+  return {
+    agent, cognition, rl, goalManager, capture, calls, state, tasks, installation,
+    restore() {
+      if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
+      else delete globalThis.window;
+    },
+  };
+}
+
+test("attributes raw heuristic components, performance multiplier, actor Q and Boltzmann sampling", () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    const marker = { exact: true };
+    const selected = env.cognition.metaReasoning(marker);
+    assert.equal(selected, "EXPLORE_AUTONOMIC");
+    assert.equal(env.calls.meta, 1);
+    assert.equal(env.calls.policy, 1);
+    assert.equal(env.calls.currentGoal, 1);
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.decisions.length, 1);
+    const decision = trace.decisions[0];
+    assert.equal(decision.selectedType, "EXPLORE_AUTONOMIC");
+    assert.equal(decision.selectionMechanism, "BOLTZMANN_SOFTMAX_SAMPLE");
+    assert.equal(decision.temperature.dynamicTau, 0.544);
+    assert.equal(decision.temperature.boredomContributionBeforeStressAndClamp, 0.16);
+    assert.equal(decision.goalState.totalStoredGoalCount, 3);
+    assert.equal(decision.goalState.readyGoalCount, 1);
+    assert.equal(decision.goalState.suspendedGoalCount, 1);
+    assert.equal(decision.goalState.dependencyBlockedGoalCount, 1);
+    assert.equal(decision.goalExecutionCurrentGoal.id, "goal-current");
+    const goalTask = decision.candidates.find(item => item.type === "GOAL_EXECUTION");
+    const syntaxTask = decision.candidates.find(item => item.type === "LEARN_SYNTAX");
+    const exploreTask = decision.candidates.find(item => item.type === "EXPLORE_AUTONOMIC");
+    assert.equal(goalTask.formulaModelled, true);
+    assert.equal(goalTask.reconstructionResidual, 0);
+    assert.equal(goalTask.heuristicComponents.goalPriority, 2);
+    assert.equal(syntaxTask.performanceMultiplier, 2);
+    assert.equal(syntaxTask.heuristicComponents.boredomDrive, 1.2);
+    assert.equal(syntaxTask.reconstructionResidual, 0);
+    assert.equal(syntaxTask.actorQContributionDerived, 0.7);
+    assert.equal(exploreTask.heuristicComponents.boredomDrive, 0.96);
+    assert.equal(exploreTask.reconstructionResidual, 0);
+    assert.equal(exploreTask.actionProbability, 0.3);
+    assert.equal(decision.selectedProbability, 0.3);
+    assert.equal(decision.selectedRanks.sampledProbability, 2);
+    assert.equal(decision.probabilityMassComplete, true);
+    assert.equal(trace.metaCycles[0].decisionMade, true);
+    assert.equal(trace.metaCycles[0].skipReason, null);
+    assert.equal(trace.instrumentationErrors.length, 0);
+    assert.equal(env.calls.execute, 0);
+  } finally { env.restore(); }
+});
+
+test("records in-flight and cooldown scheduler gates without invoking policy", () => {
+  const env = setup();
+  try {
+    env.cognition._isExecutingTask = true;
+    env.cognition.metaReasoning();
+    env.cognition._isExecutingTask = false;
+    env.cognition._lastTaskExecutionTime = performance.now();
+    env.cognition.metaReasoning();
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(env.calls.policy, 0);
+    assert.equal(trace.gateSkipCounts.IN_FLIGHT_TASK, 1);
+    assert.equal(trace.gateSkipCounts.EXECUTION_COOLDOWN, 1);
+    assert.equal(trace.metaCycles[0].skipReason, "IN_FLIGHT_TASK");
+    assert.equal(trace.metaCycles[1].skipReason, "EXECUTION_COOLDOWN");
+  } finally { env.restore(); }
+});
+
+test("wrapper preserves receiver, arguments and exact results; goal getter is not called extra", () => {
+  const env = setup();
+  try {
+    const args = { identity: "sentinel" };
+    const returned = env.cognition.metaReasoning(args);
+    assert.equal(returned, "EXPLORE_AUTONOMIC");
+    assert.equal(env.cognition.metaArgs[0], args);
+    assert.equal(env.rl.policyThis, env.rl);
+    assert.equal(env.rl.policyArgs[0], env.state);
+    assert.equal(env.rl.policyArgs[1], env.tasks);
+    assert.equal(env.rl.policyArgs[2].from, "test-cycle");
+    assert.equal(env.calls.currentGoal, 1);
+    assert.equal(env.calls.policy, 1);
+  } finally { env.restore(); }
+});
+
+test("decision and cycle buffers remain bounded and report every dropped record", () => {
+  const env = setup({ maxEvents: 1 });
+  try {
+    env.cognition.metaReasoning();
+    env.cognition.metaReasoning();
+    env.cognition.metaReasoning();
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.decisions.length, 1);
+    assert.equal(trace.metaCycles.length, 1);
+    assert.equal(trace.droppedEvents.decisions, 2);
+    assert.equal(trace.droppedEvents.metaCycles, 2);
+    assert.equal(trace.totalPolicyDecisions, 3);
+    assert.equal(trace.totalMetaCycles, 3);
+  } finally { env.restore(); }
+});
