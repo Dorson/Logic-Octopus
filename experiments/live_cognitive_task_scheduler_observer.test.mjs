@@ -28,11 +28,17 @@ function setup({ maxEvents = 20 } = {}) {
   };
   const tasks = [
     { type: "GOAL_EXECUTION", score: 4.34, action() { calls.taskAction++; } },
-    { type: "LEARN_SYNTAX", score: 2.0, action() { calls.execute++; } },
-    { type: "EXPLORE_AUTONOMIC", score: 1.18, action() { calls.execute++; } },
+    { type: "SLEEP", score: 0.8, action() { calls.taskAction++; } },
+    { type: "MEDITATE", score: 0.1, action() { calls.taskAction++; } },
+    { type: "LEARN_SYNTAX", score: 2.0, action() { calls.taskAction++; } },
+    { type: "EXPLORE_AUTONOMIC", score: 1.18, action() { calls.taskAction++; } },
+    { type: "WEAVE", score: 0.1, action() { calls.taskAction++; } },
+    { type: "REASON_PONDER", score: 0.32, action() { calls.taskAction++; } },
+    { type: "ACTIVE_INFERENCE", score: 0.7, action() { calls.taskAction++; } },
+    { type: "OCTET_PATH_SPHERE", score: 0.86, action() { calls.taskAction++; } },
   ];
-  const qValues = [0.2, 0.7, 0.4];
-  const probabilities = [0.2, 0.5, 0.3];
+  const qValues = [0.2, 0.1, 0.15, 0.7, 0.4, 0.05, 0.3, 0.2, 0.1];
+  const probabilities = [0.1, 0.12, 0.08, 0.2, 0.15, 0.05, 0.1, 0.1, 0.1];
   const rl = {
     baseTemperature: 0.4,
     _probs: new Float32Array(3),
@@ -100,7 +106,12 @@ function setup({ maxEvents = 20 } = {}) {
   };
 }
 
-test("attributes raw heuristic components, performance multiplier, actor Q and Boltzmann sampling", () => {
+const close = (actual, expected) => assert.ok(
+  Number.isFinite(actual) && Math.abs(actual - expected) < 1e-8,
+  "expected " + actual + " to be within tolerance of " + expected,
+);
+
+test("attributes all nine raw heuristic formulas, performance multiplier, actor Q and Boltzmann sampling", () => {
   const env = setup();
   try {
     assert.equal(env.installation.installed, true);
@@ -129,13 +140,25 @@ test("attributes raw heuristic components, performance multiplier, actor Q and B
     assert.equal(goalTask.reconstructionResidual, 0);
     assert.equal(goalTask.heuristicComponents.goalPriority, 2);
     assert.equal(syntaxTask.performanceMultiplier, 2);
-    assert.equal(syntaxTask.heuristicComponents.boredomDrive, 1.2);
-    assert.equal(syntaxTask.reconstructionResidual, 0);
-    assert.equal(syntaxTask.actorQContributionDerived, 0.7);
-    assert.equal(exploreTask.heuristicComponents.boredomDrive, 0.96);
-    assert.equal(exploreTask.reconstructionResidual, 0);
-    assert.equal(exploreTask.actionProbability, 0.3);
-    assert.equal(decision.selectedProbability, 0.3);
+    close(syntaxTask.heuristicComponents.boredomDrive, 1.2);
+    close(syntaxTask.reconstructionResidual, 0);
+    close(syntaxTask.actorQContributionDerived, 0.7);
+    close(exploreTask.heuristicComponents.boredomDrive, 0.96);
+    close(exploreTask.reconstructionResidual, 0);
+    close(exploreTask.actionProbability, 0.15);
+    close(decision.selectedProbability, 0.15);
+    assert.equal(decision.candidates.length, 9);
+    for (const candidate of decision.candidates) {
+      assert.equal(candidate.formulaModelled, true, candidate.type + " formula should be modelled");
+      close(candidate.reconstructionResidual, 0);
+    }
+    const byType = Object.fromEntries(decision.candidates.map(item => [item.type, item]));
+    close(byType.SLEEP.reconstructedHeuristicScore, 0.8);
+    close(byType.MEDITATE.reconstructedHeuristicScore, 0.1);
+    close(byType.WEAVE.reconstructedHeuristicScore, 0.1);
+    close(byType.REASON_PONDER.reconstructedHeuristicScore, 0.32);
+    close(byType.ACTIVE_INFERENCE.reconstructedHeuristicScore, 0.7);
+    close(byType.OCTET_PATH_SPHERE.reconstructedHeuristicScore, 0.86);
     assert.equal(decision.selectedRanks.sampledProbability, 2);
     assert.equal(decision.probabilityMassComplete, true);
     assert.equal(trace.metaCycles[0].decisionMade, true);
@@ -198,7 +221,7 @@ test("decision and cycle buffers remain bounded and report every dropped record"
 test("task dispatch and completion telemetry preserve method results and do not execute task actions", () => {
   const env = setup();
   try {
-    const task = env.tasks[2];
+    const task = env.tasks.find(item => item.type === "EXPLORE_AUTONOMIC");
     const marker = { schedulerDispatch: true };
     const dispatched = env.cognition._executeCognitiveTask(task, marker);
     assert.equal(dispatched, "scheduled");
