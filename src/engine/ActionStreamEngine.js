@@ -226,18 +226,6 @@ export class ActionStreamEngine {
       };
     }
 
-    // File reading / inspection
-    const readMatch = lower.match(/(?:read|examine|inspect|view|check content of|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/);
-    if (readMatch && ToolForge.registry.has("fs_read")) {
-      const targetPath = this._sanitizePath(readMatch[1]);
-      return {
-        tool: "fs_read",
-        args: targetPath,
-        confidence: 0.95,
-        rationale: `Grounded file read directive for ${targetPath}`
-      };
-    }
-
     // File listing / directory navigation
     const listMatch = lower.match(/(?:list|catalog|explore directory|show files|find files in)(?:\s+(?:the\s+)?(?:directory|folder|dir))?\s*([/\w.-]*)/);
     if (listMatch && ToolForge.registry.has("fs_list")) {
@@ -248,6 +236,18 @@ export class ActionStreamEngine {
         args: targetDir,
         confidence: 0.95,
         rationale: `Grounded directory list directive for ${targetDir}`
+      };
+    }
+
+    // File reading / inspection
+    const readMatch = lower.match(/(?:read|examine|inspect|view|check content of|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/);
+    if (readMatch && ToolForge.registry.has("fs_read")) {
+      const targetPath = this._sanitizePath(readMatch[1]);
+      return {
+        tool: "fs_read",
+        args: targetPath,
+        confidence: 0.95,
+        rationale: `Grounded file read directive for ${targetPath}`
       };
     }
 
