@@ -199,8 +199,6 @@ test("ASSUMPTION_VERIFIED without an authenticated evidence receipt cannot promo
       evidenceValidated: false,
       revision: 1,
     });
-    manager.saveMemoir = async () => true;
-
     const changed = await manager.auditAgainstBeliefs(
       "heat",
       0.99,
@@ -319,7 +317,7 @@ test("chapter-specific memoir reads expose internal-only status and graph-belief
 });
 
 test("an authenticated exact-claim evidence receipt can be retained as validated provenance", async () => {
-  await withVfsStub(async () => {
+  await withVfsStub(async savedFiles => {
     const node = createNode({ id: "node-heat", lbl: "heat", blf: 0.92 });
     const receipt = {
       validated: true,
@@ -360,5 +358,9 @@ test("an authenticated exact-claim evidence receipt can be retained as validated
     assert.equal(entry.evidenceProvenance.validatedClaimId, "claim-heat");
     assert.equal(entry.evidenceProvenance.status, "VERIFIED");
     assert.equal(entry.evidenceProvenance.evidenceGain, 0.61);
+    const persisted = JSON.parse(savedFiles.get(LivingMemoirManager.VFS_JSON_PATH));
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].status, "VERIFIED");
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].evidenceValidated, true);
+    assert.match(savedFiles.get(LivingMemoirManager.VFS_MD_PATH), /Evidence validated; no numeric confidence supplied/);
   });
 });
