@@ -17,6 +17,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
@@ -610,6 +611,10 @@ try {
     installLiveCognitiveSelectorObserver,
     { maxEvents: 500, maxCandidatesPerBatch: 96, maxRankedCandidates: 64, maxSeedChars: 180 },
   );
+  const schedulerObserverInstall = await page.evaluate(
+    installLiveCognitiveTaskSchedulerObserver,
+    { maxEvents: 1500, maxTasksPerDecision: 16, maxGoalsPerDecision: 16 },
+  );
 
   async function snapshot(label, t) {
     return page.evaluate(({ label, t }) => {
@@ -805,6 +810,7 @@ try {
 
   const capture = await page.evaluate(() => window.__liveCognitiveOutputTest);
   const selectorTrace = capture.cognitivePolicy?.selectorTrace || null;
+  const schedulerTrace = capture.cognitivePolicy?.schedulerTrace || null;
   const qaByThoughtChain = new Map();
   for (const event of [...capture.qaAssessments, ...capture.qaSkippedSummaries]) {
     if (!Number.isSafeInteger(event.thoughtChainId)) continue;
@@ -1029,6 +1035,64 @@ try {
       instrumentationErrorCount: (trace.instrumentationErrors || []).length,
     };
   })();
+  const schedulerTraceSummary = (() => {
+    const trace = schedulerTrace || {};
+    const decisions = trace.decisions || [];
+    const cycles = trace.metaCycles || [];
+    const taskRuns = trace.taskRuns || [];
+    const taskCompletions = trace.taskCompletions || [];
+    const selectedTaskCounts = decisions.reduce((counts, event) => {
+      const key = event.selectedType || "UNKNOWN";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {});
+    const modelledRows = decisions.flatMap(event => event.candidates || [])
+      .filter(row => row.formulaModelled === true && Number.isFinite(row.reconstructionResidual));
+    const mismatches = modelledRows.filter(row => Math.abs(row.reconstructionResidual) > 0.03);
+    const probabilitiesComplete = decisions.filter(event => event.probabilityMassComplete === true).length;
+    const goalStates = decisions.map(event => event.goalState || {});
+    const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
+    const droppedEventCount = Object.values(trace.droppedEvents || {})
+      .reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
+    return {
+      installed: trace.installed === true,
+      hookAvailability: trace.hookAvailability || {},
+      decisionCount: trace.totalPolicyDecisions || decisions.length,
+      capturedDecisionCount: decisions.length,
+      metaCycleCount: trace.totalMetaCycles || cycles.length,
+      capturedMetaCycleCount: cycles.length,
+      selectedTaskCounts,
+      meanCuriosityAtDecision: mean(decisions.map(event => event.state?.curiosity).filter(Number.isFinite)),
+      meanBoredomAtDecision: mean(decisions.map(event => event.state?.boredom).filter(Number.isFinite)),
+      meanDynamicTau: mean(decisions.map(event => event.temperature?.dynamicTau).filter(Number.isFinite)),
+      meanDirectBoredomTemperatureContribution: mean(decisions.map(event =>
+        event.temperature?.boredomContributionBeforeStressAndClamp
+      ).filter(Number.isFinite)),
+      meanSelectedActionProbability: mean(decisions.map(event => event.selectedProbability).filter(Number.isFinite)),
+      meanReadyGoalCount: mean(goalStates.map(item => item.readyGoalCount).filter(Number.isFinite)),
+      noStoredGoalDecisionCount: goalStates.filter(item => item.totalStoredGoalCount === 0).length,
+      noReadyGoalDecisionCount: goalStates.filter(item => item.readyGoalCount === 0).length,
+      suspendedGoalDecisionCount: goalStates.filter(item => item.suspendedGoalCount > 0).length,
+      dependencyBlockedGoalDecisionCount: goalStates.filter(item => item.dependencyBlockedGoalCount > 0).length,
+      gateSkipCounts,
+      taskRunCount: trace.totalTaskRuns || taskRuns.length,
+      taskCompletionCount: trace.totalTaskCompletions || taskCompletions.length,
+      taskRunTypeCounts: taskRuns.reduce((counts, event) => {
+        counts[event.type || "UNKNOWN"] = (counts[event.type || "UNKNOWN"] || 0) + 1;
+        return counts;
+      }, {}),
+      formulaModelledCandidateCount: modelledRows.length,
+      formulaReconstructionMismatchCount: mismatches.length,
+      maxAbsoluteFormulaReconstructionResidual: modelledRows.length
+        ? Number(Math.max(...modelledRows.map(row => Math.abs(row.reconstructionResidual))).toFixed(5))
+        : null,
+      probabilityMassCompleteDecisionCount: probabilitiesComplete,
+      probabilityMassCompleteRate: decisions.length ? Number((probabilitiesComplete / decisions.length).toFixed(4)) : null,
+      droppedEvents: trace.droppedEvents || {},
+      droppedEventCount,
+      instrumentationErrorCount: (trace.instrumentationErrors || []).length,
+    };
+  })();
   const reflectionGateEvents = reflectionPreinjectionEvents.filter(
     event => typeof event.admitted === "boolean"
   );
@@ -1087,6 +1151,24 @@ try {
       Object.values(selectorTraceSummary.droppedEvents).every(value => value === 0) &&
       Object.values(selectorTraceSummary.droppedCandidates).every(value => value === 0) &&
       selectorTraceSummary.instrumentationErrorCount === 0,
+    taskSchedulerObserverHooksAvailable:
+      schedulerObserverInstall.installed === true &&
+      schedulerTraceSummary.installed === true &&
+      schedulerTraceSummary.hookAvailability.metaReasoning === true &&
+      schedulerTraceSummary.hookAvailability.evaluatePolicy === true &&
+      schedulerTraceSummary.hookAvailability.currentGoal === true &&
+      schedulerTraceSummary.hookAvailability.executeCognitiveTask === true &&
+      schedulerTraceSummary.hookAvailability.actorProbabilities === true,
+    taskSchedulerDecisionAttributionCaptured:
+      schedulerTraceSummary.decisionCount > 0 &&
+      schedulerTraceSummary.capturedDecisionCount > 0 &&
+      schedulerTraceSummary.probabilityMassCompleteRate === 1,
+    taskSchedulerHeuristicReconstructionConsistent:
+      schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
+      schedulerTraceSummary.formulaReconstructionMismatchCount === 0,
+    taskSchedulerObserverBoundedAndSideEffectFree:
+      schedulerTraceSummary.droppedEventCount === 0 &&
+      schedulerTraceSummary.instrumentationErrorCount === 0,
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
@@ -1201,6 +1283,9 @@ try {
       selectorObserverInstall,
       selectorTraceSummary,
       selectorTrace,
+      schedulerObserverInstall,
+      schedulerTraceSummary,
+      schedulerTrace,
       reflectionPreinjection: reflectionPreinjectionSummary,
       verifyPendingCount: pendingVerification.length,
       internalSupportCount: supportEvents.length,
@@ -1231,7 +1316,15 @@ try {
       Number.isSafeInteger(capture.cognitivePolicy?.droppedEvents) &&
       capture.cognitivePolicy.droppedEvents === 0 &&
       selectorObserverInstall.installed === true &&
-      selectorTraceSummary.installed === true,
+      selectorTraceSummary.installed === true &&
+      schedulerObserverInstall.installed === true &&
+      schedulerTraceSummary.installed === true &&
+      schedulerTraceSummary.decisionCount > 0 &&
+      schedulerTraceSummary.probabilityMassCompleteRate === 1 &&
+      schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
+      schedulerTraceSummary.formulaReconstructionMismatchCount === 0 &&
+      schedulerTraceSummary.droppedEventCount === 0 &&
+      schedulerTraceSummary.instrumentationErrorCount === 0,
   };
 
   ensureDirectory(OUT_PATH);
@@ -1245,6 +1338,10 @@ try {
     thoughtChainCount: report.telemetry.thoughtChainCount,
     qaAssessmentCount: report.telemetry.qaAssessmentCount,
     qaSkippedSummaryCount: report.telemetry.qaSkippedSummaryCount,
+    schedulerDecisionCount: report.telemetry.schedulerTraceSummary.decisionCount,
+    schedulerTaskCounts: report.telemetry.schedulerTraceSummary.selectedTaskCounts,
+    schedulerMeanBoredom: report.telemetry.schedulerTraceSummary.meanBoredomAtDecision,
+    schedulerMeanDynamicTau: report.telemetry.schedulerTraceSummary.meanDynamicTau,
     dialogueEventCount: report.telemetry.dialogueEventCount,
     pageErrors: pageErrors.length,
     consoleErrors: consoleErrors.length,
