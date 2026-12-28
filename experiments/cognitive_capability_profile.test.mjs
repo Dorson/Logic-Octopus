@@ -712,7 +712,7 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*issue105-selector-aa-01/);
   assert.match(workflow, /Collect two additional exact-SHA selector baseline profiles sequentially/);
-  assert.match(workflow, /run experiments\/run_selector_baseline_profiles\.mjs/);
+  assert.match(workflow, /run: node experiments\/run_selector_baseline_profiles\.mjs/);
   assert.match(workflow, /COGNITIVE_DEPENDENCY_LOCK_SHA256:\s*\$\{\{\s*steps\.repository-lock\.outputs\.sha256\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
