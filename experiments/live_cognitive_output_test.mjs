@@ -18,6 +18,12 @@ import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
 import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
+import {
+  installAutonomousOutputEvidenceObserver,
+  readVfsMetadataSnapshot,
+  readVfsContentPreviews,
+  compareVfsMetadataSnapshots,
+} from "./autonomous_output_evidence_observer.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
@@ -615,6 +621,11 @@ try {
     installLiveCognitiveTaskSchedulerObserver,
     { maxEvents: 1500, maxTasksPerDecision: 16, maxGoalsPerDecision: 16 },
   );
+  const autonomousOutputObserverInstall = await page.evaluate(
+    installAutonomousOutputEvidenceObserver,
+    { maxEvents: 1500 },
+  );
+  const vfsBeforeDialogue = await readVfsMetadataSnapshot(page);
 
   async function snapshot(label, t) {
     return page.evaluate(({ label, t }) => {
@@ -738,6 +749,14 @@ try {
     if (!received) break;
   }
 
+  const vfsAfterDialogue = await readVfsMetadataSnapshot(page);
+  const vfsDialogueDelta = compareVfsMetadataSnapshots(vfsBeforeDialogue, vfsAfterDialogue);
+  const vfsDialogueChangedPaths = [
+    ...(vfsDialogueDelta.added || []).map(item => item.path),
+    ...(vfsDialogueDelta.changed || []).map(item => item.after?.path),
+  ].filter(Boolean);
+  const vfsDialoguePreviews = await readVfsContentPreviews(page, vfsDialogueChangedPaths);
+
   const observationStartedAt = performance.now();
   const sampleIntervalMs = 5_000;
   while (performance.now() - observationStartedAt < OBSERVE_MS) {
@@ -747,6 +766,38 @@ try {
       Math.max(0, Date.now() - harnessStartedAt),
     ));
   }
+
+  const vfsAfterObservation = await readVfsMetadataSnapshot(page);
+  const vfsAutonomousDelta = compareVfsMetadataSnapshots(vfsAfterDialogue, vfsAfterObservation);
+  const vfsAutonomousChangedPaths = [
+    ...(vfsAutonomousDelta.added || []).map(item => item.path),
+    ...(vfsAutonomousDelta.changed || []).map(item => item.after?.path),
+  ].filter(Boolean);
+  const vfsAutonomousPreviews = await readVfsContentPreviews(page, vfsAutonomousChangedPaths);
+  const swarmFinalState = await page.evaluate(() => {
+    const swarm = window.Octopus?.swarm;
+    const peers = swarm?.peers instanceof Map ? [...swarm.peers.entries()] : [];
+    const connections = swarm?.conns instanceof Map ? [...swarm.conns.entries()] : [];
+    let hasActivePeers = null;
+    try {
+      hasActivePeers = typeof swarm?.hasActivePeers === "function" ? swarm.hasActivePeers() : null;
+    } catch {}
+    return {
+      available: Boolean(swarm),
+      peerMapSize: peers.length,
+      peerIds: peers.slice(0, 12).map(([id]) => String(id).slice(0, 48)),
+      connectionCount: connections.length,
+      openConnectionCount: connections.filter(([, connection]) => connection?.open === true).length,
+      hasActivePeers,
+      transport: swarm?.transport ?? null,
+      broadcastChannelPresent: Boolean(swarm?.bc),
+    };
+  });
+  await page.evaluate(finalState => {
+    if (window.__liveCognitiveOutputTest?.swarm) {
+      window.__liveCognitiveOutputTest.swarm.finalState = finalState;
+    }
+  }, swarmFinalState);
 
   const finalState = await page.evaluate(() => {
     const agent = window.Octopus;
@@ -1169,6 +1220,24 @@ try {
     taskSchedulerObserverBoundedAndSideEffectFree:
       schedulerTraceSummary.droppedEventCount === 0 &&
       schedulerTraceSummary.instrumentationErrorCount === 0,
+    autonomousOutputObserverHooksAvailable:
+      autonomousOutputObserverInstall.installed === true &&
+      capture.swarm.hookAvailability.uiGossip === true &&
+      capture.swarm.hookAvailability.swarmSend === true &&
+      capture.swarm.hookAvailability.swarmSendTo === true &&
+      capture.swarm.hookAvailability.swarmHandle === true &&
+      capture.vfs.hookAvailability.put === true &&
+      capture.vfs.hookAvailability.delete === true &&
+      capture.vfs.hookAvailability.clear === true,
+    autonomousOutputVfsSnapshotsAvailable:
+      vfsBeforeDialogue.status === "AVAILABLE" &&
+      vfsAfterDialogue.status === "AVAILABLE" &&
+      vfsAfterObservation.status === "AVAILABLE",
+    autonomousOutputEvidenceBoundedAndErrorFree:
+      capture.swarm.droppedEvents === 0 &&
+      capture.vfs.droppedEvents === 0 &&
+      capture.swarm.instrumentationErrors.length === 0 &&
+      capture.vfs.instrumentationErrors.length === 0,
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
@@ -1298,6 +1367,34 @@ try {
       overflow: capture.overflow,
       initialActionCounters: capture.initialActionCounters,
       initialGraphNodeCount: capture.initialGraphNodeCount,
+      autonomousOutputEvidence: {
+        observerInstall: autonomousOutputObserverInstall,
+        vfs: {
+          captureMethod: "read-only snapshots of the existing LogicOctopusVFS IndexedDB files store plus bounded IDBObjectStore put/delete/clear interception; no VFS writes are issued and content previews are limited to new/changed internal paths",
+          beforeDialogue: vfsBeforeDialogue,
+          afterDialogue: vfsAfterDialogue,
+          afterAutonomousObservation: vfsAfterObservation,
+          dialogueDelta: vfsDialogueDelta,
+          autonomousObservationDelta: vfsAutonomousDelta,
+          dialogueChangedContentPreviews: vfsDialoguePreviews,
+          autonomousChangedContentPreviews: vfsAutonomousPreviews,
+          mutationEventCount: capture.vfs.mutationEvents.length,
+          mutationEvents: capture.vfs.mutationEvents,
+          droppedEvents: capture.vfs.droppedEvents,
+          instrumentationErrors: capture.vfs.instrumentationErrors,
+          hookAvailability: capture.vfs.hookAvailability,
+        },
+        swarm: {
+          initialState: capture.swarm.initialState,
+          finalState: capture.swarm.finalState,
+          eventCount: capture.swarm.events.length,
+          events: capture.swarm.events,
+          droppedEvents: capture.swarm.droppedEvents,
+          instrumentationErrors: capture.swarm.instrumentationErrors,
+          hookAvailability: capture.swarm.hookAvailability,
+          interpretationPolicy: "A local UI gossip row is classified only alongside the matching _send/_sendTo attempt or _handle receive path. Peer-map size, open PeerJS connections, and BroadcastChannel presence remain distinct fields.",
+        },
+      },
     },
     browser: {
       pageErrors,
@@ -1313,6 +1410,14 @@ try {
       qualityPassCount === Object.keys(qualityChecks).length &&
       capture.overflow &&
       Object.values(capture.overflow).every(count => count === 0) &&
+      autonomousOutputObserverInstall.installed === true &&
+      vfsBeforeDialogue.status === "AVAILABLE" &&
+      vfsAfterDialogue.status === "AVAILABLE" &&
+      vfsAfterObservation.status === "AVAILABLE" &&
+      capture.swarm.droppedEvents === 0 &&
+      capture.vfs.droppedEvents === 0 &&
+      capture.swarm.instrumentationErrors.length === 0 &&
+      capture.vfs.instrumentationErrors.length === 0 &&
       Number.isSafeInteger(capture.cognitivePolicy?.droppedEvents) &&
       capture.cognitivePolicy.droppedEvents === 0 &&
       selectorObserverInstall.installed === true &&
