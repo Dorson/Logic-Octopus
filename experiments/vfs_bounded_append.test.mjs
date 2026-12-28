@@ -66,12 +66,12 @@ test("bounded append trims by character budget without splitting records", async
   setupVfs(t, "first1234\nsecond123\n");
 
   assert.equal(await VFS.append(PATH, "third1234\n", {
-    retentionPolicy: { maxEntries: 10, maxChars: 22 }
+    retentionPolicy: { maxEntries: 10, maxChars: 20 }
   }), true);
 
   assert.deepEqual(readRecords(), ["second123", "third1234"]);
-  assert.equal(VFS.files.get(PATH).content.length, 21);
-  assert.equal(VFS._totalSize, 21);
+  assert.equal(VFS.files.get(PATH).content.length, 20);
+  assert.equal(VFS._totalSize, 20);
 });
 
 test("bounded append rejects one record larger than the cap without losing prior audit state", async t => {

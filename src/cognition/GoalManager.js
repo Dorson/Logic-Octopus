@@ -777,7 +777,7 @@ export class GoalManager {
         requireVfsMutationSucceeded(
           await VFS.append(
             "/goals/completed.txt",
-            \`[\${new Date().toISOString()}] \${completedDescription}\n\`,
+            "[" + new Date().toISOString() + "] " + completedDescription + "\n",
             {
               retentionPolicy: {
                 maxEntries: 1024,

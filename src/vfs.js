@@ -1256,7 +1256,7 @@ export const VFS = {
           if (typeof bus !== "undefined") {
             bus.emit("SYS_LOG", {
               type: "WARN",
-              msg: \`Bounded append to \${path} rejected: the newest complete record exceeds its retention character budget.\`,
+              msg: "Bounded append to " + path + " rejected: the newest complete record exceeds its retention character budget.",
             });
           }
           return false;
