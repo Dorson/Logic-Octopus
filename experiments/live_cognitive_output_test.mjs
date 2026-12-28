@@ -25,6 +25,9 @@ const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITI
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
+// GoalManager selection is a hot read path; keep enough bounded history for live runs
+// with elevated autonomous cadence without silently dropping diagnostic samples.
+const MAX_CURRENT_GOAL_SELECTION_EVENTS = 1_500;
 const TURN_TIMEOUT_MS = 45_000;
 
 const turns = [
@@ -450,7 +453,7 @@ try {
             goal: compactGoal(result),
             activeSubject: activeSubject(),
             activeGoals: (this.goals || []).length,
-          }, 500, "currentGoalSelections");
+          }, MAX_CURRENT_GOAL_SELECTION_EVENTS, "currentGoalSelections");
         }
         return result;
       };
