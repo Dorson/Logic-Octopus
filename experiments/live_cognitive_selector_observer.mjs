@@ -88,11 +88,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     const ids = Array.isArray(node.oIds) ? node.oIds : [];
     const names = Array.isArray(node.oNames) ? node.oNames : [];
     const relations = Array.isArray(node.oRels) ? node.oRels : [];
-    const relationTypes = {};
-    for (const relation of relations.slice(0, 28)) {
-      const key = safe(relation || "unspecified", 64);
-      relationTypes[key] = (relationTypes[key] || 0) + 1;
-    }
+    const relationTypes = relations.slice(0, 28).map(relation => safe(relation || "unspecified", 64));
     const graphNodes = app.graph && app.graph.nodes;
     return {
       nodeId: safe(node.id, 120),
