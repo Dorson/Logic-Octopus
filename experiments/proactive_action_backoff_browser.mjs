@@ -170,8 +170,8 @@ async function runBuild(label, url) {
         };
 
         // Scenario 2: one rejected proposal is followed by a valid admission.
-        // On the candidate, the second proposal must be a different descriptor.
-        // On baseline, the old selector should repeat the first proposal.
+        // A rejected proposal is cooled down in both builds; the next distinct
+        // proactive proposal must remain eligible after that rejection.
         resetSelector();
         const positiveAttempts = [];
         const positiveExecutions = [];
@@ -354,38 +354,81 @@ const candidatePositive = candidate.scenarios.alternativePositiveControl;
 const candidateQueued = candidate.scenarios.explicitQueuedWork;
 const candidateActive = candidate.scenarios.activeGoalPriority;
 
+function rejectedProposalBackoffIsHealthy(scenario) {
+  return (
+    scenario.schedulerTicks === 10 &&
+    scenario.addGoalCalls === scenario.uniqueProposalDescriptions &&
+    scenario.repeatedSubmissionCount === 0 &&
+    scenario.maxSameProposalAttempts <= 1 &&
+    scenario.toolExecutions === 0 &&
+    scenario.unexpectedExecutions.length === 0 &&
+    scenario.backoffEntryCount === scenario.uniqueProposalDescriptions &&
+    scenario.retryDelaysMs.length === scenario.uniqueProposalDescriptions &&
+    scenario.retryDelaysMs.every(delay => Number.isFinite(delay) && delay > 0)
+  );
+}
+
+function positiveControlWorks(scenario) {
+  return (
+    scenario.firstAdmissionRejected &&
+    scenario.secondAdmissionExecuted &&
+    scenario.secondProposalDiffersFromFirst &&
+    scenario.executionCount === 1 &&
+    scenario.executedActionMatchesStoredGoal
+  );
+}
+
+function queuedWorkIsPreserved(scenario) {
+  return (
+    scenario.resultExecuted &&
+    scenario.executedQueuedTask &&
+    scenario.proactiveAdmissionCalls === 0
+  );
+}
+
+function activeGoalPriorityIsPreserved(scenario) {
+  return (
+    scenario.resultExecuted &&
+    scenario.executedAgainstActiveGoal &&
+    scenario.proactiveAdmissionCalls === 0
+  );
+}
+
+// The exact PR base already contains proactive proposal backoff. Do not require
+// main to reproduce a historical defect. Treat this as a paired non-regression
+// probe: both builds must avoid repeat submissions and rejected execution, and
+// the candidate must not increase admission attempts or duplicate proposals.
 const assertions = {
-  baselineReproducesRepeatedSelection:
-    baseReject.addGoalCalls === 10 &&
-    baseReject.maxSameProposalAttempts === 10,
-  candidateReducesRepeatedRejections:
-    candidateReject.addGoalCalls < baseReject.addGoalCalls &&
-    candidateReject.repeatedSubmissionCount === 0 &&
-    candidateReject.uniqueProposalDescriptions === candidateReject.addGoalCalls,
+  baselineBackoffInvariantHolds:
+    rejectedProposalBackoffIsHealthy(baseReject),
+  candidateBackoffDoesNotRegress:
+    rejectedProposalBackoffIsHealthy(candidateReject) &&
+    candidateReject.addGoalCalls <= baseReject.addGoalCalls &&
+    candidateReject.maxSameProposalAttempts <= baseReject.maxSameProposalAttempts &&
+    candidateReject.repeatedSubmissionCount <= baseReject.repeatedSubmissionCount &&
+    JSON.stringify(candidateReject.proposalDescriptions) ===
+      JSON.stringify(baseReject.proposalDescriptions),
   rejectedProposalsNeverExecute:
     baseReject.toolExecutions === 0 &&
     candidateReject.toolExecutions === 0,
-  candidateFindsDifferentPositiveProposal:
-    candidatePositive.firstAdmissionRejected &&
-    candidatePositive.secondAdmissionExecuted &&
-    candidatePositive.secondProposalDiffersFromFirst &&
-    candidatePositive.executionCount === 1 &&
-    candidatePositive.executedActionMatchesStoredGoal,
-  explicitlyQueuedWorkIsPreserved:
-    candidateQueued.resultExecuted &&
-    candidateQueued.executedQueuedTask &&
-    candidateQueued.proactiveAdmissionCalls === 0,
-  activeGoalPriorityIsPreserved:
-    candidateActive.resultExecuted &&
-    candidateActive.executedAgainstActiveGoal &&
-    candidateActive.proactiveAdmissionCalls === 0,
-  bothBuildsHaveNoPageErrors:
+  bothBuildsRecoverAfterOneRejectedProposal:
+    positiveControlWorks(baseline.scenarios.alternativePositiveControl) &&
+    positiveControlWorks(candidate.scenarios.alternativePositiveControl),
+  bothBuildsPreserveExplicitQueuedWork:
+    queuedWorkIsPreserved(baseline.scenarios.explicitQueuedWork) &&
+    queuedWorkIsPreserved(candidate.scenarios.explicitQueuedWork),
+  bothBuildsPreserveActiveGoalPriority:
+    activeGoalPriorityIsPreserved(baseline.scenarios.activeGoalPriority) &&
+    activeGoalPriorityIsPreserved(candidate.scenarios.activeGoalPriority),
+  bothBuildsHaveNoBrowserErrors:
     baseline.browser.pageErrors.length === 0 &&
-    candidate.browser.pageErrors.length === 0,
+    baseline.browser.consoleErrors.length === 0 &&
+    candidate.browser.pageErrors.length === 0 &&
+    candidate.browser.consoleErrors.length === 0,
   bothBuildsExposeTheRealApplication:
     baseline.booted && candidate.booted &&
     baseline.userInterfacePresent && candidate.userInterfacePresent,
-};
+};;
 
 const report = {
   generatedAt: new Date().toISOString(),
