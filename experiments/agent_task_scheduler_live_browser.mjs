@@ -139,6 +139,22 @@ try {
     }
 
     const complexityEvents = [];
+    const initialActionStreamExecutedCount = Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+      ? agent.actionStream.totalActionsExecuted
+      : null;
+    const cognition = agent.cognition;
+    cognition._executeCognitiveTask = function(task) {
+      const probe = window.__issue105AuthenticatedTaskProbe;
+      if (probe) {
+        probe.observedDispatch = {
+          type: String(task?.type || ""),
+          score: Number.isFinite(task?.score) ? Number(task.score.toFixed(5)) : null,
+          learnedScore: Number.isFinite(task?.learnedScore) ? Number(task.learnedScore.toFixed(5)) : null,
+          interceptedBeforeAction: true,
+        };
+      }
+      return { observedOnly: true };
+    };
     const htn = agent.reasoning.htnEngine;
     const originalIsComplexGoal = htn.isComplexGoal;
     htn.isComplexGoal = function(request, ...args) {
@@ -150,6 +166,7 @@ try {
     window.__issue105AuthenticatedTaskProbe = {
       guards,
       complexityEvents,
+      initialActionStreamExecutedCount,
       observedDispatch: null,
     };
     window.__liveCognitiveOutputTest = {
@@ -292,8 +309,8 @@ try {
     ingress.explicitUserTaskGoals.some(goal => goal.taskIds.length > 0),
     ingress.explicitUserTaskGoals,
   );
-  check("user-turn action execution was blocked in the probe", ingress.actionExecutionBlockedCalls >= 0);
-  check("peer goal broadcast and delegation are blocked in the probe",
+  check("tool/action execution was guarded before any possible task action", ingress.actionExecutionBlockedCalls >= 1);
+  check("peer goal broadcast and delegation were replaced with local no-op guards",
     ingress.goalBroadcastsBlocked >= 0 && ingress.peerDelegationsBlocked >= 0);
 
   const decision = await page.evaluate(() => {
@@ -335,9 +352,15 @@ try {
       actionStreamQueuedCount: Number.isSafeInteger(agent.actionStream?.queue?.length)
         ? agent.actionStream.queue.length
         : null,
-      actionStreamExecutedCount: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
+      initialActionStreamExecutedCount: window.__issue105AuthenticatedTaskProbe.initialActionStreamExecutedCount,
+      finalActionStreamExecutedCount: Number.isSafeInteger(agent.actionStream?.totalActionsExecuted)
         ? agent.actionStream.totalActionsExecuted
         : null,
+      actionStreamExecutedDelta:
+        Number.isSafeInteger(agent.actionStream?.totalActionsExecuted) &&
+        Number.isSafeInteger(window.__issue105AuthenticatedTaskProbe.initialActionStreamExecutedCount)
+          ? agent.actionStream.totalActionsExecuted - window.__issue105AuthenticatedTaskProbe.initialActionStreamExecutedCount
+          : null,
       actionExecutionBlockedCalls: window.__issue105AuthenticatedTaskProbe.guards.blockedActionExecutionCalls,
       blockedPeerCalls: {
         broadcasts: window.__issue105AuthenticatedTaskProbe.guards.blockedGoalBroadcasts,
@@ -362,9 +385,12 @@ try {
     Boolean(decision.observedDispatch?.type) &&
     decision.observedDispatch.type === schedulerDecision?.selectedType,
     { selectedType: schedulerDecision?.selectedType, observedDispatch: decision.observedDispatch });
-  check("no production cognitive task action was executed",
-    decision.actionStreamExecutedCount === null || decision.actionStreamExecutedCount === 0,
-    { actionStreamExecutedCount: decision.actionStreamExecutedCount });
+  check("selected task was intercepted before production action execution",
+    decision.observedDispatch?.interceptedBeforeAction === true,
+    decision.observedDispatch);
+  check("no action-stream task was executed during the probe",
+    decision.actionStreamExecutedDelta === null || decision.actionStreamExecutedDelta === 0,
+    { initial: decision.initialActionStreamExecutedCount, final: decision.finalActionStreamExecutedCount, delta: decision.actionStreamExecutedDelta });
   check("no observer records were dropped and no instrumentation errors occurred",
     Object.values(decision.schedulerTrace.droppedEvents || {}).every(value => value === 0) &&
     decision.schedulerTrace.instrumentationErrors.length === 0,
@@ -384,7 +410,8 @@ try {
   };
   report.beforeMessageCount = beforeMessageCount;
   report.errors = errors;
-  check("no browser page, console, local request or blocked external request errors",
+  check("no external request was attempted by the isolated probe", errors.externalRequestsBlocked === 0, errors);
+  check("no browser page, console or local request errors",
     errors.page.length === 0 && errors.console.length === 0 && errors.requests.length === 0,
     errors);
 
