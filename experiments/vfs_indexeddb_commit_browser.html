@@ -26,6 +26,8 @@ const scratchpadPath="/memory/scratchpad.txt";
 const longTermPath="/memory/long_term.txt";
 
 paths.push(archivePath,...condenserPaths,condenserWeekPath,scratchpadPath,longTermPath);
+const boundedAppendPath=prefix+"bounded-append.txt";
+paths.push(boundedAppendPath);
 const originalDb=VFS_IDB.db;
 const originalCommit=VFS_IDB.commitManyToIndexedDB;
 const originalReadCommitted=VFS_IDB.readCommittedFromIndexedDB;
@@ -42,6 +44,17 @@ try{
   const persisted=await VFS_IDB.readCommittedFromIndexedDB(paths[0]);
   equal(persisted.content,"committed-value");
   equal(VFS._dirtySet.has(paths[0]),false);
+ });
+ await test("bounded append retention is durably committed as the retained complete records",async()=>{
+  equal(await VFS.append(boundedAppendPath,"oldest\nmiddle\nnewest\n",{retentionPolicy:{maxEntries:2,maxChars:64}}),true);
+  equal(VFS.files.get(boundedAppendPath).content,"middle\nnewest\n","in-memory retention must keep the newest complete records");
+  cancelScheduledSave();
+  const result=await VFS.commitPathsToIndexedDB([boundedAppendPath]);
+  equal(result.status,"COMMITTED");
+  equal(result.storage,"INDEXEDDB");
+  const persisted=await originalReadCommitted.call(VFS_IDB,boundedAppendPath);
+  equal(persisted.content,"middle\nnewest\n","IndexedDB read-back must contain the retained content, not the pre-trim append");
+  equal(VFS._dirtySet.has(boundedAppendPath),false,"a verified retained commit clears the dirty marker");
  });
  await test("memory-only fallback is rejected and leaves the path dirty",async()=>{
   equal(await VFS.write(paths[1],"memory-only-value"),true);cancelScheduledSave();

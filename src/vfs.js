@@ -1201,6 +1201,14 @@ export const VFS = {
     return currentFile ? currentFile.content : null;
   },
 
+  /**
+   * Append content while holding the path lock. An optional line-retention
+   * policy keeps operational append-only logs bounded without a read/replace
+   * race between concurrent writers.
+   *
+   * retentionPolicy.maxEntries counts complete newline-delimited records;
+   * retentionPolicy.maxChars uses the same string-length accounting as VFS.
+   */
   async append(path, content, metadata = {}) {
     const release = await this._acquireLock(path);
     try {
@@ -1214,6 +1222,49 @@ export const VFS = {
 
       const oldFile = this.files.get(path);
       const oldSize = oldFile ? oldFile.size : 0;
+      const proposedSize = newContent?.byteLength ?? newContent?.length ?? 0;
+      const retentionPolicy = metadata?.retentionPolicy;
+
+      if (retentionPolicy !== undefined && retentionPolicy !== null) {
+        const { maxEntries, maxChars } = retentionPolicy;
+        if (!Number.isSafeInteger(maxEntries) || maxEntries < 1 ||
+            !Number.isSafeInteger(maxChars) || maxChars < 1 ||
+            maxEntries > 100000 || maxChars > 10 * 1024 * 1024) {
+          throw new TypeError("VFS append retentionPolicy requires bounded positive maxEntries and maxChars");
+        }
+        if (typeof newContent !== "string") {
+          throw new TypeError("VFS append retentionPolicy supports text content only");
+        }
+
+        const lineEnding = newContent.includes("\r\n") ? "\r\n" : "\n";
+        const hasTrailingLineEnding = /(?:\r\n|\n)$/.test(newContent);
+        const records = newContent.split(/\r?\n/);
+        if (hasTrailingLineEnding) records.pop();
+
+        // Preserve complete newest records. Never cut a record in the middle.
+        if (records.length > maxEntries) {
+          records.splice(0, records.length - maxEntries);
+        }
+        const retainedLength = () =>
+          records.join(lineEnding).length +
+          (hasTrailingLineEnding && records.length > 0 ? lineEnding.length : 0);
+        while (records.length > 1 && retainedLength() > maxChars) {
+          records.shift();
+        }
+        if (retainedLength() > maxChars) {
+          this._recordMutation("append", path, oldSize, proposedSize, false);
+          if (typeof bus !== "undefined") {
+            bus.emit("SYS_LOG", {
+              type: "WARN",
+              msg: "Bounded append to " + path + " rejected: the newest complete record exceeds its retention character budget.",
+            });
+          }
+          return false;
+        }
+        newContent = records.join(lineEnding) +
+          (hasTrailingLineEnding && records.length > 0 ? lineEnding : "");
+      }
+
       const newSize = newContent?.byteLength ?? newContent?.length ?? 0;
 
       if (this._totalSize - oldSize + newSize > VFS_MAX_BYTES) {
