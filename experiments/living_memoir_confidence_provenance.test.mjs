@@ -128,3 +128,72 @@ test("GraphManager's repeated-label reinforcement can saturate the scalar consum
   }
   assert.equal(repeatedOccurrenceBelief, 1);
 });
+
+
+test("BELIEF_UPDATED from graph propagation can mark a memoir entry VERIFIED without an evidence receipt", async () => {
+  const agent = {
+    graph: {
+      nodes: new Map([[
+        "graph-node-heat",
+        {
+          id: "graph-node-heat",
+          lbl: "heat",
+          blf: 0.9,
+          evidenceValidated: false,
+          evidenceValidation: null,
+          verificationStatus: "UNVERIFIED_INTERNAL",
+        },
+      ]]),
+    },
+  };
+  const manager = new LivingMemoirManager(agent);
+  manager.data = createEmptyMemoirData();
+  manager.data.chapters.WORLD_MODELS.entries.push({
+    id: "memoir-entry-heat",
+    concept: "heat",
+    statement: "Heat participates in an internally inferred relation.",
+    confidence: 0.6,
+    revision: 1,
+  });
+  let persistedSnapshot = null;
+  manager.saveMemoir = async function() {
+    persistedSnapshot = structuredClone(this.data);
+    return true;
+  };
+
+  // The event's supplied scalar is deliberately low. For BELIEF_UPDATED,
+  // auditAgainstBeliefs instead reads the current graph node's mutable blf.
+  const changed = await manager.auditAgainstBeliefs(
+    "heat",
+    0.1,
+    "BELIEF_UPDATED",
+    "loopy belief propagation update",
+  );
+
+  assert.equal(changed, true);
+  const updated = manager.data.chapters.WORLD_MODELS.entries[0];
+  assert.equal(updated.confidence, 0.9);
+  assert.equal(updated.status, "VERIFIED");
+  assert.equal(updated.verificationStatus, undefined);
+  assert.equal(updated.evidenceValidated, undefined);
+  assert.equal(updated.evidenceValidation, undefined);
+  assert.ok(persistedSnapshot, "memoir update should be persisted");
+  assert.equal(persistedSnapshot.chapters.WORLD_MODELS.entries[0].status, "VERIFIED");
+});
+
+test("CascadingBeliefPropagator emits BELIEF_UPDATED without an evidence-validation receipt", async () => {
+  const source = await readFile(
+    new URL("../src/intel/CascadingBeliefPropagator.js", import.meta.url),
+    "utf8",
+  );
+  const eventStart = source.indexOf('bus.emit("BELIEF_UPDATED"');
+  assert.ok(eventStart >= 0, "graph belief propagation should publish its update event");
+  const eventEnd = source.indexOf("});", eventStart);
+  assert.ok(eventEnd > eventStart, "BELIEF_UPDATED event payload should be bounded and readable");
+  const eventPayload = source.slice(eventStart, eventEnd + 3);
+
+  assert.match(eventPayload, /rootLbl:/);
+  assert.match(eventPayload, /deltaBlf/);
+  assert.match(eventPayload, /postBlf:/);
+  assert.doesNotMatch(eventPayload, /evidenceValidation|validationReceipt|validatedClaimIds/);
+});
