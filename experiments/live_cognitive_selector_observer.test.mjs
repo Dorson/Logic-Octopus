@@ -40,7 +40,11 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       const inquiry = Object.freeze({
         seed: best.seed, rawSeed: best.seed, type: best.type,
         compositeScore: best.compositeScore, expectedEvidenceGain: best.expectedEvidenceGain,
-        taskContextAlignment: best.taskContextAlignment, sdr: best.sdr,
+        epistemicUncertainty: best.epistemicUncertainty, curiosityDrive: best.curiosityDrive,
+        verificationYield: best.verificationYield, goalAlignment: best.goalAlignment,
+        taskContextAlignment: best.taskContextAlignment, circularityScore: best.circularityScore,
+        circularityPenalty: best.circularityPenalty, orthogonalOverlapPenalty: best.orthogonalOverlapPenalty,
+        superficialPenaltyScale: best.superficialPenaltyScale, sdr: best.sdr,
       });
       provenance.set(inquiry, provenance.get(candidates[0]));
       return { hasUsefulWork: true, inquiry, reason: "HIGH_EVIDENCE_INQUIRY_SELECTED", topScore: best.compositeScore };
@@ -101,6 +105,9 @@ test("trusted provenance, score decomposition and selection-to-chain lineage are
     assert.equal(trace.evaluationBatches[0].rankedCandidates[0].taskContextAlignment, 0.76);
     assert.equal(trace.selections[0].selected.candidateId, "trusted-0");
     assert.equal(trace.selections[0].selected.taskId, "task-17");
+    assert.equal(trace.selections[0].selected.goalAlignment, 0.83);
+    assert.equal(trace.selections[0].selected.curiosityDrive, 0.21);
+    assert.equal(trace.selections[0].selected.verificationYield, 0.5);
     assert.equal(trace.selections[0].linkedChainId, 42);
     assert.equal(trace.thoughtChains[0].selectionId, trace.selections[0].selectionId);
     assert.equal(trace.thoughtChains[0].selectedProducer, "ACTIVE_GOAL");
