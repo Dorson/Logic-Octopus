@@ -4,7 +4,7 @@ import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task
 
 function setup({ maxEvents = 20 } = {}) {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const calls = { meta: 0, policy: 0, currentGoal: 0, execute: 0, complete: 0 };
+  const calls = { meta: 0, policy: 0, currentGoal: 0, execute: 0, taskAction: 0, complete: 0 };
   const goal = {
     id: "goal-current", desc: "Complete the calibration task", priority: 0.8,
     suspended: false, attempts: 1, drive: "user_task", isExplicitUserTask: true,
@@ -27,7 +27,7 @@ function setup({ maxEvents = 20 } = {}) {
     coherence: 0.7, entropy: 0.3, preservation: 0.5,
   };
   const tasks = [
-    { type: "GOAL_EXECUTION", score: 4.34, action() { calls.execute++; } },
+    { type: "GOAL_EXECUTION", score: 4.34, action() { calls.taskAction++; } },
     { type: "LEARN_SYNTAX", score: 2.0, action() { calls.execute++; } },
     { type: "EXPLORE_AUTONOMIC", score: 1.18, action() { calls.execute++; } },
   ];
@@ -191,5 +191,37 @@ test("decision and cycle buffers remain bounded and report every dropped record"
     assert.equal(trace.droppedEvents.metaCycles, 2);
     assert.equal(trace.totalPolicyDecisions, 3);
     assert.equal(trace.totalMetaCycles, 3);
+  } finally { env.restore(); }
+});
+
+
+test("task dispatch and completion telemetry preserve method results and do not execute task actions", () => {
+  const env = setup();
+  try {
+    const task = env.tasks[2];
+    const marker = { schedulerDispatch: true };
+    const dispatched = env.cognition._executeCognitiveTask(task, marker);
+    assert.equal(dispatched, "scheduled");
+    assert.equal(env.calls.execute, 1);
+    assert.equal(env.calls.taskAction, 0);
+    assert.equal(env.cognition.executeArgs[0], task);
+    assert.equal(env.cognition.executeArgs[1], marker);
+
+    const taskRecord = {
+      type: "EXPLORE_AUTONOMIC",
+      startTime: performance.now() - 15,
+      expectedScore: 1.18,
+      startNodeCount: 2,
+    };
+    const completed = env.cognition._completeCognitiveTask(taskRecord);
+    assert.equal(completed, "completed");
+    assert.equal(env.calls.complete, 1);
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.taskRuns.length, 1);
+    assert.equal(trace.taskRuns[0].type, "EXPLORE_AUTONOMIC");
+    assert.equal(trace.taskCompletions.length, 1);
+    assert.equal(trace.taskCompletions[0].type, "EXPLORE_AUTONOMIC");
+    assert.equal(trace.taskCompletions[0].actualROI, 2.75);
+    assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
