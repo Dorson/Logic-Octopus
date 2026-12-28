@@ -113,6 +113,63 @@ test("explicit directory intent can remain an autonomous filesystem action", () 
   assert.equal(action?.args, "/memory");
 });
 
+test("a conceptual list is not interpreted as a filesystem directory request", () => {
+  const thought = "A list of concepts can reveal an analogy between thermal models and memory.";
+  const action = ground({
+    tool: "fs_list",
+    args: "/of",
+    confidence: 0.95,
+    rationale: "Grounded directory list directive for /of",
+  }, thought);
+  assert.equal(action, null);
+});
+
+test("a natural-language request to list ideas cannot open a made-up directory", () => {
+  const thought = "List the advantages of associative memory.";
+  const action = ground({
+    tool: "fs_list",
+    args: "/the",
+    confidence: 0.95,
+    rationale: "Grounded directory list directive for /the",
+  }, thought);
+  assert.equal(action, null);
+});
+
+test("directory listing requires both an explicit target and a directory present in the VFS", () => {
+  const thought = "List directory /missing";
+  const action = ground({
+    tool: "fs_list",
+    args: "/missing",
+    confidence: 0.95,
+    rationale: "Grounded directory list directive for /missing",
+  }, thought);
+  assert.equal(action, null);
+});
+
+test("a named existing directory remains available without a literal slash path", () => {
+  const thought = "Catalog memory directory for active artifacts.";
+  const action = ground({
+    tool: "fs_list",
+    args: "/memory",
+    confidence: 0.95,
+    rationale: "Grounded directory list directive for /memory",
+  }, thought);
+  assert.equal(action?.tool, "fs_list");
+  assert.equal(action?.args, "/memory");
+});
+
+test("the explicit active-and-completed-goals audit maps to its existing VFS record", () => {
+  const thought = "Audit active and completed goal records in VFS.";
+  const action = ground({
+    tool: "fs_read",
+    args: "/goals/active.json",
+    confidence: 0.90,
+    rationale: "Grounded goals storage audit directive",
+  }, thought);
+  assert.equal(action?.tool, "fs_read");
+  assert.equal(action?.args, "/goals/active.json");
+});
+
 test("unclassified filesystem operations fail closed even with explicit tool syntax", () => {
   const thought = "fs_delete(/memory/scratchpad.txt)";
   const action = ground({

@@ -12,17 +12,27 @@ function normalizeVfsPath(path) {
 
 function readPathWasExplicitlyNamed(thought, targetPath) {
   const lower = String(thought || "").toLowerCase();
+  const target = normalizeVfsPath(targetPath);
+
+  // ActionStreamEngine's goal-audit affordance resolves this specific intent
+  // to /goals/active.json even when the path is not written in the thought.
+  if (
+    target === "/goals/active.json" &&
+    /\b(?:audit|check|inspect)\s+(?:the\s+)?(?:active\s+and\s+completed\s+)?goals?\b/i.test(lower)
+  ) {
+    return true;
+  }
+
   const match = lower.match(
-    /(?:read|examine|inspect|view|check content of|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/
+    /(?:read|examine|inspect|view|check(?:\s+content\s+of)?|open file|review)(?:\s+(?:the\s+)?file)?\s+([/\w.-]+)/
   );
   if (!match) return false;
 
   const named = match[1].trim();
   const normalizedNamed = normalizeVfsPath(named);
-  const target = normalizeVfsPath(targetPath);
   if (normalizedNamed === target) return true;
 
-  // ActionStreamEngine deliberately supports these two user-facing aliases.
+  // ActionStreamEngine deliberately supports these user-facing aliases.
   if (
     (named === "scratchpad" || named === "scratchpad.txt") &&
     target === "/memory/scratchpad.txt"
@@ -44,6 +54,41 @@ function explicitActionRationale(rationale) {
   );
 }
 
+function explicitlyNamedDirectory(thought) {
+  const text = String(thought || "").trim();
+  const pathPatterns = [
+    /\b(?:list|catalog)\s+(?:the\s+)?(?:directory|folder|dir)\s+(\/[\w./-]+)/i,
+    /\b(?:list|catalog)\s+(\/[\w./-]+)/i,
+    /\b(?:explore\s+directory|show\s+files\s+in|find\s+files\s+in)\s+(\/[\w./-]+)/i,
+  ];
+  for (const pattern of pathPatterns) {
+    const match = text.match(pattern);
+    if (match?.[1]) return normalizeVfsPath(match[1]).replace(/\/+$/, "") || "/";
+  }
+
+  const namedDirectory = text.match(
+    /\b(?:list|catalog)\s+(?:the\s+)?([a-z0-9._-]+)\s+(?:directory|folder|dir)\b/i
+  );
+  if (namedDirectory?.[1]) {
+    return normalizeVfsPath(namedDirectory[1]).replace(/\/+$/, "");
+  }
+
+  if (/\b(?:list|catalog)\s+(?:the\s+)?root\s+directory\b/i.test(text)) {
+    return "/";
+  }
+  return null;
+}
+
+function directoryExistsInVfs(targetPath, existingPaths) {
+  const target = normalizeVfsPath(targetPath).replace(/\/+$/, "") || "/";
+  if (target === "/") return true;
+  const prefix = target + "/";
+  for (const path of existingPaths) {
+    if (path === target || String(path).startsWith(prefix)) return true;
+  }
+  return false;
+}
+
 function validateVfsProposal({ toolName, args, thought, availableVfsPaths }) {
   const value = String(args || "").trim();
   const existingPaths = availableVfsPaths instanceof Set
@@ -60,10 +105,13 @@ function validateVfsProposal({ toolName, args, thought, availableVfsPaths }) {
   }
 
   if (toolName === "fs_list") {
-    // Listing is permitted only when the generated thought explicitly asks
-    // to inspect a directory. Generic analogy text must not open the VFS.
-    return /(?:list|catalog|explore directory|show files|find files in)/i.test(thought) &&
-      Boolean(value.startsWith("/"));
+    const target = normalizeVfsPath(value).replace(/\/+$/, "") || "/";
+    const explicitlyNamedTarget = explicitlyNamedDirectory(thought);
+    return Boolean(
+      explicitlyNamedTarget &&
+      explicitlyNamedTarget === target &&
+      directoryExistsInVfs(target, existingPaths)
+    );
   }
 
   if (toolName === "fs_write" || toolName === "fs_append") {
