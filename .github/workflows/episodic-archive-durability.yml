@@ -36,6 +36,8 @@ on:
       - "experiments/vfs_indexeddb_commit_browser.mjs"
       - "experiments/live_cognitive_output_test.mjs"
       - "experiments/run_selector_baseline_profiles.mjs"
+      - "experiments/agent_task_ingress_e2e.html"
+      - "experiments/agent_task_ingress_e2e_browser.mjs"
       - "src/engine/FocusedThoughtChainEngine.js"
       - "src/engine/AbductiveEngine.js"
       - "src/cognition/LivingMemoirManager.js"
@@ -64,7 +66,7 @@ jobs:
   durable-archive-browser:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -137,6 +139,11 @@ jobs:
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
           EXPECT_NARRATIVE_QA_SKIP: "true"
         run: node experiments/run_selector_baseline_profiles.mjs
+      - name: Verify real AgentCore queued user-task ingress and selector provenance
+        timeout-minutes: 4
+        env:
+          AGENT_TASK_INGRESS_TIMEOUT_MS: "180000"
+        run: npm run test:agent-task-ingress:e2e
       - name: Exercise causal-abduction safeguards in production Chromium
         timeout-minutes: 3
         env:
@@ -166,6 +173,7 @@ jobs:
             artifacts/flywheel/selector-baseline-aa-01.json
             artifacts/flywheel/selector-baseline-aa-02.json
             artifacts/flywheel/selector-baseline-aa-03.json
+            artifacts/user-task-provenance/agent-core-user-task-e2e.json
             artifacts/flywheel/abductive-confounder-browser.json
             artifacts/flywheel/production-cognitive-feed-audit.json
             live-preview.log
