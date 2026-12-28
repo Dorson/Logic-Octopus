@@ -51,6 +51,15 @@ function isPersistedEvidenceProvenance(entry) {
       provenance.outcome + " | " + provenance.confounder;
 }
 
+
+function memoirRetentionScore(entry) {
+  if (entry?.evidenceValidated === true && isPersistedEvidenceProvenance(entry)) {
+    return 2 + (Number.isFinite(entry.confidence) ? entry.confidence : 0);
+  }
+  return clampGraphBelief(entry?.internalBelief) ?? 0;
+}
+
+
 /**
  * LivingMemoirManager
  * 
@@ -420,8 +429,14 @@ export class LivingMemoirManager {
           // Regenerated graph wording is a new, unverified statement. It must
           // not inherit evidence status for a different proposition.
           const entry = chapter.entries[existingIdx];
+          const statementChanged = entry.statement !== statement;
           entry.statement = statement;
-          this._resetEntryToInternal(entry, { graphBelief, sourceNodeId: node.id });
+          if (statementChanged) {
+            this._resetEntryToInternal(entry, { graphBelief, sourceNodeId: node.id });
+          } else {
+            entry.internalBelief = graphBelief;
+            entry.sourceNodeId = String(node.id);
+          }
           entry.lastUpdated = now;
           entry.revision = (entry.revision || 1) + 1;
         } else {
@@ -447,8 +462,7 @@ export class LivingMemoirManager {
         if (chapter.entries.length > maxEntries) {
           // Sort by confidence / revision and retain top entries
           chapter.entries.sort((a, b) =>
-            (b.evidenceValidated === true ? (b.confidence || 0) : (b.internalBelief || 0)) -
-            (a.evidenceValidated === true ? (a.confidence || 0) : (a.internalBelief || 0))
+            memoirRetentionScore(b) - memoirRetentionScore(a)
           );
           chapter.entries = chapter.entries.slice(0, maxEntries);
         }
@@ -765,7 +779,9 @@ export class LivingMemoirManager {
 
         const maxEntries = LivingMemoirManager.CHAPTER_DEFS.WORLD_MODELS?.maxEntries || 12;
         if (worldChapter.entries.length > maxEntries) {
-          worldChapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          worldChapter.entries.sort((a, b) =>
+            memoirRetentionScore(b) - memoirRetentionScore(a)
+          );
           worldChapter.entries = worldChapter.entries.slice(0, maxEntries);
         }
 
