@@ -15,6 +15,7 @@ import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesi
 import { BitwiseFuzzyLogicGate } from "../intel/BitwiseFuzzyLogicGate.js";
 import { INGEST_PROVENANCE } from "../cognition/ProvenanceGate.js";
 import { MemoryRecallIndex, visitMemoryRecallFileChunks } from "../memory/MemoryRecallIndex.js";
+import { groundAutonomousThoughtAction } from "../cognition/AutonomousThoughtActionGrounder.js";
 
 const memoryRecallIndex = new MemoryRecallIndex({ maxFiles: 640, maxChunks: 32_768, maxBytes: 16 * 1024 * 1024 });
 
@@ -2593,43 +2594,25 @@ export function registerLogicTools(forge) {
       }
 
       // 7. ACTION ALIGNMENT WITH REGISTERED TOOLS & CLOSED-LOOP TASK ENQUEUEING
-      let bestTool = null;
-      let bestOverlap = 0;
-      for (const [toolName, tool] of forge.registry.entries()) {
-        if (toolName.startsWith("bit_")) continue; // Avoid recursive internal logic loops
-        let toolDescSDR = SDR.simHash(tool.desc || toolName);
-        let overlap = thoughtSDR.hybridSimilarity(toolDescSDR);
-        SDR.release(toolDescSDR);
-        if (overlap > bestOverlap) {
-          bestOverlap = overlap;
-          bestTool = toolName;
-        }
-      }
+      // Generated text is not an executable instruction merely because its SDR
+      // resembles a tool description. Let ActionStreamEngine ground an explicit
+      // operation from the actual thought, then enforce tool arguments and VFS
+      // target existence before allowing a task into the autonomous queue.
+      const groundedAction = groundAutonomousThoughtAction({
+        thought,
+        actionStream: forge.agent?.actionStream,
+        registry: forge.registry,
+        availableVfsPaths: VFS.list("/"),
+      });
 
       let actionStr = "";
-      if (bestTool && bestOverlap > 0.15) {
-        let actionHash = Sys.hash(bestTool);
-        let suggestedArgs =
-          BitIntel.inference.suggestArgs(actionHash, thoughtSDR) ||
-          seedNode.lbl;
-        actionStr = `\nAction: ${bestTool}(${suggestedArgs})`;
-        if (forge.agent?.metaprocess?.goalManager) {
-          forge.agent.metaprocess.goalManager.enqueueTask(
-            `Operate ${bestTool} on ${suggestedArgs}`,
-            bestTool,
-            suggestedArgs
-          );
-        }
-      } else if (forge.agent?.actionStream && forge.agent?.metaprocess?.goalManager) {
-        const grounded = forge.agent.actionStream.groundGoalToAction(`Explore concept: ${seedNode.lbl}`, thoughtSDR);
-        if (grounded && grounded.tool && !grounded.tool.startsWith("bit_")) {
-          actionStr = `\nAction: ${grounded.tool}(${grounded.args})`;
-          forge.agent.metaprocess.goalManager.enqueueTask(
-            `Investigate ${seedNode.lbl} via ${grounded.tool}`,
-            grounded.tool,
-            grounded.args
-          );
-        }
+      if (groundedAction && forge.agent?.metaprocess?.goalManager) {
+        actionStr = `\nAction: ${groundedAction.tool}(${groundedAction.args})`;
+        forge.agent.metaprocess.goalManager.enqueueTask(
+          `Operate ${groundedAction.tool} on ${groundedAction.args}`,
+          groundedAction.tool,
+          groundedAction.args
+        );
       }
 
       const returnMsg = `Self-Reasoning Flywheel generated thought: "${thought}"${actionStr}`;
