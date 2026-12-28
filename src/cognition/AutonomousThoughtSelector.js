@@ -591,31 +591,23 @@ export class AutonomousThoughtSelector {
         if (blf < 0.65 || cur > 0.45) {
           const structuredCausalHypothesis =
             this.agent?.knowledge?.getActiveStructuredCausalHypothesisForNode?.(n) || null;
-          if (structuredCausalHypothesis) {
-            addCand({
-              seed:
-                "Test the explicit, unverified structured causal hypothesis: " +
+          const hasLiveNeighbor = Array.isArray(n.oIds) &&
+            n.oIds.some(targetId => this.agent.graph.nodes.has(targetId));
+          if (structuredCausalHypothesis || hasLiveNeighbor) {
+            const inquirySeed = structuredCausalHypothesis
+              ? "Test the explicit, unverified structured causal hypothesis: " +
                 structuredCausalHypothesis.subject + " " +
                 structuredCausalHypothesis.verb + " " +
-                structuredCausalHypothesis.object + ".",
+                structuredCausalHypothesis.object + "."
+              : "Explore semantic neighbors of " + n.lbl + " and inspect the graph's typed links.";
+            addCand({
+              seed: inquirySeed,
               concept: n.lbl,
               node: n,
-              type: "CAUSAL_TEST",
-              structuredCausalHypothesis,
+              type: structuredCausalHypothesis ? "CAUSAL_TEST" : "FRONTIER_EXPLORATION",
+              ...(structuredCausalHypothesis ? { structuredCausalHypothesis } : {}),
               sdr: n.sdr
             }, "AUTONOMOUS", "GRAPH_FRONTIER");
-          } else {
-            const hasLiveNeighbor = Array.isArray(n.oIds) &&
-              n.oIds.some(targetId => this.agent.graph.nodes.has(targetId));
-            if (hasLiveNeighbor) {
-              addCand({
-                seed: "Explore semantic neighbors of " + n.lbl + " and inspect the graph's typed links.",
-                concept: n.lbl,
-                node: n,
-                type: "FRONTIER_EXPLORATION",
-                sdr: n.sdr
-              }, "AUTONOMOUS", "GRAPH_FRONTIER");
-            }
           }
         }
       }
