@@ -770,10 +770,20 @@ export class GoalManager {
       // This audit write is best-effort: do not throw after completion side
       // effects have already run, or the goal could be rewarded twice.
       try {
+        const completedDescription = String(g.desc ?? "")
+          .replace(/[\r\n]+/g, " ")
+          .trim()
+          .slice(0, 2048);
         requireVfsMutationSucceeded(
           await VFS.append(
             "/goals/completed.txt",
-            `[${new Date().toISOString()}] ${g.desc}\n`,
+            \`[\${new Date().toISOString()}] \${completedDescription}\n\`,
+            {
+              retentionPolicy: {
+                maxEntries: 1024,
+                maxChars: 256 * 1024,
+              },
+            },
           ),
           "append",
           "/goals/completed.txt",
