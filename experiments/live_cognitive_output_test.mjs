@@ -16,6 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
+import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/\/?$/, "/");
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
@@ -562,6 +563,7 @@ try {
       }
       capture.qaAssessments.push({
         t: relativeTime(),
+        thoughtChainId: Number.isSafeInteger(event.thoughtChainId) ? event.thoughtChainId : null,
         assertion: safeValue(event.assertion, 1_200),
         normalizedAssertion: safeValue(event.normalizedAssertion, 500),
         verificationStatus: safeValue(event.verificationStatus, 100),
@@ -600,6 +602,11 @@ try {
       return String(value ?? "").replace(/\u0000/g, "").slice(0, limit);
     }
   }, MAX_EVENTS);
+
+  const selectorObserverInstall = await page.evaluate(
+    installLiveCognitiveSelectorObserver,
+    { maxEvents: 500, maxCandidatesPerBatch: 96, maxRankedCandidates: 64, maxSeedChars: 180 },
+  );
 
   async function snapshot(label, t) {
     return page.evaluate(({ label, t }) => {
@@ -794,6 +801,17 @@ try {
   });
 
   const capture = await page.evaluate(() => window.__liveCognitiveOutputTest);
+  const selectorTrace = capture.cognitivePolicy?.selectorTrace || null;
+  const qaByThoughtChain = new Map();
+  for (const event of [...capture.qaAssessments, ...capture.qaSkippedSummaries]) {
+    if (!Number.isSafeInteger(event.thoughtChainId)) continue;
+    const list = qaByThoughtChain.get(event.thoughtChainId) || [];
+    list.push({ status: event.verificationStatus || event.status || "UNKNOWN", reason: event.reason || "", assessed: capture.qaAssessments.includes(event) });
+    qaByThoughtChain.set(event.thoughtChainId, list);
+  }
+  for (const chainEvent of selectorTrace?.thoughtChains || []) {
+    chainEvent.qaDisposition = chainEvent.chainId == null ? [] : (qaByThoughtChain.get(chainEvent.chainId) || []);
+  }
   const repliesById = Object.fromEntries(dialogueTurns.map(turn => [turn.id, turn.replyText]));
   const contains = (text, value) => String(text || "").toLowerCase().includes(value.toLowerCase());
   const correctedReply = repliesById["corrected-value-query"] || "";
@@ -973,6 +991,41 @@ try {
   const thoughtChains = capture.sysLog.filter(event => /Thought Chain #\d+ Complete/i.test(event.msg));
   const qaCandidateDispositionCount =
     capture.qaAssessments.length + capture.qaSkippedSummaries.length;
+  const selectorTraceSummary = (() => {
+    const trace = selectorTrace || {};
+    const batches = trace.candidateBatches || [];
+    const evaluations = trace.evaluationBatches || [];
+    const selections = trace.selections || [];
+    const chains = trace.thoughtChains || [];
+    const producerCounts = {};
+    for (const batch of batches) for (const candidate of batch.candidates || []) {
+      const producer = candidate.producer || "UNKNOWN";
+      producerCounts[producer] = (producerCounts[producer] || 0) + 1;
+    }
+    const selected = selections.filter(item => item.hasUsefulWork && item.selected);
+    const linkedSelectionIds = new Set(chains.map(item => item.selectionId).filter(Boolean));
+    return {
+      installed: trace.installed === true,
+      hookAvailability: trace.hookAvailability || {},
+      candidateBatchCount: batches.length,
+      gatheredCandidateCount: batches.reduce((sum, item) => sum + (item.candidateCount || 0), 0),
+      capturedCandidateCount: batches.reduce((sum, item) => sum + (item.sampledCandidateCount || 0), 0),
+      evaluationBatchCount: evaluations.length,
+      evaluatedCandidateCount: evaluations.reduce((sum, item) => sum + (item.evaluatedCount || 0), 0),
+      capturedRankedCandidateCount: evaluations.reduce((sum, item) => sum + (item.rankedCandidates || []).length, 0),
+      selectedInquiryCount: selected.length,
+      quiescentSelectionCount: selections.filter(item => !item.hasUsefulWork).length,
+      linkedSelectedInquiryCount: selected.filter(item => linkedSelectionIds.has(item.selectionId)).length,
+      observerThoughtChainCount: chains.length,
+      linkedThoughtChainCount: chains.filter(item => item.selectionId).length,
+      completedThoughtChainCount: chains.filter(item => item.completed && item.success).length,
+      producerCounts,
+      provenanceMissingCount: trace.provenanceMissingCount || 0,
+      droppedEvents: trace.droppedEvents || {},
+      droppedCandidates: trace.droppedCandidates || {},
+      instrumentationErrorCount: (trace.instrumentationErrors || []).length,
+    };
+  })();
   const reflectionGateEvents = reflectionPreinjectionEvents.filter(
     event => typeof event.admitted === "boolean"
   );
@@ -1012,6 +1065,25 @@ try {
       cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
     lowCuriosityDoesNotTriggerGapScans:
       cognitivePolicySummary.lowCuriosityGapScans === 0,
+    selectorObserverHooksAvailable:
+      selectorTraceSummary.installed === true &&
+      Object.values(selectorTraceSummary.hookAvailability).length === 7 &&
+      Object.values(selectorTraceSummary.hookAvailability).every(Boolean),
+    selectorCandidateProvenanceCaptured:
+      selectorTraceSummary.gatheredCandidateCount > 0 &&
+      selectorTraceSummary.capturedCandidateCount > 0 &&
+      selectorTraceSummary.provenanceMissingCount === 0,
+    selectorScoreAndDecisionTraceCaptured:
+      selectorTraceSummary.evaluatedCandidateCount > 0 &&
+      selectorTraceSummary.capturedRankedCandidateCount > 0 &&
+      selectorTraceSummary.selectedInquiryCount > 0,
+    selectorSelectionToThoughtChainLineageCaptured:
+      selectorTraceSummary.linkedSelectedInquiryCount > 0 &&
+      selectorTraceSummary.linkedThoughtChainCount > 0,
+    selectorObserverBoundedAndSideEffectFree:
+      Object.values(selectorTraceSummary.droppedEvents).every(value => value === 0) &&
+      Object.values(selectorTraceSummary.droppedCandidates).every(value => value === 0) &&
+      selectorTraceSummary.instrumentationErrorCount === 0,
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
@@ -1123,6 +1195,9 @@ try {
       thoughtChainSamples: thoughtChains.slice(-20),
       cognitivePolicy: capture.cognitivePolicy,
       cognitivePolicySummary,
+      selectorObserverInstall,
+      selectorTraceSummary,
+      selectorTrace,
       reflectionPreinjection: reflectionPreinjectionSummary,
       verifyPendingCount: pendingVerification.length,
       internalSupportCount: supportEvents.length,
@@ -1151,7 +1226,9 @@ try {
       capture.overflow &&
       Object.values(capture.overflow).every(count => count === 0) &&
       Number.isSafeInteger(capture.cognitivePolicy?.droppedEvents) &&
-      capture.cognitivePolicy.droppedEvents === 0,
+      capture.cognitivePolicy.droppedEvents === 0 &&
+      selectorObserverInstall.installed === true &&
+      selectorTraceSummary.installed === true,
   };
 
   ensureDirectory(OUT_PATH);

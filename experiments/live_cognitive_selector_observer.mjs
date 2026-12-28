@@ -1,0 +1,313 @@
+/**
+ * Bounded, read-only observer for selector -> thought-chain lineage.
+ * This self-contained function is serializable by Playwright page.evaluate().
+ */
+export function installLiveCognitiveSelectorObserver(config = {}) {
+  const root = typeof window !== "undefined" ? window : null;
+  const app = root && root.Octopus;
+  const capture = root && root.__liveCognitiveOutputTest;
+  if (!app || !capture) return { installed: false, reason: "APP_OR_CAPTURE_UNAVAILABLE" };
+  if (root.__liveCognitiveSelectorObserverInstalled) {
+    const old = capture.cognitivePolicy && capture.cognitivePolicy.selectorTrace;
+    return { installed: Boolean(old && old.installed), alreadyInstalled: true };
+  }
+
+  const selector = app.thoughtSelector;
+  const chain = app.thoughtChain || app.focusedThoughtChain;
+  const goals = app.metaprocess && app.metaprocess.goalManager || app.goalManager || null;
+  const policy = capture.cognitivePolicy || (capture.cognitivePolicy = {});
+  const limits = {
+    events: Math.max(1, Math.min(1000, Number(config.maxEvents) || 256)),
+    candidates: Math.max(1, Math.min(256, Number(config.maxCandidatesPerBatch) || 96)),
+    ranked: Math.max(1, Math.min(128, Number(config.maxRankedCandidates) || 64)),
+    seed: Math.max(40, Math.min(240, Number(config.maxSeedChars) || 180)),
+  };
+  const trace = {
+    installed: false, limits,
+    candidateBatches: [], evaluationBatches: [], selections: [], thoughtChains: [],
+    hookAvailability: {},
+    droppedEvents: { candidateBatches: 0, evaluationBatches: 0, selections: 0, thoughtChains: 0 },
+    droppedCandidates: { gathered: 0, evaluated: 0 },
+    provenanceMissingCount: 0, instrumentationErrors: [],
+  };
+  policy.selectorTrace = trace;
+
+  const safe = (value, max = 180) => String(value == null ? "" : value).replace(/\u0000/g, "").slice(0, max);
+  const number = value => Number.isFinite(value) ? Number(Number(value).toFixed(4)) : null;
+  const seedOf = candidate => safe(candidate && (candidate.seed || candidate.concept || candidate.text), limits.seed);
+  const keyOf = value => safe(value, limits.seed).trim().toLowerCase();
+  const elapsed = () => {
+    try { return Math.max(0, Math.round(performance.now() - (capture.startedAt || 0))); }
+    catch { return null; }
+  };
+  const push = (name, value) => {
+    if (trace[name].length >= limits.events) {
+      trace.droppedEvents[name]++;
+      return false;
+    }
+    trace[name].push(value);
+    return true;
+  };
+  const activeGoals = () => (Array.isArray(goals && goals.goals) ? goals.goals : []).slice(0, 12).map(goal => ({
+    id: safe(goal && goal.id, 100),
+    description: safe(goal && goal.desc, 180),
+    drive: safe(goal && goal.drive, 80),
+    priority: number(goal && goal.priority),
+    explicitUserTask: Boolean(goal && goal.isExplicitUserTask === true),
+    suspended: Boolean(goal && goal.suspended === true),
+  }));
+  const divergenceTail = () => (Array.isArray(capture.sysLog) ? capture.sysLog : [])
+    .filter(event => /divergence|context drift|task-context|geodesic|low resonance|misalign/i.test(String(event && event.msg || "")))
+    .slice(-4).map(event => ({
+      t: Number.isFinite(event.t) ? event.t : null,
+      type: safe(event.type, 80),
+      message: safe(event.msg, 260),
+    }));
+  const provenanceOf = candidate => {
+    try {
+      return selector && typeof selector.getCandidateProvenance === "function"
+        ? selector.getCandidateProvenance(candidate) : null;
+    } catch (error) {
+      if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
+      return null;
+    }
+  };
+  const compactProvenance = p => p ? {
+    candidateId: safe(p.candidateId, 120), batchId: safe(p.batchId, 120),
+    candidateIndex: Number.isSafeInteger(p.candidateIndex) ? p.candidateIndex : null,
+    source: safe(p.source, 80), producer: safe(p.producer, 100),
+    taskId: p.taskId == null ? null : safe(p.taskId, 100),
+    taskGoalId: p.taskGoalId == null ? null : safe(p.taskGoalId, 100),
+    taskCount: Array.isArray(p.taskIds) ? p.taskIds.length : 0,
+  } : {
+    candidateId: null, batchId: null, candidateIndex: null, source: null,
+    producer: null, taskId: null, taskGoalId: null, taskCount: 0,
+  };
+  const provenanceBySeed = new Map();
+  const scoreBySeed = new Map();
+  const pendingSelections = [];
+  let batchSeq = 0, evaluationSeq = 0, selectionSeq = 0, chainSeq = 0;
+
+  trace.hookAvailability = {
+    selector: Boolean(selector),
+    getCandidateProvenance: Boolean(selector && typeof selector.getCandidateProvenance === "function"),
+    gatherCandidateInquiries: Boolean(selector && typeof selector.gatherCandidateInquiries === "function"),
+    evaluateCandidateInquiries: Boolean(selector && typeof selector.evaluateCandidateInquiries === "function"),
+    selectNextInquiry: Boolean(selector && typeof selector.selectNextInquiry === "function"),
+    thoughtChain: Boolean(chain),
+    formulateThoughtChain: Boolean(chain && typeof chain.formulateThoughtChain === "function"),
+  };
+
+  if (trace.hookAvailability.gatherCandidateInquiries) {
+    const original = selector.gatherCandidateInquiries;
+    selector.gatherCandidateInquiries = function(...args) {
+      const result = original.apply(this, args);
+      try {
+        const list = Array.isArray(result) ? result : [];
+        batchSeq++;
+        provenanceBySeed.clear();
+        scoreBySeed.clear();
+        const descriptors = [];
+        const count = Math.min(list.length, limits.candidates);
+        for (let i = 0; i < count; i++) {
+          const candidate = list[i];
+          const provenance = provenanceOf(candidate);
+          const seed = keyOf(seedOf(candidate));
+          if (provenance && seed) provenanceBySeed.set(seed, provenance);
+          else trace.provenanceMissingCount++;
+          descriptors.push({
+            ...compactProvenance(provenance),
+            seed: seedOf(candidate),
+            type: safe(candidate && (candidate.type || candidate.inquiryType), 100),
+          });
+        }
+        trace.droppedCandidates.gathered += Math.max(0, list.length - count);
+        push("candidateBatches", {
+          observationId: "gather:" + batchSeq, t: elapsed(),
+          batchId: descriptors.find(item => item.batchId)?.batchId || null,
+          candidateCount: list.length, sampledCandidateCount: descriptors.length,
+          truncatedCandidateCount: Math.max(0, list.length - descriptors.length),
+          candidates: descriptors, activeGoals: activeGoals(),
+        });
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
+      }
+      return result;
+    };
+  }
+
+  if (trace.hookAvailability.evaluateCandidateInquiries) {
+    const original = selector.evaluateCandidateInquiries;
+    selector.evaluateCandidateInquiries = function(candidates, ...args) {
+      const result = original.call(this, candidates, ...args);
+      try {
+        const list = Array.isArray(result) ? result : [];
+        evaluationSeq++;
+        const ranked = [];
+        const count = Math.min(list.length, limits.ranked);
+        for (let i = 0; i < count; i++) {
+          const item = list[i];
+          const seed = keyOf(seedOf(item));
+          const p = provenanceBySeed.get(seed) || null;
+          const mdl = item && item.mdlEval || {};
+          const row = {
+            rank: i + 1, ...compactProvenance(p),
+            seed: seedOf(item), type: safe(item && item.type, 100),
+            compositeScore: number(item && item.compositeScore),
+            expectedEvidenceGain: number(item && item.expectedEvidenceGain),
+            epistemicUncertainty: number(item && item.epistemicUncertainty),
+            curiosityDrive: number(item && item.curiosityDrive),
+            verificationYield: number(item && item.verificationYield),
+            goalAlignment: number(item && item.goalAlignment),
+            taskContextAlignment: number(item && item.taskContextAlignment),
+            circularityScore: number(item && item.circularityScore),
+            circularityPenalty: number(item && item.circularityPenalty),
+            orthogonalOverlapPenalty: number(item && item.orthogonalOverlapPenalty),
+            superficialPenaltyScale: number(item && item.superficialPenaltyScale),
+            mdl: {
+              policyId: safe(mdl.policyId, 80), efe: number(mdl.efe),
+              compressionRatioPct: number(mdl.compressionRatioPct),
+              semanticFidelityPct: number(mdl.semanticFidelityPct),
+            },
+          };
+          ranked.push(row);
+          if (seed) scoreBySeed.set(seed, row);
+        }
+        trace.droppedCandidates.evaluated += Math.max(0, list.length - count);
+        push("evaluationBatches", {
+          observationId: "evaluate:" + evaluationSeq, t: elapsed(),
+          candidateCount: Array.isArray(candidates) ? candidates.length : null,
+          evaluatedCount: list.length, sampledCandidateCount: ranked.length,
+          contextProvided: Boolean(args[0] || app.ctxSDR),
+          activeGoals: activeGoals(), rankedCandidates: ranked,
+          truncatedCandidateCount: Math.max(0, list.length - ranked.length),
+        });
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
+      }
+      return result;
+    };
+  }
+
+  if (trace.hookAvailability.selectNextInquiry) {
+    const original = selector.selectNextInquiry;
+    selector.selectNextInquiry = function(...args) {
+      const result = original.apply(this, args);
+      try {
+        const inquiry = result && result.inquiry;
+        const seed = safe(inquiry && inquiry.seed, limits.seed);
+        const rawSeed = safe(inquiry && (inquiry.rawSeed || inquiry.seed), limits.seed);
+        const p = (inquiry && provenanceOf(inquiry)) || provenanceBySeed.get(keyOf(rawSeed)) || null;
+        const scores = scoreBySeed.get(keyOf(rawSeed)) || scoreBySeed.get(keyOf(seed)) || null;
+        const message = (Array.isArray(capture.sysLog) ? capture.sysLog : [])
+          .filter(event => event && event.type === "THK_SELECT").slice(-3).map(event => String(event.msg || "")).join("\n");
+        const thresholdMatch = message.match(/dynamic threshold\s+([0-9.]+)/i);
+        const selected = result && result.hasUsefulWork === true && inquiry ? {
+          ...compactProvenance(p), seed, rawSeed,
+          type: safe(inquiry.type, 100),
+          compositeScore: number(inquiry.compositeScore),
+          expectedEvidenceGain: number(inquiry.expectedEvidenceGain),
+          taskContextAlignment: number(inquiry.taskContextAlignment),
+          evaluationRank: scores ? scores.rank : null,
+        } : null;
+        const selection = {
+          selectionId: "selection:" + (++selectionSeq), t: elapsed(),
+          hasUsefulWork: Boolean(result && result.hasUsefulWork === true),
+          reason: safe(result && result.reason, 120),
+          topScore: number(result && result.topScore),
+          effectiveThresholdReported: thresholdMatch ? Number(thresholdMatch[1]) : null,
+          configuredThreshold: number(this.minUsefulWorkThreshold),
+          tunedThreshold: number(app.metaLearner && app.metaLearner.dynamicMetaTuner &&
+            app.metaLearner.dynamicMetaTuner.params && app.metaLearner.dynamicMetaTuner.params.usefulWorkThreshold),
+          homeostasisMode: safe(app.homeostasisEngine && app.homeostasisEngine.mode ||
+            app.affectiveHomeostasisEngine && app.affectiveHomeostasisEngine.mode, 80),
+          activeSubject: safe(app.dialogue && (app.dialogue.activeSubject || app.dialogue.currentSubject), 180),
+          activeGoals: activeGoals(), divergenceSignals: divergenceTail(),
+          selected, linkedChainId: null,
+        };
+        if (push("selections", selection) && selected) {
+          pendingSelections.push({ selection, seed: keyOf(seed), rawSeed: keyOf(rawSeed) });
+          if (pendingSelections.length > limits.events) pendingSelections.shift();
+        }
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
+      }
+      return result;
+    };
+  }
+
+  if (trace.hookAvailability.formulateThoughtChain) {
+    const original = chain.formulateThoughtChain;
+    chain.formulateThoughtChain = function(premise, ...args) {
+      const key = keyOf(premise);
+      let pending = null;
+      for (let i = pendingSelections.length - 1; i >= 0; i--) {
+        const item = pendingSelections[i];
+        if (!item.selection.linkedChainId && (item.seed === key || item.rawSeed === key)) {
+          pending = item;
+          break;
+        }
+      }
+      const record = {
+        observationId: "chain:" + (++chainSeq), tStart: elapsed(),
+        premise: safe(premise, limits.seed),
+        selectionId: pending ? pending.selection.selectionId : null,
+        selectedCandidateId: pending && pending.selection.selected.candidateId || null,
+        selectedBatchId: pending && pending.selection.selected.batchId || null,
+        selectedSource: pending && pending.selection.selected.source || null,
+        selectedProducer: pending && pending.selection.selected.producer || null,
+        selectedSeed: pending && pending.selection.selected.seed || safe(premise, limits.seed),
+        activeSubject: safe(app.dialogue && (app.dialogue.activeSubject || app.dialogue.currentSubject), 180),
+        activeGoalsAtStart: activeGoals(),
+        curiosityAtStart: number(app.curiosity), boredomAtStart: number(app.boredom),
+        graphNodesBefore: app.graph && app.graph.nodes && Number.isSafeInteger(app.graph.nodes.size) ? app.graph.nodes.size : null,
+        divergenceSignalsAtStart: divergenceTail(), completed: false,
+      };
+      push("thoughtChains", record);
+      const originalResult = original.apply(this, [premise, ...args]);
+      const complete = value => {
+        try {
+          record.completed = true; record.tEnd = elapsed();
+          record.chainId = Number.isSafeInteger(value && value.chainId) ? value.chainId : null;
+          record.success = Boolean(value && value.success === true);
+          record.verificationStatus = safe(value && value.verificationStatus, 100);
+          record.internalProgressScore = number(value && value.internalProgressScore);
+          record.mindChangedCount = Number.isSafeInteger(value && value.mindChangedCount) ? value.mindChangedCount : null;
+          record.toolsSelected = Array.isArray(value && value.toolsSelected) ? value.toolsSelected.slice(0, 12).map(tool => safe(tool, 80)) : [];
+          record.conclusion = safe(value && value.conclusion, 360);
+          record.nextSeed = safe(value && value.nextThoughtSeed, limits.seed);
+          record.elapsedMs = number(value && value.elapsedMs);
+          record.graphNodesAfter = app.graph && app.graph.nodes && Number.isSafeInteger(app.graph.nodes.size) ? app.graph.nodes.size : null;
+          record.graphDelta = Number.isSafeInteger(record.graphNodesBefore) && Number.isSafeInteger(record.graphNodesAfter)
+            ? record.graphNodesAfter - record.graphNodesBefore : null;
+          record.activeGoalsAtCompletion = activeGoals();
+          record.divergenceSignalsAtCompletion = divergenceTail();
+          if (pending) pending.selection.linkedChainId = record.chainId;
+        } catch (error) {
+          if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
+        }
+      };
+      const fail = error => {
+        try {
+          record.completed = true; record.failed = true; record.tEnd = elapsed();
+          record.error = safe(error && error.message || error, 220);
+          record.graphNodesAfter = app.graph && app.graph.nodes && Number.isSafeInteger(app.graph.nodes.size) ? app.graph.nodes.size : null;
+          record.graphDelta = Number.isSafeInteger(record.graphNodesBefore) && Number.isSafeInteger(record.graphNodesAfter)
+            ? record.graphNodesAfter - record.graphNodesBefore : null;
+        } catch (captureError) {
+          if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(captureError && captureError.message || captureError));
+        }
+      };
+      if (originalResult && typeof originalResult.then === "function") {
+        originalResult.then(complete, fail);
+        return originalResult;
+      }
+      complete(originalResult);
+      return originalResult;
+    };
+  }
+
+  trace.installed = Object.values(trace.hookAvailability).every(Boolean);
+  root.__liveCognitiveSelectorObserverInstalled = true;
+  return { installed: trace.installed, hookAvailability: { ...trace.hookAvailability }, limits };
+}
