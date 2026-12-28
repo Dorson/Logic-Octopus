@@ -197,3 +197,55 @@ test("CascadingBeliefPropagator emits BELIEF_UPDATED without an evidence-validat
   assert.match(eventPayload, /postBlf:/);
   assert.doesNotMatch(eventPayload, /evidenceValidation|validationReceipt|validatedClaimIds/);
 });
+
+
+test("BELIEF_UPDATED from graph propagation can mark a memoir entry REFUTED without an evidence receipt", async () => {
+  const agent = {
+    graph: {
+      nodes: new Map([[
+        "graph-node-heat",
+        {
+          id: "graph-node-heat",
+          lbl: "heat",
+          blf: 0.1,
+          evidenceValidated: false,
+          evidenceValidation: null,
+          verificationStatus: "UNVERIFIED_INTERNAL",
+        },
+      ]]),
+    },
+  };
+  const manager = new LivingMemoirManager(agent);
+  manager.data = createEmptyMemoirData();
+  manager.data.chapters.WORLD_MODELS.entries.push({
+    id: "memoir-entry-heat",
+    concept: "heat",
+    statement: "Heat participates in an internally inferred relation.",
+    confidence: 0.6,
+    revision: 1,
+  });
+  let persistedSnapshot = null;
+  manager.saveMemoir = async function() {
+    persistedSnapshot = structuredClone(this.data);
+    return true;
+  };
+
+  // A low graph BLF is not an evidence-ledger refutation receipt either.
+  const changed = await manager.auditAgainstBeliefs(
+    "heat",
+    0.9,
+    "BELIEF_UPDATED",
+    "loopy belief propagation update",
+  );
+
+  assert.equal(changed, true);
+  const updated = manager.data.chapters.WORLD_MODELS.entries[0];
+  assert.equal(updated.confidence, 0.1);
+  assert.equal(updated.status, "REFUTED");
+  assert.match(updated.statement, /refut|empirical/i);
+  assert.equal(updated.verificationStatus, undefined);
+  assert.equal(updated.evidenceValidated, undefined);
+  assert.equal(updated.evidenceValidation, undefined);
+  assert.ok(persistedSnapshot, "memoir update should be persisted");
+  assert.equal(persistedSnapshot.chapters.WORLD_MODELS.entries[0].status, "REFUTED");
+});
