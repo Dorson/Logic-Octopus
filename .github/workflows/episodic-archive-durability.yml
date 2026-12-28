@@ -24,6 +24,9 @@ on:
       - "src/memory/WorkingMemory.js"
       - "src/vfs.js"
       - "src/vfs_idb.js"
+      - "src/cognition/ThoughtLogger.js"
+      - "experiments/thought_logger_write_ack.test.mjs"
+      - "experiments/vfs_mutation_outcomes_browser.html"
       - "experiments/curiosity_gap_context_alignment.test.mjs"
       - "experiments/dialogue_structured_synergy.test.mjs"
       - "experiments/episodic_memory_*.test.mjs"
@@ -85,6 +88,9 @@ jobs:
       - name: Run real IndexedDB episodic archive and memory condensation tests
         timeout-minutes: 3
         run: npm run test:vfs-commit:browser
+      - name: Verify VFS mutation and ThoughtLogger append outcomes in Chromium
+        timeout-minutes: 3
+        run: npm run test:vfs-mutation:browser
       - name: Build current production application bundle
         timeout-minutes: 5
         run: npm run build
@@ -143,6 +149,7 @@ jobs:
           name: live-cognitive-output-and-memory-lifecycle-browser
           path: |
             artifacts/vfs-indexeddb-commit/vfs-indexeddb-commit-browser.json
+            artifacts/vfs-mutation-outcomes/vfs-mutation-outcomes-browser.json
             artifacts/flywheel/live-cognitive-output-test.json
             artifacts/flywheel/abductive-confounder-browser.json
             artifacts/flywheel/production-cognitive-feed-audit.json

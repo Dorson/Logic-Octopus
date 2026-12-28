@@ -13,6 +13,7 @@
     import { VFS } from "../src/vfs.js";
     import { FileExplorer } from "../src/FileExplorer.js";
     import { MemoryCondenser } from "../src/cognition/MemoryCondenser.js";
+    import { ThoughtLogger } from "../src/cognition/ThoughtLogger.js";
     import { registerFSTools } from "../src/tools/FSTools.js";
 
     const failures = [];
@@ -42,6 +43,21 @@
       }
     }
 
+    async function captureExpectedConsoleError(fn) {
+      const original = console.error;
+      const messages = [];
+      console.error = (...args) => {
+        messages.push(args.map(value =>
+          value instanceof Error ? value.message : String(value)
+        ).join(" "));
+      };
+      try {
+        return { result: await fn(), messages };
+      } finally {
+        console.error = original;
+      }
+    }
+
     const originalVfs = {
       read: VFS.read,
       write: VFS.write,
@@ -52,6 +68,10 @@
       commitPathsToIndexedDB: VFS.commitPathsToIndexedDB,
       deleteManyIfUnchanged: VFS.deleteManyIfUnchanged,
       writeIfUnchanged: VFS.writeIfUnchanged
+    };
+    const originalThoughtLogger = {
+      thoughtQueue: ThoughtLogger._thoughtQueue,
+      scratchpadQueue: ThoughtLogger._scratchpadQueue
     };
     const originalRenderTree = FileExplorer.renderTree;
     const originalScoreSentence = MemoryCondenser.scoreSentence;
@@ -181,6 +201,44 @@
         for (const name of ["fs_write", "fs_append", "memory_record", "fs_summarize", "fs_compact_scratchpad"]) {
           assert(ToolForge.registry.has(name), "missing registered tool: " + name);
         }
+      });
+
+      await test("ThoughtLogger appendThought reports a rejected VFS write", async () => {
+        clearMockFiles();
+        writeResult = false;
+        const captured = await captureExpectedConsoleError(() =>
+          ThoughtLogger.appendThought("browser rejected thought", "TEST")
+        );
+        equal(captured.result, false);
+        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
+        equal(mockFiles.has(ThoughtLogger.LOG_PATH), false);
+      });
+
+      await test("ThoughtLogger appendScratchpad reports a rejected VFS write", async () => {
+        clearMockFiles();
+        writeResult = false;
+        const captured = await captureExpectedConsoleError(() =>
+          ThoughtLogger.appendScratchpad("browser rejected scratchpad")
+        );
+        equal(captured.result, false);
+        assert(captured.messages.some(message => message.includes("VFS_WRITE_REJECTED")));
+        equal(mockFiles.has(ThoughtLogger.SCRATCHPAD_PATH), false);
+      });
+
+      await test("ThoughtLogger appendThought reports success after a VFS write", async () => {
+        clearMockFiles();
+        writeResult = true;
+        const result = await ThoughtLogger.appendThought("browser confirmed thought", "TEST");
+        equal(result, true);
+        assert(mockFiles.get(ThoughtLogger.LOG_PATH)?.content?.includes("browser confirmed thought"));
+      });
+
+      await test("ThoughtLogger appendScratchpad reports success after a VFS write", async () => {
+        clearMockFiles();
+        writeResult = true;
+        const result = await ThoughtLogger.appendScratchpad("browser confirmed context");
+        equal(result, true);
+        assert(mockFiles.get(ThoughtLogger.SCRATCHPAD_PATH)?.content?.includes("browser confirmed context"));
       });
 
       await test("quota-rejected fs_write is reported as an execution failure", async () => {
@@ -434,6 +492,8 @@
       VFS.commitPathsToIndexedDB = originalVfs.commitPathsToIndexedDB;
       VFS.deleteManyIfUnchanged = originalVfs.deleteManyIfUnchanged;
       VFS.writeIfUnchanged = originalVfs.writeIfUnchanged;
+      ThoughtLogger._thoughtQueue = originalThoughtLogger.thoughtQueue;
+      ThoughtLogger._scratchpadQueue = originalThoughtLogger.scratchpadQueue;
       FileExplorer.renderTree = originalRenderTree;
       MemoryCondenser.scoreSentence = originalScoreSentence;
       MemoryCondenser.generateSummaryFromScored = originalGenerateSummary;

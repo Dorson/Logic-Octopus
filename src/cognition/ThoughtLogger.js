@@ -1,7 +1,9 @@
 import { VFS } from "../vfs.js";
+import { requireVfsMutationSucceeded } from "../tools/VfsMutationContract.js";
 import { bus } from "../bus.js";
 import { Sys } from "../utils.js";
 import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
+
 
 /**
  * ThoughtLogger
@@ -10,7 +12,7 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * 
  * Key Principles:
  * 1. Single Unified Thought Log (/memory/thought_log.txt):
- *    - Replaces wasteful individual thought files in /artifacts/ with a single FIFO rolling log.
+ *    - Stores thoughts in one rolling log rather than separate per-thought artifact files.
  *    - Strictly enforces a maximum of 1,000 thoughts and 2,048 characters per entry (FIFO pruning) to prevent memory bloat.
  * 2. Self-Reasoning Scratchpad (/memory/scratchpad.txt):
  *    - Maintained as the dedicated, clean file for active trains of thought and chain-of-thought self-reasoning.
@@ -18,8 +20,6 @@ import { NaturalLanguageSynthesizer } from "./NaturalLanguageSynthesizer.js";
  * 3. Thought Trend Analysis & Self-Aware Conclusions:
  *    - Analyzes the recent rolling window of 1,000 thoughts for topic frequency, cognitive momentum,
  *      and semantic coherence, synthesizing articulate conclusions regarding the agent's mental trajectory.
- * 4. Automatic Legacy Artifact Cleanup:
- *    - Cleans up legacy /artifacts/thought_*.txt files from VFS, migrating their contents into the unified log.
  */
 export class ThoughtLogger {
   static LOG_PATH = "/memory/thought_log.txt";
@@ -80,7 +80,8 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_THOUGHTS);
         }
 
-        await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
+        const writeResult = await VFS.write(this.LOG_PATH, lines.join("\n") + "\n");
+        requireVfsMutationSucceeded(writeResult, "write", this.LOG_PATH);
         return true;
       } catch (err) {
         console.error("ThoughtLogger append error:", err);
@@ -122,7 +123,8 @@ export class ThoughtLogger {
           lines = lines.slice(-this.MAX_SCRATCHPAD_LINES);
         }
 
-        await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n");
+        const writeResult = await VFS.write(this.SCRATCHPAD_PATH, lines.join("\n") + "\n");
+        requireVfsMutationSucceeded(writeResult, "write", this.SCRATCHPAD_PATH);
         return true;
       } catch (err) {
         console.error("ThoughtLogger scratchpad append error:", err);
@@ -131,40 +133,6 @@ export class ThoughtLogger {
     });
 
     return this._scratchpadQueue;
-  }
-
-  /**
-   * Cleans up wasteful legacy /artifacts/thought_*.txt files from VFS,
-   * migrating their contents into the unified /memory/thought_log.txt.
-   * @returns {Promise<number>} Number of migrated artifacts
-   */
-  static async cleanupLegacyArtifacts() {
-    try {
-      const allFiles = VFS.list("/artifacts/");
-      const thoughtFiles = allFiles.filter((f) => f.match(/\/artifacts\/thought_\d+\.txt$/));
-
-      if (thoughtFiles.length === 0) return 0;
-
-      let migratedCount = 0;
-      for (const filePath of thoughtFiles) {
-        const text = await VFS.read(filePath);
-        if (text && text.trim().length > 0) {
-          await this.appendThought(text, "LEGACY_MIGRATION");
-          migratedCount++;
-        }
-        await VFS.delete(filePath);
-      }
-
-      bus.emit("SYS_LOG", {
-        type: "MEM",
-        msg: `ThoughtLogger: Cleaned up ${migratedCount} legacy thought artifact files into ${this.LOG_PATH}.`,
-      });
-
-      return migratedCount;
-    } catch (err) {
-      console.error("ThoughtLogger legacy cleanup error:", err);
-      return 0;
-    }
   }
 
   /**
