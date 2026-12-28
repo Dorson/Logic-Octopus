@@ -28,14 +28,26 @@ function clampGraphBelief(value) {
 }
 
 function isPersistedEvidenceProvenance(entry) {
-  return Boolean(
-    entry?.evidenceValidated === true &&
-    VALIDATED_MEMOIR_STATUSES.has(entry.status) &&
-    typeof entry.claimId === "string" &&
-    entry.claimId.length > 0 &&
-    PERSISTED_EVIDENCE_SOURCES.has(entry.evidenceProvenance?.source) &&
-    entry.evidenceProvenance?.validatedClaimId === entry.claimId
-  );
+  const provenance = entry?.evidenceProvenance;
+  if (
+    entry?.evidenceValidated !== true ||
+    !VALIDATED_MEMOIR_STATUSES.has(entry.status) ||
+    typeof entry.claimId !== "string" ||
+    entry.claimId.length === 0 ||
+    provenance?.validatedClaimId !== entry.claimId
+  ) {
+    return false;
+  }
+
+  if (provenance.source === "EpistemicEvidenceLedger") return true;
+  return provenance.source === "CausalInterventionVerifier" &&
+    typeof provenance.treatment === "string" &&
+    provenance.treatment.length > 0 &&
+    typeof provenance.outcome === "string" &&
+    provenance.outcome.length > 0 &&
+    typeof provenance.confounder === "string" &&
+    provenance.confounder.length > 0 &&
+    entry.claimId === "causal-revision:" + provenance.treatment + " -> " + provenance.outcome;
 }
 
 /**
@@ -271,6 +283,7 @@ export class LivingMemoirManager {
     if (!entry || typeof entry !== "object") return;
     if (entry.evidenceValidated === true || VALIDATED_MEMOIR_STATUSES.has(entry.status)) {
       entry.supersededEvidence = {
+        claimId: entry.claimId || null,
         status: entry.status || null,
         confidence: Number.isFinite(entry.confidence) ? entry.confidence : null,
         evidenceProvenance: entry.evidenceProvenance || null,
@@ -281,6 +294,7 @@ export class LivingMemoirManager {
     entry.evidenceValidated = false;
     entry.confidence = null;
     entry.evidenceProvenance = null;
+    entry.claimId = null;
     entry.internalBelief = clampGraphBelief(graphBelief);
     if (sourceNodeId != null) entry.sourceNodeId = String(sourceNodeId);
   }
