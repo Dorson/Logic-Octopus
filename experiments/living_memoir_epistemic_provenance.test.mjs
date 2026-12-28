@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import { LivingMemoirManager } from "../src/cognition/LivingMemoirManager.js";
 import { VFS } from "../src/vfs.js";
+import { BitwiseActiveInference } from "../src/intel/BitwiseActiveInference.js";
 
 function createEmptyMemoirData(now = "2026-01-01T00:00:00.000Z") {
   return {
@@ -366,7 +367,7 @@ test("an authenticated exact-claim evidence receipt can be retained as validated
     const persisted = JSON.parse(savedFiles.get(LivingMemoirManager.VFS_JSON_PATH));
     assert.equal(persisted.chapters.WORLD_MODELS.entries[0].status, "VERIFIED");
     assert.equal(persisted.chapters.WORLD_MODELS.entries[0].evidenceValidated, true);
-    assert.match(savedFiles.get(LivingMemoirManager.VFS_MD_PATH), /Evidence validated; no numeric confidence supplied/);
+    assert.match(savedFiles.get(LivingMemoirManager.VFS_MD_PATH), /Evidence confidence: 93%/);
   });
 });
 
@@ -374,7 +375,8 @@ test("an authenticated exact-claim evidence receipt can be retained as validated
 test("repeating an unchanged graph-generated statement preserves its existing evidence receipt", async () => {
   await withVfsStub(async savedFiles => {
     const node = createNode({ id: "node-heat", lbl: "heat", blf: 0.94 });
-    const statement = "Heat has a validated relationship with thermal energy.";
+    const rawStatement = "Heat has a validated relationship with thermal energy.";
+    const statement = BitwiseActiveInference.compactLinguisticExpression(rawStatement) || rawStatement;
     const manager = new LivingMemoirManager({
       graph: {
         nodes: new Map([[node.id, node]]),
