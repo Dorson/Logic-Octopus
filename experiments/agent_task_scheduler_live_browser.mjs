@@ -318,8 +318,6 @@ try {
     const cognition = agent.cognition;
     const capture = window.__liveCognitiveOutputTest;
     const trace = capture.cognitivePolicy.schedulerTrace;
-    const originalObservedExecute = cognition._executeCognitiveTask;
-
     cognition._lastTaskExecutionTime = performance.now() - 10_000;
     cognition._isExecutingTask = false;
     cognition.metaReasoning();
