@@ -191,6 +191,17 @@ export class LivingMemoirManager {
           "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.";
         migrated = true;
       }
+      for (const [chapterKey, definition] of Object.entries(LivingMemoirManager.CHAPTER_DEFS)) {
+        const chapter = this.data.chapters[chapterKey];
+        if (
+          chapter &&
+          chapter.title === "Epistemic Foundations & Semantic Axioms" &&
+          chapterKey === "FOUNDATIONS"
+        ) {
+          chapter.title = definition.title;
+          migrated = true;
+        }
+      }
       if (this.data.schemaVersion !== MEMOIR_SCHEMA_VERSION) {
         this.data.schemaVersion = MEMOIR_SCHEMA_VERSION;
         migrated = true;
