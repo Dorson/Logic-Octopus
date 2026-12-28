@@ -5,6 +5,34 @@ import { SDR } from "../core/structs.js";
 import { BitwiseActiveInference } from "../intel/BitwiseActiveInference.js";
 import { FileExplorer as VFSUI } from "../FileExplorer.js";
 
+ 
+const VALIDATED_MEMOIR_STATUSES = new Set([
+  "PROVEN",
+  "VERIFIED",
+  "REVISED",
+  "TENSION_RESOLVED",
+  "DISPROVEN",
+]);
+const UNVERIFIED_MEMOIR_STATUS = "UNVERIFIED_INTERNAL";
+const MEMOIR_SCHEMA_VERSION = 2;
+
+function clampGraphBelief(value) {
+  return Number.isFinite(value)
+    ? Math.max(0, Math.min(1, value))
+    : null;
+}
+
+function isPersistedEvidenceProvenance(entry) {
+  return Boolean(
+    entry?.evidenceValidated === true &&
+    VALIDATED_MEMOIR_STATUSES.has(entry.status) &&
+    typeof entry.claimId === "string" &&
+    entry.claimId.length > 0 &&
+    entry.evidenceProvenance?.source === "EpistemicEvidenceLedger" &&
+    entry.evidenceProvenance?.validatedClaimId === entry.claimId
+  );
+}
+
 /**
  * LivingMemoirManager
  * 
@@ -29,7 +57,7 @@ export class LivingMemoirManager {
   static CHAPTER_DEFS = {
     FOUNDATIONS: {
       key: "FOUNDATIONS",
-      title: "Epistemic Foundations & Semantic Axioms",
+      title: "Epistemic Foundations & Provisional Models",
       description: "Core inferential principles, logic validity, and algorithmic information bounds.",
       tags: ["logic", "axiom", "truth", "entropy", "deduction", "epistemology", "inference", "validity"],
       maxEntries: 12
@@ -122,11 +150,27 @@ export class LivingMemoirManager {
       this.data = null;
     }
 
+    if (this.data?.chapters) {
+      const migrated = this._normalizeAllMemoirEntries();
+      const legacyDescription = String(this.data.description || "");
+      if (/verified insights/i.test(legacyDescription)) {
+        this.data.description =
+          "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.";
+      }
+      if (this.data.schemaVersion !== MEMOIR_SCHEMA_VERSION) {
+        this.data.schemaVersion = MEMOIR_SCHEMA_VERSION;
+      }
+      if (migrated) {
+        await this.saveMemoir("Epistemic provenance migration");
+      }
+    }
+
     if (!this.data || !this.data.chapters) {
       const now = new Date().toISOString();
       this.data = {
         title: "The Living Memoir Book: Autonomous Epistemic Evolution",
-        description: "A self-curated, non-bloating living chronicle of verified insights, world models, and moral wisdom.",
+        description: "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.",
+        schemaVersion: MEMOIR_SCHEMA_VERSION,
         created: now,
         lastUpdated: now,
         totalRevisions: 0,
@@ -145,6 +189,80 @@ export class LivingMemoirManager {
       }
       await this.saveMemoir("Initial Scaffolding");
     }
+  }
+
+  _normalizeMemoirEntry(entry) {
+    if (!entry || typeof entry !== "object") return false;
+    let changed = false;
+
+    if (isPersistedEvidenceProvenance(entry)) {
+      if (!Number.isFinite(entry.confidence)) entry.confidence = null;
+      if (!Number.isFinite(entry.internalBelief)) entry.internalBelief = null;
+      return changed;
+    }
+
+    // Legacy memoir confidence came from mutable graph belief or a display
+    // default. Preserve it as an internal signal, never as evidence confidence.
+    if (!Number.isFinite(entry.internalBelief) && Number.isFinite(entry.confidence)) {
+      entry.internalBelief = clampGraphBelief(entry.confidence);
+      changed = true;
+    }
+    if (entry.status && entry.status !== UNVERIFIED_MEMOIR_STATUS) {
+      entry.legacyStatus = entry.legacyStatus || entry.status;
+      changed = true;
+    }
+    if (entry.status !== UNVERIFIED_MEMOIR_STATUS) {
+      entry.status = UNVERIFIED_MEMOIR_STATUS;
+      changed = true;
+    }
+    if (entry.evidenceValidated !== false) {
+      entry.evidenceValidated = false;
+      changed = true;
+    }
+    if (entry.confidence !== null) {
+      entry.confidence = null;
+      changed = true;
+    }
+    if (entry.evidenceProvenance != null) {
+      entry.legacyEvidenceProvenance = entry.evidenceProvenance;
+      entry.evidenceProvenance = null;
+      changed = true;
+    }
+    return changed;
+  }
+
+  _normalizeAllMemoirEntries() {
+    if (!this.data?.chapters || typeof this.data.chapters !== "object") return false;
+    let changed = false;
+    for (const chapter of Object.values(this.data.chapters)) {
+      if (!Array.isArray(chapter?.entries)) continue;
+      for (const entry of chapter.entries) {
+        if (this._normalizeMemoirEntry(entry)) changed = true;
+      }
+    }
+    if (this.data.schemaVersion !== MEMOIR_SCHEMA_VERSION) {
+      this.data.schemaVersion = MEMOIR_SCHEMA_VERSION;
+      changed = true;
+    }
+    return changed;
+  }
+
+  _resetEntryToInternal(entry, { graphBelief = null, sourceNodeId = null } = {}) {
+    if (!entry || typeof entry !== "object") return;
+    if (entry.evidenceValidated === true || VALIDATED_MEMOIR_STATUSES.has(entry.status)) {
+      entry.supersededEvidence = {
+        status: entry.status || null,
+        confidence: Number.isFinite(entry.confidence) ? entry.confidence : null,
+        evidenceProvenance: entry.evidenceProvenance || null,
+        supersededAt: new Date().toISOString(),
+      };
+    }
+    entry.status = UNVERIFIED_MEMOIR_STATUS;
+    entry.evidenceValidated = false;
+    entry.confidence = null;
+    entry.evidenceProvenance = null;
+    entry.internalBelief = clampGraphBelief(graphBelief);
+    if (sourceNodeId != null) entry.sourceNodeId = String(sourceNodeId);
   }
 
   /**
@@ -261,19 +379,27 @@ export class LivingMemoirManager {
         );
 
         const now = new Date().toISOString();
+        const graphBelief = clampGraphBelief(node.blf);
         if (existingIdx !== -1) {
-          // Update / revise existing entry in-place (Self-Refinement!)
-          chapter.entries[existingIdx].statement = statement;
-          chapter.entries[existingIdx].confidence = Number((node.blf || 0.85).toFixed(2));
-          chapter.entries[existingIdx].lastUpdated = now;
-          chapter.entries[existingIdx].revision = (chapter.entries[existingIdx].revision || 1) + 1;
+          // Regenerated graph wording is a new, unverified statement. It must
+          // not inherit evidence status for a different proposition.
+          const entry = chapter.entries[existingIdx];
+          entry.statement = statement;
+          this._resetEntryToInternal(entry, { graphBelief, sourceNodeId: node.id });
+          entry.lastUpdated = now;
+          entry.revision = (entry.revision || 1) + 1;
         } else {
-          // Add new entry
+          // Graph salience and belief are internal cognitive signals, not factual
+          // confidence. Keep them separate from any evidence-backed score.
           chapter.entries.push({
-            id: `entry_${Date.now()}_${Sys.uuid().slice(0, 6)}`,
+            id: "entry_" + Date.now() + "_" + Sys.uuid().slice(0, 6),
             concept,
             statement,
-            confidence: Number((node.blf || 0.85).toFixed(2)),
+            sourceNodeId: String(node.id),
+            status: UNVERIFIED_MEMOIR_STATUS,
+            evidenceValidated: false,
+            confidence: null,
+            internalBelief: graphBelief,
             created: now,
             lastUpdated: now,
             revision: 1
@@ -284,7 +410,10 @@ export class LivingMemoirManager {
         const maxEntries = LivingMemoirManager.CHAPTER_DEFS[chapterKey]?.maxEntries || 12;
         if (chapter.entries.length > maxEntries) {
           // Sort by confidence / revision and retain top entries
-          chapter.entries.sort((a, b) => (b.confidence || 0) - (a.confidence || 0));
+          chapter.entries.sort((a, b) =>
+            (b.evidenceValidated === true ? (b.confidence || 0) : (b.internalBelief || 0)) -
+            (a.evidenceValidated === true ? (a.confidence || 0) : (a.internalBelief || 0))
+          );
           chapter.entries = chapter.entries.slice(0, maxEntries);
         }
 
