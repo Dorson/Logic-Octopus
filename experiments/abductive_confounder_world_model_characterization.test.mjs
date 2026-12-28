@@ -674,7 +674,17 @@ test("World Models revision remains durable when only the Markdown projection fa
     assert.deepEqual(commitAttempts, [[LivingMemoirManager.VFS_JSON_PATH]]);
     const persisted = JSON.parse(canonicalJson);
     assert.equal(persisted.chapters.WORLD_MODELS.entries.length, 1);
-    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, 0.95);
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].confidence, null);
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].status, "THEORY_REVISED");
+    assert.equal(persisted.chapters.WORLD_MODELS.entries[0].evidenceValidated, true);
+    assert.equal(
+      persisted.chapters.WORLD_MODELS.entries[0].evidenceProvenance.source,
+      "CausalInterventionVerifier"
+    );
+    assert.equal(
+      persisted.chapters.WORLD_MODELS.entries[0].claimId,
+      "causal-revision:" + TREATMENT + " -> " + OUTCOME + " | " + CONFOUNDER
+    );
     assert.equal(events.some(event => event?.type === "THEORY_REVISED"), true);
     assert.equal(events.some(event => event?.type === "WARN"), true);
     const repeated = await manager.recordScientificRevision(
