@@ -38,6 +38,7 @@ on:
       - "experiments/run_selector_baseline_profiles.mjs"
       - "experiments/agent_task_ingress_e2e.html"
       - "experiments/agent_task_ingress_e2e_browser.mjs"
+      - "experiments/agent_task_scheduler_live_browser.mjs"
       - "src/engine/FocusedThoughtChainEngine.js"
       - "src/engine/AbductiveEngine.js"
       - "src/cognition/LivingMemoirManager.js"
@@ -144,6 +145,14 @@ jobs:
         env:
           AGENT_TASK_INGRESS_TIMEOUT_MS: "180000"
         run: npm run test:agent-task-ingress:e2e
+      - name: Probe authenticated user-task ingress through the real scheduler decision boundary
+        timeout-minutes: 5
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          ISSUE105_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+          ISSUE105_OBSERVER_HARNESS_SHA: ${{ github.event.pull_request.head.sha }}
+          ISSUE105_TASK_SCHEDULER_REPORT_OUT: artifacts/user-task-provenance/issue105-authenticated-task-scheduler.json
+        run: npm run test:agent-task-scheduler-live:browser
       - name: Exercise causal-abduction safeguards in production Chromium
         timeout-minutes: 3
         env:
@@ -174,6 +183,7 @@ jobs:
             artifacts/flywheel/selector-baseline-aa-02.json
             artifacts/flywheel/selector-baseline-aa-03.json
             artifacts/user-task-provenance/agent-core-user-task-e2e.json
+            artifacts/user-task-provenance/issue105-authenticated-task-scheduler.json
             artifacts/flywheel/abductive-confounder-browser.json
             artifacts/flywheel/production-cognitive-feed-audit.json
             live-preview.log
