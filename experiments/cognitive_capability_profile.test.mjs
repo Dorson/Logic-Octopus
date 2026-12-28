@@ -708,7 +708,7 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /if: always\(\) && github\.event_name == 'workflow_dispatch'/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
-  assert.equal((workflow.match(/COGNITIVE_OBSERVER_HARNESS_SHA:/g) || []).length, 4);
+  assert.equal((workflow.match(/COGNITIVE_OBSERVER_HARNESS_SHA:/g) || []).length, 6);
   assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*issue105-selector-aa-01/);
   assert.match(workflow, /Collect two additional exact-SHA selector baseline profiles sequentially/);
@@ -717,6 +717,12 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.BASELINE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /baseline_sha:/);
+
+  assert.match(workflow, /autonomous-action-grounding-ab:/);
+  assert.match(workflow, /Five-minute real-browser baseline run/);
+  assert.match(workflow, /Five-minute real-browser candidate run/);
+  assert.match(workflow, /compare_autonomous_action_grounding_ab/);
+  assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\\s*\\$\\{\\{\\s*env\\.CANDIDATE_SHA\\s*\\}\\}/);
   assert.match(workflow, /candidate_sha:/);
   assert.match(workflow, /inputs\.baseline_sha/);
   assert.match(workflow, /inputs\.candidate_sha/);

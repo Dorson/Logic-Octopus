@@ -43,6 +43,7 @@ on:
       - "src/cognition/LivingMemoirManager.js"
       - "src/cognition/AutonomousThoughtActionGrounder.js"
       - "src/tools/LogicTools.js"
+      - "src/engine/ActionStreamEngine.js"
       - "experiments/autonomous_thought_action_grounding.test.mjs"
       - "experiments/compare_autonomous_action_grounding_ab.mjs"
       - "experiments/abductive_confounder_browser.mjs"
