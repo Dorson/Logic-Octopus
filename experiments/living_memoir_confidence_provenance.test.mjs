@@ -147,7 +147,7 @@ test("BELIEF_UPDATED changes only graph belief and cannot verify or refute a mem
 
 test("BELIEF_UPDATED preserves a separately validated causal revision and its confidence", async () => {
   await withVfsStub(new Map(), async () => {
-    const node = internalGraphNode("graph-node-causal", "rainfall", 0.8);
+    const node = internalGraphNode("graph-node-causal", "heat", 0.8);
     const agent = { graph: { nodes: new Map([[node.id, node]]) } };
     const manager = new LivingMemoirManager(agent);
     manager.data = createEmptyMemoirData();
@@ -170,7 +170,7 @@ test("BELIEF_UPDATED preserves a separately validated causal revision and its co
     };
     manager.data.chapters.WORLD_MODELS.entries.push(validatedEntry);
 
-    assert.equal(await manager.auditAgainstBeliefs("rainfall", 0.1, "BELIEF_UPDATED"), true);
+    assert.equal(await manager.auditAgainstBeliefs("heat", 0.1, "BELIEF_UPDATED"), true);
     const entry = manager.data.chapters.WORLD_MODELS.entries[0];
     assert.equal(entry.graphBelief, 0.8);
     assert.equal(entry.confidence, 0.95);
