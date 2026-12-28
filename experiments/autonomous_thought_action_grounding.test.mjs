@@ -25,6 +25,7 @@ function ground(proposal, thought, tools = new Map([
   ["fs_list", directoryList],
   ["fs_write", fileWrite],
   ["web_search", webSearch],
+  ["fs_delete", { argsDef: [{ name: "path" }], category: "VFS" }],
 ])) {
   return groundAutonomousThoughtAction({
     thought,
@@ -110,6 +111,17 @@ test("explicit directory intent can remain an autonomous filesystem action", () 
   }, thought);
   assert.equal(action?.tool, "fs_list");
   assert.equal(action?.args, "/memory");
+});
+
+test("unclassified filesystem operations fail closed even with explicit tool syntax", () => {
+  const thought = "fs_delete(/memory/scratchpad.txt)";
+  const action = ground({
+    tool: "fs_delete",
+    args: "/memory/scratchpad.txt",
+    confidence: 0.98,
+    rationale: "Function syntax execution for tool [fs_delete]",
+  }, thought);
+  assert.equal(action, null);
 });
 
 test("an explicit web inquiry remains executable with grounded query arguments", () => {
