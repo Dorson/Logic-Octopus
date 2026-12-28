@@ -423,6 +423,9 @@ try {
   report.errors = errors;
 } finally {
   await browser.close().catch(() => {});
+  report.status = report.failures.length === 0 && report.checks.every(item => item.passed)
+    ? "PASS"
+    : "FAIL";
   report.generatedAt = new Date().toISOString();
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   await fs.writeFile(outputPath, JSON.stringify(report, null, 2) + "\n");
