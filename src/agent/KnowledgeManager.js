@@ -29,6 +29,12 @@ const FLAG_TECHNICAL_ARTIFACT = 64;
 
 const NEGATIVE_STYLES = ["do", "never", "copula", "modal", "modal_copula"];
 
+const STRUCTURED_CAUSAL_PREDICATES = new Set([
+  "cause", "causes", "enable", "enables", "prevent", "prevents",
+  "trigger", "triggers", "drive", "drives", "lead", "leads",
+  "result", "results",
+]);
+
 const BASE_VERBS_ENDING_IN_ED = new Set([
   "need", "feed", "exceed", "proceed", "succeed", "bleed", "breed", "speed",
   "heed", "seed", "weed", "embed", "shed", "shred", "wed", "bed"
@@ -808,6 +814,129 @@ export class KnowledgeManager {
       .replace(/\s+/g, " ")
       .replace(/^(?:the|a|an)\s+/i, "")
       .trim();
+  }
+
+  /**
+   * Returns a live, explicitly structured positive causal hypothesis for this
+   * graph subject. A graph edge label alone is insufficient: token co-occurrence
+   * can create heuristic "causes" edges without a structured assertion.
+   *
+   * The returned record is an unverified user-originated assumption, never
+   * independent evidence or a verified causal fact.
+   */
+  getActiveStructuredCausalHypothesisForNode(subjectNode) {
+    const graph = this.agent?.graph;
+    const tmsNodes = this.agent?.truthMaintenanceEngine?.nodes;
+    if (
+      !subjectNode ||
+      !graph?.nodes ||
+      graph.nodes.get(subjectNode.id) !== subjectNode ||
+      !tmsNodes ||
+      typeof tmsNodes.get !== "function"
+    ) return null;
+
+    const subject = this._normalizeStructLabel(subjectNode.lbl);
+    if (!subject || subject.length > 64 || this._isScaffoldOrInternalSubject(subject)) return null;
+
+    const explicitVerbs = new Set(
+      (Array.isArray(subjectNode.structuredVerbs) ? subjectNode.structuredVerbs : [])
+        .map(value => this._normalizeStructLabel(value))
+        .filter(Boolean)
+    );
+    if (explicitVerbs.size === 0) return null;
+
+    const ids = Array.isArray(subjectNode.oIds) ? subjectNode.oIds : [];
+    const relations = Array.isArray(subjectNode.oRels) ? subjectNode.oRels : [];
+    const names = Array.isArray(subjectNode.oNames) ? subjectNode.oNames : [];
+    const genericLabels = new Set([
+      "entity", "context", "it", "its", "they", "them", "their",
+      "this", "that", "these", "those", "he", "she", "i", "we", "you",
+    ]);
+
+    for (let edgeIndex = 0; edgeIndex < Math.min(ids.length, relations.length); edgeIndex++) {
+      const verb = this._normalizeStructLabel(relations[edgeIndex]);
+      if (!STRUCTURED_CAUSAL_PREDICATES.has(verb) || !explicitVerbs.has(verb)) continue;
+
+      const objectNode = graph.nodes.get(ids[edgeIndex]);
+      if (!objectNode || objectNode.id !== ids[edgeIndex]) continue;
+      const object = this._normalizeStructLabel(objectNode.lbl || names[edgeIndex]);
+      if (
+        !object ||
+        object.length > 64 ||
+        genericLabels.has(object) ||
+        genericLabels.has(object.split(" ")[0]) ||
+        object === subject
+      ) continue;
+
+      const baseClaimId = "fact:" + subject + ":" + verb + ":positive:" + object;
+      const claimCandidates = [{
+        claimId: baseClaimId,
+        locator: "",
+        locatorType: STRUCTURED_QUALIFIER_TYPE.UNKNOWN,
+      }];
+
+      // Qualifier-bearing structured claims use a separate fact_locator node
+      // and an exact typed edge. Discover only adjacent qualifier nodes; do
+      // not scan the full Truth Maintenance store.
+      const locatorPrefix = "fact_locator:" + object + "|";
+      for (let qualifierIndex = 0; qualifierIndex < Math.min(ids.length, relations.length); qualifierIndex++) {
+        const qualifierRelation = this._normalizeStructLabel(relations[qualifierIndex]);
+        let locatorType = null;
+        if (qualifierRelation === verb + "_unit:" + object) {
+          locatorType = STRUCTURED_QUALIFIER_TYPE.MEASUREMENT_UNIT;
+        } else if (qualifierRelation === verb + "_location:" + object) {
+          locatorType = STRUCTURED_QUALIFIER_TYPE.PHYSICAL_LOCATION;
+        } else if (qualifierRelation === verb + "_in:" + object) {
+          locatorType = STRUCTURED_QUALIFIER_TYPE.UNKNOWN;
+        }
+        if (!locatorType) continue;
+
+        const qualifierNode = graph.nodes.get(ids[qualifierIndex]);
+        if (!qualifierNode || qualifierNode.id !== ids[qualifierIndex]) continue;
+        const qualifierLabel = this._normalizeStructLabel(qualifierNode.lbl || names[qualifierIndex]);
+        if (!qualifierLabel.startsWith(locatorPrefix)) continue;
+        const locator = qualifierLabel.slice(locatorPrefix.length).trim();
+        if (!locator || locator.length > 64) continue;
+
+        const claimId = baseClaimId + "@" + locator;
+        if (!claimCandidates.some(candidate => candidate.claimId === claimId)) {
+          claimCandidates.push({ claimId, locator, locatorType });
+        }
+      }
+
+      for (const candidate of claimCandidates) {
+        const assumption = tmsNodes.get(candidate.claimId);
+        const metadata = assumption?.metadata;
+        if (
+          !assumption ||
+          assumption.id !== candidate.claimId ||
+          assumption.status !== "IN" ||
+          assumption.isAssumption !== true ||
+          metadata?.source !== "structured" ||
+          metadata?.subject !== subject ||
+          metadata?.verb !== verb ||
+          metadata?.object !== object ||
+          (metadata?.locator || "") !== candidate.locator ||
+          metadata?.locatorType !== candidate.locatorType ||
+          metadata?.polarity !== "positive"
+        ) continue;
+
+        return {
+          claimId: candidate.claimId,
+          subject,
+          verb,
+          object,
+          locator: candidate.locator,
+          locatorType: candidate.locatorType,
+          polarity: "positive",
+          source: "structured",
+          epistemicStatus: "UNVERIFIED_STRUCTURED_ASSUMPTION",
+          independentEvidence: false,
+        };
+      }
+    }
+
+    return null;
   }
 
   _isScaffoldOrInternalSubject(label) {

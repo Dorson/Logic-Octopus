@@ -18,7 +18,15 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
     const candidate = Object.freeze({
       seed: index ? "Graph frontier item " + index : "Investigate airflow calibration against active user goal",
       type: "EMPIRICAL_GROUNDING", source: "SPOOFED", producer: "SPOOFED",
-      ...(index ? { node: graphNode } : {}),
+      ...(index ? {
+        node: graphNode,
+        structuredCausalHypothesis: {
+          claimId: "fact:graph frontier item:causes:positive:causal target",
+          subject: "graph frontier item", verb: "causes", object: "causal target",
+          locator: "", polarity: "positive", source: "structured",
+          epistemicStatus: "UNVERIFIED_STRUCTURED_ASSUMPTION", independentEvidence: false,
+        },
+      } : {}),
     });
     provenance.set(candidate, Object.freeze({
       candidateId: "trusted-" + index, batchId: "batch-7", candidateIndex: index,
@@ -140,6 +148,12 @@ test("bounded graph-support telemetry records outgoing relation types and target
     const batch = env.capture.cognitivePolicy.selectorTrace.candidateBatches[0];
     const candidate = batch.candidates.find(item => item.producer === "GRAPH_FRONTIER");
     assert.ok(candidate);
+    assert.deepEqual(candidate.structuredCausalHypothesis, {
+      claimId: "fact:graph frontier item:causes:positive:causal target",
+      subject: "graph frontier item", verb: "causes", object: "causal target",
+      locator: "", polarity: "positive", source: "structured",
+      epistemicStatus: "UNVERIFIED_STRUCTURED_ASSUMPTION", independentEvidence: false,
+    });
     assert.deepEqual(candidate.graphSupport, {
       nodeId: "graph-node-1",
       nodeLabel: "graph frontier item",
@@ -157,6 +171,7 @@ test("bounded graph-support telemetry records outgoing relation types and target
     const ranked = env.capture.cognitivePolicy.selectorTrace.evaluationBatches[0].rankedCandidates
       .find(item => item.producer === "GRAPH_FRONTIER");
     assert.deepEqual(ranked.graphSupport, candidate.graphSupport);
+    assert.deepEqual(ranked.structuredCausalHypothesis, candidate.structuredCausalHypothesis);
     assert.deepEqual(graphNode.oIds, before.ids);
     assert.deepEqual(graphNode.oNames, before.names);
     assert.deepEqual(graphNode.oRels, before.relations);
