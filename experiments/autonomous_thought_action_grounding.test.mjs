@@ -85,7 +85,8 @@ test("explicit read alias is admitted only when its mapped VFS file exists", () 
     confidence: 0.95,
     rationale: "Grounded file read directive for /memory/scratchpad.txt",
   }, thought);
-  assert.equal(action, null, "the current file-read regex requires a read verb with an explicit target");
+  assert.equal(action?.tool, "fs_read");
+  assert.equal(action?.args, "/memory/scratchpad.txt");
 });
 
 test("explicit file-read intent cannot enqueue a nonexistent target", () => {
@@ -151,12 +152,14 @@ test("argument contracts are still enforced before an explicit action is queued"
 
 test("VFS writes require explicit target path and non-empty content", () => {
   const thought = "Write file /memory/notes.txt: store the verified measurements.";
-  assert.equal(ground({
+  const action = ground({
     tool: "fs_write",
     args: "/memory/notes.txt | store the verified measurements",
     confidence: 0.95,
     rationale: "Grounded file write directive for /memory/notes.txt",
-  }, thought), null, "write is not admitted from the read/list-only fixture until path and content are contract-valid and the VFS adapter explicitly opts in");
+  }, thought);
+  assert.equal(action?.tool, "fs_write");
+  assert.equal(action?.args, "/memory/notes.txt | store the verified measurements");
 });
 
 test("production inner monologue delegates action selection to the explicit grounder", async () => {
