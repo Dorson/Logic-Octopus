@@ -28,7 +28,7 @@ function setup({ maxEvents = 20 } = {}) {
   };
   const tasks = [
     { type: "GOAL_EXECUTION", score: 4.34, action() { calls.execute++; } },
-    { type: "LEARN_SYNTAX", score: 2.6, action() { calls.execute++; } },
+    { type: "LEARN_SYNTAX", score: 2.0, action() { calls.execute++; } },
     { type: "EXPLORE_AUTONOMIC", score: 1.18, action() { calls.execute++; } },
   ];
   const qValues = [0.2, 0.7, 0.4];
@@ -63,6 +63,9 @@ function setup({ maxEvents = 20 } = {}) {
     metaReasoning(...args) {
       calls.meta++;
       this.metaArgs = args;
+      if (this._isExecutingTask || performance.now() - this._lastTaskExecutionTime < 2500) {
+        return "gated";
+      }
       this.agent.goalManager.getCurrentGoal({ from: "goal-score" });
       return this.rl.evaluatePolicy(state, tasks, { from: "test-cycle" });
     },
