@@ -186,8 +186,7 @@ export class LivingMemoirManager {
     if (this.data?.chapters) {
       let migrated = this._normalizeAllMemoirEntries();
       const legacyDescription = String(this.data.description || "");
-      if (/verified insights/i.test(legacyDescription) ||
-          legacyDescription !== "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.") {
+      if (!legacyDescription.trim() || /verified insights/i.test(legacyDescription)) {
         this.data.description =
           "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.";
         migrated = true;
@@ -822,8 +821,6 @@ export class LivingMemoirManager {
   async saveMemoir(changeReason = "Update") {
     if (!this.data) return false;
     this._normalizeAllMemoirEntries();
-    this.data.description =
-      "A self-curated chronicle of internal hypotheses, evolving world models, and independently validated insights.";
 
     let md = `# The Living Memoir Book: Autonomous Epistemic Evolution\n\n`;
     md += `*A living, self-synthesized historical chronicle of consciousness, epistemic evolution, and autonomous reasoning.*\n\n`;
