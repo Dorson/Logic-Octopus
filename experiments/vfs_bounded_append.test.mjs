@@ -117,13 +117,11 @@ test("append without a retention policy preserves existing append semantics", as
 });
 
 test("retention policy rejects invalid limits and non-text payloads explicitly", async t => {
-  setupVfs(t, "kept\n");
+  setupVfs(t, null);
   await assert.rejects(
     VFS.append(PATH, "x\n", { retentionPolicy: { maxEntries: 0, maxChars: 10 } }),
     /bounded positive maxEntries and maxChars/
   );
-
-  setupVfs(t, null);
   await assert.rejects(
     VFS.append(PATH, new Uint8Array([1, 2]), {
       retentionPolicy: { maxEntries: 2, maxChars: 10 }
