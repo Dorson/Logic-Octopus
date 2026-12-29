@@ -75,6 +75,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       calls.hypothesis++;
       this.hypothesisArgs = args;
       if (args[0] && args[0].shouldThrow) throw args[0].error;
+      if (args[0] && args[0].stopBeforeEvaluation) return undefined;
       const candidate = Object.freeze({
         seed: "Investigate relationship between alpha and graph frontier item",
         concept: graphNode.lbl,
@@ -136,6 +137,20 @@ test("CognitionManager hypothesis probe records direct causal-labelled evaluatio
     assert.deepEqual([...env.candidates[1].node.oIds], ["target-1", "target-2", "missing-target"]);
     assert.deepEqual([...env.candidates[1].node.oRels], ["causes", "assoc", "synonymous_octet"]);
     assert.equal(env.capture.cognitivePolicy.selectorTrace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+test("CognitionManager hypothesis probe distinguishes an early return from selector evaluation", () => {
+  const env = setup();
+  try {
+    assert.equal(env.cognitionManager._generateHypothesis({ stopBeforeEvaluation: true }), undefined);
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.cognitionManagerHypothesisCalls.length, 1);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].threw, false);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].directCandidateEvaluationDelta, 0);
+    assert.equal(trace.cognitionManagerHypothesisEvaluations.length, 0);
+    assert.equal(env.calls.evaluate, 0);
+    assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
 
