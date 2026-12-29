@@ -1106,6 +1106,8 @@ try {
     const goalStates = decisions.map(event => event.goalState || {});
     const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
     const affectUpdates = trace.affectUpdates || [];
+    const metaCycleAffectUpdates = affectUpdates.filter(event => Number.isSafeInteger(event.metaCycleId));
+    const unattributedAffectUpdates = affectUpdates.filter(event => !Number.isSafeInteger(event.metaCycleId));
     const metricRefreshes = trace.metricRefreshes || [];
     // The exact-base A/B harness intentionally observes the legacy baseline
     // with the candidate observer. Only this source/harness SHA mismatch may
@@ -1140,6 +1142,13 @@ try {
       metaReasoningSourceCounts,
       affectUpdateCount: trace.totalAffectUpdates || affectUpdates.length,
       affectUpdateSourceCounts: affectSourceCounts,
+      metaCycleAffectUpdateCount: metaCycleAffectUpdates.length,
+      unattributedAffectUpdateCount: unattributedAffectUpdates.length,
+      unattributedAffectUpdateSourceCounts: unattributedAffectUpdates.reduce((counts, event) => {
+        const source = event.source || "UNKNOWN";
+        counts[source] = (counts[source] || 0) + 1;
+        return counts;
+      }, {}),
       metaCyclesWithExactlyOneAffectUpdate: affectCycleCoverageCount,
       meanAffectUpdateIntervalMs: mean(affectIntervals),
       meanAffectNoveltyInput: mean(affectUpdates.map(event => event.input?.novelty).filter(Number.isFinite)),
@@ -1193,6 +1202,13 @@ try {
     event => typeof event.admitted === "boolean"
   );
   const heldReflectionEvents = reflectionGateEvents.filter(event => event.admitted === false);
+  const schedulerAffectUpdates = schedulerTrace?.affectUpdates || [];
+  const schedulerMetaCycleAffectUpdates = schedulerAffectUpdates.filter(
+    event => Number.isSafeInteger(event.metaCycleId)
+  );
+  const schedulerUnattributedAffectUpdates = schedulerAffectUpdates.filter(
+    event => !Number.isSafeInteger(event.metaCycleId)
+  );
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
       dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
@@ -1268,8 +1284,9 @@ try {
       (schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true ||
         schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode),
     taskSchedulerAffectiveNoveltyInputBounded:
-      (schedulerTrace?.affectUpdates?.length || 0) > 0 &&
-      schedulerTrace.affectUpdates.every(event =>
+      schedulerMetaCycleAffectUpdates.length > 0 &&
+      schedulerMetaCycleAffectUpdates.length === schedulerTraceSummary.metaCycleCount &&
+      schedulerMetaCycleAffectUpdates.every(event =>
         Number.isFinite(event.input?.novelty) &&
         event.input.novelty >= 0 && event.input.novelty <= 1 &&
         (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
@@ -1277,9 +1294,14 @@ try {
             event.metricSnapshot.affectiveNovelty >= 0 &&
             event.metricSnapshot.affectiveNovelty <= 1))
       ),
+    taskSchedulerUnattributedAffectUpdatesSeparated:
+      schedulerTraceSummary.unattributedAffectUpdateCount === schedulerUnattributedAffectUpdates.length &&
+      schedulerUnattributedAffectUpdates.every(event =>
+        event.source === "UNATTRIBUTED_AFFECTIVE_UPDATE" && event.metaCycleId === null
+      ),
     taskSchedulerAffectiveNoveltyProvenanceCaptured:
-      (schedulerTrace?.affectUpdates?.length || 0) > 0 &&
-      schedulerTrace.affectUpdates.every(event =>
+      schedulerAffectUpdates.length > 0 &&
+      schedulerAffectUpdates.every(event =>
         ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(
           event.metricSnapshot?.affectiveNoveltySource
         ) &&
