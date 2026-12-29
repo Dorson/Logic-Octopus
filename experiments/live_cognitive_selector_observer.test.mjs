@@ -74,6 +74,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
     _generateHypothesis(...args) {
       calls.hypothesis++;
       this.hypothesisArgs = args;
+      if (args[0] && args[0].shouldThrow) throw args[0].error;
       const candidate = Object.freeze({
         seed: "Investigate relationship between alpha and graph frontier item",
         concept: graphNode.lbl,
@@ -112,11 +113,6 @@ test("CognitionManager hypothesis probe records direct causal-labelled evaluatio
   try {
     assert.equal(env.installation.installed, true);
     assert.equal(env.installation.hookAvailability.cognitionManagerHypothesis, true);
-    const before = {
-      nodeCount: env.graphNodes.size,
-      nodeIds: [...env.candidates[0].node?.oIds || []],
-      relations: [...env.candidates[1]?.node?.oRels || []],
-    };
     const args = [{ deterministicProbe: true }];
     const returned = env.cognitionManager._generateHypothesis(...args);
     assert.equal(returned, env.hypothesisResult);
@@ -140,6 +136,23 @@ test("CognitionManager hypothesis probe records direct causal-labelled evaluatio
     assert.deepEqual([...env.candidates[1].node.oIds], ["target-1", "target-2", "missing-target"]);
     assert.deepEqual([...env.candidates[1].node.oRels], ["causes", "assoc", "synonymous_octet"]);
     assert.equal(env.capture.cognitivePolicy.selectorTrace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+test("CognitionManager hypothesis probe preserves thrown errors and records the failure", () => {
+  const env = setup();
+  try {
+    const expected = new Error("hypothesis probe sentinel");
+    assert.throws(
+      () => env.cognitionManager._generateHypothesis({ shouldThrow: true, error: expected }),
+      error => error === expected
+    );
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.cognitionManagerHypothesisCalls.length, 1);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].threw, true);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].error, expected.message);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].directCandidateEvaluationDelta, 0);
+    assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
 
