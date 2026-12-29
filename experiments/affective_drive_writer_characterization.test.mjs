@@ -2722,3 +2722,140 @@ test("PersistenceManager clearState resets emotional-model and intrinsic drive s
     emotions.destroy();
   }
 });
+
+
+test("CognitionManager's real two-hop hypothesis path applies the live selector's superficial-association veto", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+  };
+
+  const n1 = {
+    id: "n1", lbl: "photosynthesis", blf: 0.8, fam: 180, oIds: ["pivot"],
+    sdr: SDR.simHash("photosynthesis"),
+  };
+  const n2 = {
+    id: "n2", lbl: "chlorophyll", blf: 0.98, fam: 255, oIds: [],
+    sdr: SDR.simHash("chlorophyll"),
+  };
+  const pivot = {
+    id: "pivot", lbl: "plant biology", blf: 0.8, fam: 180, oIds: ["n1", "n2"],
+    sdr: SDR.simHash("plant biology"),
+  };
+  n1.sdr.hybridSimilarity = () => 0.1;
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.ctxSDR = null;
+  agent.thoughtSelector = selector;
+  agent.shifts = 0;
+
+  let deductionCalls = 0;
+  let premiseCalls = 0;
+  let empiricalGoalCalls = 0;
+  agent.reasoning = {
+    logicEngine: {
+      deduce() {
+        deductionCalls++;
+        throw new Error("superficial association must be vetoed before deduction");
+      },
+      addPremise() {
+        premiseCalls++;
+        throw new Error("superficial association must not insert a premise");
+      },
+    },
+  };
+  agent.metaprocess.goalManager = {
+    getCurrentGoal: () => null,
+    addGoal() {
+      empiricalGoalCalls++;
+      throw new Error("superficial association must not create an empirical goal");
+    },
+  };
+
+  const selectorObservations = [];
+  const originalEvaluate = selector.evaluateCandidateInquiries;
+  selector.evaluateCandidateInquiries = function(candidates, context) {
+    const evaluated = originalEvaluate.call(this, candidates, context);
+    selectorObservations.push({
+      input: candidates.map(candidate => ({
+        seed: candidate.seed,
+        type: candidate.type,
+        nodeId: candidate.node?.id || null,
+      })),
+      output: evaluated.map(candidate => ({
+        type: candidate.type,
+        isMerelyInterestingAssociation: candidate.isMerelyInterestingAssociation,
+        epistemicUncertainty: candidate.epistemicUncertainty,
+        curiosityDrive: candidate.curiosityDrive,
+        compositeScore: candidate.compositeScore,
+      })),
+    });
+    return evaluated;
+  };
+
+  const cognition = makeCognitionManager(agent);
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+
+  const before = {
+    nodeCount: agent.graph.nodes.size,
+    nodeIds: [...agent.graph.nodes.keys()],
+    n1Neighbors: [...n1.oIds],
+    n2Neighbors: [...n2.oIds],
+    pivotNeighbors: [...pivot.oIds],
+    shifts: agent.shifts,
+  };
+
+  try {
+    assert.doesNotThrow(() => cognition._generateHypothesis());
+
+    assert.equal(selectorObservations.length, 1, "the production method must evaluate its two-hop candidate with the attached live selector");
+    assert.deepEqual(selectorObservations[0].input, [{
+      seed: "Investigate relationship between photosynthesis and chlorophyll",
+      type: "CAUSAL_TEST",
+      nodeId: "n2",
+    }]);
+    assert.equal(selectorObservations[0].output.length, 1);
+    assert.equal(selectorObservations[0].output[0].type, "CAUSAL_TEST");
+    assert.equal(selectorObservations[0].output[0].isMerelyInterestingAssociation, true,
+      "the real selector must recognize the high-familiarity, high-belief, low-curiosity target as superficial");
+    assert.ok(selectorObservations[0].output[0].epistemicUncertainty < 0.25);
+
+    assert.deepEqual({
+      deductionCalls,
+      premiseCalls,
+      empiricalGoalCalls,
+      shifts: agent.shifts,
+      nodeCount: agent.graph.nodes.size,
+      nodeIds: [...agent.graph.nodes.keys()],
+      n1Neighbors: [...n1.oIds],
+      n2Neighbors: [...n2.oIds],
+      pivotNeighbors: [...pivot.oIds],
+    }, {
+      deductionCalls: 0,
+      premiseCalls: 0,
+      empiricalGoalCalls: 0,
+      shifts: before.shifts,
+      nodeCount: before.nodeCount,
+      nodeIds: before.nodeIds,
+      n1Neighbors: before.n1Neighbors,
+      n2Neighbors: before.n2Neighbors,
+      pivotNeighbors: before.pivotNeighbors,
+    }, "the veto must occur before hypothesis reasoning or graph mutation");
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    selector.destroy();
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    emotions.destroy();
+  }
+});
