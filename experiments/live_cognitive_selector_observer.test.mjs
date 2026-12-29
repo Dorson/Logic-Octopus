@@ -4,7 +4,7 @@ import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_
 
 function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates = 64, candidateCount = 1 } = {}) {
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const calls = { gather: 0, evaluate: 0, select: 0, chain: 0, tools: 0 };
+  const calls = { gather: 0, evaluate: 0, select: 0, chain: 0, hypothesis: 0, tools: 0 };
   const provenance = new WeakMap();
   const graphNode = {
     id: "graph-node-1", lbl: "graph frontier item", oIds: ["target-1", "target-2", "missing-target"],
@@ -69,6 +69,22 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
   };
   let resolveOriginal;
   const originalPromise = new Promise(resolve => { resolveOriginal = resolve; });
+  const hypothesisResult = Object.freeze({ hypothesisProbe: "preserved-result" });
+  const cognitionManager = {
+    _generateHypothesis(...args) {
+      calls.hypothesis++;
+      this.hypothesisArgs = args;
+      const candidate = Object.freeze({
+        seed: "Investigate relationship between alpha and graph frontier item",
+        concept: graphNode.lbl,
+        node: graphNode,
+        type: "CAUSAL_TEST",
+        sdr: { b: new Uint8Array(32).fill(1) },
+      });
+      this.evaluatedHypothesis = selector.evaluateCandidateInquiries([candidate]);
+      return hypothesisResult;
+    },
+  };
   const chain = { formulateThoughtChain(...args) { calls.chain++; this.chainArgs = args; return originalPromise; } };
   const capture = {
     startedAt: performance.now(), sysLog: [], qaAssessments: [], qaSkippedSummaries: [],
@@ -76,7 +92,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
   };
   globalThis.window = {
     Octopus: {
-      thoughtSelector: selector, thoughtChain: chain, curiosity: 0.21, boredom: 0.97,
+      thoughtSelector: selector, thoughtChain: chain, cognition: cognitionManager, curiosity: 0.21, boredom: 0.97,
       dialogue: { activeSubject: "test subject" },
       metaprocess: { goalManager: { goals: [{ id: "goal-1", desc: "test goal", drive: "user_task", priority: 0.9 }] } },
       graph: { nodes: graphNodes },
@@ -85,10 +101,47 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
   };
   const installation = installLiveCognitiveSelectorObserver({ maxEvents, maxCandidatesPerBatch, maxRankedCandidates, maxSeedChars: 80 });
   return {
-    selector, chain, calls, candidates, capture, installation, originalPromise, resolveOriginal,
+    selector, chain, cognitionManager, hypothesisResult, graphNodes, calls, candidates, capture,
+    installation, originalPromise, resolveOriginal,
     restore() { if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow); else delete globalThis.window; },
   };
 }
+
+test("CognitionManager hypothesis probe records direct causal-labelled evaluation without changing execution", () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    assert.equal(env.installation.hookAvailability.cognitionManagerHypothesis, true);
+    const before = {
+      nodeCount: env.graphNodes.size,
+      nodeIds: [...env.candidates[0].node?.oIds || []],
+      relations: [...env.candidates[1]?.node?.oRels || []],
+    };
+    const args = [{ deterministicProbe: true }];
+    const returned = env.cognitionManager._generateHypothesis(...args);
+    assert.equal(returned, env.hypothesisResult);
+    assert.equal(env.calls.hypothesis, 1);
+    assert.equal(env.cognitionManager.hypothesisArgs[0], args[0]);
+    assert.equal(env.calls.evaluate, 1);
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.cognitionManagerHypothesisCalls.length, 1);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].directCandidateEvaluationDelta, 1);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].threw, false);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].graphNodeDelta, 0);
+    assert.equal(trace.cognitionManagerHypothesisCalls[0].shiftDelta, 0);
+    assert.equal(trace.cognitionManagerHypothesisEvaluations.length, 1);
+    const direct = trace.cognitionManagerHypothesisEvaluations[0].evaluations[0];
+    assert.equal(direct.input.type, "CAUSAL_TEST");
+    assert.match(direct.input.seed, /^Investigate relationship between /);
+    assert.equal(direct.input.structuredCausalHypothesis, null);
+    assert.deepEqual(direct.input.graphSupport.outgoingRelationTypes, ["causes", "assoc", "synonymous_octet"]);
+    assert.equal(direct.evaluation.type, "CAUSAL_TEST");
+    assert.equal(direct.evaluation.isMerelyInterestingAssociation, false);
+    assert.deepEqual([...env.candidates[1].node.oIds], ["target-1", "target-2", "missing-target"]);
+    assert.deepEqual([...env.candidates[1].node.oRels], ["causes", "assoc", "synonymous_octet"]);
+    assert.equal(env.capture.cognitivePolicy.selectorTrace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
 
 test("trusted provenance, score decomposition and selection-to-chain lineage are captured", async () => {
   const env = setup();
