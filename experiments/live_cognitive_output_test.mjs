@@ -1107,6 +1107,14 @@ try {
     const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
     const affectUpdates = trace.affectUpdates || [];
     const metricRefreshes = trace.metricRefreshes || [];
+    // The exact-base A/B harness intentionally observes the legacy baseline
+    // with the candidate observer. Only this source/harness SHA mismatch may
+    // lack the candidate-only affective-novelty API.
+    const affectiveNoveltyBaselineCompatibilityMode = Boolean(
+      process.env.COGNITIVE_SOURCE_SHA &&
+      process.env.COGNITIVE_OBSERVER_HARNESS_SHA &&
+      process.env.COGNITIVE_SOURCE_SHA !== process.env.COGNITIVE_OBSERVER_HARNESS_SHA
+    );
     const affectSourceCounts = affectUpdates.reduce((counts, event) => {
       const source = event.source || "UNKNOWN";
       counts[source] = (counts[source] || 0) + 1;
@@ -1137,6 +1145,7 @@ try {
       meanAffectNoveltyInput: mean(affectUpdates.map(event => event.input?.novelty).filter(Number.isFinite)),
       meanAffectAffectiveNoveltyAgeMs: mean(affectUpdates
         .map(event => event.metricSnapshot?.affectiveNoveltyAgeMs).filter(Number.isFinite)),
+      affectiveNoveltyBaselineCompatibilityMode,
       affectiveNoveltySourceCounts: affectUpdates.reduce((counts, event) => {
         const source = event.metricSnapshot?.affectiveNoveltySource || "UNKNOWN";
         counts[source] = (counts[source] || 0) + 1;
@@ -1256,15 +1265,17 @@ try {
       schedulerTraceSummary.hookAvailability.scheduledMetaReasoning === true &&
       schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
       schedulerTraceSummary.hookAvailability.metaprocessMetrics === true &&
-      schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true,
+      (schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true ||
+        affectiveNoveltyBaselineCompatibilityMode),
     taskSchedulerAffectiveNoveltyInputBounded:
       affectUpdates.length > 0 &&
       affectUpdates.every(event =>
         Number.isFinite(event.input?.novelty) &&
         event.input.novelty >= 0 && event.input.novelty <= 1 &&
-        Number.isFinite(event.metricSnapshot?.affectiveNovelty) &&
-        event.metricSnapshot.affectiveNovelty >= 0 &&
-        event.metricSnapshot.affectiveNovelty <= 1
+        (affectiveNoveltyBaselineCompatibilityMode ||
+          (Number.isFinite(event.metricSnapshot?.affectiveNovelty) &&
+            event.metricSnapshot.affectiveNovelty >= 0 &&
+            event.metricSnapshot.affectiveNovelty <= 1))
       ),
     taskSchedulerAffectiveNoveltyProvenanceCaptured:
       affectUpdates.length > 0 &&
