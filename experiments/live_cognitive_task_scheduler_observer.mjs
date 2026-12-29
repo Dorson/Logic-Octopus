@@ -128,6 +128,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     : null;
   const metaSourceStack = [];
   let latestNoveltyRefresh = null;
+  let latestGraphNoveltyRefreshAt = null;
+  let latestContextNoveltyRefreshAt = null;
   const activeMetaSource = () => metaSourceStack.length
     ? metaSourceStack[metaSourceStack.length - 1]
     : "OTHER_META_REASONING";
@@ -185,6 +187,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
       const lastGraphVersionBefore = Number.isFinite(this._lastGraphVersion) ? this._lastGraphVersion : null;
       const nodeCountBefore = Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null;
       const lastNodeCountBefore = Number.isSafeInteger(this.lastNodeCount) ? this.lastNodeCount : null;
+      const noveltyBefore = number(this.metrics?.novelty);
       const contextBaselineReady = Boolean(this._prevCtxSDR?.b && app.ctxSDR?.b);
       const expectsContextNoveltyRefresh = phase === 0 && contextBaselineReady;
       const expectsGraphNoveltyRefresh = phase === 2 &&
@@ -206,6 +209,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           const nodeCountAfter = Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null;
           const contextNoveltyUpdated = !thrown && expectsContextNoveltyRefresh;
           const graphNoveltyUpdated = !thrown && expectsGraphNoveltyRefresh;
+          if (contextNoveltyUpdated) latestContextNoveltyRefreshAt = endedAt;
+          if (graphNoveltyUpdated) latestGraphNoveltyRefreshAt = endedAt;
           if (contextNoveltyUpdated || graphNoveltyUpdated) {
             latestNoveltyRefresh = {
               at: endedAt,
@@ -232,7 +237,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
             newNodeCountBeforeRefresh: nodeCountBefore !== null && lastNodeCountBefore !== null
               ? nodeCountBefore - lastNodeCountBefore
               : null,
-            noveltyBefore: number(this.metrics?.novelty),
+            noveltyBefore,
             noveltyAfter: number(this.metrics?.novelty),
             contextNoveltyRefreshExpected: expectsContextNoveltyRefresh,
             graphNoveltyRefreshExpected: expectsGraphNoveltyRefresh,
@@ -302,6 +307,12 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
               noveltyAgeMs: latestNoveltyRefresh
                 ? Math.max(0, Number((endedAt - latestNoveltyRefresh.at).toFixed(2)))
                 : null,
+              graphNoveltyAgeMs: latestGraphNoveltyRefreshAt === null
+                ? null
+                : Math.max(0, Number((endedAt - latestGraphNoveltyRefreshAt).toFixed(2))),
+              contextNoveltyAgeMs: latestContextNoveltyRefreshAt === null
+                ? null
+                : Math.max(0, Number((endedAt - latestContextNoveltyRefreshAt).toFixed(2))),
             },
             graph: {
               nodeCount: Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null,

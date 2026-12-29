@@ -300,7 +300,9 @@ test("records phase-specific graph and context novelty refreshes and their age a
     assert.equal(trace.metricRefreshes[1].graphNoveltyUpdated, true);
     assert.equal(trace.metricRefreshes[3].contextNoveltyUpdated, true);
     assert.equal(trace.affectUpdates.length, 1);
-    assert.equal(trace.affectUpdates[0].metricSnapshot.noveltyRefreshKind, "CONTEXT_AND_GRAPH");
+    assert.equal(trace.affectUpdates[0].metricSnapshot.noveltyRefreshKind, "CONTEXT_SDR_DELTA");
+    assert.ok(Number.isFinite(trace.affectUpdates[0].metricSnapshot.graphNoveltyAgeMs));
+    assert.ok(Number.isFinite(trace.affectUpdates[0].metricSnapshot.contextNoveltyAgeMs));
     assert.ok(Number.isFinite(trace.affectUpdates[0].metricSnapshot.noveltyAgeMs));
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricPhase, 0);
     assert.equal(trace.instrumentationErrors.length, 0);
