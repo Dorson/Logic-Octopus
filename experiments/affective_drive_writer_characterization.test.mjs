@@ -2859,3 +2859,162 @@ test("CognitionManager's real two-hop hypothesis path applies the live selector'
     emotions.destroy();
   }
 });
+
+
+test("CognitionManager direct hypothesis path can create an empirical goal below the live selector useful-work threshold", () => {
+  const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
+  const selector = new AutonomousThoughtSelector(agent);
+  const original = {
+    randomNext: RNG.next,
+    isValidConceptNode: Sys.isValidConceptNode,
+    truthValidator: BitIntel.truthValidator,
+    grammar: BitIntel.grammar,
+    abduction: Bitwise.abduction,
+    syllogism: Bitwise.bitwiseHypotheticalSyllogism,
+    resolution: Bitwise.bitwiseHDCResolution,
+  };
+
+  const n1 = {
+    id: "n1", lbl: "photosynthesis", blf: 0.8, fam: 200, oIds: ["pivot"],
+    sdr: SDR.simHash("photosynthesis"),
+  };
+  const n2 = {
+    id: "n2", lbl: "chlorophyll", blf: 0.75, fam: 200, oIds: [],
+    sdr: SDR.simHash("chlorophyll"),
+  };
+  const pivot = {
+    id: "pivot", lbl: "plant biology", blf: 0.8, fam: 200, oIds: ["n1", "n2"],
+    sdr: SDR.simHash("plant biology"),
+  };
+  n1.sdr.hybridSimilarity = () => 0.1;
+  n1.sdr.tversky = () => 0;
+
+  agent.graph.nodes.set(n1.id, n1);
+  agent.graph.nodes.set(n2.id, n2);
+  agent.graph.nodes.set(pivot.id, pivot);
+  agent.graph.activeNodeSet = new Set([n1.id]);
+  agent.graph.hasNeighbor = (node, id) => Boolean(node?.oIds?.includes(id));
+  agent.ctxSDR = null;
+  agent.thoughtSelector = selector;
+  agent.shifts = 0;
+  agent.actionStream = {};
+
+  // Characterize a candidate type with a very large history of disproven outcomes.
+  // This drives the real selector's evidence-yield and exploration terms down
+  // without triggering its superficial-association or circularity vetoes.
+  selector.validatedEvidenceCount = 1_000_000_000;
+  selector.yieldByType.set("CAUSAL_TEST", {
+    total: 1_000_000_000,
+    verified: 0,
+    revised: 0,
+    disproven: 1_000_000_000,
+    unverified: 0,
+  });
+
+  let deductionCalls = 0;
+  let premiseCalls = 0;
+  const empiricalGoals = [];
+  const goalManager = {
+    goals: [],
+    getCurrentGoal: () => null,
+    addGoal(...args) {
+      empiricalGoals.push(args);
+      return "empirical-low-utility-goal";
+    },
+  };
+  agent.metaprocess.goalManager = goalManager;
+
+  agent.reasoning = {
+    logicEngine: {
+      deduce() {
+        deductionCalls++;
+        return "Cannot deduce";
+      },
+      addPremise() {
+        premiseCalls++;
+      },
+    },
+  };
+
+  let selectorDecisionCalls = 0;
+  let observedCandidate = null;
+  const originalEvaluate = selector.evaluateCandidateInquiries;
+  const originalSelect = selector.selectNextInquiry;
+  selector.evaluateCandidateInquiries = function(candidates, context) {
+    const evaluated = originalEvaluate.call(this, candidates, context);
+    observedCandidate = evaluated[0] ? {
+      seed: evaluated[0].seed,
+      type: evaluated[0].type,
+      compositeScore: evaluated[0].compositeScore,
+      expectedEvidenceGain: evaluated[0].expectedEvidenceGain,
+      epistemicUncertainty: evaluated[0].epistemicUncertainty,
+      verificationYield: evaluated[0].verificationYield,
+      circularityPenalty: evaluated[0].circularityPenalty,
+      isMerelyInterestingAssociation: evaluated[0].isMerelyInterestingAssociation,
+    } : null;
+    return evaluated;
+  };
+  selector.selectNextInquiry = function(...args) {
+    selectorDecisionCalls++;
+    return originalSelect.apply(this, args);
+  };
+
+  const cognition = makeCognitionManager(agent);
+  RNG.next = () => 0;
+  Sys.isValidConceptNode = () => true;
+  BitIntel.truthValidator = null;
+  BitIntel.grammar = null;
+  Bitwise.abduction = () => {};
+  Bitwise.bitwiseHypotheticalSyllogism = (_left, _right, output) => output.fill(0);
+  Bitwise.bitwiseHDCResolution = (_left, _right, output) => output.fill(0);
+
+  const before = {
+    nodeCount: agent.graph.nodes.size,
+    nodeIds: [...agent.graph.nodes.keys()],
+    neighbors: [ [...n1.oIds], [...n2.oIds], [...pivot.oIds] ],
+    shifts: agent.shifts,
+  };
+
+  try {
+    assert.equal(selector.minUsefulWorkThreshold, 0.32,
+      "the test uses the real default useful-work threshold, not a relaxed fixture threshold");
+    assert.doesNotThrow(() => cognition._generateHypothesis());
+
+    assert.ok(observedCandidate, "the live selector must evaluate the direct two-hop candidate");
+    assert.equal(observedCandidate.type, "CAUSAL_TEST");
+    assert.equal(observedCandidate.isMerelyInterestingAssociation, false);
+    assert.ok(observedCandidate.circularityPenalty <= 0.8);
+    assert.ok(observedCandidate.compositeScore < selector.minUsefulWorkThreshold,
+      "the real selector score must be below its default useful-work threshold");
+
+    assert.equal(selectorDecisionCalls, 0,
+      "the direct producer evaluates the candidate but never asks the selector to apply its useful-work decision gate");
+    assert.equal(deductionCalls, 2,
+      "the direct method proceeds through proof and analogy deduction despite the below-threshold score");
+    assert.equal(premiseCalls, 0);
+    assert.equal(empiricalGoals.length, 1,
+      "the below-threshold candidate still creates an empirical hypothesis-testing goal");
+    assert.equal(empiricalGoals[0][0], "Empirically test hypothesis: Is photosynthesis related to chlorophyll?");
+    assert.equal(empiricalGoals[0][1], 0.65);
+    assert.equal(empiricalGoals[0][5], "empirical_hypothesis_testing");
+
+    assert.deepEqual({
+      nodeCount: agent.graph.nodes.size,
+      nodeIds: [...agent.graph.nodes.keys()],
+      neighbors: [ [...n1.oIds], [...n2.oIds], [...pivot.oIds] ],
+      shifts: agent.shifts,
+    }, before, "the characterized low-utility path must not mutate graph topology or shifts");
+
+  } finally {
+    RNG.next = original.randomNext;
+    Sys.isValidConceptNode = original.isValidConceptNode;
+    BitIntel.truthValidator = original.truthValidator;
+    BitIntel.grammar = original.grammar;
+    Bitwise.abduction = original.abduction;
+    Bitwise.bitwiseHypotheticalSyllogism = original.syllogism;
+    Bitwise.bitwiseHDCResolution = original.resolution;
+    selector.destroy();
+    for (const node of [n1, n2, pivot]) SDR.release(node.sdr);
+    emotions.destroy();
+  }
+});
