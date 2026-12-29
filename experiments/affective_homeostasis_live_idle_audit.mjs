@@ -431,6 +431,15 @@ try {
           lastNodeCount: Number.isFinite(metaprocess?.lastNodeCount) ? metaprocess.lastNodeCount : null,
           graphVersion: Number.isFinite(current.graph?.version) ? current.graph.version : null,
           novelty: Number.isFinite(metaprocessMetrics?.novelty) ? Number(metaprocessMetrics.novelty.toFixed(4)) : null,
+          affectiveNovelty: Number.isFinite(metaprocessMetrics?.affectiveNovelty)
+            ? Number(metaprocessMetrics.affectiveNovelty.toFixed(5))
+            : null,
+          affectiveNoveltyAgeMs: Number.isFinite(metaprocessMetrics?.affectiveNoveltyAgeMs)
+            ? Math.max(0, Number(metaprocessMetrics.affectiveNoveltyAgeMs.toFixed(2)))
+            : null,
+          affectiveNoveltySource: typeof metaprocessMetrics?.affectiveNoveltySource === "string"
+            ? metaprocessMetrics.affectiveNoveltySource
+            : "NONE",
           entropy: Number.isFinite(metaprocessMetrics?.entropy) ? Number(metaprocessMetrics.entropy.toFixed(4)) : null,
           density: Number.isFinite(metaprocessMetrics?.density) ? Number(metaprocessMetrics.density.toFixed(4)) : null,
           coherence: Number.isFinite(metaprocessMetrics?.coherence) ? Number(metaprocessMetrics.coherence.toFixed(4)) : null,
@@ -821,6 +830,37 @@ try {
 
   const lastSample = liveFeed.scalarSeries.at(-1) || {};
   const firstSample = liveFeed.scalarSeries[0] || {};
+  const affectiveNoveltyValues = liveFeed.scalarSeries
+    .map(sample => sample.metaprocessMetrics?.affectiveNovelty)
+    .filter(Number.isFinite);
+  const affectiveNoveltyAges = liveFeed.scalarSeries
+    .map(sample => sample.metaprocessMetrics?.affectiveNoveltyAgeMs)
+    .filter(Number.isFinite);
+  const affectiveNoveltySourceCounts = liveFeed.scalarSeries.reduce((counts, sample) => {
+    const source = sample.metaprocessMetrics?.affectiveNoveltySource || "UNKNOWN";
+    counts[source] = (counts[source] || 0) + 1;
+    return counts;
+  }, {});
+  const affectiveNoveltyDiagnostics = {
+    sampleCount: affectiveNoveltyValues.length,
+    meanValue: affectiveNoveltyValues.length
+      ? Number((affectiveNoveltyValues.reduce((sum, value) => sum + value, 0) / affectiveNoveltyValues.length).toFixed(5))
+      : null,
+    maxValue: affectiveNoveltyValues.length ? Math.max(...affectiveNoveltyValues) : null,
+    meanAgeMs: affectiveNoveltyAges.length
+      ? Number((affectiveNoveltyAges.reduce((sum, value) => sum + value, 0) / affectiveNoveltyAges.length).toFixed(2))
+      : null,
+    sourceCounts: affectiveNoveltySourceCounts,
+    boundedAndProvenanced: liveFeed.scalarSeries.length > 0 &&
+      liveFeed.scalarSeries.every(sample => {
+        const value = sample.metaprocessMetrics?.affectiveNovelty;
+        const age = sample.metaprocessMetrics?.affectiveNoveltyAgeMs;
+        const source = sample.metaprocessMetrics?.affectiveNoveltySource;
+        return Number.isFinite(value) && value >= 0 && value <= 1 &&
+          ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(source) &&
+          (age === null || (Number.isFinite(age) && age >= 0));
+      }),
+  };
   const restorativeSamples = liveFeed.scalarSeries.filter((sample) =>
     sample.homeostasisDiagnostics?.mode === "RESTORATIVE_QUIESCENCE"
   );
@@ -840,6 +880,8 @@ try {
         lastSample.homeostasisDiagnostics.stepCount === liveFeed.thoughtChainCount),
     browserTaskMetricsAvailable: Number.isFinite(browserRuntimeMetrics.taskDurationSeconds) &&
       browserRuntimeMetrics.taskDurationSeconds > 0,
+    affectiveNoveltyTelemetryBoundedAndProvenanced:
+      affectiveNoveltyDiagnostics.boundedAndProvenanced,
     zeroPageErrors: pageErrors.length === 0,
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
@@ -915,7 +957,15 @@ try {
     gates,
     observationMode: "read-only-multichannel",
     liveFeed,
+    affectiveNoveltyDiagnostics,
     deltas: {
+      affectiveNovelty: lastSample.metaprocessMetrics?.affectiveNovelty === null ||
+        firstSample.metaprocessMetrics?.affectiveNovelty === null ||
+        !Number.isFinite(lastSample.metaprocessMetrics?.affectiveNovelty) ||
+        !Number.isFinite(firstSample.metaprocessMetrics?.affectiveNovelty)
+        ? null
+        : Number((lastSample.metaprocessMetrics.affectiveNovelty -
+            firstSample.metaprocessMetrics.affectiveNovelty).toFixed(5)),
       entropy: lastSample.entropy === undefined || firstSample.entropy === undefined ? null : Number((lastSample.entropy - firstSample.entropy).toFixed(4)),
       coherence: lastSample.coherence === undefined || firstSample.coherence === undefined ? null : Number((lastSample.coherence - firstSample.coherence).toFixed(4)),
       wisdom: lastSample.wisdom === undefined || firstSample.wisdom === undefined ? null : Number((lastSample.wisdom - firstSample.wisdom).toFixed(4)),
@@ -945,6 +995,8 @@ try {
     newGoalSum: liveFeed.newGoalSum,
     evictedGoalSum: liveFeed.evictedGoalSum,
     graphNodeDelta: report.deltas.graphNodes,
+    affectiveNoveltyDiagnostics: report.affectiveNoveltyDiagnostics,
+    affectiveNoveltyDelta: report.deltas.affectiveNovelty,
     workingMemoryNodeDelta: report.deltas.workingMemoryNodes,
     hierarchicalNodeDelta: report.deltas.hierarchicalNodes,
     entropyDelta: report.deltas.entropy,
