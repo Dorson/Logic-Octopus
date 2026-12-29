@@ -45,3 +45,36 @@ export function computeUndirectedGraphDensity(nodeCount, logicalEdgeCount) {
   const maximumEdges = (nodeCount * (nodeCount - 1)) / 2;
   return Math.max(0, Math.min(1, logicalEdgeCount / maximumEdges));
 }
+
+
+/**
+ * Normalize a non-negative change count against a square-root population scale.
+ * This is a bounded affective stimulus, not a truth or intelligence score.
+ *
+ * @param {number} changeCount
+ * @param {number} populationCount
+ * @returns {number}
+ */
+export function computeStandardizedAffectiveNovelty(changeCount, populationCount) {
+  if (!Number.isFinite(changeCount) || changeCount <= 0) return 0;
+  const population = Number.isFinite(populationCount)
+    ? Math.max(1, populationCount)
+    : 1;
+  return Math.max(0, Math.min(1, changeCount / Math.sqrt(population)));
+}
+
+/**
+ * Decay a novelty pulse by wall-clock age. The 30-second half-life matches
+ * one complete four-phase metaprocess metric cycle in the production scheduler.
+ *
+ * @param {number} value
+ * @param {number} elapsedMs
+ * @param {number} [halfLifeMs]
+ * @returns {number}
+ */
+export function decayAffectiveNovelty(value, elapsedMs, halfLifeMs = 30_000) {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  if (!Number.isFinite(halfLifeMs) || halfLifeMs <= 0) return 0;
+  const age = Number.isFinite(elapsedMs) ? Math.max(0, elapsedMs) : 0;
+  return Math.max(0, Math.min(1, value * Math.pow(0.5, age / halfLifeMs)));
+}

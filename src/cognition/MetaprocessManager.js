@@ -19,6 +19,8 @@ import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
 import {
   primeGraphMetricBaseline,
   computeUndirectedGraphDensity,
+  computeStandardizedAffectiveNovelty,
+  decayAffectiveNovelty,
 } from "./MetaprocessMetricBaseline.js";
 
 export class MetaprocessController {
@@ -28,6 +30,11 @@ export class MetaprocessController {
       entropy: 0,
       density: 0,
       novelty: 0,
+      // Separate time-decayed novelty used only by the affective model.
+      // Keep global novelty unchanged for existing state, quality and drive consumers.
+      affectiveNovelty: 0,
+      affectiveNoveltyAgeMs: null,
+      affectiveNoveltySource: "NONE",
       coherence: 0,
       load: 0,
       resonance: 0,
@@ -66,6 +73,13 @@ export class MetaprocessController {
     this._lastCoherence = 0;
     this.metrics.bottleneck = "none";
     this._deltaBuf = new Uint32Array(COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH);
+    this._affectiveContextDeltaBuf = new Uint32Array(COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH);
+    this._affectiveLastNodeCount = null;
+    this._affectivePreviousContextWords = null;
+    this._affectiveGraphPulse = 0;
+    this._affectiveGraphPulseAt = null;
+    this._affectiveContextPulse = 0;
+    this._affectiveContextPulseAt = null;
 
     // Adaptive REFLECT weights (10-weight bandit)
     this.reflectWeights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; // Added index 9 for hypothesis
@@ -161,6 +175,97 @@ export class MetaprocessController {
     });
   }
 
+  /**
+   * Refresh an affect-only novelty signal from recent graph and context changes.
+   * The pre-existing metrics.novelty calculation remains untouched.
+   *
+   * @param {object|null} currentStateSDR
+   * @param {number} now
+   * @returns {number}
+   */
+  _refreshAffectiveNovelty(currentStateSDR = this.agent?.ctxSDR, now = Date.now()) {
+    const nodeCount = this.agent?.graph?.nodes?.size;
+    if (Number.isSafeInteger(nodeCount) && nodeCount > 0) {
+      if (!Number.isSafeInteger(this._affectiveLastNodeCount) || nodeCount < this._affectiveLastNodeCount) {
+        // Bootstrapping and graph pruning establish a new baseline, not novelty.
+        this._affectiveLastNodeCount = nodeCount;
+      } else {
+        const newNodeCount = nodeCount - this._affectiveLastNodeCount;
+        this._affectiveLastNodeCount = nodeCount;
+        if (newNodeCount > 0) {
+          this._affectiveGraphPulse = computeStandardizedAffectiveNovelty(newNodeCount, nodeCount);
+          this._affectiveGraphPulseAt = now;
+        }
+      }
+    }
+
+    const currentWords = currentStateSDR?.b;
+    if (currentWords && typeof currentWords.length === "number") {
+      const previousWords = this._affectivePreviousContextWords;
+      if (!previousWords || previousWords.length !== currentWords.length) {
+        // The first valid context snapshot only primes the baseline.
+        this._affectivePreviousContextWords = new Uint32Array(currentWords);
+      } else {
+        const deltaBuffer = this._affectiveContextDeltaBuf;
+        const wordCount = Math.min(deltaBuffer.length, currentWords.length);
+        for (let index = 0; index < wordCount; index++) {
+          // Symmetric difference detects additions and removals, not only new one-bits.
+          deltaBuffer[index] = (previousWords[index] ^ currentWords[index]) >>> 0;
+        }
+        for (let index = wordCount; index < deltaBuffer.length; index++) {
+          deltaBuffer[index] = 0;
+        }
+        const changedBits = Bitwise.popcount256(deltaBuffer, 0);
+        const previousPopulation = Bitwise.popcount256(previousWords, 0);
+        const currentPopulation = Bitwise.popcount256(currentWords, 0);
+        if (changedBits > 0) {
+          this._affectiveContextPulse = computeStandardizedAffectiveNovelty(
+            changedBits,
+            Math.max(1, previousPopulation, currentPopulation),
+          );
+          this._affectiveContextPulseAt = now;
+        }
+        previousWords.set(currentWords);
+      }
+    }
+
+    return this.getAffectiveNovelty(now);
+  }
+
+  /**
+   * Return the strongest independently-decayed context or graph novelty pulse.
+   * Repeated reads do not refresh timestamps; only a new measured change does.
+   *
+   * @param {number} [now]
+   * @returns {number}
+   */
+  getAffectiveNovelty(now = Date.now()) {
+    const graphAge = Number.isFinite(this._affectiveGraphPulseAt)
+      ? Math.max(0, now - this._affectiveGraphPulseAt)
+      : null;
+    const contextAge = Number.isFinite(this._affectiveContextPulseAt)
+      ? Math.max(0, now - this._affectiveContextPulseAt)
+      : null;
+    const graphValue = graphAge === null
+      ? 0
+      : decayAffectiveNovelty(this._affectiveGraphPulse, graphAge);
+    const contextValue = contextAge === null
+      ? 0
+      : decayAffectiveNovelty(this._affectiveContextPulse, contextAge);
+
+    const useContext = contextValue >= graphValue;
+    const value = Math.max(graphValue, contextValue);
+    const age = useContext ? contextAge : graphAge;
+    const source = value <= 0
+      ? "NONE"
+      : (useContext ? "CONTEXT_SDR_CHANGE" : "GRAPH_NODE_GROWTH");
+
+    this.metrics.affectiveNovelty = value;
+    this.metrics.affectiveNoveltyAgeMs = value > 0 ? age : null;
+    this.metrics.affectiveNoveltySource = source;
+    return value;
+  }
+
   evaluateMetrics(options = {}) {
     try {
       const refreshOnly = options?.refreshOnly === true;
@@ -173,6 +278,9 @@ export class MetaprocessController {
       // Do not mistake the already-loaded knowledge graph for fresh novelty.
       // Prime once on the first non-empty graph; subsequent growth is measured.
       primeGraphMetricBaseline(this, this.agent.graph);
+      // Refresh this affect-only pulse on every metric pass, independent of the
+      // four-phase legacy novelty/state metric cadence.
+      this._refreshAffectiveNovelty(currentStateSDR, Date.now());
 
       // --- PHASE 0: Essential Metrics (Every cycle) ---
       if (tick === 0) {

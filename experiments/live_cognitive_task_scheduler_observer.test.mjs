@@ -83,7 +83,17 @@ function setup({ maxEvents = 20 } = {}) {
     activeNodeSet: new Set(["a", "b"]),
   };
   const metaprocess = {
-    metrics: { novelty: 0.01, surprise: 0.03, coherence: 0.7 },
+    metrics: {
+      novelty: 0.01,
+      affectiveNovelty: 0.28,
+      affectiveNoveltyAgeMs: 125,
+      affectiveNoveltySource: "CONTEXT_SDR_CHANGE",
+      surprise: 0.03,
+      coherence: 0.7,
+    },
+    getAffectiveNovelty() {
+      return this.metrics.affectiveNovelty;
+    },
     _metricTick: 0,
     _lastGraphVersion: 1,
     lastNodeCount: 2,
@@ -278,6 +288,9 @@ test("attributes affect updates to metabolic ticks versus the scheduled meta-rea
     assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
     assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.01, 0.01, 0.01]);
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNovelty, 0.28);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltyAgeMs, 125);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltySource, "CONTEXT_SDR_CHANGE");
     assert.equal(trace.affectUpdates[0].graph.nodeCount, 3);
     assert.equal(trace.affectUpdates[0].graph.activeNodeCount, 2);
     assert.equal(trace.instrumentationErrors.length, 0);

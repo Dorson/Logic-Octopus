@@ -148,6 +148,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     cognitionTick: typeof cognition.tick === "function",
     scheduledMetaReasoning: Boolean(schedulerMetaReasoningTask),
     affectiveModelUpdate: Boolean(emotions && typeof emotions.update === "function"),
+    affectiveNoveltyGetter: Boolean(metaprocess && typeof metaprocess.getAffectiveNovelty === "function"),
     metaprocessMetrics: Boolean(metaprocess && typeof metaprocess.evaluateMetrics === "function"),
   };
 
@@ -304,6 +305,11 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
             },
             metricSnapshot: {
               novelty: number(metric?.novelty),
+              affectiveNovelty: number(metric?.affectiveNovelty),
+              affectiveNoveltyAgeMs: Number.isFinite(metric?.affectiveNoveltyAgeMs)
+                ? metric.affectiveNoveltyAgeMs
+                : null,
+              affectiveNoveltySource: metric?.affectiveNoveltySource || "NONE",
               surprise: number(metric?.surprise),
               coherence: number(metric?.coherence),
               metricTick: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick : null,

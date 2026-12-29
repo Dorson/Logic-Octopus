@@ -1135,6 +1135,13 @@ try {
       metaCyclesWithExactlyOneAffectUpdate: affectCycleCoverageCount,
       meanAffectUpdateIntervalMs: mean(affectIntervals),
       meanAffectNoveltyInput: mean(affectUpdates.map(event => event.input?.novelty).filter(Number.isFinite)),
+      meanAffectAffectiveNoveltyAgeMs: mean(affectUpdates
+        .map(event => event.metricSnapshot?.affectiveNoveltyAgeMs).filter(Number.isFinite)),
+      affectiveNoveltySourceCounts: affectUpdates.reduce((counts, event) => {
+        const source = event.metricSnapshot?.affectiveNoveltySource || "UNKNOWN";
+        counts[source] = (counts[source] || 0) + 1;
+        return counts;
+      }, {}),
       meanAffectNoveltyMetricAgeMs: mean(noveltyAges),
       metricRefreshCount: trace.totalMetricRefreshes || metricRefreshes.length,
       graphNoveltyRefreshCount: metricRefreshes.filter(event => event.graphNoveltyUpdated === true).length,
@@ -1248,7 +1255,27 @@ try {
       schedulerTraceSummary.hookAvailability.cognitionTick === true &&
       schedulerTraceSummary.hookAvailability.scheduledMetaReasoning === true &&
       schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
-      schedulerTraceSummary.hookAvailability.metaprocessMetrics === true,
+      schedulerTraceSummary.hookAvailability.metaprocessMetrics === true &&
+      schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true,
+    taskSchedulerAffectiveNoveltyInputBounded:
+      affectUpdates.length > 0 &&
+      affectUpdates.every(event =>
+        Number.isFinite(event.input?.novelty) &&
+        event.input.novelty >= 0 && event.input.novelty <= 1 &&
+        Number.isFinite(event.metricSnapshot?.affectiveNovelty) &&
+        event.metricSnapshot.affectiveNovelty >= 0 &&
+        event.metricSnapshot.affectiveNovelty <= 1
+      ),
+    taskSchedulerAffectiveNoveltyProvenanceCaptured:
+      affectUpdates.length > 0 &&
+      affectUpdates.every(event =>
+        ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(
+          event.metricSnapshot?.affectiveNoveltySource
+        ) &&
+        (event.metricSnapshot?.affectiveNoveltyAgeMs === null ||
+          (Number.isFinite(event.metricSnapshot?.affectiveNoveltyAgeMs) &&
+            event.metricSnapshot.affectiveNoveltyAgeMs >= 0))
+      ),
     taskSchedulerMetaReasoningCallSitesAttributed:
       schedulerTraceSummary.metaCycleCount > 0 &&
       (schedulerTraceSummary.metaReasoningSourceCounts.COGNITION_MANAGER_TICK || 0) > 0 &&
