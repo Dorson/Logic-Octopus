@@ -269,24 +269,37 @@ test("attributes affect updates to metabolic ticks versus the scheduled meta-rea
     env.cognition.tick({ from: "metabolic-tick" });
     env.scheduler.tasks[0].executeFn({ from: "scheduled-task" });
     env.cognition.metaReasoning({ from: "direct-call" });
+    // This models a direct tool/API affect update outside any metaReasoning cycle.
+    env.emotions.update({ coherence: 0.6 });
 
     const trace = env.capture.cognitivePolicy.schedulerTrace;
     assert.equal(env.calls.tick, 1);
     assert.equal(env.calls.scheduled, 1);
     assert.equal(env.calls.meta, 3);
-    assert.equal(env.calls.affect, 3);
+    assert.equal(env.calls.affect, 4);
     assert.equal(trace.totalMetaCycles, 3);
-    assert.equal(trace.totalAffectUpdates, 3);
+    assert.equal(trace.totalAffectUpdates, 4);
     assert.deepEqual(
       trace.metaCycles.map(cycle => cycle.source),
-      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "DIRECT_META_REASONING_CALL"],
     );
     assert.deepEqual(
       trace.affectUpdates.map(update => update.source),
-      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+      [
+        "COGNITION_MANAGER_TICK",
+        "SCHEDULED_META_REASONING_TASK",
+        "DIRECT_META_REASONING_CALL",
+        "UNATTRIBUTED_AFFECTIVE_UPDATE",
+      ],
     );
     assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
-    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.28, 0.28, 0.28]);
+    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.28, 0.28, 0.28, null]);
+    assert.ok(Number.isSafeInteger(trace.affectUpdates[2].metaCycleId),
+      "a direct metaReasoning call still receives its own cycle identity");
+    assert.equal(trace.affectUpdates[3].metaCycleId, null,
+      "external affect updates must not be attributed to a metaReasoning cycle");
+    assert.equal(trace.affectUpdates[3].input.novelty, null,
+      "an external update that omits novelty must retain an explicit missing value");
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
     assert.equal(trace.affectUpdates[0].input.novelty, 0.28,
       "the fixture feeds the affect-only signal into the emotional model");
