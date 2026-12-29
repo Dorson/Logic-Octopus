@@ -1105,6 +1105,21 @@ try {
     const probabilitiesComplete = decisions.filter(event => event.probabilityMassComplete === true).length;
     const goalStates = decisions.map(event => event.goalState || {});
     const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
+    const affectUpdates = trace.affectUpdates || [];
+    const metricRefreshes = trace.metricRefreshes || [];
+    const affectSourceCounts = affectUpdates.reduce((counts, event) => {
+      const source = event.source || "UNKNOWN";
+      counts[source] = (counts[source] || 0) + 1;
+      return counts;
+    }, {});
+    const metaReasoningSourceCounts = cycles.reduce((counts, cycle) => {
+      const source = cycle.source || "UNKNOWN";
+      counts[source] = (counts[source] || 0) + 1;
+      return counts;
+    }, {});
+    const affectCycleCoverageCount = cycles.filter(cycle => cycle.affectUpdateCount === 1).length;
+    const affectIntervals = affectUpdates.map(event => event.elapsedSincePreviousUpdateMs).filter(Number.isFinite);
+    const noveltyAges = affectUpdates.map(event => event.metricSnapshot?.noveltyAgeMs).filter(Number.isFinite);
     const droppedEventCount = Object.values(trace.droppedEvents || {})
       .reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0);
     return {
@@ -1114,6 +1129,18 @@ try {
       capturedDecisionCount: decisions.length,
       metaCycleCount: trace.totalMetaCycles || cycles.length,
       capturedMetaCycleCount: cycles.length,
+      metaReasoningSourceCounts,
+      affectUpdateCount: trace.totalAffectUpdates || affectUpdates.length,
+      affectUpdateSourceCounts: affectSourceCounts,
+      metaCyclesWithExactlyOneAffectUpdate: affectCycleCoverageCount,
+      meanAffectUpdateIntervalMs: mean(affectIntervals),
+      meanAffectNoveltyInput: mean(affectUpdates.map(event => event.input?.novelty).filter(Number.isFinite)),
+      meanAffectNoveltyMetricAgeMs: mean(noveltyAges),
+      metricRefreshCount: trace.totalMetricRefreshes || metricRefreshes.length,
+      graphNoveltyRefreshCount: metricRefreshes.filter(event => event.graphNoveltyUpdated === true).length,
+      contextNoveltyRefreshCount: metricRefreshes.filter(event => event.contextNoveltyUpdated === true).length,
+      contextBaselinePrimeCount: metricRefreshes.filter(event => event.contextBaselinePrimed === true).length,
+      meanActiveGraphNodeCountAtAffectUpdate: mean(affectUpdates.map(event => event.graph?.activeNodeCount).filter(Number.isFinite)),
       selectedTaskCounts,
       meanCuriosityAtDecision: mean(decisions.map(event => event.state?.curiosity).filter(Number.isFinite)),
       meanBoredomAtDecision: mean(decisions.map(event => event.state?.boredom).filter(Number.isFinite)),
@@ -1217,12 +1244,29 @@ try {
       schedulerTraceSummary.decisionCount > 0 &&
       schedulerTraceSummary.capturedDecisionCount > 0 &&
       schedulerTraceSummary.probabilityMassCompleteRate === 1,
+    taskSchedulerAffectUpdateHooksAvailable:
+      schedulerTraceSummary.hookAvailability.cognitionTick === true &&
+      schedulerTraceSummary.hookAvailability.scheduledMetaReasoning === true &&
+      schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
+      schedulerTraceSummary.hookAvailability.metaprocessMetrics === true,
+    taskSchedulerMetaReasoningCallSitesAttributed:
+      schedulerTraceSummary.metaCycleCount > 0 &&
+      (schedulerTraceSummary.metaReasoningSourceCounts.COGNITION_MANAGER_TICK || 0) > 0 &&
+      (schedulerTraceSummary.metaReasoningSourceCounts.SCHEDULED_META_REASONING_TASK || 0) > 0,
+    taskSchedulerAffectiveSnapshotOnePerMetaCycle:
+      schedulerTraceSummary.metaCyclesWithExactlyOneAffectUpdate === schedulerTraceSummary.metaCycleCount &&
+      schedulerTraceSummary.affectUpdateCount >= schedulerTraceSummary.metaCycleCount,
+    taskSchedulerNoveltyRefreshLifecycleCaptured:
+      schedulerTraceSummary.metricRefreshCount > 0 &&
+      (schedulerTraceSummary.graphNoveltyRefreshCount + schedulerTraceSummary.contextNoveltyRefreshCount) > 0,
     taskSchedulerHeuristicReconstructionConsistent:
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0,
     taskSchedulerObserverBoundedAndSideEffectFree:
       schedulerTraceSummary.droppedEventCount === 0 &&
-      schedulerTraceSummary.instrumentationErrorCount === 0,
+      schedulerTraceSummary.instrumentationErrorCount === 0 &&
+      (schedulerTrace?.droppedEvents?.affectUpdates || 0) === 0 &&
+      (schedulerTrace?.droppedEvents?.metricRefreshes || 0) === 0,
     autonomousOutputObserverHooksAvailable:
       autonomousOutputObserverInstall.installed === true &&
       capture.swarm.hookAvailability.uiGossip === true &&
