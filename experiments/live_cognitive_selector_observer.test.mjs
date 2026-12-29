@@ -108,7 +108,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
 }
 
 test("CognitionManager hypothesis probe records direct causal-labelled evaluation without changing execution", () => {
-  const env = setup();
+  const env = setup({ candidateCount: 2 });
   try {
     assert.equal(env.installation.installed, true);
     assert.equal(env.installation.hookAvailability.cognitionManagerHypothesis, true);
