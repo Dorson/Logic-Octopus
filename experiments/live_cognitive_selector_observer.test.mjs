@@ -95,7 +95,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       thoughtSelector: selector, thoughtChain: chain, cognition: cognitionManager, curiosity: 0.21, boredom: 0.97,
       dialogue: { activeSubject: "test subject" },
       metaprocess: { goalManager: { goals: [{ id: "goal-1", desc: "test goal", drive: "user_task", priority: 0.9 }] } },
-      graph: { nodes: graphNodes },
+      graph: { nodes: graphNodes }, shifts: 0,
     },
     __liveCognitiveOutputTest: capture,
   };
