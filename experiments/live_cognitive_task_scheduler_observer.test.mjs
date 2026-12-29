@@ -95,8 +95,13 @@ function setup({ maxEvents = 20 } = {}) {
         this.metrics.novelty = 0.08;
         this._lastGraphVersion = this.agent.graph.version;
         this.lastNodeCount = this.agent.graph.nodes.size;
-      } else if (phase === 0 && this._prevCtxSDR && this.agent.ctxSDR) {
-        this.metrics.novelty = 0.04;
+      } else if (phase === 0) {
+        if (this._prevCtxSDR && this.agent.ctxSDR) {
+          this.metrics.novelty = 0.04;
+        }
+        if (!this._prevCtxSDR && this.agent.ctxSDR) {
+          this._prevCtxSDR = { b: new Uint32Array([1]) };
+        }
       }
       this.lastOptions = options;
       return this.metrics.novelty;
@@ -308,6 +313,32 @@ test("records phase-specific graph and context novelty refreshes and their age a
     assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
+
+test("records phase-zero context baseline priming separately from a later temporal novelty refresh", () => {
+  const env = setup();
+  try {
+    env.metaprocess._metricTick = 3;
+    env.metaprocess._prevCtxSDR = null;
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+
+    let trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.metricRefreshes[0].phase, 0);
+    assert.equal(trace.metricRefreshes[0].contextBaselineReadyBefore, false);
+    assert.equal(trace.metricRefreshes[0].contextBaselinePrimed, true);
+    assert.equal(trace.metricRefreshes[0].contextNoveltyUpdated, false);
+
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.metricRefreshes[3].phase, 0);
+    assert.equal(trace.metricRefreshes[3].contextBaselineReadyBefore, true);
+    assert.equal(trace.metricRefreshes[3].contextBaselinePrimed, false);
+    assert.equal(trace.metricRefreshes[3].contextNoveltyUpdated, true);
+    assert.equal(trace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
 
 test("records in-flight and cooldown scheduler gates without invoking policy", () => {
   const env = setup();

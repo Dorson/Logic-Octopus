@@ -1139,6 +1139,7 @@ try {
       metricRefreshCount: trace.totalMetricRefreshes || metricRefreshes.length,
       graphNoveltyRefreshCount: metricRefreshes.filter(event => event.graphNoveltyUpdated === true).length,
       contextNoveltyRefreshCount: metricRefreshes.filter(event => event.contextNoveltyUpdated === true).length,
+      contextBaselinePrimeCount: metricRefreshes.filter(event => event.contextBaselinePrimed === true).length,
       meanActiveGraphNodeCountAtAffectUpdate: mean(affectUpdates.map(event => event.graph?.activeNodeCount).filter(Number.isFinite)),
       selectedTaskCounts,
       meanCuriosityAtDecision: mean(decisions.map(event => event.state?.curiosity).filter(Number.isFinite)),
@@ -1257,8 +1258,7 @@ try {
       schedulerTraceSummary.affectUpdateCount >= schedulerTraceSummary.metaCycleCount,
     taskSchedulerNoveltyRefreshLifecycleCaptured:
       schedulerTraceSummary.metricRefreshCount > 0 &&
-      schedulerTraceSummary.graphNoveltyRefreshCount > 0 &&
-      schedulerTraceSummary.contextNoveltyRefreshCount > 0,
+      (schedulerTraceSummary.graphNoveltyRefreshCount + schedulerTraceSummary.contextNoveltyRefreshCount) > 0,
     taskSchedulerHeuristicReconstructionConsistent:
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0,

@@ -190,6 +190,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
       const noveltyBefore = number(this.metrics?.novelty);
       const contextBaselineReady = Boolean(this._prevCtxSDR?.b && app.ctxSDR?.b);
       const expectsContextNoveltyRefresh = phase === 0 && contextBaselineReady;
+      const contextBaselinePrimedExpected = phase === 0 && !contextBaselineReady && Boolean(app.ctxSDR?.b);
       const expectsGraphNoveltyRefresh = phase === 2 &&
         graphVersionBefore !== null && lastGraphVersionBefore !== graphVersionBefore;
 
@@ -208,6 +209,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           const graphVersionAfter = Number.isFinite(app.graph?.version) ? app.graph.version : null;
           const nodeCountAfter = Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null;
           const contextNoveltyUpdated = !thrown && expectsContextNoveltyRefresh;
+          const contextBaselinePrimed = !thrown && contextBaselinePrimedExpected && Boolean(this._prevCtxSDR?.b);
           const graphNoveltyUpdated = !thrown && expectsGraphNoveltyRefresh;
           if (contextNoveltyUpdated) latestContextNoveltyRefreshAt = endedAt;
           if (graphNoveltyUpdated) latestGraphNoveltyRefreshAt = endedAt;
@@ -239,6 +241,9 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
               : null,
             noveltyBefore,
             noveltyAfter: number(this.metrics?.novelty),
+            contextBaselineReadyBefore: contextBaselineReady,
+            contextBaselinePrimedExpected: contextBaselinePrimedExpected,
+            contextBaselinePrimed,
             contextNoveltyRefreshExpected: expectsContextNoveltyRefresh,
             graphNoveltyRefreshExpected: expectsGraphNoveltyRefresh,
             contextNoveltyUpdated,
