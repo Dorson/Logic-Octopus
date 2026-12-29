@@ -4,7 +4,7 @@ import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task
 
 function setup({ maxEvents = 20 } = {}) {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const calls = { meta: 0, policy: 0, currentGoal: 0, execute: 0, taskAction: 0, complete: 0 };
+  const calls = { meta: 0, tick: 0, scheduled: 0, affect: 0, policy: 0, currentGoal: 0, execute: 0, taskAction: 0, complete: 0 };
   const goal = {
     id: "goal-current", desc: "Complete the calibration task", priority: 0.8,
     suspended: false, attempts: 1, drive: "user_task", isExplicitUserTask: true,
@@ -55,6 +55,53 @@ function setup({ maxEvents = 20 } = {}) {
       return "EXPLORE_AUTONOMIC";
     },
   };
+  const emotions = {
+    curiosity: 0.6,
+    boredom: 0.2,
+    stress: 0.1,
+    coherence: 0.7,
+    lastTime: Date.now(),
+    update(input = {}) {
+      calls.affect++;
+      this.lastInput = input;
+      this.lastTime = Date.now();
+      this.curiosity = 0.45;
+      this.boredom = 0.4;
+      this.stress = Number.isFinite(input.vmStress) ? input.vmStress : this.stress;
+      return {
+        curiosity: this.curiosity,
+        boredom: this.boredom,
+        stress: this.stress,
+        coherence: this.coherence,
+        energy: input.energy,
+      };
+    },
+  };
+  const graph = {
+    nodes: new Map([["a", {}], ["b", {}], ["c", {}]]),
+    version: 2,
+    activeNodeSet: new Set(["a", "b"]),
+  };
+  const metaprocess = {
+    metrics: { novelty: 0.01, surprise: 0.03, coherence: 0.7 },
+    _metricTick: 0,
+    _lastGraphVersion: 1,
+    lastNodeCount: 2,
+    _prevCtxSDR: { b: new Uint32Array([1]) },
+    evaluateMetrics(options = {}) {
+      this._metricTick++;
+      const phase = this._metricTick % 4;
+      if (phase === 2 && this.agent.graph.version !== this._lastGraphVersion) {
+        this.metrics.novelty = 0.08;
+        this._lastGraphVersion = this.agent.graph.version;
+        this.lastNodeCount = this.agent.graph.nodes.size;
+      } else if (phase === 0 && this._prevCtxSDR && this.agent.ctxSDR) {
+        this.metrics.novelty = 0.04;
+      }
+      this.lastOptions = options;
+      return this.metrics.novelty;
+    },
+  };
   const cognition = {
     rl,
     metrics: {
@@ -69,18 +116,43 @@ function setup({ maxEvents = 20 } = {}) {
     metaReasoning(...args) {
       calls.meta++;
       this.metaArgs = args;
+      const affectiveState = this.agent.emotions.update({
+        novelty: this.agent.metaprocess.metrics.novelty,
+        predictionError: this.agent.metaprocess.metrics.surprise,
+        vmStress: this.agent.stress,
+        coherence: this.agent.metaprocess.metrics.coherence,
+        success: 0,
+        energy: this.agent.energy,
+      });
+      this.agent.curiosity = affectiveState.curiosity;
+      this.agent.boredom = affectiveState.boredom;
       if (this._isExecutingTask || performance.now() - this._lastTaskExecutionTime < 2500) {
         return "gated";
       }
       this.agent.goalManager.getCurrentGoal({ from: "goal-score" });
       return this.rl.evaluatePolicy(state, tasks, { from: "test-cycle" });
     },
+    tick(...args) {
+      calls.tick++;
+      return this.metaReasoning(...args);
+    },
     agent: null,
+  };
+  const scheduler = {
+    tasks: [{
+      name: "metaReasoning",
+      executeFn(...args) {
+        calls.scheduled++;
+        return cognition.metaReasoning(...args);
+      },
+    }],
   };
   const agent = {
     cognition,
+    scheduler,
+    emotions,
+    metaprocess,
     goalManager,
-    metaprocess: { goalManager },
     curiosity: state.curiosity,
     boredom: state.boredom,
     energy: state.energy,
@@ -88,8 +160,10 @@ function setup({ maxEvents = 20 } = {}) {
     coherence: state.coherence,
     entropy: state.entropy,
     preservation: state.preservation,
-    graph: { nodes: new Map([["a", {}], ["b", {}]]) },
+    graph,
+    ctxSDR: { b: new Uint32Array([1]) },
   };
+  metaprocess.agent = agent;
   cognition.agent = agent;
   const capture = {
     startedAt: performance.now(),
@@ -98,7 +172,7 @@ function setup({ maxEvents = 20 } = {}) {
   globalThis.window = { Octopus: agent, __liveCognitiveOutputTest: capture };
   const installation = installLiveCognitiveTaskSchedulerObserver({ maxEvents });
   return {
-    agent, cognition, rl, goalManager, capture, calls, state, tasks, installation,
+    agent, cognition, rl, goalManager, capture, calls, state, tasks, emotions, metaprocess, scheduler, installation,
     restore() {
       if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
       else delete globalThis.window;
@@ -165,6 +239,71 @@ test("attributes all nine raw heuristic formulas, performance multiplier, actor 
     assert.equal(trace.metaCycles[0].skipReason, null);
     assert.equal(trace.instrumentationErrors.length, 0);
     assert.equal(env.calls.execute, 0);
+  } finally { env.restore(); }
+});
+
+test("attributes affect updates to metabolic ticks versus the scheduled meta-reasoning task", () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    assert.equal(env.installation.hookAvailability.cognitionTick, true);
+    assert.equal(env.installation.hookAvailability.scheduledMetaReasoning, true);
+    assert.equal(env.installation.hookAvailability.affectiveModelUpdate, true);
+    assert.equal(env.installation.hookAvailability.metaprocessMetrics, true);
+
+    env.cognition.tick({ from: "metabolic-tick" });
+    env.scheduler.tasks[0].executeFn({ from: "scheduled-task" });
+    env.cognition.metaReasoning({ from: "direct-call" });
+
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(env.calls.tick, 1);
+    assert.equal(env.calls.scheduled, 1);
+    assert.equal(env.calls.meta, 3);
+    assert.equal(env.calls.affect, 3);
+    assert.equal(trace.totalMetaCycles, 3);
+    assert.equal(trace.totalAffectUpdates, 3);
+    assert.deepEqual(
+      trace.metaCycles.map(cycle => cycle.source),
+      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+    );
+    assert.deepEqual(
+      trace.affectUpdates.map(update => update.source),
+      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+    );
+    assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
+    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.01, 0.01, 0.01]);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
+    assert.equal(trace.affectUpdates[0].graph.nodeCount, 3);
+    assert.equal(trace.affectUpdates[0].graph.activeNodeCount, 2);
+    assert.equal(trace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+test("records phase-specific graph and context novelty refreshes and their age at affect update", () => {
+  const env = setup();
+  try {
+    // metric tick 1: phase 1, no novelty refresh
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    // metric tick 2: graph-version change refreshes graph novelty
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    // metric tick 3 then 4: context temporal delta refreshes context novelty
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    env.cognition.metaReasoning();
+
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.totalMetricRefreshes, 4);
+    assert.deepEqual(
+      trace.metricRefreshes.map(event => event.phase),
+      [1, 2, 3, 0],
+    );
+    assert.equal(trace.metricRefreshes[1].graphNoveltyUpdated, true);
+    assert.equal(trace.metricRefreshes[3].contextNoveltyUpdated, true);
+    assert.equal(trace.affectUpdates.length, 1);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.noveltyRefreshKind, "CONTEXT_AND_GRAPH");
+    assert.ok(Number.isFinite(trace.affectUpdates[0].metricSnapshot.noveltyAgeMs));
+    assert.equal(trace.affectUpdates[0].metricSnapshot.metricPhase, 0);
+    assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
 

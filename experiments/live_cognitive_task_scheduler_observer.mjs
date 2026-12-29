@@ -28,6 +28,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     metaCycles: [],
     taskRuns: [],
     taskCompletions: [],
+    affectUpdates: [],
+    metricRefreshes: [],
     hookAvailability: {},
     gateSkipCounts: {
       IN_FLIGHT_TASK: 0,
@@ -38,7 +40,12 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     totalPolicyDecisions: 0,
     totalTaskRuns: 0,
     totalTaskCompletions: 0,
-    droppedEvents: { decisions: 0, metaCycles: 0, taskRuns: 0, taskCompletions: 0 },
+    totalAffectUpdates: 0,
+    totalMetricRefreshes: 0,
+    droppedEvents: {
+      decisions: 0, metaCycles: 0, taskRuns: 0, taskCompletions: 0,
+      affectUpdates: 0, metricRefreshes: 0,
+    },
     instrumentationErrors: [],
   };
   policy.schedulerTrace = trace;
@@ -114,6 +121,16 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
   const goalManager = app.goalManager || null;
   const rl = cognition.rl || null;
   const metrics = cognition.metrics || null;
+  const emotions = app.emotions || app.emotionalModel || null;
+  const metaprocess = app.metaprocess || null;
+  const schedulerMetaReasoningTask = Array.isArray(app.scheduler?.tasks)
+    ? app.scheduler.tasks.find(task => task && task.name === "metaReasoning" && typeof task.executeFn === "function")
+    : null;
+  const metaSourceStack = [];
+  let latestNoveltyRefresh = null;
+  const activeMetaSource = () => metaSourceStack.length
+    ? metaSourceStack[metaSourceStack.length - 1]
+    : "OTHER_META_REASONING";
 
   trace.hookAvailability = {
     cognition: true,
@@ -126,7 +143,192 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     performanceHistory: Boolean(metrics && metrics.taskPerformance instanceof Map),
     actorProbabilities: Boolean(rl && rl._probs && typeof rl._probs.length === "number"),
     actorEntropy: Boolean(rl && Number.isFinite(rl.lastEntropy)),
+    cognitionTick: typeof cognition.tick === "function",
+    scheduledMetaReasoning: Boolean(schedulerMetaReasoningTask),
+    affectiveModelUpdate: Boolean(emotions && typeof emotions.update === "function"),
+    metaprocessMetrics: Boolean(metaprocess && typeof metaprocess.evaluateMetrics === "function"),
   };
+
+  // Attribute the two production paths that can invoke metaReasoning():
+  // the metabolic CognitionManager.tick() heartbeat and the scheduled task.
+  if (trace.hookAvailability.cognitionTick) {
+    const originalTick = cognition.tick;
+    cognition.tick = function(...args) {
+      metaSourceStack.push("COGNITION_MANAGER_TICK");
+      try {
+        return originalTick.apply(this, args);
+      } finally {
+        metaSourceStack.pop();
+      }
+    };
+  }
+
+  if (trace.hookAvailability.scheduledMetaReasoning) {
+    const originalScheduledMetaReasoning = schedulerMetaReasoningTask.executeFn;
+    schedulerMetaReasoningTask.executeFn = function(...args) {
+      metaSourceStack.push("SCHEDULED_META_REASONING_TASK");
+      try {
+        return originalScheduledMetaReasoning.apply(this, args);
+      } finally {
+        metaSourceStack.pop();
+      }
+    };
+  }
+
+  if (trace.hookAvailability.metaprocessMetrics) {
+    const originalEvaluateMetrics = metaprocess.evaluateMetrics;
+    metaprocess.evaluateMetrics = function(options = {}, ...args) {
+      const startedAt = now();
+      const nextTick = ((Number(this._metricTick) || 0) + 1);
+      const phase = nextTick % 4;
+      const graphVersionBefore = Number.isFinite(app.graph?.version) ? app.graph.version : null;
+      const lastGraphVersionBefore = Number.isFinite(this._lastGraphVersion) ? this._lastGraphVersion : null;
+      const nodeCountBefore = Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null;
+      const lastNodeCountBefore = Number.isSafeInteger(this.lastNodeCount) ? this.lastNodeCount : null;
+      const contextBaselineReady = Boolean(this._prevCtxSDR?.b && app.ctxSDR?.b);
+      const expectsContextNoveltyRefresh = phase === 0 && contextBaselineReady;
+      const expectsGraphNoveltyRefresh = phase === 2 &&
+        graphVersionBefore !== null && lastGraphVersionBefore !== graphVersionBefore;
+
+      let result;
+      let thrown = null;
+      try {
+        result = originalEvaluateMetrics.call(this, options, ...args);
+        return result;
+      } catch (error) {
+        thrown = error;
+        throw error;
+      } finally {
+        try {
+          const endedAt = now();
+          const actualPhase = Number.isFinite(this._metricTick) ? this._metricTick % 4 : phase;
+          const graphVersionAfter = Number.isFinite(app.graph?.version) ? app.graph.version : null;
+          const nodeCountAfter = Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null;
+          const contextNoveltyUpdated = !thrown && expectsContextNoveltyRefresh;
+          const graphNoveltyUpdated = !thrown && expectsGraphNoveltyRefresh;
+          if (contextNoveltyUpdated || graphNoveltyUpdated) {
+            latestNoveltyRefresh = {
+              at: endedAt,
+              kind: contextNoveltyUpdated && graphNoveltyUpdated
+                ? "CONTEXT_AND_GRAPH"
+                : (contextNoveltyUpdated ? "CONTEXT_SDR_DELTA" : "GRAPH_NODE_DELTA"),
+            };
+          }
+          trace.totalMetricRefreshes++;
+          push("metricRefreshes", {
+            id: trace.totalMetricRefreshes,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            durationMs: number(endedAt - startedAt),
+            refreshOnly: options?.refreshOnly === true,
+            metricTick: Number.isFinite(this._metricTick) ? this._metricTick : null,
+            phase: actualPhase,
+            graphVersionBefore,
+            graphVersionAfter,
+            lastGraphVersionBefore,
+            lastGraphVersionAfter: Number.isFinite(this._lastGraphVersion) ? this._lastGraphVersion : null,
+            nodeCountBefore,
+            nodeCountAfter,
+            activeNodeCount: Number.isSafeInteger(app.graph?.activeNodeSet?.size) ? app.graph.activeNodeSet.size : null,
+            newNodeCountBeforeRefresh: nodeCountBefore !== null && lastNodeCountBefore !== null
+              ? nodeCountBefore - lastNodeCountBefore
+              : null,
+            noveltyBefore: number(this.metrics?.novelty),
+            noveltyAfter: number(this.metrics?.novelty),
+            contextNoveltyRefreshExpected: expectsContextNoveltyRefresh,
+            graphNoveltyRefreshExpected: expectsGraphNoveltyRefresh,
+            contextNoveltyUpdated,
+            graphNoveltyUpdated,
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          });
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
+
+  if (trace.hookAvailability.affectiveModelUpdate) {
+    const originalAffectiveUpdate = emotions.update;
+    emotions.update = function(input = {}, ...args) {
+      const startedAt = now();
+      const updateTimeBefore = Number.isFinite(this.lastTime) ? this.lastTime : null;
+      const modelBefore = {
+        curiosity: number(this.curiosity),
+        boredom: number(this.boredom),
+        stress: number(this.stress),
+        coherence: number(this.coherence),
+        lastTime: updateTimeBefore,
+      };
+      const operationalBefore = {
+        curiosity: number(app.curiosity),
+        boredom: number(app.boredom),
+      };
+      const cycle = activeCycle();
+      let result;
+      let thrown = null;
+      try {
+        result = originalAffectiveUpdate.call(this, input, ...args);
+        return result;
+      } catch (error) {
+        thrown = error;
+        throw error;
+      } finally {
+        try {
+          const endedAt = now();
+          trace.totalAffectUpdates++;
+          const metric = metaprocess?.metrics || null;
+          push("affectUpdates", {
+            id: trace.totalAffectUpdates,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            source: cycle?.source || activeMetaSource(),
+            metaCycleId: cycle?.id || null,
+            elapsedSincePreviousUpdateMs: updateTimeBefore === null
+              ? null
+              : Math.max(0, Date.now() - updateTimeBefore),
+            input: {
+              novelty: number(input?.novelty),
+              predictionError: number(input?.predictionError),
+              vmStress: number(input?.vmStress),
+              coherence: number(input?.coherence),
+              success: number(input?.success),
+              energy: number(input?.energy),
+            },
+            metricSnapshot: {
+              novelty: number(metric?.novelty),
+              surprise: number(metric?.surprise),
+              coherence: number(metric?.coherence),
+              metricTick: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick : null,
+              metricPhase: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick % 4 : null,
+              noveltyRefreshKind: latestNoveltyRefresh?.kind || null,
+              noveltyAgeMs: latestNoveltyRefresh
+                ? Math.max(0, Number((endedAt - latestNoveltyRefresh.at).toFixed(2)))
+                : null,
+            },
+            graph: {
+              nodeCount: Number.isSafeInteger(app.graph?.nodes?.size) ? app.graph.nodes.size : null,
+              activeNodeCount: Number.isSafeInteger(app.graph?.activeNodeSet?.size) ? app.graph.activeNodeSet.size : null,
+              version: Number.isFinite(app.graph?.version) ? app.graph.version : null,
+            },
+            modelBefore,
+            modelAfter: {
+              curiosity: number(this.curiosity),
+              boredom: number(this.boredom),
+              stress: number(this.stress),
+              coherence: number(this.coherence),
+              lastTime: Number.isFinite(this.lastTime) ? this.lastTime : null,
+            },
+            operationalBefore,
+            operationalAfter: {
+              curiosity: number(app.curiosity),
+              boredom: number(app.boredom),
+            },
+            durationMs: number(endedAt - startedAt),
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          });
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
 
   if (trace.hookAvailability.currentGoal) {
     const originalGetCurrentGoal = goalManager.getCurrentGoal;
@@ -434,6 +636,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     cognition.metaReasoning = function(...args) {
       const startedAt = now();
       const beforeDecisionCount = decisionSequence;
+      const affectUpdateCountAtEntry = trace.totalAffectUpdates;
       const executing = this._isExecutingTask === true;
       const lastExecution = Number.isFinite(this._lastTaskExecutionTime) ? this._lastTaskExecutionTime : 0;
       const cooldownRemainingMs = 2500 - (startedAt - lastExecution);
@@ -443,6 +646,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
       const cycle = {
         id: ++trace.totalMetaCycles,
         t: Math.round(startedAt - (capture.startedAt || 0)),
+        source: activeMetaSource(),
+        affectUpdateCountAtEntry,
         executingTaskAtEntry: executing,
         cooldownRemainingMs: number(Math.max(0, cooldownRemainingMs)),
         goalSelections: [],
@@ -468,6 +673,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           }
           cycle.decisionMade = madeDecision;
           cycle.skipReason = skipReason;
+          cycle.affectUpdateCount = trace.totalAffectUpdates - affectUpdateCountAtEntry;
           cycle.durationMs = number(now() - startedAt);
           cycle.threw = Boolean(thrown);
           if (trace.decisions.length && madeDecision) {
