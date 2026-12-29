@@ -328,7 +328,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             type: safe(event && event.type, 80),
             message: safe(event && event.msg, 220),
           })),
-          threw,
+          threw: thrown,
           error: errorMessage,
         });
       }
