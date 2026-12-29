@@ -132,7 +132,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
   let latestContextNoveltyRefreshAt = null;
   const activeMetaSource = () => metaSourceStack.length
     ? metaSourceStack[metaSourceStack.length - 1]
-    : "OTHER_META_REASONING";
+    : "DIRECT_META_REASONING_CALL";
 
   trace.hookAvailability = {
     cognition: true,
@@ -290,7 +290,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           push("affectUpdates", {
             id: trace.totalAffectUpdates,
             t: Math.round(endedAt - (capture.startedAt || 0)),
-            source: cycle?.source || activeMetaSource(),
+            // Calls outside CognitionManager.metaReasoning are not meta-reasoning cycles.
+            source: cycle?.source || "UNATTRIBUTED_AFFECTIVE_UPDATE",
             metaCycleId: cycle?.id || null,
             elapsedSincePreviousUpdateMs: updateTimeBefore === null
               ? null
