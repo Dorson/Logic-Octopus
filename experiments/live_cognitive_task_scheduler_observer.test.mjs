@@ -330,11 +330,12 @@ test("records phase-zero context baseline priming separately from a later tempor
     env.metaprocess.evaluateMetrics({ refreshOnly: true });
     env.metaprocess.evaluateMetrics({ refreshOnly: true });
     env.metaprocess.evaluateMetrics({ refreshOnly: true });
+    env.metaprocess.evaluateMetrics({ refreshOnly: true });
     trace = env.capture.cognitivePolicy.schedulerTrace;
-    assert.equal(trace.metricRefreshes[3].phase, 0);
-    assert.equal(trace.metricRefreshes[3].contextBaselineReadyBefore, true);
-    assert.equal(trace.metricRefreshes[3].contextBaselinePrimed, false);
-    assert.equal(trace.metricRefreshes[3].contextNoveltyUpdated, true);
+    assert.equal(trace.metricRefreshes[4].phase, 0);
+    assert.equal(trace.metricRefreshes[4].contextBaselineReadyBefore, true);
+    assert.equal(trace.metricRefreshes[4].contextBaselinePrimed, false);
+    assert.equal(trace.metricRefreshes[4].contextNoveltyUpdated, true);
     assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
