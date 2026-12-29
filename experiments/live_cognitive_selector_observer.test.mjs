@@ -6,10 +6,27 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
   const oldWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   const calls = { gather: 0, evaluate: 0, select: 0, chain: 0, tools: 0 };
   const provenance = new WeakMap();
+  const graphNode = {
+    id: "graph-node-1", lbl: "graph frontier item", oIds: ["target-1", "target-2", "missing-target"],
+    oNames: ["causal target", "associated target", "missing target"],
+    oRels: ["causes", "assoc", "synonymous_octet"],
+  };
+  const graphNodes = new Map([
+    ["one", {}], [graphNode.id, graphNode], ["target-1", {}], ["target-2", {}],
+  ]);
   const candidates = Array.from({ length: candidateCount }, (_, index) => {
     const candidate = Object.freeze({
       seed: index ? "Graph frontier item " + index : "Investigate airflow calibration against active user goal",
       type: "EMPIRICAL_GROUNDING", source: "SPOOFED", producer: "SPOOFED",
+      ...(index ? {
+        node: graphNode,
+        structuredCausalHypothesis: {
+          claimId: "fact:graph frontier item:causes:positive:causal target",
+          subject: "graph frontier item", verb: "causes", object: "causal target",
+          locator: "", polarity: "positive", source: "structured",
+          epistemicStatus: "UNVERIFIED_STRUCTURED_ASSUMPTION", independentEvidence: false,
+        },
+      } : {}),
     });
     provenance.set(candidate, Object.freeze({
       candidateId: "trusted-" + index, batchId: "batch-7", candidateIndex: index,
@@ -62,7 +79,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       thoughtSelector: selector, thoughtChain: chain, curiosity: 0.21, boredom: 0.97,
       dialogue: { activeSubject: "test subject" },
       metaprocess: { goalManager: { goals: [{ id: "goal-1", desc: "test goal", drive: "user_task", priority: 0.9 }] } },
-      graph: { nodes: new Map([["one", {}]]) },
+      graph: { nodes: graphNodes },
     },
     __liveCognitiveOutputTest: capture,
   };
@@ -115,6 +132,50 @@ test("trusted provenance, score decomposition and selection-to-chain lineage are
     assert.deepEqual(trace.thoughtChains[0].toolsSelected, ["EPISTEMIC_GAP", "CAUSAL_LOGIC"]);
     assert.equal(trace.instrumentationErrors.length, 0);
     assert.equal(JSON.stringify(trace).includes("255,255,255"), false);
+  } finally { env.restore(); }
+});
+
+test("bounded graph-support telemetry records outgoing relation types and target existence without mutation", () => {
+  const env = setup({ candidateCount: 2 });
+  try {
+    const graphNode = env.candidates[1].node;
+    const before = {
+      ids: [...graphNode.oIds],
+      names: [...graphNode.oNames],
+      relations: [...graphNode.oRels],
+    };
+    env.selector.gatherCandidateInquiries();
+    const batch = env.capture.cognitivePolicy.selectorTrace.candidateBatches[0];
+    const candidate = batch.candidates.find(item => item.producer === "GRAPH_FRONTIER");
+    assert.ok(candidate);
+    assert.deepEqual(candidate.structuredCausalHypothesis, {
+      claimId: "fact:graph frontier item:causes:positive:causal target",
+      subject: "graph frontier item", verb: "causes", object: "causal target",
+      locator: "", polarity: "positive", source: "structured",
+      epistemicStatus: "UNVERIFIED_STRUCTURED_ASSUMPTION", independentEvidence: false,
+    });
+    assert.deepEqual(candidate.graphSupport, {
+      nodeId: "graph-node-1",
+      nodeLabel: "graph frontier item",
+      activeGraphNode: true,
+      outgoingRelationCount: 3,
+      outgoingRelationTypes: ["causes", "assoc", "synonymous_octet"],
+      outgoingTargets: [
+        { exists: true, label: "causal target", relation: "causes" },
+        { exists: true, label: "associated target", relation: "assoc" },
+        { exists: false, label: "missing target", relation: "synonymous_octet" },
+      ],
+      truncatedTargetCount: 0,
+    });
+    env.selector.evaluateCandidateInquiries(env.candidates);
+    const ranked = env.capture.cognitivePolicy.selectorTrace.evaluationBatches[0].rankedCandidates
+      .find(item => item.producer === "GRAPH_FRONTIER");
+    assert.deepEqual(ranked.graphSupport, candidate.graphSupport);
+    assert.deepEqual(ranked.structuredCausalHypothesis, candidate.structuredCausalHypothesis);
+    assert.deepEqual(graphNode.oIds, before.ids);
+    assert.deepEqual(graphNode.oNames, before.names);
+    assert.deepEqual(graphNode.oRels, before.relations);
+    assert.equal(env.capture.cognitivePolicy.selectorTrace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
 

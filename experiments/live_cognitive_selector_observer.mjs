@@ -83,6 +83,42 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     candidateId: null, batchId: null, candidateIndex: null, source: null,
     producer: null, taskId: null, taskGoalId: null, taskCount: 0,
   };
+  const graphSupportOf = node => {
+    if (!node || typeof node !== "object") return null;
+    const ids = Array.isArray(node.oIds) ? node.oIds : [];
+    const names = Array.isArray(node.oNames) ? node.oNames : [];
+    const relations = Array.isArray(node.oRels) ? node.oRels : [];
+    const relationTypes = relations.slice(0, 28).map(relation => safe(relation || "unspecified", 64));
+    const graphNodes = app.graph && app.graph.nodes;
+    return {
+      nodeId: safe(node.id, 120),
+      nodeLabel: safe(node.lbl, 120),
+      activeGraphNode: Boolean(graphNodes && typeof graphNodes.get === "function" && graphNodes.get(node.id) === node),
+      outgoingRelationCount: ids.length,
+      outgoingRelationTypes: relationTypes,
+      outgoingTargets: ids.slice(0, 8).map((id, index) => ({
+        exists: Boolean(graphNodes && typeof graphNodes.has === "function" && graphNodes.has(id)),
+        label: index < names.length ? safe(names[index], 100) : null,
+        relation: index < relations.length ? safe(relations[index], 64) : null,
+      })),
+      truncatedTargetCount: Math.max(0, ids.length - 8),
+    };
+  };
+  const structuredCausalHypothesisOf = candidate => {
+    const value = candidate && candidate.structuredCausalHypothesis;
+    if (!value || typeof value !== "object") return null;
+    return {
+      claimId: safe(value.claimId, 180),
+      subject: safe(value.subject, 100),
+      verb: safe(value.verb, 60),
+      object: safe(value.object, 100),
+      locator: safe(value.locator, 100),
+      polarity: safe(value.polarity, 20),
+      source: safe(value.source, 40),
+      epistemicStatus: safe(value.epistemicStatus, 60),
+      independentEvidence: value.independentEvidence === true,
+    };
+  };
   const provenanceBySeed = new Map();
   const scoreBySeed = new Map();
   const pendingSelections = [];
@@ -119,6 +155,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             ...compactProvenance(provenance),
             seed: seedOf(candidate),
             type: safe(candidate && (candidate.type || candidate.inquiryType), 100),
+            graphSupport: graphSupportOf(candidate && candidate.node),
+            structuredCausalHypothesis: structuredCausalHypothesisOf(candidate),
           });
         }
         trace.droppedCandidates.gathered += Math.max(0, list.length - count);
@@ -153,6 +191,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           const row = {
             rank: i + 1, ...compactProvenance(p),
             seed: seedOf(item), type: safe(item && item.type, 100),
+            graphSupport: graphSupportOf(item && item.node),
+            structuredCausalHypothesis: structuredCausalHypothesisOf(item),
             compositeScore: number(item && item.compositeScore),
             expectedEvidenceGain: number(item && item.expectedEvidenceGain),
             epistemicUncertainty: number(item && item.epistemicUncertainty),
@@ -217,6 +257,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           orthogonalOverlapPenalty: number(scores && scores.orthogonalOverlapPenalty !== undefined ? scores.orthogonalOverlapPenalty : inquiry.orthogonalOverlapPenalty),
           superficialPenaltyScale: number(scores && scores.superficialPenaltyScale !== undefined ? scores.superficialPenaltyScale : inquiry.superficialPenaltyScale),
           mdl: scores ? scores.mdl : null,
+          graphSupport: scores ? scores.graphSupport : graphSupportOf(inquiry && inquiry.node),
+          structuredCausalHypothesis: structuredCausalHypothesisOf(scores || inquiry),
           evaluationRank: scores ? scores.rank : null,
         } : null;
         const selection = {
