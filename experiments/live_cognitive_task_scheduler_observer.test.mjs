@@ -286,7 +286,7 @@ test("attributes affect updates to metabolic ticks versus the scheduled meta-rea
       ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
     );
     assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
-    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.01, 0.01, 0.01]);
+    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.28, 0.28, 0.28]);
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
     assert.equal(trace.affectUpdates[0].input.novelty, 0.28,
       "the fixture feeds the affect-only signal into the emotional model");
