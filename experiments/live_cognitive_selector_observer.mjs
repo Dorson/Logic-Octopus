@@ -24,9 +24,13 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
   };
   const trace = {
     installed: false, limits,
-    candidateBatches: [], evaluationBatches: [], selections: [], thoughtChains: [],
+    candidateBatches: [], evaluationBatches: [], cognitionManagerHypothesisEvaluations: [],
+    cognitionManagerHypothesisCalls: [], selections: [], thoughtChains: [],
     hookAvailability: {},
-    droppedEvents: { candidateBatches: 0, evaluationBatches: 0, selections: 0, thoughtChains: 0 },
+    droppedEvents: {
+      candidateBatches: 0, evaluationBatches: 0, cognitionManagerHypothesisEvaluations: 0,
+      cognitionManagerHypothesisCalls: 0, selections: 0, thoughtChains: 0
+    },
     droppedCandidates: { gathered: 0, evaluated: 0 },
     provenanceMissingCount: 0, instrumentationErrors: [],
   };
@@ -122,7 +126,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
   const provenanceBySeed = new Map();
   const scoreBySeed = new Map();
   const pendingSelections = [];
-  let batchSeq = 0, evaluationSeq = 0, selectionSeq = 0, chainSeq = 0;
+  let batchSeq = 0, evaluationSeq = 0, hypothesisCallSeq = 0, hypothesisEvaluationSeq = 0;
+  let selectionSeq = 0, chainSeq = 0;
 
   trace.hookAvailability = {
     selector: Boolean(selector),
@@ -130,6 +135,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     gatherCandidateInquiries: Boolean(selector && typeof selector.gatherCandidateInquiries === "function"),
     evaluateCandidateInquiries: Boolean(selector && typeof selector.evaluateCandidateInquiries === "function"),
     selectNextInquiry: Boolean(selector && typeof selector.selectNextInquiry === "function"),
+    cognitionManagerHypothesis: Boolean(app.cognition && typeof app.cognition._generateHypothesis === "function"),
     thoughtChain: Boolean(chain),
     formulateThoughtChain: Boolean(chain && typeof chain.formulateThoughtChain === "function"),
   };
@@ -181,6 +187,49 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
       try {
         const list = Array.isArray(result) ? result : [];
         evaluationSeq++;
+        const directCandidates = Array.isArray(candidates)
+          ? candidates.filter(candidate =>
+              candidate && candidate.type === "CAUSAL_TEST" &&
+              /^Investigate relationship between /i.test(String(candidate.seed || "")))
+          : [];
+        if (directCandidates.length) {
+          hypothesisEvaluationSeq++;
+          const directRows = directCandidates.slice(0, limits.ranked).map(candidate => {
+            const seed = seedOf(candidate);
+            const evaluated = list.find(item => keyOf(seedOf(item)) === keyOf(seed)) || null;
+            return {
+              input: {
+                seed,
+                type: safe(candidate.type, 100),
+                concept: safe(candidate.concept, 120),
+                graphSupport: graphSupportOf(candidate.node),
+                structuredCausalHypothesis: structuredCausalHypothesisOf(candidate),
+              },
+              evaluation: evaluated ? {
+                type: safe(evaluated.type, 100),
+                compositeScore: number(evaluated.compositeScore),
+                expectedEvidenceGain: number(evaluated.expectedEvidenceGain),
+                epistemicUncertainty: number(evaluated.epistemicUncertainty),
+                curiosityDrive: number(evaluated.curiosityDrive),
+                verificationYield: number(evaluated.verificationYield),
+                goalAlignment: number(evaluated.goalAlignment),
+                taskContextAlignment: number(evaluated.taskContextAlignment),
+                circularityScore: number(evaluated.circularityScore),
+                circularityPenalty: number(evaluated.circularityPenalty),
+                isMerelyInterestingAssociation: Boolean(evaluated.isMerelyInterestingAssociation),
+                associationQualityNote: safe(evaluated.associationQualityNote, 160),
+              } : null,
+            };
+          });
+          push("cognitionManagerHypothesisEvaluations", {
+            observationId: "cognition-hypothesis-evaluate:" + hypothesisEvaluationSeq,
+            t: elapsed(),
+            inputCandidateCount: directCandidates.length,
+            evaluatedCandidateCount: directRows.filter(row => row.evaluation).length,
+            evaluations: directRows,
+            activeGoals: activeGoals(),
+          });
+        }
         const ranked = [];
         const count = Math.min(list.length, limits.ranked);
         for (let i = 0; i < count; i++) {
@@ -226,6 +275,63 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
         if (trace.instrumentationErrors.length < 20) trace.instrumentationErrors.push(safe(error && error.message || error));
       }
       return result;
+    };
+  }
+
+  if (trace.hookAvailability.cognitionManagerHypothesis) {
+    const cognition = app.cognition;
+    const original = cognition._generateHypothesis;
+    cognition._generateHypothesis = function(...args) {
+      const startedAt = performance.now();
+      const started = elapsed();
+      const evaluationCountBefore = hypothesisEvaluationSeq;
+      const graphNodesBefore = app.graph && app.graph.nodes &&
+        Number.isSafeInteger(app.graph.nodes.size) ? app.graph.nodes.size : null;
+      const shiftsBefore = Number.isFinite(app.shifts) ? app.shifts : null;
+      const goalCountBefore = Array.isArray(goals && goals.goals) ? goals.goals.length : null;
+      const logLengthBefore = Array.isArray(capture.sysLog) ? capture.sysLog.length : 0;
+      let result;
+      let thrown = false;
+      let errorMessage = null;
+      try {
+        result = original.apply(this, args);
+        return result;
+      } catch (error) {
+        thrown = true;
+        errorMessage = safe(error && error.message || error, 220);
+        throw error;
+      } finally {
+        const graphNodesAfter = app.graph && app.graph.nodes &&
+          Number.isSafeInteger(app.graph.nodes.size) ? app.graph.nodes.size : null;
+        const shiftsAfter = Number.isFinite(app.shifts) ? app.shifts : null;
+        const goalCountAfter = Array.isArray(goals && goals.goals) ? goals.goals.length : null;
+        const newEvents = Array.isArray(capture.sysLog) ? capture.sysLog.slice(logLengthBefore) : [];
+        push("cognitionManagerHypothesisCalls", {
+          observationId: "cognition-hypothesis-call:" + (++hypothesisCallSeq),
+          tStart: started,
+          tEnd: elapsed(),
+          durationMs: number(performance.now() - startedAt),
+          argumentCount: args.length,
+          directCandidateEvaluationDelta: hypothesisEvaluationSeq - evaluationCountBefore,
+          graphNodesBefore,
+          graphNodesAfter,
+          graphNodeDelta: Number.isSafeInteger(graphNodesBefore) && Number.isSafeInteger(graphNodesAfter)
+            ? graphNodesAfter - graphNodesBefore : null,
+          shiftsBefore: number(shiftsBefore),
+          shiftsAfter: number(shiftsAfter),
+          shiftDelta: Number.isFinite(shiftsBefore) && Number.isFinite(shiftsAfter)
+            ? shiftsAfter - shiftsBefore : null,
+          goalCountBefore,
+          goalCountAfter,
+          emittedEvents: newEvents.slice(-8).map(event => ({
+            t: Number.isFinite(event && event.t) ? event.t : null,
+            type: safe(event && event.type, 80),
+            message: safe(event && event.msg, 220),
+          })),
+          threw: thrown,
+          error: errorMessage,
+        });
+      }
     };
   }
 

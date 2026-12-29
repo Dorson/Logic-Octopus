@@ -1079,6 +1079,8 @@ try {
       observerThoughtChainCount: chains.length,
       linkedThoughtChainCount: chains.filter(item => item.selectionId).length,
       completedThoughtChainCount: chains.filter(item => item.completed && item.success).length,
+      cognitionManagerHypothesisCallCount: (trace.cognitionManagerHypothesisCalls || []).length,
+      cognitionManagerHypothesisEvaluationCount: (trace.cognitionManagerHypothesisEvaluations || []).length,
       producerCounts,
       provenanceMissingCount: trace.provenanceMissingCount || 0,
       droppedEvents: trace.droppedEvents || {},
@@ -1185,7 +1187,8 @@ try {
       cognitivePolicySummary.lowCuriosityGapScans === 0,
     selectorObserverHooksAvailable:
       selectorTraceSummary.installed === true &&
-      Object.values(selectorTraceSummary.hookAvailability).length === 7 &&
+      Object.values(selectorTraceSummary.hookAvailability).length === 8 &&
+      selectorTraceSummary.hookAvailability.cognitionManagerHypothesis === true &&
       Object.values(selectorTraceSummary.hookAvailability).every(Boolean),
     selectorCandidateProvenanceCaptured:
       selectorTraceSummary.gatheredCandidateCount > 0 &&
