@@ -2861,7 +2861,70 @@ test("CognitionManager's real two-hop hypothesis path applies the live selector'
 });
 
 
-test("CognitionManager direct hypothesis path can create an empirical goal below the live selector useful-work threshold", () => {
+test("AutonomousThoughtSelector shares dynamic and homeostatic useful-work admission policy", () => {
+  let searchRadiusMultiplier = 2;
+  const homeostasis = {
+    mode: "ACTIVE",
+    metabolicEnergy: 100,
+    getSearchRadiusMultiplier: () => searchRadiusMultiplier,
+  };
+  const agent = {
+    metaLearner: { dynamicMetaTuner: { params: { usefulWorkThreshold: 0.6 } } },
+    homeostasisEngine: homeostasis,
+  };
+  const selector = new AutonomousThoughtSelector(agent);
+
+  try {
+    assert.deepEqual(selector.evaluateUsefulWorkAdmission({
+      compositeScore: 0.29,
+      circularityPenalty: 0,
+    }), {
+      admitted: false,
+      reason: "BELOW_EVIDENCE_THRESHOLD",
+      activeThreshold: 0.3,
+    });
+    assert.deepEqual(selector.evaluateUsefulWorkAdmission({
+      compositeScore: 0.3,
+      circularityPenalty: 0,
+    }), {
+      admitted: true,
+      reason: "USEFUL_WORK",
+      activeThreshold: 0.3,
+    }, "a candidate exactly at the active threshold must remain admissible");
+
+    assert.deepEqual(selector.evaluateUsefulWorkAdmission({
+      compositeScore: 1,
+      circularityPenalty: 0.81,
+    }), {
+      admitted: false,
+      reason: "CIRCULAR_RUMINATION_AVOIDED",
+      activeThreshold: 0.3,
+    }, "circularity remains the higher-precedence veto");
+
+    homeostasis.mode = "RESTORATIVE_QUIESCENCE";
+    assert.equal(selector.getActiveUsefulWorkThreshold(), 1.1,
+      "restorative quiescence adds the existing 0.50 threshold surcharge");
+    assert.equal(selector.evaluateUsefulWorkAdmission({
+      compositeScore: 1,
+      circularityPenalty: 0,
+    }).admitted, false);
+
+    homeostasis.mode = "ACTIVE";
+    homeostasis.metabolicEnergy = 14;
+    assert.equal(selector.getActiveUsefulWorkThreshold(), 1.1,
+      "low metabolic energy uses the same 0.50 threshold surcharge");
+
+    homeostasis.metabolicEnergy = 100;
+    searchRadiusMultiplier = 0.2;
+    assert.equal(selector.getActiveUsefulWorkThreshold(), 1.5,
+      "the existing 0.4 search-radius floor is retained");
+  } finally {
+    selector.destroy();
+  }
+});
+
+
+test("CognitionManager direct hypothesis path shares the live selector useful-work admission gate", () => {
   const { agent, emotions } = makeAgent({ curiosity: 0.4, boredom: 0.25 });
   const selector = new AutonomousThoughtSelector(agent);
   const original = {
@@ -2937,8 +3000,10 @@ test("CognitionManager direct hypothesis path can create an empirical goal below
   };
 
   let selectorDecisionCalls = 0;
+  const admissionResults = [];
   let observedCandidate = null;
   const originalEvaluate = selector.evaluateCandidateInquiries;
+  const originalAdmission = selector.evaluateUsefulWorkAdmission;
   const originalSelect = selector.selectNextInquiry;
   selector.evaluateCandidateInquiries = function(candidates, context) {
     const evaluated = originalEvaluate.call(this, candidates, context);
@@ -2953,6 +3018,11 @@ test("CognitionManager direct hypothesis path can create an empirical goal below
       isMerelyInterestingAssociation: evaluated[0].isMerelyInterestingAssociation,
     } : null;
     return evaluated;
+  };
+  selector.evaluateUsefulWorkAdmission = function(candidate) {
+    const result = originalAdmission.call(this, candidate);
+    admissionResults.push(result);
+    return result;
   };
   selector.selectNextInquiry = function(...args) {
     selectorDecisionCalls++;
@@ -2987,13 +3057,48 @@ test("CognitionManager direct hypothesis path can create an empirical goal below
     assert.ok(observedCandidate.compositeScore < selector.minUsefulWorkThreshold,
       "the real selector score must be below its default useful-work threshold");
 
+    assert.equal(admissionResults.length, 1);
+    assert.deepEqual(admissionResults[0], {
+      admitted: false,
+      reason: "BELOW_EVIDENCE_THRESHOLD",
+      activeThreshold: selector.minUsefulWorkThreshold,
+    });
     assert.equal(selectorDecisionCalls, 0,
-      "the direct producer evaluates the candidate but never asks the selector to apply its useful-work decision gate");
+      "the direct producer applies the shared policy without calling the full inquiry selector");
+    assert.equal(deductionCalls, 0,
+      "a below-threshold hypothesis must be rejected before proof or analogy deduction");
+    assert.equal(premiseCalls, 0);
+    assert.equal(empiricalGoals.length, 0,
+      "a below-threshold candidate must not create an empirical hypothesis-testing goal");
+
+    assert.deepEqual({
+      nodeCount: agent.graph.nodes.size,
+      nodeIds: [...agent.graph.nodes.keys()],
+      neighbors: [ [...n1.oIds], [...n2.oIds], [...pivot.oIds] ],
+      shifts: agent.shifts,
+    }, before, "the rejected low-utility path must not mutate graph topology or shifts");
+
+    // With no adverse outcome history, the same real candidate receives the
+    // selector's normal exploration prior and should remain eligible.
+    selector.validatedEvidenceCount = 0;
+    selector.yieldByType.delete("CAUSAL_TEST");
+    assert.doesNotThrow(() => cognition._generateHypothesis());
+
+    assert.ok(observedCandidate.compositeScore >= selector.minUsefulWorkThreshold,
+      "the viable candidate must clear the same default threshold");
+    assert.equal(admissionResults.length, 2);
+    assert.deepEqual(admissionResults[1], {
+      admitted: true,
+      reason: "USEFUL_WORK",
+      activeThreshold: selector.minUsefulWorkThreshold,
+    });
+    assert.equal(selectorDecisionCalls, 0,
+      "the direct producer must not invoke the full selector for either decision");
     assert.equal(deductionCalls, 2,
-      "the direct method proceeds through proof and analogy deduction despite the below-threshold score");
+      "a viable hypothesis must still continue through both deduction attempts");
     assert.equal(premiseCalls, 0);
     assert.equal(empiricalGoals.length, 1,
-      "the below-threshold candidate still creates an empirical hypothesis-testing goal");
+      "a viable candidate must preserve its empirical testing goal");
     assert.equal(empiricalGoals[0][0], "Empirically test hypothesis: Is photosynthesis related to chlorophyll?");
     assert.equal(empiricalGoals[0][1], 0.65);
     assert.equal(empiricalGoals[0][5], "empirical_hypothesis_testing");
@@ -3003,7 +3108,7 @@ test("CognitionManager direct hypothesis path can create an empirical goal below
       nodeIds: [...agent.graph.nodes.keys()],
       neighbors: [ [...n1.oIds], [...n2.oIds], [...pivot.oIds] ],
       shifts: agent.shifts,
-    }, before, "the characterized low-utility path must not mutate graph topology or shifts");
+    }, before, "the admitted hypothesis path must not mutate graph topology or shifts");
 
   } finally {
     RNG.next = original.randomNext;
