@@ -2916,7 +2916,7 @@ test("AutonomousThoughtSelector shares dynamic and homeostatic useful-work admis
 
     homeostasis.metabolicEnergy = 100;
     searchRadiusMultiplier = 0.2;
-    assert.equal(selector.getActiveUsefulWorkThreshold(), 1.5,
+    assert.ok(Math.abs(selector.getActiveUsefulWorkThreshold() - 1.5) < 1e-12,
       "the existing 0.4 search-radius floor is retained");
   } finally {
     selector.destroy();
