@@ -692,6 +692,60 @@ export class AutonomousThoughtSelector {
   }
 
   /**
+   * Return the live useful-work threshold used by every inquiry producer.
+   * Keep DynamicMetaTuner and homeostasis adjustments in one place so
+   * direct cognitive producers cannot drift from the ordinary selector.
+   *
+   * @returns {number}
+   */
+  getActiveUsefulWorkThreshold() {
+    let activeThreshold =
+      this.agent?.metaLearner?.dynamicMetaTuner?.params?.usefulWorkThreshold ??
+      this.minUsefulWorkThreshold;
+    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
+    if (homeostasis) {
+      if (homeostasis.mode === "RESTORATIVE_QUIESCENCE" || homeostasis.metabolicEnergy < 15.0) {
+        activeThreshold += 0.50;
+      } else {
+        const radiusMult = homeostasis.getSearchRadiusMultiplier();
+        activeThreshold = activeThreshold / Math.max(0.4, radiusMult);
+      }
+    }
+    return activeThreshold;
+  }
+
+  /**
+   * Apply the shared useful-work and circularity admission policy to an evaluated candidate.
+   * A score exactly equal to the threshold remains admissible, matching the original
+   * selector's strict less-than comparison.
+   *
+   * @param {object} candidate Evaluated candidate from evaluateCandidateInquiries
+   * @returns {{admitted:boolean,reason:string,activeThreshold:number}}
+   */
+  evaluateUsefulWorkAdmission(candidate) {
+    const activeThreshold = this.getActiveUsefulWorkThreshold();
+    if (candidate?.circularityPenalty > 0.8) {
+      return {
+        admitted: false,
+        reason: "CIRCULAR_RUMINATION_AVOIDED",
+        activeThreshold,
+      };
+    }
+    if (candidate?.compositeScore < activeThreshold) {
+      return {
+        admitted: false,
+        reason: "BELOW_EVIDENCE_THRESHOLD",
+        activeThreshold,
+      };
+    }
+    return {
+      admitted: true,
+      reason: "USEFUL_WORK",
+      activeThreshold,
+    };
+  }
+
+  /**
    * Primary Selection Engine: Evaluates candidate inquiries, filters out superficial associations,
    * damps circular exploration, and selects the highest-yield inquiry or declares quiescence.
    * 
@@ -761,25 +815,15 @@ export class AutonomousThoughtSelector {
       };
     }
 
-    // Check if the top candidate meets the Useful Work Threshold (self-adjusting via DynamicMetaTuner & AffectiveHomeostasisEngine)
-    let activeThreshold = this.agent?.metaLearner?.dynamicMetaTuner?.params?.usefulWorkThreshold ?? this.minUsefulWorkThreshold;
-    const homeostasis = this.agent?.homeostasisEngine || this.agent?.affectiveHomeostasisEngine;
-    if (homeostasis) {
-      if (homeostasis.mode === "RESTORATIVE_QUIESCENCE" || homeostasis.metabolicEnergy < 15.0) {
-        activeThreshold += 0.50; // Heavily penalize exploration during fatigue
-      } else {
-        const radiusMult = homeostasis.getSearchRadiusMultiplier();
-        activeThreshold = activeThreshold / Math.max(0.4, radiusMult);
-      }
-    }
-
-    if (topCandidate.compositeScore < activeThreshold || topCandidate.circularityPenalty > 0.8) {
+    // Apply the shared live useful-work and circularity admission policy.
+    const admission = this.evaluateUsefulWorkAdmission(topCandidate);
+    if (!admission.admitted) {
       this.hasUsefulWork = false;
       this.consecutiveQuiescentSteps++;
 
       bus.emit("SYS_LOG", {
         type: "THK_SELECT",
-        msg: `[Autonomous Thought Selector] Quiescence detected: Top candidate "${topCandidate.seed}" scored ${topCandidate.compositeScore.toFixed(2)} (below dynamic threshold ${activeThreshold.toFixed(2)} or circular: ${topCandidate.circularityScore.toFixed(2)}). Preserving energy and avoiding circular rumination.`
+        msg: `[Autonomous Thought Selector] Quiescence detected: Top candidate "${topCandidate.seed}" scored ${topCandidate.compositeScore.toFixed(2)} (below dynamic threshold ${admission.activeThreshold.toFixed(2)} or circular: ${topCandidate.circularityScore.toFixed(2)}). Preserving energy and avoiding circular rumination.`
       });
 
       if (topCandidate.isTempSDR && topCandidate.sdr) {
@@ -789,7 +833,7 @@ export class AutonomousThoughtSelector {
       return {
         hasUsefulWork: false,
         inquiry: null,
-        reason: topCandidate.circularityPenalty > 0.8 ? "CIRCULAR_RUMINATION_AVOIDED" : "BELOW_EVIDENCE_THRESHOLD",
+        reason: admission.reason,
         topScore: topCandidate.compositeScore,
         wisdomStatus: this.getWisdomStatus()
       };

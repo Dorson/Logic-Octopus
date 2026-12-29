@@ -1913,9 +1913,10 @@ export class CognitionManager {
     // Check if they are already directly connected
     if (this.agent.graph.hasNeighbor(n1, n2.id) || this.agent.graph.hasNeighbor(n2, n1.id)) return;
 
-    // Autonomous Thought Selector: Distinguish worthwhile inquiries from superficial associations and circular loops
+    // Autonomous Thought Selector: apply the same live admission policy as ordinary inquiry selection.
     if (this.agent?.thoughtSelector && typeof this.agent.thoughtSelector.evaluateCandidateInquiries === "function") {
-      const evaluated = this.agent.thoughtSelector.evaluateCandidateInquiries([{
+      const selector = this.agent.thoughtSelector;
+      const evaluated = selector.evaluateCandidateInquiries([{
         seed: `Investigate relationship between ${n1.lbl} and ${n2.lbl}`,
         concept: n2.lbl,
         node: n2,
@@ -1927,15 +1928,40 @@ export class CognitionManager {
         if (topEval.isMerelyInterestingAssociation) {
           bus.emit("SYS_LOG", {
             type: "THK",
-            msg: `Ponder: Bypassed superficial association between [${n1.lbl}] and [${n2.lbl}] (High prior familiarity with negligible evidence gain).`
+            msg: "Ponder: Bypassed superficial association between [" + n1.lbl + "] and [" + n2.lbl + "] (High prior familiarity with negligible evidence gain)."
           });
           return;
         }
-        if (topEval.circularityPenalty > 0.8) {
-          bus.emit("SYS_LOG", {
-            type: "THK",
-            msg: `Ponder: Damped circular rumination for [${n1.lbl}] and [${n2.lbl}] (Recently visited semantic trajectory).`
-          });
+
+        // Preserve compatibility with selector doubles predating the shared policy,
+        // while the production selector applies the same threshold and circularity
+        // decision used by selectNextInquiry().
+        const admission = typeof selector.evaluateUsefulWorkAdmission === "function"
+          ? selector.evaluateUsefulWorkAdmission(topEval)
+          : {
+              admitted: !(topEval.circularityPenalty > 0.8),
+              reason: topEval.circularityPenalty > 0.8
+                ? "CIRCULAR_RUMINATION_AVOIDED"
+                : "USEFUL_WORK",
+              activeThreshold: null,
+            };
+        if (!admission.admitted) {
+          if (admission.reason === "CIRCULAR_RUMINATION_AVOIDED") {
+            bus.emit("SYS_LOG", {
+              type: "THK",
+              msg: "Ponder: Damped circular rumination for [" + n1.lbl + "] and [" + n2.lbl + "] (Recently visited semantic trajectory)."
+            });
+          } else {
+            const thresholdText = Number.isFinite(admission.activeThreshold)
+              ? admission.activeThreshold.toFixed(2)
+              : "unavailable";
+            bus.emit("SYS_LOG", {
+              type: "THK",
+              msg: "Ponder: Rejected low-utility hypothesis between [" + n1.lbl + "] and [" + n2.lbl +
+                "] (score " + Number(topEval.compositeScore).toFixed(2) +
+                " below active useful-work threshold " + thresholdText + ")."
+            });
+          }
           return;
         }
       }
