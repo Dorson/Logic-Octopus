@@ -132,7 +132,7 @@ function setup({ maxEvents = 20 } = {}) {
       calls.meta++;
       this.metaArgs = args;
       const affectiveState = this.agent.emotions.update({
-        novelty: this.agent.metaprocess.metrics.novelty,
+        novelty: this.agent.metaprocess.getAffectiveNovelty(),
         predictionError: this.agent.metaprocess.metrics.surprise,
         vmStress: this.agent.stress,
         coherence: this.agent.metaprocess.metrics.coherence,
@@ -288,6 +288,8 @@ test("attributes affect updates to metabolic ticks versus the scheduled meta-rea
     assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
     assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.01, 0.01, 0.01]);
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
+    assert.equal(trace.affectUpdates[0].input.novelty, 0.28,
+      "the fixture feeds the affect-only signal into the emotional model");
     assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNovelty, 0.28);
     assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltyAgeMs, 125);
     assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltySource, "CONTEXT_SDR_CHANGE");
