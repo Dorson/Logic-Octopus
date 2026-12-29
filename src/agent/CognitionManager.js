@@ -1917,7 +1917,7 @@ export class CognitionManager {
     if (this.agent?.thoughtSelector && typeof this.agent.thoughtSelector.evaluateCandidateInquiries === "function") {
       const selector = this.agent.thoughtSelector;
       const evaluated = selector.evaluateCandidateInquiries([{
-        seed: \`Investigate relationship between \${n1.lbl} and \${n2.lbl}\`,
+        seed: `Investigate relationship between ${n1.lbl} and ${n2.lbl}`,
         concept: n2.lbl,
         node: n2,
         type: "CAUSAL_TEST",
