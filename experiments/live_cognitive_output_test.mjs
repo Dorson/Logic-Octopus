@@ -1266,20 +1266,20 @@ try {
       schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
       schedulerTraceSummary.hookAvailability.metaprocessMetrics === true &&
       (schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true ||
-        affectiveNoveltyBaselineCompatibilityMode),
+        schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode),
     taskSchedulerAffectiveNoveltyInputBounded:
-      affectUpdates.length > 0 &&
-      affectUpdates.every(event =>
+      (schedulerTrace?.affectUpdates?.length || 0) > 0 &&
+      schedulerTrace.affectUpdates.every(event =>
         Number.isFinite(event.input?.novelty) &&
         event.input.novelty >= 0 && event.input.novelty <= 1 &&
-        (affectiveNoveltyBaselineCompatibilityMode ||
+        (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
           (Number.isFinite(event.metricSnapshot?.affectiveNovelty) &&
             event.metricSnapshot.affectiveNovelty >= 0 &&
             event.metricSnapshot.affectiveNovelty <= 1))
       ),
     taskSchedulerAffectiveNoveltyProvenanceCaptured:
-      affectUpdates.length > 0 &&
-      affectUpdates.every(event =>
+      (schedulerTrace?.affectUpdates?.length || 0) > 0 &&
+      schedulerTrace.affectUpdates.every(event =>
         ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(
           event.metricSnapshot?.affectiveNoveltySource
         ) &&
