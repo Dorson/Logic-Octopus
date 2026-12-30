@@ -73,13 +73,9 @@ export class MetaprocessController {
     this._lastCoherence = 0;
     this.metrics.bottleneck = "none";
     this._deltaBuf = new Uint32Array(COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH);
-    this._affectiveContextDeltaBuf = new Uint32Array(COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH);
-    this._affectiveLastNodeCount = null;
-    this._affectivePreviousContextWords = null;
-    this._affectiveGraphPulse = 0;
-    this._affectiveGraphPulseAt = null;
     this._affectiveContextPulse = 0;
     this._affectiveContextPulseAt = null;
+    this._affectiveContextSource = null;
 
     // Adaptive REFLECT weights (10-weight bandit)
     this.reflectWeights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; // Added index 9 for hypothesis
@@ -176,92 +172,102 @@ export class MetaprocessController {
   }
 
   /**
-   * Refresh an affect-only novelty signal from recent graph and context changes.
-   * The pre-existing metrics.novelty calculation remains untouched.
+   * Record a context change only when it entered through an explicitly trusted
+   * external-input boundary. Internal graph growth and ctxSDR mutations are not
+   * novelty evidence: autonomous actions, compression and self-generated text
+   * can change both without introducing new external information.
    *
-   * @param {object|null} currentStateSDR
+   * @param {{ provenance:string, changedBits:number, population:number, now?:number }} input
+   * @returns {{ recorded:boolean, reason?:string, source:string, pulse:number, value:number }}
+   */
+  recordAffectiveContextInput({ provenance, changedBits, population, now = Date.now() } = {}) {
+    const source = provenance === INGEST_PROVENANCE.USER_INPUT
+      ? "USER_INPUT"
+      : provenance === INGEST_PROVENANCE.WORLD_FACT
+        ? "WORLD_FACT"
+        : null;
+
+    if (!source) {
+      return {
+        recorded: false,
+        reason: "untrusted_provenance",
+        source: "NONE",
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+    if (!Number.isSafeInteger(changedBits) || changedBits <= 0) {
+      return {
+        recorded: false,
+        reason: "no_context_change",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+    if (!Number.isSafeInteger(population) || population < 0) {
+      return {
+        recorded: false,
+        reason: "invalid_context_population",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+
+    const pulse = computeStandardizedAffectiveNovelty(changedBits, Math.max(1, population));
+    if (!(pulse > 0)) {
+      return {
+        recorded: false,
+        reason: "zero_novelty",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+
+    const timestamp = Number.isFinite(now) ? now : Date.now();
+    this._affectiveContextPulse = pulse;
+    this._affectiveContextPulseAt = timestamp;
+    this._affectiveContextSource = source;
+    return {
+      recorded: true,
+      source,
+      pulse,
+      value: this.getAffectiveNovelty(timestamp),
+    };
+  }
+
+  /**
+   * Refresh only the decay/readout of an explicitly recorded input pulse.
+   * Raw graph and context polling is intentionally excluded.
+   *
+   * @param {object|null} _currentStateSDR
    * @param {number} now
    * @returns {number}
    */
-  _refreshAffectiveNovelty(currentStateSDR = this.agent?.ctxSDR, now = Date.now()) {
-    const nodeCount = this.agent?.graph?.nodes?.size;
-    if (Number.isSafeInteger(nodeCount) && nodeCount > 0) {
-      if (!Number.isSafeInteger(this._affectiveLastNodeCount) || nodeCount < this._affectiveLastNodeCount) {
-        // Bootstrapping and graph pruning establish a new baseline, not novelty.
-        this._affectiveLastNodeCount = nodeCount;
-      } else {
-        const newNodeCount = nodeCount - this._affectiveLastNodeCount;
-        this._affectiveLastNodeCount = nodeCount;
-        if (newNodeCount > 0) {
-          this._affectiveGraphPulse = computeStandardizedAffectiveNovelty(newNodeCount, nodeCount);
-          this._affectiveGraphPulseAt = now;
-        }
-      }
-    }
-
-    const currentWords = currentStateSDR?.b;
-    if (currentWords && typeof currentWords.length === "number") {
-      const previousWords = this._affectivePreviousContextWords;
-      if (!previousWords || previousWords.length !== currentWords.length) {
-        // The first valid context snapshot only primes the baseline.
-        this._affectivePreviousContextWords = new Uint32Array(currentWords);
-      } else {
-        const deltaBuffer = this._affectiveContextDeltaBuf;
-        const wordCount = Math.min(deltaBuffer.length, currentWords.length);
-        for (let index = 0; index < wordCount; index++) {
-          // Symmetric difference detects additions and removals, not only new one-bits.
-          deltaBuffer[index] = (previousWords[index] ^ currentWords[index]) >>> 0;
-        }
-        for (let index = wordCount; index < deltaBuffer.length; index++) {
-          deltaBuffer[index] = 0;
-        }
-        const changedBits = Bitwise.popcount256(deltaBuffer, 0);
-        const previousPopulation = Bitwise.popcount256(previousWords, 0);
-        const currentPopulation = Bitwise.popcount256(currentWords, 0);
-        if (changedBits > 0) {
-          this._affectiveContextPulse = computeStandardizedAffectiveNovelty(
-            changedBits,
-            Math.max(1, previousPopulation, currentPopulation),
-          );
-          this._affectiveContextPulseAt = now;
-        }
-        previousWords.set(currentWords);
-      }
-    }
-
+  _refreshAffectiveNovelty(_currentStateSDR = this.agent?.ctxSDR, now = Date.now()) {
     return this.getAffectiveNovelty(now);
   }
 
   /**
-   * Return the strongest independently-decayed context or graph novelty pulse.
-   * Repeated reads do not refresh timestamps; only a new measured change does.
+   * Return the independently-decayed pulse attributed to the latest trusted
+   * user input or externally sourced world fact. Reads never refresh it.
    *
    * @param {number} [now]
    * @returns {number}
    */
   getAffectiveNovelty(now = Date.now()) {
-    const graphAge = Number.isFinite(this._affectiveGraphPulseAt)
-      ? Math.max(0, now - this._affectiveGraphPulseAt)
-      : null;
     const contextAge = Number.isFinite(this._affectiveContextPulseAt)
       ? Math.max(0, now - this._affectiveContextPulseAt)
       : null;
-    const graphValue = graphAge === null
-      ? 0
-      : decayAffectiveNovelty(this._affectiveGraphPulse, graphAge);
-    const contextValue = contextAge === null
+    const value = contextAge === null
       ? 0
       : decayAffectiveNovelty(this._affectiveContextPulse, contextAge);
-
-    const useContext = contextValue >= graphValue;
-    const value = Math.max(graphValue, contextValue);
-    const age = useContext ? contextAge : graphAge;
-    const source = value <= 0
-      ? "NONE"
-      : (useContext ? "CONTEXT_SDR_CHANGE" : "GRAPH_NODE_GROWTH");
+    const source = value <= 0 ? "NONE" : (this._affectiveContextSource || "UNKNOWN");
 
     this.metrics.affectiveNovelty = value;
-    this.metrics.affectiveNoveltyAgeMs = value > 0 ? age : null;
+    this.metrics.affectiveNoveltyAgeMs = value > 0 ? contextAge : null;
     this.metrics.affectiveNoveltySource = source;
     return value;
   }

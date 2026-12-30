@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
+import { INGEST_PROVENANCE } from "../src/cognition/ProvenanceGate.js";
 import {
   computeStandardizedAffectiveNovelty,
   decayAffectiveNovelty,
@@ -38,13 +39,9 @@ function makeMetricController({
     surprise: 0,
   };
   controller._metricTick = metricTick;
-  controller._affectiveLastNodeCount = null;
-  controller._affectivePreviousContextWords = null;
-  controller._affectiveContextDeltaBuf = new Uint32Array(8);
-  controller._affectiveGraphPulse = 0;
-  controller._affectiveGraphPulseAt = null;
   controller._affectiveContextPulse = 0;
   controller._affectiveContextPulseAt = null;
+  controller._affectiveContextSource = null;
   controller._metricBaselineInitialized = true;
   controller.lastNodeCount = previousNodeCount;
   controller._lastGraphVersion = previousGraphVersion;
@@ -164,59 +161,119 @@ test("affective novelty pulses decay with a deterministic 30-second half-life", 
   assert.equal(decayAffectiveNovelty(0.4, 10_000, 0), 0);
 });
 
-test("affective novelty uses symmetric context changes and leaves legacy global novelty untouched", () => {
+test("affective novelty records bounded pulses only from trusted user or world inputs", () => {
   const controller = makeMetricController({
     nodeCount: 13_100,
     previousNodeCount: 13_100,
     initialNovelty: 0.37,
   });
-  const context = { b: new Uint32Array(8) };
-  context.b[0] = 0xffffffff;
-  context.b[1] = 0x1f; // 37 active bits.
-  controller.agent.ctxSDR = context;
-
   const start = 1_800_000_000_000;
-  assert.equal(controller._refreshAffectiveNovelty(context, start), 0,
-    "first context and graph snapshots only establish baselines");
 
-  // Add two bits and remove one: symmetric difference counts all three changes.
-  context.b[1] = 0x7f;
-  context.b[0] &= ~0x1;
-  const pulse = controller._refreshAffectiveNovelty(context, start + 7_500);
-  assert.ok(pulse > 0.45 && pulse < 0.50);
-  assert.equal(controller.metrics.affectiveNoveltySource, "CONTEXT_SDR_CHANGE");
+  const userInput = controller.recordAffectiveContextInput({
+    provenance: INGEST_PROVENANCE.USER_INPUT,
+    changedBits: 3,
+    population: 37,
+    now: start,
+  });
+  assert.equal(userInput.recorded, true);
+  assert.equal(userInput.source, "USER_INPUT");
+  assert.ok(userInput.pulse > 0.48 && userInput.pulse < 0.50);
   assert.equal(controller.metrics.novelty, 0.37,
-    "the legacy global novelty scalar must remain unchanged by the affect-only signal");
+    "the legacy global novelty scalar remains untouched by affect-only input pulses");
 
-  const halfLife = controller.getAffectiveNovelty(start + 37_500);
-  assert.ok(Math.abs(halfLife - pulse * 0.5) < 1e-10);
+  const halfLife = controller.getAffectiveNovelty(start + 30_000);
+  assert.ok(Math.abs(halfLife - userInput.pulse * 0.5) < 1e-10);
+  assert.equal(controller.metrics.affectiveNoveltySource, "USER_INPUT");
   assert.equal(controller.metrics.affectiveNoveltyAgeMs, 30_000);
-  assert.ok(controller.getAffectiveNovelty(start + 307_500) < 0.001,
-    "ten half-lives without a new event should decay close to zero");
+
+  const worldFact = controller.recordAffectiveContextInput({
+    provenance: INGEST_PROVENANCE.WORLD_FACT,
+    changedBits: 4,
+    population: 64,
+    now: start + 31_000,
+  });
+  assert.equal(worldFact.recorded, true);
+  assert.equal(worldFact.source, "WORLD_FACT");
+  assert.ok(worldFact.value > halfLife, "a newly accepted external fact refreshes the pulse");
 });
 
-test("new graph nodes create a decaying affect-only pulse while graph pruning only resets its baseline", () => {
+test("internal and telemetry provenance cannot refresh affective novelty", () => {
   const controller = makeMetricController({
     nodeCount: 13_100,
     previousNodeCount: 13_100,
-    initialNovelty: 0.22,
+  });
+  const start = 1_800_000_000_000;
+
+  for (const provenance of [
+    INGEST_PROVENANCE.SYSTEM_TELEMETRY,
+    INGEST_PROVENANCE.INTERNAL_SYNTHETIC,
+    "unknown_source",
+    null,
+  ]) {
+    const result = controller.recordAffectiveContextInput({
+      provenance,
+      changedBits: 64,
+      population: 128,
+      now: start,
+    });
+    assert.equal(result.recorded, false);
+    assert.equal(result.reason, "untrusted_provenance");
+    assert.equal(result.value, 0);
+  }
+  assert.equal(controller.metrics.affectiveNoveltySource, "NONE");
+});
+
+test("unattributed graph and ctxSDR churn do not refresh an explicitly attributed novelty pulse", () => {
+  const controller = makeMetricController({
+    nodeCount: 13_100,
+    previousNodeCount: 13_100,
   });
   const context = { b: new Uint32Array(8) };
   controller.agent.ctxSDR = context;
   const start = 1_800_000_000_000;
 
   controller._refreshAffectiveNovelty(context, start);
-  controller.agent.graph.nodes.size += 15;
-  const pulse = controller._refreshAffectiveNovelty(context, start + 7_500);
-  assert.ok(pulse > 0.12 && pulse < 0.14);
-  assert.equal(controller.metrics.affectiveNoveltySource, "GRAPH_NODE_GROWTH");
-  assert.equal(controller.metrics.novelty, 0.22);
+  assert.equal(controller.getAffectiveNovelty(start), 0);
 
-  controller.agent.graph.nodes.size -= 10;
-  assert.ok(Math.abs(
-    controller._refreshAffectiveNovelty(context, start + 15_000) -
-      pulse * Math.pow(0.5, 7_500 / 30_000)
-  ) < 1e-12, "node pruning resets the count baseline and does not create positive novelty");
+  const trusted = controller.recordAffectiveContextInput({
+    provenance: INGEST_PROVENANCE.USER_INPUT,
+    changedBits: 15,
+    population: 128,
+    now: start + 1_000,
+  });
+  assert.equal(trusted.recorded, true);
+
+  // Simulate autonomous goal/action and graph writes after the external input.
+  context.b[0] = 0xffffffff;
+  controller.agent.graph.nodes.size += 900;
+  const expected = trusted.pulse * Math.pow(0.5, 7_500 / 30_000);
+  const observed = controller._refreshAffectiveNovelty(context, start + 8_500);
+  assert.ok(Math.abs(observed - expected) < 1e-10);
+  assert.equal(controller.metrics.affectiveNoveltySource, "USER_INPUT");
+  assert.equal(controller.metrics.affectiveNoveltyAgeMs, 7_500);
+  assert.ok(controller.getAffectiveNovelty(start + 307_500) < 0.001,
+    "ten half-lives without a trusted event decay close to zero");
+});
+
+test("knowledge ingestion preserves provenance across synchronous and queued chunk processing", async () => {
+  const source = await readFile(
+    new URL("../src/agent/KnowledgeManager.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(source, /this\._processChunk\(chunk, blf, flags, options\)/);
+  assert.match(source, /this\.ingestAsync\(txt, blf, flags, null, options\)/);
+  assert.match(source, /a\.metaprocess\.recordAffectiveContextInput\(\{/);
+  assert.match(source, /provenance === INGEST_PROVENANCE\.USER_INPUT/);
+  assert.match(source, /provenance === INGEST_PROVENANCE\.WORLD_FACT/);
+});
+
+test("user-task and uploaded-file ingestion explicitly carry user-input provenance", async () => {
+  const [goalSource, fileSource] = await Promise.all([
+    readFile(new URL("../src/cognition/GoalManager.js", import.meta.url), "utf8"),
+    readFile(new URL("../src/DataIngestor.js", import.meta.url), "utf8"),
+  ]);
+  assert.match(goalSource, /userTaskTicket\s*\?\s*\{\s*provenance:\s*INGEST_PROVENANCE\.USER_INPUT\s*\}/);
+  assert.match(fileSource, /provenance:\s*INGEST_PROVENANCE\.USER_INPUT/);
 });
 
 test("affective novelty refresh runs before the legacy four-phase novelty gates", async () => {

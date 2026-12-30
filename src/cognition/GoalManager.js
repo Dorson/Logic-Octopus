@@ -453,7 +453,12 @@ export class GoalManager {
 
     // Ingest only substantive external/user goal descriptions (skip synthetic template & internal self-echo goals)
     if (this.agent && this.agent.knowledge && !isSyntheticGoal) {
-      this.agent.knowledge.ingest(description, priority, 0);
+      this.agent.knowledge.ingest(
+        description,
+        priority,
+        0,
+        userTaskTicket ? { provenance: INGEST_PROVENANCE.USER_INPUT } : {},
+      );
     }
 
     let adjustedPriority = priority;

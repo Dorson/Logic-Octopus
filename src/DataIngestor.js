@@ -10,6 +10,7 @@ import { bus } from "./bus.js";
 import { VFS } from "./vfs.js";
 import { MODALITY } from "./constants.js";
 import { SemanticDataLoader } from "./agent/SemanticDataLoader.js";
+import { INGEST_PROVENANCE } from "./cognition/ProvenanceGate.js";
 async function getJSZip() {
   if (typeof window !== "undefined" && window.JSZip) return window.JSZip;
   try {
@@ -627,7 +628,9 @@ export const DataIngestor = {
             // Grounding: Ingest chunk text into Agent Core Knowledge Manager
             let ingested = false;
             if (Octopus.knowledge && typeof Octopus.knowledge.ingest === "function") {
-              Octopus.knowledge.ingest(chunk.text, 0.8, 0);
+              Octopus.knowledge.ingest(chunk.text, 0.8, 0, {
+                provenance: INGEST_PROVENANCE.USER_INPUT,
+              });
               ingested = true;
             }
 

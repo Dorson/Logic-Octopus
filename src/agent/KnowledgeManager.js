@@ -2222,21 +2222,25 @@ export class KnowledgeManager {
     if (tks.length <= 48) {
       for (let i = 0; i < tks.length; i += chunkSz) {
         const chunk = tks.slice(i, i + chunkSz);
-        BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags));
+        BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags, options));
       }
       Profiler.end("KnowledgeManager.ingest");
       return;
     }
 
     // For larger texts, stream asynchronously with cooperative backpressure to avoid freezing
-    this.ingestAsync(txt, blf, flags).catch((err) => {
+    this.ingestAsync(txt, blf, flags, null, options).catch((err) => {
       console.error("KnowledgeManager.ingestAsync error:", err);
     });
     Profiler.end("KnowledgeManager.ingest");
   }
 
-  async ingestAsync(txt, blf = 0.5, flags = 0, onProgress = null) {
+  async ingestAsync(txt, blf = 0.5, flags = 0, onProgress = null, options = {}) {
     if (!txt || typeof txt !== "string") return;
+    if (onProgress && typeof onProgress === "object") {
+      options = onProgress;
+      onProgress = null;
+    }
     const tks = Sys.tokenize(txt);
     const chunkSz = 24;
     const totalChunks = Math.ceil(tks.length / chunkSz);
@@ -2257,7 +2261,7 @@ export class KnowledgeManager {
 
       const start = cIdx * chunkSz;
       const chunk = tks.slice(start, start + chunkSz);
-      BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags));
+      BitIntel.batcher.push(() => this._processChunk(chunk, blf, flags, options));
 
       // Cooperative time-slicing every 3 chunks
       if (cIdx % 3 === 0) {
@@ -2269,9 +2273,18 @@ export class KnowledgeManager {
     if (onProgress) onProgress(1.0);
   }
 
-  _processChunk(chunk, blf = 0.5, flags = 0) {
+  _processChunk(chunk, blf = 0.5, flags = 0, options = {}) {
     const a = this.agent;
     if (!chunk || chunk.length === 0) return;
+
+    const provenance = options?.provenance;
+    const trustedAffectiveInput = (
+      provenance === INGEST_PROVENANCE.USER_INPUT ||
+      provenance === INGEST_PROVENANCE.WORLD_FACT
+    );
+    const contextBefore = trustedAffectiveInput && a.ctxSDR?.b
+      ? new Uint32Array(a.ctxSDR.b)
+      : null;
 
     // Step 145: Bitwise Syntax Parsing
     const sentence = chunk.join(" ");
@@ -2365,6 +2378,33 @@ export class KnowledgeManager {
       a.preservation = Math.min(1, a.preservation + nov * 0.04);
     }
     if (nov > 3) UI.log("LRN", `+${nov} novel concepts encoded in semantic web.`);
+
+    // Only the context delta produced while handling a trusted external input
+    // may refresh affective novelty. The same mutation path handles internal
+    // thought, affordance and generated-text churn, so provenance must survive
+    // the queued chunk boundary rather than being inferred from ctxSDR polling.
+    if (contextBefore && typeof a.metaprocess?.recordAffectiveContextInput === "function") {
+      const currentWords = a.ctxSDR?.b;
+      if (currentWords && currentWords.length === contextBefore.length) {
+        const delta = new Uint32Array(contextBefore.length);
+        for (let index = 0; index < contextBefore.length; index++) {
+          delta[index] = (contextBefore[index] ^ currentWords[index]) >>> 0;
+        }
+        const changedBits = Bitwise.popcount256(delta, 0);
+        const population = Math.max(
+          1,
+          Bitwise.popcount256(contextBefore, 0),
+          Bitwise.popcount256(currentWords, 0),
+        );
+        if (changedBits > 0) {
+          a.metaprocess.recordAffectiveContextInput({
+            provenance,
+            changedBits,
+            population,
+          });
+        }
+      }
+    }
 
     Profiler.end("KnowledgeManager.ingest");
   }
