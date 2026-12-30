@@ -193,8 +193,8 @@ try {
 
   await page.evaluate(maxEvents => {
     // This callback runs in the isolated browser context, so keep its capture limit local.
-    // 1,500 bounded entries cover the observed high-cadence run without disabling overflow checks.
-    const MAX_CURRENT_GOAL_SELECTION_EVENTS = 1_500;
+    // 5,000 bounded entries cover the observed 3,244-event candidate run; overflow stays fail-closed.
+    const MAX_CURRENT_GOAL_SELECTION_EVENTS = 5_000;
     const agent = window.Octopus;
     const capture = window.__liveCognitiveOutputTest = {
       startedAt: performance.now(),
@@ -284,7 +284,11 @@ try {
         attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
         suspended: goal.suspended === true,
         explicitUserTask: goal.isExplicitUserTask === true,
+        // Keep live similarity for drift diagnostics; acceptance uses the stored admission snapshot.
         contextSimilarity,
+        contextSimilarityAtAdmission: Number.isFinite(goal.contextSimilarityAtAdmission)
+          ? Number(goal.contextSimilarityAtAdmission.toFixed(4))
+          : null,
       };
     };
     const currentGoalList = () => (goalManager?.goals || []).slice(0, 20).map(compactGoal);
@@ -916,6 +920,19 @@ try {
   const admittedGoalSimilarities = admittedGoals.flatMap(event =>
     event.addedGoals.map(goal => goal.contextSimilarity).filter(Number.isFinite)
   );
+  const admittedGapGoals = admittedGoals.flatMap(event =>
+    event.addedGoals.filter(goal => goal.drive === "internal_curiosity_gap")
+  );
+  const missingGapGoalAdmissionContextSimilarityCount = admittedGapGoals.filter(
+    goal => !Number.isFinite(goal.contextSimilarityAtAdmission)
+  ).length;
+  const lowResonanceGapGoalAdmissions = admittedGapGoals.filter(goal =>
+    Number.isFinite(goal.contextSimilarityAtAdmission) &&
+    goal.contextSimilarityAtAdmission < 0.25
+  ).length;
+  const meanGapGoalAdmissionContextSimilarity = mean(admittedGapGoals
+    .map(goal => goal.contextSimilarityAtAdmission)
+    .filter(Number.isFinite));
   const lowResonanceAdmissions = admittedGoals.filter(event =>
     event.addedGoals.some(goal =>
       Number.isFinite(goal.contextSimilarity) && goal.contextSimilarity < 0.25
@@ -1023,19 +1040,13 @@ try {
     }, {}),
     meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
     lowResonanceAdmissions,
-    lowResonanceGapGoalAdmissions: admittedGoals.filter(event =>
-      event.addedGoals.some(goal =>
-        goal.drive === "internal_curiosity_gap" &&
-        Number.isFinite(goal.contextSimilarity) &&
-        goal.contextSimilarity < 0.25
-      )
-    ).length,
-    meanGapGoalContextSimilarity: mean(admittedGoals.flatMap(event =>
-      event.addedGoals
-        .filter(goal => goal.drive === "internal_curiosity_gap")
-        .map(goal => goal.contextSimilarity)
-        .filter(Number.isFinite)
-    )),
+    lowResonanceGapGoalAdmissions,
+    missingGapGoalAdmissionContextSimilarityCount,
+    meanGapGoalAdmissionContextSimilarity,
+    // Live context can move after admission; report it separately from the immutable admission score.
+    meanGapGoalContextSimilarity: mean(admittedGapGoals
+      .map(goal => goal.contextSimilarity)
+      .filter(Number.isFinite)),
     lowCuriosityGapScans: capture.cognitivePolicy.gapScans.filter(event =>
       Number.isFinite(event.curiosity) && event.curiosity < 0.35
     ).length,
@@ -1241,7 +1252,8 @@ try {
       /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
     unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
     autonomousGapGoalsAreContextAligned:
-      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
+      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0 &&
+      cognitivePolicySummary.missingGapGoalAdmissionContextSimilarityCount === 0,
     lowCuriosityDoesNotTriggerGapScans:
       cognitivePolicySummary.lowCuriosityGapScans === 0,
     selectorObserverHooksAvailable:

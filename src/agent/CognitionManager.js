@@ -1818,6 +1818,7 @@ export class CognitionManager {
           .then(() => goalManager.addGoal(selectedGoal, priority, {
             drive: "internal_curiosity_gap",
             commitment: "OPEN_MINDED",
+            contextSimilarityAtAdmission: selectedContextSimilarity,
           }))
           .then((admittedGoalId) => {
             if (!admittedGoalId) return;

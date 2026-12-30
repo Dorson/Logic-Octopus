@@ -691,6 +691,9 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(profile, /REQUIRED_OBSERVER_HOOKS/);
   assert.match(profile, /maxGoalCountAtSelection/);
   assert.match(profile, /currentGoalSelectionCount/);
+  assert.match(runner, /const MAX_CURRENT_GOAL_SELECTION_EVENTS = 5_000/);
+  assert.match(runner, /contextSimilarityAtAdmission/);
+  assert.match(runner, /missingGapGoalAdmissionContextSimilarityCount/);
   assert.match(profile, /expectedObserverHarnessSha/);
   assert.match(profileWorkflow, /observer_harness_sha:/);
   assert.match(profileWorkflow, /ref: \$\{\{ inputs\.observer_harness_sha \}\}/);

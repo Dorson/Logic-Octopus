@@ -310,6 +310,7 @@ export class GoalManager {
     userTaskTicket = null,
     outcomeSink = null,
   ) {
+    let contextSimilarityAtAdmission = null;
     const setAdmissionOutcome = (disposition, details = {}) => {
       if (!outcomeSink || typeof outcomeSink !== "object" || Array.isArray(outcomeSink)) {
         return;
@@ -343,6 +344,9 @@ export class GoalManager {
       commitment = opts.commitment || "OPEN_MINDED";
       dependsOn = opts.dependsOn || null;
       userTaskTicket = opts.userTaskTicket || null;
+      contextSimilarityAtAdmission = Number.isFinite(opts.contextSimilarityAtAdmission)
+        ? Math.max(0, Math.min(1, opts.contextSimilarityAtAdmission))
+        : null;
     }
 
     const cleanDescAll = description.trim().toLowerCase();
@@ -545,6 +549,8 @@ export class GoalManager {
       delegatorId,
       reqId,
       drive, // Track which drive generated this goal
+      // Immutable-at-creation relevance snapshot; null for goals without an admission score.
+      contextSimilarityAtAdmission,
       isExplicitUserTask: Boolean(userTaskTicket),
       commitment: commitment || "OPEN_MINDED",
       commitmentCycles: 0,
