@@ -857,7 +857,7 @@ try {
         const age = sample.metaprocessMetrics?.affectiveNoveltyAgeMs;
         const source = sample.metaprocessMetrics?.affectiveNoveltySource;
         return Number.isFinite(value) && value >= 0 && value <= 1 &&
-          ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(source) &&
+          ["NONE", "USER_INPUT", "WORLD_FACT"].includes(source) &&
           (age === null || (Number.isFinite(age) && age >= 0));
       }),
   };
