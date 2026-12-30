@@ -1120,6 +1120,15 @@ try {
     const metaCycleAffectUpdates = affectUpdates.filter(event => Number.isSafeInteger(event.metaCycleId));
     const unattributedAffectUpdates = affectUpdates.filter(event => !Number.isSafeInteger(event.metaCycleId));
     const metricRefreshes = trace.metricRefreshes || [];
+    const noveltyInputs = trace.affectiveNoveltyInputs || [];
+    const noveltyReads = trace.affectiveNoveltyReads || [];
+    const recordedNoveltyInputCount = noveltyInputs.filter(event => event.recorded === true).length;
+    const rejectedNoveltyInputCount = noveltyInputs.filter(event => event.recorded !== true).length;
+    const noveltyInputSourceCounts = noveltyInputs.reduce((counts, event) => {
+      const source = event.source || "UNKNOWN";
+      counts[source] = (counts[source] || 0) + 1;
+      return counts;
+    }, {});
     // The exact-base A/B harness intentionally observes the legacy baseline
     // with the candidate observer. Only this source/harness SHA mismatch may
     // lack the candidate-only affective-novelty API.
@@ -1166,6 +1175,12 @@ try {
       meanAffectAffectiveNoveltyAgeMs: mean(affectUpdates
         .map(event => event.metricSnapshot?.affectiveNoveltyAgeMs).filter(Number.isFinite)),
       affectiveNoveltyBaselineCompatibilityMode,
+      affectiveNoveltyRecorderAvailable: trace.hookAvailability?.affectiveNoveltyRecorder === true,
+      affectiveNoveltyInputCount: trace.totalAffectiveNoveltyInputs || noveltyInputs.length,
+      recordedAffectiveNoveltyInputCount: recordedNoveltyInputCount,
+      rejectedAffectiveNoveltyInputCount: rejectedNoveltyInputCount,
+      affectiveNoveltyInputSourceCounts: noveltyInputSourceCounts,
+      affectiveNoveltyReadCount: trace.totalAffectiveNoveltyReads || noveltyReads.length,
       affectiveNoveltySourceCounts: affectUpdates.reduce((counts, event) => {
         const source = event.metricSnapshot?.affectiveNoveltySource || "UNKNOWN";
         counts[source] = (counts[source] || 0) + 1;
@@ -1220,6 +1235,19 @@ try {
   const schedulerUnattributedAffectUpdates = schedulerAffectUpdates.filter(
     event => !Number.isSafeInteger(event.metaCycleId)
   );
+  const schedulerNoveltyInputEvents = schedulerTrace?.affectiveNoveltyInputs || [];
+  const schedulerRecordedNoveltyInputs = schedulerNoveltyInputEvents.filter(event => event.recorded === true);
+  const schedulerInvalidRecordedNoveltyInputs = schedulerRecordedNoveltyInputs.filter(event => {
+    const expectedSource = event.provenance === "user_input"
+      ? "USER_INPUT"
+      : event.provenance === "world_fact" ? "WORLD_FACT" : null;
+    return !expectedSource || event.source !== expectedSource ||
+      !Number.isSafeInteger(event.changedBits) || event.changedBits <= 0 ||
+      !Number.isSafeInteger(event.population) || event.population < 0;
+  });
+  const expectedAffectiveNoveltySources = schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode
+    ? ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"]
+    : ["NONE", "USER_INPUT", "WORLD_FACT"];
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
       dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
@@ -1314,13 +1342,20 @@ try {
     taskSchedulerAffectiveNoveltyProvenanceCaptured:
       schedulerAffectUpdates.length > 0 &&
       schedulerAffectUpdates.every(event =>
-        ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"].includes(
-          event.metricSnapshot?.affectiveNoveltySource
-        ) &&
+        expectedAffectiveNoveltySources.includes(event.metricSnapshot?.affectiveNoveltySource) &&
         (event.metricSnapshot?.affectiveNoveltyAgeMs === null ||
           (Number.isFinite(event.metricSnapshot?.affectiveNoveltyAgeMs) &&
             event.metricSnapshot.affectiveNoveltyAgeMs >= 0))
-      ),
+      ) &&
+      (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+        (schedulerTraceSummary.affectiveNoveltyRecorderAvailable === true &&
+          schedulerRecordedNoveltyInputs.length > 0 &&
+          schedulerInvalidRecordedNoveltyInputs.length === 0)),
+    taskSchedulerTrustedNoveltyInputsCaptured:
+      schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+      (schedulerTraceSummary.affectiveNoveltyRecorderAvailable === true &&
+        schedulerRecordedNoveltyInputs.length > 0 &&
+        schedulerInvalidRecordedNoveltyInputs.length === 0),
     taskSchedulerMetaReasoningCallSitesAttributed:
       schedulerTraceSummary.metaCycleCount > 0 &&
       (schedulerTraceSummary.metaReasoningSourceCounts.COGNITION_MANAGER_TICK || 0) > 0 &&
@@ -1330,7 +1365,9 @@ try {
       schedulerTraceSummary.affectUpdateCount >= schedulerTraceSummary.metaCycleCount,
     taskSchedulerNoveltyRefreshLifecycleCaptured:
       schedulerTraceSummary.metricRefreshCount > 0 &&
-      (schedulerTraceSummary.graphNoveltyRefreshCount + schedulerTraceSummary.contextNoveltyRefreshCount) > 0,
+      schedulerTraceSummary.affectiveNoveltyReadCount > 0 &&
+      (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+        schedulerTraceSummary.recordedAffectiveNoveltyInputCount > 0),
     taskSchedulerHeuristicReconstructionConsistent:
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0,
