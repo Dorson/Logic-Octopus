@@ -45,7 +45,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cognitive-capability-profile-${{ inputs.baseline_sha || 'b44ac7aeed49ad043aa7732ef095351f0623c69b' }}-${{ inputs.candidate_sha || 'aad1730b44094bbfbb19298ca38f0b24d4fd6da2' }}
+  group: cognitive-capability-profile-${{ inputs.baseline_sha || 'b44ac7aeed49ad043aa7732ef095351f0623c69b' }}-${{ inputs.candidate_sha || '13153e2972af8bab917c3953d11231ff0bd75914' }}
   cancel-in-progress: false
 
 jobs:
@@ -54,9 +54,9 @@ jobs:
     timeout-minutes: 150
     env:
       BASELINE_SHA: ${{ inputs.baseline_sha || 'b44ac7aeed49ad043aa7732ef095351f0623c69b' }}
-      CANDIDATE_SHA: ${{ inputs.candidate_sha || 'aad1730b44094bbfbb19298ca38f0b24d4fd6da2' }}
-      OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha || 'aad1730b44094bbfbb19298ca38f0b24d4fd6da2' }}
-      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha || 'aad1730b44094bbfbb19298ca38f0b24d4fd6da2' }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha || '13153e2972af8bab917c3953d11231ff0bd75914' }}
+      OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha || '13153e2972af8bab917c3953d11231ff0bd75914' }}
+      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha || '13153e2972af8bab917c3953d11231ff0bd75914' }}
       BASELINE_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip == true || github.event_name == 'push' }}
       CANDIDATE_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip == true || github.event_name == 'push' }}
       BASELINE_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate == true }}
@@ -71,8 +71,8 @@ jobs:
             exit 1
           fi
           [[ "$BASELINE_SHA" == "b44ac7aeed49ad043aa7732ef095351f0623c69b" ]] || { echo "Unexpected pinned baseline SHA"; exit 1; }
-          [[ "$CANDIDATE_SHA" == "aad1730b44094bbfbb19298ca38f0b24d4fd6da2" ]] || { echo "Unexpected pinned candidate SHA"; exit 1; }
-          [[ "$OBSERVER_HARNESS_SHA" == "aad1730b44094bbfbb19298ca38f0b24d4fd6da2" ]] || { echo "Unexpected observer harness SHA"; exit 1; }
+          [[ "$CANDIDATE_SHA" == "13153e2972af8bab917c3953d11231ff0bd75914" ]] || { echo "Unexpected pinned candidate SHA"; exit 1; }
+          [[ "$OBSERVER_HARNESS_SHA" == "13153e2972af8bab917c3953d11231ff0bd75914" ]] || { echo "Unexpected observer harness SHA"; exit 1; }
           [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "baseline_sha must be a full 40-character lowercase commit SHA"; exit 1; }
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate_sha must be a full 40-character lowercase commit SHA"; exit 1; }
           [[ "$OBSERVER_HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "observer_harness_sha must be a full 40-character lowercase commit SHA"; exit 1; }
