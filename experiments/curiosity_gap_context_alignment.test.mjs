@@ -327,9 +327,11 @@ test("a completed curiosity-gap goal releases the exploration slot through real 
     assert.ok(firstGoal, "the first context-aligned gap must be admitted by the real GoalManager");
     assert.equal(firstGoal.contextSimilarityAtAdmission, 0.58,
       "GoalManager must persist the exact score that passed the admission gate");
+    const admissionScorer = cognition._getCuriosityGapContextSimilarity;
     cognition._getCuriosityGapContextSimilarity = () => 0.1933;
     assert.equal(firstGoal.contextSimilarityAtAdmission, 0.58,
       "later live-context drift must not rewrite the admission-time snapshot");
+    cognition._getCuriosityGapContextSimilarity = admissionScorer;
 
     // Exercise the production completion path, not a fixture-side array splice.
     // The test temporarily omits the graph only to avoid unrelated graph reward
