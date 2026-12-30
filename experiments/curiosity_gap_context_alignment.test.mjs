@@ -164,7 +164,8 @@ test("a context-aligned gap remains actionable and is marked synthetic internal 
   assert.match(calls.addGoal[0][0], /radioresistant/);
   assert.deepEqual(calls.addGoal[0][2], {
     drive: "internal_curiosity_gap",
-    commitment: "OPEN_MINDED"
+    commitment: "OPEN_MINDED",
+    contextSimilarityAtAdmission: 0.58
   });
   assert.equal(calls.groundGoal.length, 1,
     "only an admitted context-aligned gap reaches action grounding");
