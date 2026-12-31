@@ -39,7 +39,7 @@ function reportIssues(r, expectedSha, label) {
   if (!finite(lineage.selectionCount) || lineage.selectionCount<=0) errors.push(label+": no selector decisions captured");
   if (!finite(lineage.unlinkedSelectedCount) || lineage.unlinkedSelectedCount!==0) errors.push(label+": selected inquiries are not completely linked to chains");
   if (!finite(lineage.unlinkedChainCount) || lineage.unlinkedChainCount!==0) errors.push(label+": chains exist without selector lineage");
-  if (arr(lineage.selectedCandidates).length!==lineage.selectedCount) errors.push(label+": selected-candidate trace count mismatch");
+  if (arr(lineage.selectedCandidates).filter(x=>x?.hasUsefulWork===true && x?.selected).length!==lineage.selectedCount) errors.push(label+": selected-candidate trace count mismatch");
   if (live.dialogueEventCount!==0) errors.push(label+": idle-only observation unexpectedly contains user dialogue events");
   if (live.qaAssessmentCount!==0 || live.qaSkippedSummaryCount!==live.thoughtChainCount ||
       live.qaCandidateDispositionCount!==live.thoughtChainCount) {
@@ -68,7 +68,8 @@ function summarizeReport(r, label) {
     const lowRelevance=finite(c.taskContextAlignment) && c.taskContextAlignment<0.25 &&
       finite(c.goalAlignment) && c.goalAlignment<0.35;
     const autonomous=c.source==="AUTONOMOUS" && c.taskCount===0;
-    const priorFamilyMatches=completedFamilies.slice(-4).filter(x=>x===family.join("::")).length;
+    const familyKey=family.join("::");
+    const priorFamilyMatches=completedFamilies.slice(-4).filter(x=>x.family===familyKey).length;
     const textRepeat=completedFamilies.slice(-16).some(x=>jaccard(c.seed, x.seed)>=0.85);
     // Producer/type history is the primary production signal. Text similarity is
     // retained as the selector's bounded fallback when provenance is unavailable.
@@ -76,7 +77,7 @@ function summarizeReport(r, label) {
     const eligible=!verified && lowRelevance && autonomous && repetitive &&
       finite(c.validationSampleCount) && c.validationSampleCount===0;
     noProgress.push(eligible);
-    completedFamilies.push({ family:family.join("::"), seed:c.seed, verificationStatus:chain?.verificationStatus || "UNKNOWN" });
+    completedFamilies.push({ family:familyKey, seed:c.seed, verificationStatus:chain?.verificationStatus || "UNKNOWN" });
   }
   let streak=0,maxStreak=0;
   for (const x of noProgress) { streak=x?streak+1:0; maxStreak=Math.max(maxStreak,streak); }
