@@ -2146,6 +2146,7 @@ export class FocusedThoughtChainEngine {
           taskContextAlignment: inquiry.taskContextAlignment,
           goalAlignment: inquiry.goalAlignment,
           inquiryProducer: candidateProvenance?.producer || null,
+          trustedUserTask: Array.isArray(candidateProvenance?.taskIds) && candidateProvenance.taskIds.length > 0,
           maxPasses: 3
         });
       } finally {
