@@ -908,6 +908,26 @@ export class AutonomousThoughtSelector {
     };
   }
 
+  _hasRecentInquiryRepetition(seed) {
+    const tokenize = value => new Set(
+      (String(value || "").toLowerCase().match(/[a-z0-9]{3,}/g) || [])
+    );
+    const currentTokens = tokenize(seed);
+    if (currentTokens.size === 0) return false;
+
+    for (const previous of this.inquiryHistory.slice(-16)) {
+      const previousTokens = tokenize(previous?.seed);
+      if (previousTokens.size === 0) continue;
+      let intersection = 0;
+      for (const token of currentTokens) {
+        if (previousTokens.has(token)) intersection++;
+      }
+      const union = currentTokens.size + previousTokens.size - intersection;
+      if (union > 0 && intersection / union >= 0.85) return true;
+    }
+    return false;
+  }
+
   /**
    * Feedback & Verification Update:
    * Records the actual outcome of an executed thought, updates empirical yields,
@@ -945,6 +965,16 @@ export class AutonomousThoughtSelector {
     const candidateProvenance = this.getCandidateProvenance(inquiry);
     const trustedWake = outcome.trustedUserTask === true ||
       (Array.isArray(candidateProvenance?.taskIds) && candidateProvenance.taskIds.length > 0);
+    const taskContextAlignment = Number.isFinite(outcome.taskContextAlignment)
+      ? outcome.taskContextAlignment
+      : null;
+    const goalAlignment = Number.isFinite(outcome.goalAlignment)
+      ? outcome.goalAlignment
+      : null;
+    const lowTaskRelevance = taskContextAlignment !== null && taskContextAlignment < 0.25 &&
+      goalAlignment !== null && goalAlignment < 0.35;
+    const repetitiveInquiry = this._hasRecentInquiryRepetition(inquiry.seed || "");
+    const noProgress = !evidenceValidated && !trustedWake && lowTaskRelevance && repetitiveInquiry;
     if (typeof homeostasis?.stepCycle === "function") {
       const expectedGain = Number.isFinite(inquiry.expectedEvidenceGain)
         ? Math.max(0, Math.min(1, inquiry.expectedEvidenceGain))
@@ -956,6 +986,7 @@ export class AutonomousThoughtSelector {
         homeostasis.stepCycle({
           informationGain: evidenceValidated ? actualEvidenceGain : 0,
           evidenceValidated,
+          noProgress,
           expectedGain,
           contradictionDetected: evidenceValidated && status === "DISPROVEN",
           stepComplexity,
@@ -1032,6 +1063,10 @@ export class AutonomousThoughtSelector {
       evidenceValidated,
       actualEvidenceGain,
       wisdomDelta,
+      taskContextAlignment,
+      goalAlignment,
+      repetitiveInquiry,
+      operationalNoProgress: noProgress,
       timestamp: Date.now()
     });
     if (this.inquiryHistory.length > this.maxInquiryHistory) this.inquiryHistory.shift();
