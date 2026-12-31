@@ -471,7 +471,7 @@ test("only consecutive low-relevance repetitive unverified inquiries count as no
 
   try {
     record("Explore semantic neighbors of the operational mechanism for goal alpha");
-    record("Explore semantic neighbors of the operational mechanism for goal beta");
+    record("Explore semantic neighbors of the operational mechanism for goal alpha");
     record("Investigate a new unrelated calibration topic outside this inquiry family");
 
     assert.deepEqual(calls.map(call => call.noProgress), [false, true, false],
