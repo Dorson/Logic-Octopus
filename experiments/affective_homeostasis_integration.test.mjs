@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { AffectiveHomeostasisEngine } from "../src/cognition/AffectiveHomeostasisEngine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
+import { SDR } from "../src/core/structs.js";
 
 test("homeostasis keeps a restorative interval visible until its cooldown expires", () => {
   const originalNow = Date.now;
@@ -280,7 +281,7 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
     isExplicitUserTask: true,
     suspended: false,
     priority: 0.7,
-    sdr: { b: new Uint32Array(8).fill(0xffffffff) },
+    sdr: SDR.simHash("Complete the requested user task"),
   };
   goalManager.goals.push(goal);
 
@@ -355,5 +356,6 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
       "copying caller-supplied task metadata into a scored candidate must not create a private provenance record");
   } finally {
     selector.destroy();
+    SDR.release(goal.sdr);
   }
 });
