@@ -43,6 +43,7 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       calls.evaluate++; this.evaluationArgs = [items, ...args];
       return items.map((item, index) => ({
         ...item, compositeScore: 0.91 - index / 100, expectedEvidenceGain: 0.62,
+        validationSampleCount: 0, explorationBonus: 1.2139,
         epistemicUncertainty: 0.71, curiosityDrive: 0.21, verificationYield: 0.5,
         goalAlignment: 0.83, taskContextAlignment: 0.76, circularityScore: 0.12,
         circularityPenalty: 0, orthogonalOverlapPenalty: 0.04, superficialPenaltyScale: 0,
@@ -201,7 +202,11 @@ test("trusted provenance, score decomposition and selection-to-chain lineage are
     assert.equal(trace.candidateBatches[0].candidates[0].source, "AUTONOMOUS");
     assert.notEqual(trace.candidateBatches[0].candidates[0].source, "SPOOFED");
     assert.equal(trace.evaluationBatches[0].rankedCandidates[0].taskContextAlignment, 0.76);
+    assert.equal(trace.evaluationBatches[0].rankedCandidates[0].validationSampleCount, 0);
+    assert.equal(trace.evaluationBatches[0].rankedCandidates[0].explorationBonus, 1.2139);
     assert.equal(trace.selections[0].selected.candidateId, "trusted-0");
+    assert.equal(trace.selections[0].selected.validationSampleCount, 0);
+    assert.equal(trace.selections[0].selected.explorationBonus, 1.2139);
     assert.equal(trace.selections[0].selected.taskId, "task-17");
     assert.equal(trace.selections[0].selected.goalAlignment, 0.83);
     assert.equal(trace.selections[0].selected.curiosityDrive, 0.21);

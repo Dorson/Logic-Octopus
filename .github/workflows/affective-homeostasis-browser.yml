@@ -86,7 +86,8 @@ jobs:
           fi
 
           node experiments/affective_homeostasis_idle_wake_browser.mjs
-          node experiments/affective_homeostasis_live_idle_audit.mjs
+          COGNITIVE_FEED_AUDIT_OUT=artifacts/affective-homeostasis/idle-profile-01.json node experiments/affective_homeostasis_live_idle_audit.mjs
+          COGNITIVE_FEED_AUDIT_OUT=artifacts/affective-homeostasis/idle-profile-02.json node experiments/affective_homeostasis_live_idle_audit.mjs
 
       - name: Upload production-browser reports
         if: always()
@@ -95,7 +96,8 @@ jobs:
           name: affective-homeostasis-production-browser-${{ github.event.pull_request.head.sha }}
           path: |
             artifacts/affective-homeostasis/idle-wake-browser-report.json
-            artifacts/affective-homeostasis/live-idle-audit.json
+            artifacts/affective-homeostasis/idle-profile-01.json
+            artifacts/affective-homeostasis/idle-profile-02.json
             /tmp/logic-octopus-homeostasis-preview.log
           if-no-files-found: warn
           retention-days: 30

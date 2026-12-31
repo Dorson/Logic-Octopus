@@ -16,6 +16,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { summarizeAffectiveIdleSelectorLineage } from "./affective_idle_selector_lineage.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
@@ -141,6 +143,11 @@ try {
       },
       initialGraphNodeIds: Array.from(agent.graph?.nodes?.keys?.() || []),
       initialGraphNodeCount: agent.graph?.nodes?.size ?? null,
+    };
+    window.__liveCognitiveOutputTest = {
+      startedAt: window.__productionCognitiveAudit.startedAt,
+      sysLog: window.__productionCognitiveAudit.events,
+      cognitivePolicy: { hookAvailability: {} },
     };
 
     agent.bus.on("SYS_LOG", (event) => {
@@ -522,6 +529,11 @@ try {
     await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
 
+  const selectorObserverInstall = await page.evaluate(
+    installLiveCognitiveSelectorObserver,
+    { maxEvents: 512, maxCandidatesPerBatch: 256, maxRankedCandidates: 128, maxSeedChars: 180 },
+  );
+
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
   const stepMs = Math.floor(AUDIT_MS / sampleCount);
   for (let index = 1; index <= sampleCount; index++) {
@@ -803,6 +815,7 @@ try {
       terminalDomTail: domLines.slice(-80),
       allEvents: events.map((event) => ({ t: event.t, type: event.type, msg: event.msg.slice(0, 1_000) })),
       adjacencyIntegrity,
+      selectorTrace: window.__liveCognitiveOutputTest?.cognitivePolicy?.selectorTrace || null,
       graphGrowth: {
         initialNodeCount: audit.initialGraphNodeCount,
         finalNodeCount: agent.graph?.nodes?.size ?? null,
@@ -815,8 +828,14 @@ try {
     };
   });
 
-  // No production-side probes are executed here. The live observation must
-  // not perturb the entity whose cognitive cycles are being measured.
+  const selectorLineageSummary = summarizeAffectiveIdleSelectorLineage(
+    liveFeed.selectorTrace,
+    [...(liveFeed.qaAssessments || []), ...(liveFeed.qaSkippedSummaries || [])],
+  );
+  delete liveFeed.selectorTrace;
+  liveFeed.selectorLineage = selectorLineageSummary;
+
+  // The selector observer only wraps read-only methods and records bounded arguments/results.
   const observationReadOnly = true;
 
   const lastSample = liveFeed.scalarSeries.at(-1) || {};
@@ -841,6 +860,11 @@ try {
     browserTaskMetricsAvailable: Number.isFinite(browserRuntimeMetrics.taskDurationSeconds) &&
       browserRuntimeMetrics.taskDurationSeconds > 0,
     zeroPageErrors: pageErrors.length === 0,
+    selectorLineageObserverInstalled: selectorObserverInstall.installed === true && selectorLineageSummary.installed === true,
+    selectorLineageCaptureComplete: selectorLineageSummary.captureComplete === true,
+    selectorSelectionToThoughtChainLineageCaptured:
+      selectorLineageSummary.selectionCount > 0 && selectorLineageSummary.linkedChainCount > 0 &&
+      selectorLineageSummary.unlinkedSelectedCount === 0,
     noUnfoundedVerificationClaims: liveFeed.qaAssessments.every((event) =>
       event.verified !== true || event.independentEvidence === true
     ),
@@ -951,6 +975,19 @@ try {
     wisdomDelta: report.deltas.wisdom,
     logicCycles: liveFeed.logicCycles,
     thoughtChains: liveFeed.thoughtChains.statusCounts,
+    selectorLineageSummary: {
+      eventCounts: selectorLineageSummary.eventCounts,
+      selectedProducerCounts: selectorLineageSummary.selectedProducerCounts,
+      selectedTypeCounts: selectorLineageSummary.selectedTypeCounts,
+      meanSelectedScore: selectorLineageSummary.meanSelectedScore,
+      meanSelectedValidationSampleCount: selectorLineageSummary.meanSelectedValidationSampleCount,
+      meanSelectedExplorationBonus: selectorLineageSummary.meanSelectedExplorationBonus,
+      meanSelectedGoalAlignment: selectorLineageSummary.meanSelectedGoalAlignment,
+      meanSelectedTaskContextAlignment: selectorLineageSummary.meanSelectedTaskContextAlignment,
+      linkedChainCount: selectorLineageSummary.linkedChainCount,
+      unlinkedChainCount: selectorLineageSummary.unlinkedChainCount,
+      captureComplete: selectorLineageSummary.captureComplete,
+    },
     qaAssessmentCount: liveFeed.qaAssessmentCount,
     qaSkippedSummaryCount: liveFeed.qaSkippedSummaryCount,
     qaCandidateDispositionCount: liveFeed.qaCandidateDispositionCount,
