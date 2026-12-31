@@ -35,7 +35,7 @@ jobs:
         run: |
           set -uo pipefail
           set +e
-          node --test experiments/dynamic_meta_evidence_gate.test.mjs 2>&1 | tee /tmp/pr224-mutation-test.log
+          node --test --test-force-exit experiments/dynamic_meta_evidence_gate.test.mjs 2>&1 | tee /tmp/pr224-mutation-test.log
           status=${PIPESTATUS[0]}
           set -e
 
