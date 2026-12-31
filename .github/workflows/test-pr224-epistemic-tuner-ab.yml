@@ -1,0 +1,260 @@
+name: TEMP PR224 three-pair epistemic tuner A/B
+
+on:
+  push:
+    branches:
+      - test/pr224-epistemic-tuner-ab-20261231
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temp-pr224-epistemic-tuner-ab-20261231
+  cancel-in-progress: true
+
+jobs:
+  repeated-idle-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      BASELINE_SHA: "d956f2317ff70ef96d3a2b28a755bdc06b20ed27"
+      CANDIDATE_SHA: "fe037c4aa3888ee8545470f9330b32da317eebff"
+      OBSERVER_HARNESS_SHA: "049b84924405d0c4428ba8273793e22824f03489"
+    steps:
+      - name: Validate exact, distinct production source commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$OBSERVER_HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASELINE_SHA" != "$CANDIDATE_SHA" ]]
+
+      - name: Checkout exact main baseline
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+
+      - name: Checkout exact PR224 candidate
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+
+      - name: Checkout pinned read-only selector observer
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.OBSERVER_HARNESS_SHA }}
+          path: observer-harness
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install exact baseline and candidate dependencies
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          npm ci --prefix baseline --no-audit --no-fund
+          npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Require identical locked dependency trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_LOCK="$(sha256sum baseline/package-lock.json | cut -d ' ' -f1)"
+          CANDIDATE_LOCK="$(sha256sum candidate/package-lock.json | cut -d ' ' -f1)"
+          echo "baseline=$BASELINE_LOCK" >> "$GITHUB_OUTPUT"
+          echo "candidate=$CANDIDATE_LOCK" >> "$GITHUB_OUTPUT"
+          test "$BASELINE_LOCK" = "$CANDIDATE_LOCK"
+          echo "Exact dependency lock SHA-256: $BASELINE_LOCK"
+
+      - name: Build exact baseline and candidate production bundles
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          npm run build --prefix baseline
+          npm run build --prefix candidate
+          test -s baseline/dist/index.html
+          test -s candidate/dist/index.html
+
+      - name: Install one shared browser version in both app workspaces
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          npm install --prefix baseline --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npm install --prefix candidate --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npx --prefix candidate playwright install --with-deps chromium
+
+      - name: Verify and stage identical pinned observer after production builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACTUAL_HARNESS_SHA="$(git -C observer-harness rev-parse HEAD)"
+          test "$ACTUAL_HARNESS_SHA" = "$OBSERVER_HARNESS_SHA"
+          for file in affective_homeostasis_live_idle_audit.mjs live_cognitive_selector_observer.mjs affective_idle_selector_lineage.mjs; do
+            test -s "observer-harness/experiments/$file"
+            cp "observer-harness/experiments/$file" "baseline/experiments/$file"
+            cp "observer-harness/experiments/$file" "candidate/experiments/$file"
+            cmp "baseline/experiments/$file" "candidate/experiments/$file"
+          done
+          test -s observer-harness/experiments/compare_pr224_epistemic_tuner_ab.mjs
+          cp observer-harness/experiments/compare_pr224_epistemic_tuner_ab.mjs candidate/experiments/compare_pr224_epistemic_tuner_ab.mjs
+          echo "Application builds were completed before the pinned read-only observer was staged."
+          echo "Observer harness SHA: $ACTUAL_HARNESS_SHA"
+
+      - name: Start baseline on 4173 and candidate on 4174 for pair 1
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid bash -c 'exec npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort' > baseline-preview.log 2>&1 &
+          echo $! > baseline-preview.pgid
+          setsid bash -c 'exec npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort' > candidate-preview.log 2>&1 &
+          echo $! > candidate-preview.pgid
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+
+      - name: Pair 1 — five-minute baseline idle observation
+        working-directory: baseline
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/baseline-1.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Pair 1 — five-minute candidate idle observation
+        working-directory: candidate
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/candidate-1.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Reverse preview ports to counterbalance the browser origin
+        shell: bash
+        run: |
+          set -euo pipefail
+          kill -- "-$(cat baseline-preview.pgid)" 2>/dev/null || true
+          kill -- "-$(cat candidate-preview.pgid)" 2>/dev/null || true
+          sleep 2
+          setsid bash -c 'exec npm run preview --prefix candidate -- --host 127.0.0.1 --port 4173 --strictPort' > candidate-preview-reversed.log 2>&1 &
+          echo $! > candidate-preview-reversed.pgid
+          setsid bash -c 'exec npm run preview --prefix baseline -- --host 127.0.0.1 --port 4174 --strictPort' > baseline-preview-reversed.log 2>&1 &
+          echo $! > baseline-preview-reversed.pgid
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+
+      - name: Pair 2 — five-minute candidate idle observation on reversed port
+        working-directory: candidate
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/candidate-2.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Pair 2 — five-minute baseline idle observation on reversed port
+        working-directory: baseline
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/baseline-2.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Restore baseline on 4173 and candidate on 4174 for pair 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          kill -- "-$(cat candidate-preview-reversed.pgid)" 2>/dev/null || true
+          kill -- "-$(cat baseline-preview-reversed.pgid)" 2>/dev/null || true
+          sleep 2
+          setsid bash -c 'exec npm run preview --prefix baseline -- --host 127.0.0.1 --port 4173 --strictPort' > baseline-preview-final.log 2>&1 &
+          echo $! > baseline-preview-final.pgid
+          setsid bash -c 'exec npm run preview --prefix candidate -- --host 127.0.0.1 --port 4174 --strictPort' > candidate-preview-final.log 2>&1 &
+          echo $! > candidate-preview-final.pgid
+          ready=0
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null && curl -fsS http://127.0.0.1:4174/ >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+
+      - name: Pair 3 — five-minute baseline idle observation
+        working-directory: baseline
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/baseline-3.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Pair 3 — five-minute candidate idle observation
+        working-directory: candidate
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4174/
+          COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/candidate-3.json
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Compare exact-build repeated idle reports
+        working-directory: candidate
+        timeout-minutes: 3
+        env:
+          OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
+        run: node experiments/compare_pr224_epistemic_tuner_ab.mjs
+
+      - name: Stop isolated production previews
+        if: always()
+        shell: bash
+        run: |
+          for f in baseline-preview.pgid candidate-preview.pgid candidate-preview-reversed.pgid baseline-preview-reversed.pgid baseline-preview-final.pgid candidate-preview-final.pgid; do
+            if [ -f "$f" ]; then kill -- "-$(cat "$f")" 2>/dev/null || true; fi
+          done
+
+      - name: Upload six idle reports, comparator and preview logs
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: pr224-epistemic-tuner-idle-ab
+          path: |
+            baseline/artifacts/pr224-epistemic-tuner-ab/*.json
+            candidate/artifacts/pr224-epistemic-tuner-ab/*.json
+            baseline-preview*.log
+            candidate-preview*.log
+          if-no-files-found: warn
+          retention-days: 30
