@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 const BASELINE_SHA = "ed061ab7c8cd0522f9297479f95907252ab3b3aa";
-const CANDIDATE_SHA = "ba1e6ccbb3b15245f74285d34c786c70b0ee37de";
+const CANDIDATE_SHA = "54cb0a47c13b5483bad084b1745c016a064fba47";
 const OBSERVER_HARNESS_SHA = "72a9f854124729d6a174a1f5103d7618d86e3510";
 const MIN_WINDOW_MS = 300_000;
 const MIN_TRIALS = 3;
@@ -73,9 +73,8 @@ function summarizeReport(r, label) {
     const textRepeat=completedFamilies.slice(-16).some(x=>jaccard(c.seed, x.seed)>=0.85);
     // Producer/type history is the primary production signal. Text similarity is
     // retained as the selector's bounded fallback when provenance is unavailable.
-    const repetitive=priorFamilyMatches>=2 || (c.producer==null && textRepeat);
-    const eligible=!verified && lowRelevance && autonomous && repetitive &&
-      finite(c.validationSampleCount) && c.validationSampleCount===0;
+    const repetitive=priorFamilyMatches>=2 || textRepeat;
+    const eligible=!verified && lowRelevance && autonomous && repetitive;
     noProgress.push(eligible);
     completedFamilies.push({ family:familyKey, seed:c.seed, verificationStatus:chain?.verificationStatus || "UNKNOWN" });
   }
