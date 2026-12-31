@@ -53,8 +53,12 @@ export const SwarmView = {
     // Keep authoritative transport counters separate from UI-rendered gossip rows.
     const swarm = getOctopus()?.swarm;
     const peerCount = swarm?.peers instanceof Map ? swarm.peers.size : null;
+    const openPeerLinkCount = swarm?.conns instanceof Map
+      ? [...swarm.conns.values()].filter(connection => connection?.open === true).length
+      : null;
 
     writeCounter("swarm-peer-count", peerCount);
+    writeCounter("swarm-open-connection-count", openPeerLinkCount);
     writeCounter("s-transport-msg-count", swarm?.msgCount);
     writeCounter("s-syncs", swarm?.syncCount);
     writeCounter("s-learned", swarm?.learnCount);

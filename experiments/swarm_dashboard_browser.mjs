@@ -41,6 +41,7 @@ try {
 
     const original = {
       peers: swarm.peers,
+      conns: swarm.conns,
       msgCount: swarm.msgCount,
       syncCount: swarm.syncCount,
       learnCount: swarm.learnCount,
@@ -84,6 +85,11 @@ try {
       // Show the actual Swarm view and temporarily set the authoritative counters.
       clickView("swarm");
       swarm.peers = new Map([["probe-peer-a", {}], ["probe-peer-b", {}]]);
+      swarm.conns = new Map([
+        ["probe-link-a", { open: true }],
+        ["probe-link-b", { open: true }],
+        ["probe-link-closed", { open: false }],
+      ]);
       swarm.msgCount = 401;
       swarm.syncCount = 5;
       swarm.learnCount = 3;
@@ -99,6 +105,7 @@ try {
 
       const populated = {
         peerCount: document.getElementById("swarm-peer-count")?.textContent || null,
+        openPeerLinks: document.getElementById("swarm-open-connection-count")?.textContent || null,
         transportMessages: document.getElementById("s-transport-msg-count")?.textContent || null,
         displayedGossipRows: document.getElementById("swarm-msg-count")?.textContent || null,
         syncCount: document.getElementById("s-syncs")?.textContent || null,
@@ -107,15 +114,25 @@ try {
         displayedRowsAfterGossip,
       };
 
-      // Explicitly verify that the transport and DOM counters can differ, and
-      // that resetting transport telemetry to zero updates the visible values.
+      // An active WebRTC link can exist before a remote identity sends metadata.
       swarm.peers = new Map();
+      swarm.conns = new Map([["lo16-hive-boot-1", { open: true }]]);
+      swarmView.render();
+      const openLinkBeforePeerMetadata = {
+        peerCount: document.getElementById("swarm-peer-count")?.textContent || null,
+        openPeerLinks: document.getElementById("swarm-open-connection-count")?.textContent || null,
+      };
+
+      // Reset both the peer registry and transport connections to verify zero state.
+      swarm.peers = new Map();
+      swarm.conns = new Map();
       swarm.msgCount = 0;
       swarm.syncCount = 0;
       swarm.learnCount = 0;
       swarmView.render();
       const zeros = {
         peerCount: document.getElementById("swarm-peer-count")?.textContent || null,
+        openPeerLinks: document.getElementById("swarm-open-connection-count")?.textContent || null,
         transportMessages: document.getElementById("s-transport-msg-count")?.textContent || null,
         displayedGossipRows: document.getElementById("swarm-msg-count")?.textContent || null,
         syncCount: document.getElementById("s-syncs")?.textContent || null,
@@ -139,6 +156,7 @@ try {
 
       return {
         populated,
+        openLinkBeforePeerMetadata,
         zeros,
         terminalExpected,
         terminalActual,
@@ -146,6 +164,7 @@ try {
       };
     } finally {
       swarm.peers = original.peers;
+      swarm.conns = original.conns;
       swarm.msgCount = original.msgCount;
       swarm.syncCount = original.syncCount;
       swarm.learnCount = original.learnCount;
@@ -157,6 +176,11 @@ try {
       result.populated.transportMessages === "401",
     peerCountReadsLiveMapSize:
       result.populated.peerCount === "2",
+    openPeerLinkCountReadsLiveTransportMap:
+      result.populated.openPeerLinks === "2",
+    activeLinkIsVisibleBeforePeerMetadataArrives:
+      result.openLinkBeforePeerMetadata.peerCount === "0" &&
+      result.openLinkBeforePeerMetadata.openPeerLinks === "1",
     syncAndLearningCountersReadActualFields:
       result.populated.syncCount === "5" &&
       result.populated.learningEvents === "3",
@@ -166,6 +190,7 @@ try {
       result.populated.displayedGossipRows !== result.populated.transportMessages,
     allCountersUpdateToZero:
       result.zeros.peerCount === "0" &&
+      result.zeros.openPeerLinks === "0" &&
       result.zeros.transportMessages === "0" &&
       result.zeros.syncCount === "0" &&
       result.zeros.learningEvents === "0",
