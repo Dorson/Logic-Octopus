@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: temp-pr220-homeostasis-backoff-ab-20261231
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   repeated-idle-profile:
@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 180
     env:
       BASELINE_SHA: "ed061ab7c8cd0522f9297479f95907252ab3b3aa"
-      CANDIDATE_SHA: "ba1e6ccbb3b15245f74285d34c786c70b0ee37de"
+      CANDIDATE_SHA: "54cb0a47c13b5483bad084b1745c016a064fba47"
       OBSERVER_HARNESS_SHA: "72a9f854124729d6a174a1f5103d7618d86e3510"
     steps:
       - name: Validate exact, distinct production source commits
