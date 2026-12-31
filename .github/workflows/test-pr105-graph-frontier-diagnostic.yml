@@ -1,0 +1,156 @@
+name: Issue 105 graph-frontier admission diagnostic
+
+on:
+  push:
+    branches:
+      - test/pr105-graph-frontier-diagnostic-20270101
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue105-graph-frontier-diagnostic
+  cancel-in-progress: true
+
+jobs:
+  repeated-production-idle-diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PRODUCTION_SHA: "3eee94194b3f906118737bb754b31e3a4b2620cd"
+    steps:
+      - name: Checkout exact production source
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: \${{ env.PRODUCTION_SHA }}
+          path: app
+
+      - name: Checkout pinned diagnostic harness
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: \${{ github.sha }}
+          path: harness
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Verify exact application and harness revisions
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C app rev-parse HEAD)" = "$PRODUCTION_SHA"
+          test "$(git -C harness rev-parse HEAD)" = "$GITHUB_SHA"
+          for file in \
+            experiments/live_cognitive_selector_observer.mjs \
+            experiments/affective_idle_selector_lineage.mjs \
+            experiments/affective_homeostasis_live_idle_audit.mjs \
+            experiments/compare_pr105_graph_frontier_admission.mjs; do
+            test -s "harness/$file"
+          done
+          echo "Production source: $PRODUCTION_SHA"
+          echo "Diagnostic harness: $GITHUB_SHA"
+
+      - name: Install locked production dependencies
+        working-directory: app
+        timeout-minutes: 10
+        run: npm ci --no-audit --no-fund
+
+      - name: Build exact production bundle
+        working-directory: app
+        timeout-minutes: 15
+        run: npm run build
+
+      - name: Install browser observer dependencies
+        working-directory: app
+        timeout-minutes: 10
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1 ws@8.23.3
+
+      - name: Install Chromium
+        working-directory: app
+        timeout-minutes: 5
+        run: npx playwright install chromium
+
+      - name: Stage read-only observer after the production build
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in \
+            live_cognitive_selector_observer.mjs \
+            affective_idle_selector_lineage.mjs \
+            affective_homeostasis_live_idle_audit.mjs \
+            compare_pr105_graph_frontier_admission.mjs; do
+            cp "harness/experiments/$file" "app/experiments/$file"
+          done
+          node --check app/experiments/live_cognitive_selector_observer.mjs
+          node --check app/experiments/affective_idle_selector_lineage.mjs
+          node --check app/experiments/affective_homeostasis_live_idle_audit.mjs
+          node --check app/experiments/compare_pr105_graph_frontier_admission.mjs
+          mkdir -p app/artifacts/pr105-graph-frontier
+
+      - name: Start exact-build production preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          setsid bash -c 'exec npm run preview --prefix app -- --host 127.0.0.1 --port 4173 --strictPort' > preview.log 2>&1 &
+          echo $! > preview.pgid
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://127.0.0.1:4173/ >/dev/null; then
+              echo "Exact-build preview is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat preview.log
+          exit 1
+
+      - name: Profile 1 — fresh five-minute idle observation
+        working-directory: app
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: \${{ env.PRODUCTION_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr105-graph-frontier/profile-1.json
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Profile 2 — independent fresh five-minute idle observation
+        working-directory: app
+        timeout-minutes: 12
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: \${{ env.PRODUCTION_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "300000"
+          COGNITIVE_FEED_AUDIT_OUT: artifacts/pr105-graph-frontier/profile-2.json
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
+        run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Compare repeated graph-frontier admission reports
+        working-directory: app
+        timeout-minutes: 3
+        run: node experiments/compare_pr105_graph_frontier_admission.mjs
+
+      - name: Upload raw profiles, comparator and preview log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue105-graph-frontier-admission-diagnostic
+          path: |
+            app/artifacts/pr105-graph-frontier/*.json
+            preview.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Stop exact-build preview
+        if: always()
+        shell: bash
+        run: |
+          for f in preview.pgid; do
+            if [ -f "$f" ]; then
+              kill -- "-$(cat "$f")" 2>/dev/null || true
+            fi
+          done
