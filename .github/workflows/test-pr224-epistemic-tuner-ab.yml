@@ -1,9 +1,7 @@
 name: TEMP PR224 three-pair epistemic tuner A/B
 
 on:
-  push:
-    branches:
-      - test/pr224-epistemic-tuner-ab-20261231
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -230,6 +228,14 @@ jobs:
           COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
           COGNITIVE_FEED_AUDIT_OUT: artifacts/pr224-epistemic-tuner-ab/candidate-3.json
         run: node experiments/affective_homeostasis_live_idle_audit.mjs
+
+      - name: Stage baseline reports into the comparator workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate/artifacts/pr224-epistemic-tuner-ab
+          cp baseline/artifacts/pr224-epistemic-tuner-ab/baseline-*.json candidate/artifacts/pr224-epistemic-tuner-ab/
+          test "$(find candidate/artifacts/pr224-epistemic-tuner-ab -maxdepth 1 -name 'baseline-*.json' | wc -l)" -eq 3
 
       - name: Compare exact-build repeated idle reports
         working-directory: candidate
