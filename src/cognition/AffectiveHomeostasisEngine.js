@@ -48,7 +48,9 @@ export class AffectiveHomeostasisEngine {
    * @param {object} params
    * @param {number} [params.informationGain=0.3] Observed empirical evidence gain
    * @param {number} [params.expectedGain=0.3] Pre-thought predicted information gain
-   * @param {boolean} [params.contradictionDetected=false] Whether an adversarial contradiction was detected
+   * @param {boolean} [params.contradictionDetected=false] Whether an authenticated contradiction was detected
+   * @param {boolean} [params.evidenceValidated] Whether the selector accepted a ledger-authenticated evidence receipt
+   * @param {boolean} [params.trustedWake] Whether a ledger-backed user task is explicitly waking the agent
    * @param {number} [params.stepComplexity=0.5] Complexity/depth of the reasoning step
    * @returns {{ dopamine: number, noradrenaline: number, serotonin: number, metabolicEnergy: number, mode: string, searchRadiusMultiplier: number }}
    */
