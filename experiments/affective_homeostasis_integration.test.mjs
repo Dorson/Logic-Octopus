@@ -244,12 +244,13 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   engine.mode = "RESTORATIVE_QUIESCENCE";
   engine.metabolicEnergy = 12;
   engine.restorativeQuiescenceUntil = Date.now() + 5_000;
-  engine.consecutiveNoEvidenceCycles = 17;
+  engine.consecutiveNoProgressCycles = 17;
   engine.unproductiveRestPeriods = 3;
   engine.restorativeQuiescenceDurationMs = 40_000;
 
   const held = engine.stepCycle({
     informationGain: 0,
+    noProgress: true,
     expectedGain: 0.3,
     stepComplexity: 0.5,
   });
@@ -257,7 +258,7 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   assert.equal(held.stepCount, 0,
     "untrusted background work must not bypass or consume the restorative interval");
   assert.equal(held.metabolicEnergy, 12);
-  assert.equal(engine.consecutiveNoEvidenceCycles, 17,
+  assert.equal(engine.consecutiveNoProgressCycles, 17,
     "an untrusted attempt must not reset no-evidence scheduling state while resting");
   assert.equal(engine.unproductiveRestPeriods, 3);
 
@@ -266,13 +267,14 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
     expectedGain: 0.3,
     stepComplexity: 0.5,
     trustedWake: true,
+    noProgress: false,
   });
   assert.equal(woken.mode, "ACTIVE_EXPLORATION");
   assert.equal(engine.stepCount, 1,
     "the explicitly trusted task is accounted as the first post-wake work cycle");
   assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
     "the wake restores energy before charging for the trusted task");
-  assert.equal(engine.consecutiveNoEvidenceCycles, 0);
+  assert.equal(engine.consecutiveNoProgressCycles, 0);
   assert.equal(engine.unproductiveRestPeriods, 0);
   assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
 });
@@ -383,6 +385,7 @@ test("repeated unverified cycles back off restorative intervals without altering
     now: now++,
     informationGain: 0,
     evidenceValidated: false,
+    noProgress: true,
     expectedGain: 0.3,
     stepComplexity: 0.5,
   });
@@ -406,7 +409,7 @@ test("repeated unverified cycles back off restorative intervals without altering
   assert.deepEqual(observedDurations, [10_000, 20_000, 40_000, 80_000, 80_000],
     "no-evidence rest periods must back off exponentially and remain capped");
   assert.equal(engine.unproductiveRestPeriods, 5);
-  assert.ok(engine.consecutiveNoEvidenceCycles > 0);
+  assert.ok(engine.consecutiveNoProgressCycles > 0);
   assert.equal(engine.metabolicEnergy < 20, true);
 });
 
@@ -418,6 +421,7 @@ test("an authenticated evidence receipt resets no-progress rest backoff even wit
     now: now++,
     informationGain: 0,
     evidenceValidated,
+    noProgress: evidenceValidated ? false : true,
     expectedGain: 0.3,
     stepComplexity: 0.5,
   });
@@ -431,7 +435,7 @@ test("an authenticated evidence receipt resets no-progress rest backoff even wit
 
   now = engine.restorativeQuiescenceUntil;
   step(true); // the cooldown has elapsed; authenticated evidence is now processed
-  assert.equal(engine.consecutiveNoEvidenceCycles, 0);
+  assert.equal(engine.consecutiveNoProgressCycles, 0);
   assert.equal(engine.unproductiveRestPeriods, 0);
   assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
 
@@ -442,4 +446,41 @@ test("an authenticated evidence receipt resets no-progress rest backoff even wit
   assert.equal(engine.unproductiveRestPeriods, 1,
     "a new no-evidence period after authenticated evidence starts again at the base interval");
   assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+});
+
+
+test("only consecutive low-relevance repetitive unverified inquiries count as no-progress", () => {
+  const calls = [];
+  const selector = new AutonomousThoughtSelector({
+    homeostasisEngine: {
+      stepCycle(params) {
+        calls.push(params);
+        return params;
+      },
+    },
+  });
+  const record = seed => selector.recordInquiryOutcome(
+    { seed, type: "FRONTIER_EXPLORATION", expectedEvidenceGain: 0.3 },
+    {
+      verificationStatus: "INTERNAL_SUPPORT",
+      taskContextAlignment: 0,
+      goalAlignment: 0.2,
+      stepComplexity: 0.5,
+    },
+  );
+
+  try {
+    record("Explore semantic neighbors of the operational mechanism for goal alpha");
+    record("Explore semantic neighbors of the operational mechanism for goal beta");
+    record("Investigate a new unrelated calibration topic outside this inquiry family");
+
+    assert.deepEqual(calls.map(call => call.noProgress), [false, true, false],
+      "a second near-identical low-relevance inquiry counts, but a novel inquiry breaks the streak");
+    assert.equal(selector.validatedEvidenceCount, 0,
+      "operational no-progress classification does not create independent evidence");
+    assert.equal(selector.wisdomScore, 0,
+      "operational no-progress classification does not alter wisdom");
+  } finally {
+    selector.destroy();
+  }
 });
