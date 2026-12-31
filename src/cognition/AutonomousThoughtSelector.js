@@ -955,6 +955,7 @@ export class AutonomousThoughtSelector {
       try {
         homeostasis.stepCycle({
           informationGain: evidenceValidated ? actualEvidenceGain : 0,
+          evidenceValidated,
           expectedGain,
           contradictionDetected: evidenceValidated && status === "DISPROVEN",
           stepComplexity,
