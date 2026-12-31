@@ -1,0 +1,49 @@
+name: PR224 epistemic tuner mutation check
+
+on:
+  push:
+    branches:
+      - test/pr224-epistemic-tuner-mutations-20261231
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr224-epistemic-tuner-mutations
+  cancel-in-progress: true
+
+jobs:
+  focused-mutation-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout isolated mutation copy
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 5
+        run: npm ci --no-audit --no-fund
+
+      - name: Require both targeted tests to kill their corresponding mutations
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          node --test experiments/dynamic_meta_evidence_gate.test.mjs 2>&1 | tee /tmp/pr224-mutation-test.log
+          status=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$status" -eq 0 ]; then
+            echo "Mutation survived: the focused regression tests passed against deliberately defective code."
+            exit 1
+          fi
+
+          grep -F "unverified/no-receipt outcome is not an epistemic tuner observation" /tmp/pr224-mutation-test.log
+          grep -F "numeric zero is a valid observation, not a request for the default prior" /tmp/pr224-mutation-test.log
+          echo "PASS: both deliberately restored defects were detected by their dedicated regression assertions."
