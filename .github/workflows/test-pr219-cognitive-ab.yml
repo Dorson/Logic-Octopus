@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: temp-pr219-exposure-ab-test/pr219-exposure-ab-20261231
+  group: temp-pr219-exposure-ab-20261231
   cancel-in-progress: false
 
 jobs:
@@ -19,7 +19,7 @@ jobs:
       BASELINE_SHA: "ed061ab7c8cd0522f9297479f95907252ab3b3aa"
       CANDIDATE_SHA: "263a2fe78ed2048cd9a61545ba24188292d3ea7f"
       OBSERVER_HARNESS_SHA: "263a2fe78ed2048cd9a61545ba24188292d3ea7f"
-      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.OBSERVER_HARNESS_SHA }}
+      COGNITIVE_OBSERVER_HARNESS_SHA: "263a2fe78ed2048cd9a61545ba24188292d3ea7f"
     steps:
       - name: Validate exact, distinct commit inputs
         shell: bash
