@@ -22,13 +22,13 @@ jobs:
       - name: Checkout exact production source
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ env.PRODUCTION_SHA }}
+          ref: ${{ env.PRODUCTION_SHA }}
           path: app
 
       - name: Checkout pinned diagnostic harness
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ github.sha }}
+          ref: ${{ github.sha }}
           path: harness
 
       - name: Set up Node.js 22
@@ -112,7 +112,7 @@ jobs:
         timeout-minutes: 12
         env:
           PAGES_URL: http://127.0.0.1:4173/
-          COGNITIVE_SOURCE_SHA: \${{ env.PRODUCTION_SHA }}
+          COGNITIVE_SOURCE_SHA: ${{ env.PRODUCTION_SHA }}
           COGNITIVE_FEED_AUDIT_MS: "300000"
           COGNITIVE_FEED_AUDIT_OUT: artifacts/pr105-graph-frontier/profile-1.json
           COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
@@ -123,7 +123,7 @@ jobs:
         timeout-minutes: 12
         env:
           PAGES_URL: http://127.0.0.1:4173/
-          COGNITIVE_SOURCE_SHA: \${{ env.PRODUCTION_SHA }}
+          COGNITIVE_SOURCE_SHA: ${{ env.PRODUCTION_SHA }}
           COGNITIVE_FEED_AUDIT_MS: "300000"
           COGNITIVE_FEED_AUDIT_OUT: artifacts/pr105-graph-frontier/profile-2.json
           COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "true"
