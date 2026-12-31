@@ -50,7 +50,7 @@ async function runBuild(label, url) {
       return !batcher || (batcher.queueDepth === 0 && batcher.isProcessing === false);
     }, null, { timeout: 15_000 });
 
-    const refreshCountBefore = await page.evaluate(value => {
+    const injection = await page.evaluate(value => {
       const latticeView = window.UI.viewManager.views.get("lattice");
       const nodes = new Map();
       for (let index = 0; index < 150; index++) {
@@ -80,13 +80,26 @@ async function runBuild(label, url) {
         nodes.set(node.id, node);
       }
 
-      // Deliver repeated same-turn graph notifications. The candidate uses the
-      // batcher's keyed queue to coalesce these before the refresh executes.
+      // Negative control: model the superseded insertion-order cap (take the
+      // first K nodes, then sort only that subset). The controlled fixture must
+      // make this strategy visibly fail by excluding every later, higher-ranked
+      // candidate. This is a test control, not an alternate production path.
+      const legacyInsertionOrderOnly = Array.from(nodes.values())
+        .slice(0, 150)
+        .sort((left, right) => right.act - left.act);
+      const negativeControl = {
+        firstVisibleLabel: legacyInsertionOrderOnly[0]?.lbl || null,
+        lastVisibleLabel: legacyInsertionOrderOnly.at(-1)?.lbl || null,
+        lateCandidateCount: legacyInsertionOrderOnly.filter(node => String(node.lbl).startsWith("late-")).length,
+      };
+
+      // Deliver repeated same-turn graph notifications. The production view
+      // coalesces these before running its global selector.
       const before = latticeView.refreshCount || 0;
       for (let index = 0; index < 20; index++) {
         latticeView.onUpdate("lattice", nodes);
       }
-      return before;
+      return { refreshCountBefore: before, negativeControl };
     }, marker);
 
     await page.waitForFunction(
@@ -100,7 +113,7 @@ async function runBuild(label, url) {
       { timeout: 20_000 },
     );
 
-    const probe = await page.evaluate(({ markerValue, refreshBefore }) => {
+    const probe = await page.evaluate(({ markerValue, refreshBefore, negativeControl }) => {
       const latticeView = window.UI.viewManager.views.get("lattice");
       const visible = latticeView.visibleNodes;
       const statusText = document.getElementById("lattice-sample-status")?.textContent?.trim() || null;
@@ -120,12 +133,13 @@ async function runBuild(label, url) {
         selectionStats: latticeView.selectionStats || null,
         refreshCount: latticeView.refreshCount ?? null,
         refreshCountDelta: (latticeView.refreshCount || 0) - refreshBefore,
+        legacyInsertionOrderControl: negativeControl,
         renderedRows: rows.length,
         firstRenderedRow: rows[0] || null,
       };
-    }, { markerValue: marker, refreshBefore: refreshCountBefore });
+    }, { markerValue: marker, refreshBefore: injection.refreshCountBefore, negativeControl: injection.negativeControl });
 
-    return {
+      return {
       label,
       url,
       bootTimeMs: Date.now() - startedAt,
@@ -148,10 +162,15 @@ const assertions = {
     candidate.probe.navigationActive &&
     baseline.probe.visibleCount === 150 &&
     candidate.probe.visibleCount === 150,
-  baselineReproducesInsertionOrderOmission:
-    baseline.probe.firstVisibleLabel === "early-149" &&
-    baseline.probe.lateCandidateCount === 0,
-  candidateSelectsTheTrueGlobalTop150:
+  negativeControlDetectsInsertionOrderOmission:
+    baseline.probe.legacyInsertionOrderControl.firstVisibleLabel === "early-149" &&
+    baseline.probe.legacyInsertionOrderControl.lateCandidateCount === 0 &&
+    candidate.probe.legacyInsertionOrderControl.firstVisibleLabel === "early-149" &&
+    candidate.probe.legacyInsertionOrderControl.lateCandidateCount === 0,
+  bothBuildsSelectTheTrueGlobalTop150:
+    baseline.probe.firstVisibleLabel === "late-499" &&
+    baseline.probe.allVisibleAreLateCandidates &&
+    baseline.probe.lateCandidateCount === 150 &&
     candidate.probe.firstVisibleLabel === "late-499" &&
     candidate.probe.allVisibleAreLateCandidates &&
     candidate.probe.lateCandidateCount === 150,
@@ -169,9 +188,11 @@ const assertions = {
     candidate.probe.statusText.includes("Top 150/500 eligible") &&
     candidate.probe.statusText.includes("scanned 500") &&
     Number.isFinite(stats?.durationMs),
-  bothBuildsHaveNoBrowserPageErrors:
+  bothBuildsHaveNoBrowserErrors:
     baseline.pageErrors.length === 0 &&
-    candidate.pageErrors.length === 0,
+    candidate.pageErrors.length === 0 &&
+    baseline.consoleErrors.length === 0 &&
+    candidate.consoleErrors.length === 0,
 };
 
 const report = {
