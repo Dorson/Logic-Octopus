@@ -507,7 +507,7 @@ test("continuous selector loop carries goal relevance and trusted producer into 
     },
     getCandidateProvenance(candidate) {
       assert.equal(candidate, inquiry);
-      return { producer: "GRAPH_FRONTIER", taskIds: [] };
+      return { producer: "GRAPH_FRONTIER", taskIds: ["ledger-ticket-17"] };
     },
   };
   const engine = Object.create(FocusedThoughtChainEngine.prototype);
@@ -527,5 +527,7 @@ test("continuous selector loop carries goal relevance and trusted producer into 
     "goal alignment must survive candidate packaging and reach recordInquiryOutcome");
   assert.equal(received.options.inquiryProducer, "GRAPH_FRONTIER",
     "trusted selector provenance must survive the continuous-loop handoff");
+  assert.equal(received.options.trustedUserTask, true,
+    "the trusted-task wake bit must be derived from private ledger provenance, not caller fields");
   assert.equal(engine.isPonderingChain, false);
 });
