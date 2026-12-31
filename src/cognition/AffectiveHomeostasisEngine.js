@@ -32,7 +32,12 @@ export class AffectiveHomeostasisEngine {
     this.mode = "ACTIVE_EXPLORATION"; // ACTIVE_EXPLORATION | FOCUSED_REASONING | RESTORATIVE_QUIESCENCE
     this.quiescenceCyclesCount = 0;
     this.stepCount = 0;
-    this.restorativeQuiescenceDurationMs = 10_000;
+    this.baseRestorativeQuiescenceDurationMs = 10_000;
+    this.maxRestorativeQuiescenceDurationMs = 80_000;
+    this.restorativeQuiescenceDurationMs = this.baseRestorativeQuiescenceDurationMs;
+    // Operational scheduling state only. It never changes evidence, wisdom or truth labels.
+    this.consecutiveNoEvidenceCycles = 0;
+    this.unproductiveRestPeriods = 0;
     this.restorativeQuiescenceStartedAt = null;
     this.restorativeQuiescenceUntil = null;
   }
@@ -49,12 +54,20 @@ export class AffectiveHomeostasisEngine {
    */
   stepCycle(params = {}) {
     const now = Number.isFinite(params.now) ? params.now : Date.now();
+    const trustedWake = params.trustedWake === true;
+    const evidenceValidated = params.evidenceValidated === true;
     if (this.mode === "RESTORATIVE_QUIESCENCE") {
       const completed = this.completeRestorativeQuiescence(now, {
-        force: params.trustedWake === true,
-        wakeReason: params.trustedWake === true ? "TRUSTED_USER_TASK" : null,
+        force: trustedWake,
+        wakeReason: trustedWake ? "TRUSTED_USER_TASK" : null,
       });
       if (!completed) return this.getTelemetry();
+    }
+
+    if (trustedWake || evidenceValidated) {
+      this.resetNoProgressBackoff();
+    } else if (params.evidenceValidated === false) {
+      this.consecutiveNoEvidenceCycles++;
     }
 
     const t0 = performance.now();
@@ -115,6 +128,9 @@ export class AffectiveHomeostasisEngine {
       metabolicEnergy: Number(this.metabolicEnergy.toFixed(1)),
       mode: this.mode,
       searchRadiusMultiplier,
+      consecutiveNoEvidenceCycles: this.consecutiveNoEvidenceCycles,
+      unproductiveRestPeriods: this.unproductiveRestPeriods,
+      restorativeQuiescenceDurationMs: this.restorativeQuiescenceDurationMs,
       latencyMs
     };
 
@@ -141,6 +157,16 @@ export class AffectiveHomeostasisEngine {
 
     this.quiescenceCyclesCount++;
     const priorEnergy = this.metabolicEnergy;
+    if (this.consecutiveNoEvidenceCycles > 0) {
+      this.unproductiveRestPeriods++;
+    } else {
+      this.unproductiveRestPeriods = 0;
+    }
+    const backoffExponent = Math.max(0, this.unproductiveRestPeriods - 1);
+    this.restorativeQuiescenceDurationMs = Math.min(
+      this.maxRestorativeQuiescenceDurationMs,
+      this.baseRestorativeQuiescenceDurationMs * (2 ** backoffExponent)
+    );
     this.mode = "RESTORATIVE_QUIESCENCE";
     this.restorativeQuiescenceStartedAt = now;
     this.restorativeQuiescenceUntil = now + this.restorativeQuiescenceDurationMs;
@@ -176,6 +202,7 @@ export class AffectiveHomeostasisEngine {
     if (!force && (!Number.isFinite(this.restorativeQuiescenceUntil) || now < this.restorativeQuiescenceUntil)) {
       return false;
     }
+    if (force && wakeReason === "TRUSTED_USER_TASK") this.resetNoProgressBackoff();
 
     const priorEnergy = this.metabolicEnergy;
     this.metabolicEnergy = 100.0;
@@ -203,6 +230,16 @@ export class AffectiveHomeostasisEngine {
   }
 
   /**
+   * Clears only operational no-progress scheduling state after authenticated evidence
+   * or a ledger-backed user-task wake. This never changes epistemic counters.
+   */
+  resetNoProgressBackoff() {
+    this.consecutiveNoEvidenceCycles = 0;
+    this.unproductiveRestPeriods = 0;
+    this.restorativeQuiescenceDurationMs = this.baseRestorativeQuiescenceDurationMs;
+  }
+
+  /**
    * Returns current exploration search multiplier for AutonomousThoughtSelector.
    */
   getSearchRadiusMultiplier() {
@@ -221,6 +258,9 @@ export class AffectiveHomeostasisEngine {
       stepCount: this.stepCount,
       restorativeQuiescenceStartedAt: this.restorativeQuiescenceStartedAt,
       restorativeQuiescenceUntil: this.restorativeQuiescenceUntil,
+      restorativeQuiescenceDurationMs: this.restorativeQuiescenceDurationMs,
+      consecutiveNoEvidenceCycles: this.consecutiveNoEvidenceCycles,
+      unproductiveRestPeriods: this.unproductiveRestPeriods,
       restorativeQuiescenceRemainingMs: this.mode === "RESTORATIVE_QUIESCENCE" &&
         Number.isFinite(this.restorativeQuiescenceUntil)
         ? Math.max(0, this.restorativeQuiescenceUntil - Date.now())
