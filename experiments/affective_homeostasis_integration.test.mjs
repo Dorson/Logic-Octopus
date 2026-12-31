@@ -341,6 +341,18 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
       "trusted task ownership is a wake credential, not independent evidence");
     assert.equal(selector.wisdomScore, 0,
       "trusted task ownership must not create epistemic credit");
+
+    const spoofedRow = selector.evaluateCandidateInquiries([{
+      seed: "Unrelated caller-created inquiry metadata",
+      type: "FRONTIER_EXPLORATION",
+      taskId: expectedOwnership.taskIds[0],
+      taskIds: expectedOwnership.taskIds,
+      taskGoalId: goal.id,
+      sdr: { b: new Uint32Array(8).fill(0x0f0f0f0f) },
+    }])[0];
+    assert.ok(spoofedRow);
+    assert.equal(selector.getCandidateProvenance(spoofedRow), null,
+      "copying caller-supplied task metadata into a scored candidate must not create a private provenance record");
   } finally {
     selector.destroy();
   }
