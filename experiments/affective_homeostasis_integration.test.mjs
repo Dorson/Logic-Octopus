@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { AffectiveHomeostasisEngine } from "../src/cognition/AffectiveHomeostasisEngine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
+import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
 import { SDR } from "../src/core/structs.js";
 
 test("homeostasis keeps a restorative interval visible until its cooldown expires", () => {
@@ -338,6 +339,8 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
     const selection = selector.selectNextInquiry();
     assert.equal(selection.hasUsefulWork, true);
     assert.ok(selection.inquiry, "the current live user task should be selected");
+    assert.ok(Number.isFinite(selection.inquiry.goalAlignment),
+      "the selected score must preserve goal alignment for the outcome-level progress classifier");
 
     const selectedProvenance = selector.getCandidateProvenance(selection.inquiry);
     assert.ok(selectedProvenance,
@@ -485,4 +488,44 @@ test("only consecutive low-relevance repetitive unverified inquiries count as no
   } finally {
     selector.destroy();
   }
+});
+
+
+test("continuous selector loop carries goal relevance and trusted producer into chain outcome", async () => {
+  const inquiry = {
+    seed: "Explore a low-relevance graph frontier",
+    type: "FRONTIER_EXPLORATION",
+    expectedEvidenceGain: 0.3,
+    taskContextAlignment: 0.1,
+    goalAlignment: 0.2,
+    inputParams: { source: "AUTONOMOUS_THOUGHT_SELECTOR" },
+    isTempSDR: false,
+  };
+  const selector = {
+    selectNextInquiry() {
+      return { hasUsefulWork: true, inquiry };
+    },
+    getCandidateProvenance(candidate) {
+      assert.equal(candidate, inquiry);
+      return { producer: "GRAPH_FRONTIER", taskIds: [] };
+    },
+  };
+  const engine = Object.create(FocusedThoughtChainEngine.prototype);
+  engine.agent = { thoughtSelector: selector };
+  engine.isPonderingChain = false;
+  let received = null;
+  engine.formulateThoughtChain = async (seed, options) => {
+    received = { seed, options };
+    return { success: true };
+  };
+
+  const result = await engine.stepContinuousThoughtLoop();
+  assert.equal(result.success, true);
+  assert.equal(received.seed, inquiry.seed);
+  assert.equal(received.options.taskContextAlignment, 0.1);
+  assert.equal(received.options.goalAlignment, 0.2,
+    "goal alignment must survive candidate packaging and reach recordInquiryOutcome");
+  assert.equal(received.options.inquiryProducer, "GRAPH_FRONTIER",
+    "trusted selector provenance must survive the continuous-loop handoff");
+  assert.equal(engine.isPonderingChain, false);
 });
