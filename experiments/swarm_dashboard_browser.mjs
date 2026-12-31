@@ -132,6 +132,7 @@ try {
       swarmView.render();
       const zeros = {
         peerCount: document.getElementById("swarm-peer-count")?.textContent || null,
+        openPeerLinks: document.getElementById("swarm-open-connection-count")?.textContent || null,
         transportMessages: document.getElementById("s-transport-msg-count")?.textContent || null,
         displayedGossipRows: document.getElementById("swarm-msg-count")?.textContent || null,
         syncCount: document.getElementById("s-syncs")?.textContent || null,
