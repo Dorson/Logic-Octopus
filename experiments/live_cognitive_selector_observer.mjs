@@ -26,10 +26,11 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     installed: false, limits,
     candidateBatches: [], evaluationBatches: [], cognitionManagerHypothesisEvaluations: [],
     cognitionManagerHypothesisCalls: [], selections: [], thoughtChains: [],
+    metaTunerObservations: [],
     hookAvailability: {},
     droppedEvents: {
       candidateBatches: 0, evaluationBatches: 0, cognitionManagerHypothesisEvaluations: 0,
-      cognitionManagerHypothesisCalls: 0, selections: 0, thoughtChains: 0
+      cognitionManagerHypothesisCalls: 0, selections: 0, thoughtChains: 0, metaTunerObservations: 0
     },
     droppedCandidates: { gathered: 0, evaluated: 0 },
     provenanceMissingCount: 0, instrumentationErrors: [],
@@ -138,7 +139,56 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     cognitionManagerHypothesis: Boolean(app.cognition && typeof app.cognition._generateHypothesis === "function"),
     thoughtChain: Boolean(chain),
     formulateThoughtChain: Boolean(chain && typeof chain.formulateThoughtChain === "function"),
+    metaTunerRecordStep: Boolean(app.metaLearner?.dynamicMetaTuner &&
+      typeof app.metaLearner.dynamicMetaTuner.recordStep === "function"),
   };
+
+  // Attribute every meta-tuner update to its actual input path. This wrapper
+  // records bounded before/after state and delegates exactly once; it does not
+  // alter the evidence, entropy, metadata, or resulting parameters.
+  if (trace.hookAvailability.metaTunerRecordStep) {
+    const tuner = app.metaLearner.dynamicMetaTuner;
+    const original = tuner.recordStep;
+    tuner.recordStep = function(evidenceGain, entropyDelta, metadata = {}) {
+      const before = {
+        regime: safe(this.currentRegime, 80),
+        usefulWorkThreshold: number(this.params?.usefulWorkThreshold),
+        historyLength: Array.isArray(this.history) ? this.history.length : null,
+        totalAdjustments: Number.isSafeInteger(this.totalAdjustments) ? this.totalAdjustments : null,
+      };
+      const result = original.call(this, evidenceGain, entropyDelta, metadata);
+      try {
+        push("metaTunerObservations", {
+          t: elapsed(),
+          source: typeof metadata?.status === "string" ? "EPISTEMIC_INQUIRY"
+            : typeof metadata?.action === "string" ? "ACTION_EFFECT"
+            : "OTHER",
+          evidenceGain: number(evidenceGain),
+          entropyDelta: number(entropyDelta),
+          metadata: {
+            status: safe(metadata?.status, 80),
+            reportedStatus: safe(metadata?.reportedStatus, 80),
+            type: safe(metadata?.type, 100),
+            seed: safe(metadata?.seed, limits.seed),
+            action: safe(metadata?.action, 100),
+            surprise: number(metadata?.surprise),
+          },
+          before,
+          after: {
+            regime: safe(this.currentRegime, 80),
+            usefulWorkThreshold: number(this.params?.usefulWorkThreshold),
+            historyLength: Array.isArray(this.history) ? this.history.length : null,
+            totalAdjustments: Number.isSafeInteger(this.totalAdjustments) ? this.totalAdjustments : null,
+          },
+        });
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) {
+          trace.instrumentationErrors.push(safe(error && error.message || error));
+        }
+      }
+      return result;
+    };
+  }
 
   if (trace.hookAvailability.gatherCandidateInquiries) {
     const original = selector.gatherCandidateInquiries;
