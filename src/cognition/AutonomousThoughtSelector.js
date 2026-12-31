@@ -391,7 +391,7 @@ export class AutonomousThoughtSelector {
 
       const compositeScore = Number(Math.max(-1.0, Math.min(3.5, rawQ)).toFixed(3));
 
-      evaluated.push({
+      const scoredCandidate = {
         ...cand,
         seed: seedText,
         type: inqType,
@@ -413,7 +413,15 @@ export class AutonomousThoughtSelector {
         compositeScore,
         sdr: candSDR,
         isTempSDR: isCandTempSDR
-      });
+      };
+      // Scoring returns a new object. Preserve only the private association from
+      // the exact authenticated input object; caller-supplied task fields are
+      // deliberately ignored and never become trusted through this copy.
+      const candidateProvenance = this.getCandidateProvenance(cand);
+      if (candidateProvenance) {
+        this.#candidateProvenance.set(scoredCandidate, candidateProvenance);
+      }
+      evaluated.push(scoredCandidate);
     }
 
     // Sort descending by composite score
