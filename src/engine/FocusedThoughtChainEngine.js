@@ -1776,6 +1776,9 @@ export class FocusedThoughtChainEngine {
             goalAlignment: Number.isFinite(options.goalAlignment)
               ? options.goalAlignment
               : null,
+            inquiryProducer: typeof options.inquiryProducer === "string"
+              ? options.inquiryProducer
+              : null,
             stepComplexity: Math.max(0.1, Math.min(1,
               (revisedSteps.length / 8) * 0.7 +
               (branchDecisions.length / 6) * 0.3
@@ -2130,6 +2133,10 @@ export class FocusedThoughtChainEngine {
       }
 
       const inquiry = selection.inquiry;
+      const selector = this.agent.thoughtSelector;
+      const candidateProvenance = typeof selector.getCandidateProvenance === "function"
+        ? selector.getCandidateProvenance(inquiry)
+        : null;
       this.isPonderingChain = true;
       try {
         return await this.formulateThoughtChain(inquiry.seed, {
@@ -2138,6 +2145,7 @@ export class FocusedThoughtChainEngine {
           expectedEvidenceGain: inquiry.expectedEvidenceGain,
           taskContextAlignment: inquiry.taskContextAlignment,
           goalAlignment: inquiry.goalAlignment,
+          inquiryProducer: candidateProvenance?.producer || null,
           maxPasses: 3
         });
       } finally {
