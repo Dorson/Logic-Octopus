@@ -262,3 +262,86 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
     "the wake restores energy before charging for the trusted task");
 });
+
+test("selected user-task provenance survives scoring and reaches the homeostasis wake path", () => {
+  const authority = Object.freeze(Object.create(null));
+  const goalManager = {
+    goals: [],
+    getCurrentGoal() {
+      return this.goals[0] || null;
+    },
+  };
+  const ledger = new UserTaskLedger(authority);
+  assert.equal(ledger.registerGoalManager(authority, goalManager), true);
+
+  const goal = {
+    id: "selector-provenance-task",
+    desc: "Complete the requested user task",
+    isExplicitUserTask: true,
+    suspended: false,
+    priority: 0.7,
+    sdr: { b: new Uint32Array(8).fill(0xffffffff) },
+  };
+  goalManager.goals.push(goal);
+
+  const firstTicket = ledger.issueTicket(authority, goalManager.goals);
+  const secondTicket = ledger.issueTicket(authority, goalManager.goals);
+  assert.ok(firstTicket && secondTicket);
+  assert.equal(ledger.attachGoal(firstTicket, goal, goalManager), true);
+  assert.equal(ledger.attachGoal(secondTicket, goal, goalManager), true);
+  assert.equal(ledger.finishTurn(firstTicket, goalManager.goals), true);
+  assert.equal(ledger.finishTurn(secondTicket, goalManager.goals), true);
+
+  const expectedOwnership = ledger.getTaskProvenanceForGoal(goal, goalManager.goals);
+  assert.equal(expectedOwnership.taskId, null,
+    "multiple owners must remain ambiguous rather than selecting one");
+  assert.equal(expectedOwnership.taskIds.length, 2);
+
+  const homeostasisCalls = [];
+  const homeostasisEngine = {
+    mode: "ACTIVE_EXPLORATION",
+    metabolicEnergy: 100,
+    getSearchRadiusMultiplier: () => 1,
+    stepCycle(params) {
+      homeostasisCalls.push(params);
+      return params;
+    },
+  };
+  const agent = {
+    userTaskLedger: ledger,
+    homeostasisEngine,
+    metaprocess: { goalManager },
+    graph: { nodes: new Map(), activeNodeSet: new Set() },
+    thoughtChain: { learningDesires: [] },
+    curiosity: 0.7,
+  };
+  const selector = new AutonomousThoughtSelector(agent);
+  selector.temporalEngine.detectEpistemicBoundaryGaps = () => [];
+
+  try {
+    const selection = selector.selectNextInquiry();
+    assert.equal(selection.hasUsefulWork, true);
+    assert.ok(selection.inquiry, "the current live user task should be selected");
+
+    const selectedProvenance = selector.getCandidateProvenance(selection.inquiry);
+    assert.ok(selectedProvenance,
+      "private provenance attached during candidate gathering must survive scored-object creation");
+    assert.equal(selectedProvenance.taskGoalId, goal.id);
+    assert.equal(selectedProvenance.taskId, null);
+    assert.deepEqual(selectedProvenance.taskIds, expectedOwnership.taskIds);
+
+    selector.recordInquiryOutcome(selection.inquiry, {
+      verificationStatus: "INTERNAL_SUPPORT",
+      stepComplexity: 0.5,
+    });
+    assert.equal(homeostasisCalls.length, 1);
+    assert.equal(homeostasisCalls[0].trustedWake, true,
+      "the selected ledger-backed task must be recognized without caller-supplied trustedUserTask flags");
+    assert.equal(selector.validatedEvidenceCount, 0,
+      "trusted task ownership is a wake credential, not independent evidence");
+    assert.equal(selector.wisdomScore, 0,
+      "trusted task ownership must not create epistemic credit");
+  } finally {
+    selector.destroy();
+  }
+});
