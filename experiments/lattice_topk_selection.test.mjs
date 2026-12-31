@@ -51,7 +51,6 @@ test("global top-150 includes highly activated nodes inserted after the first 15
 
   const result = selectTopKNodeSample(nodes, { limit: 150 });
   assert.equal(result.nodes.length, 150);
-  assert.equal(result.nodes[0].id, "late-499");
   assert.ok(result.nodes.every(node => node.id.startsWith("late-")));
   assert.equal(result.nodes[0].id, "late-499",
     "the production selector must reject the negative-control result and choose the global maximum");
