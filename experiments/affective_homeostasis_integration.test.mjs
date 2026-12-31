@@ -459,23 +459,25 @@ test("only consecutive low-relevance repetitive unverified inquiries count as no
       },
     },
   });
-  const record = seed => selector.recordInquiryOutcome(
+  const record = (seed, producer) => selector.recordInquiryOutcome(
     { seed, type: "FRONTIER_EXPLORATION", expectedEvidenceGain: 0.3 },
     {
       verificationStatus: "INTERNAL_SUPPORT",
       taskContextAlignment: 0,
       goalAlignment: 0.2,
+      inquiryProducer: producer,
       stepComplexity: 0.5,
     },
   );
 
   try {
-    record("Explore semantic neighbors of the operational mechanism for goal alpha");
-    record("Explore semantic neighbors of the operational mechanism for goal alpha");
-    record("Investigate a new unrelated calibration topic outside this inquiry family");
+    record("Explore semantic neighbors of human and inspect typed links", "GRAPH_FRONTIER");
+    record("Investigate environmental calibration near the host system", "GRAPH_FRONTIER");
+    record("Explore another unrelated concept about sensor reliability", "GRAPH_FRONTIER");
+    record("Explore a new curriculum question about semantic modelling", "CURRICULUM_PROBE");
 
-    assert.deepEqual(calls.map(call => call.noProgress), [false, true, false],
-      "a second near-identical low-relevance inquiry counts, but a novel inquiry breaks the streak");
+    assert.deepEqual(calls.map(call => call.noProgress), [false, false, true, false],
+      "the third low-relevance selection from the same producer/type family counts; a new producer breaks the streak");
     assert.equal(selector.validatedEvidenceCount, 0,
       "operational no-progress classification does not create independent evidence");
     assert.equal(selector.wisdomScore, 0,
