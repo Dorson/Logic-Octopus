@@ -1049,8 +1049,12 @@ export class AutonomousThoughtSelector {
       }
     }
 
-    // 6. Do not feed caller-provided progress into the meta-learner.
-    if (this.agent?.metaLearner && typeof this.agent.metaLearner.recordEpistemicOutcome === "function") {
+    // 6. Only authenticated evidence receipts train epistemic meta-parameters.
+    // Unverified internal outcomes remain operational experience, but they are
+    // not observations of evidence gain and must not change exploration policy.
+    if (evidenceValidated &&
+        this.agent?.metaLearner &&
+        typeof this.agent.metaLearner.recordEpistemicOutcome === "function") {
       const entropyDelta = evidenceValidated
         ? (status === "PROVEN" || status === "VERIFIED") ? -0.045
           : (status === "REVISED" || status === "TENSION_RESOLVED") ? -0.055
