@@ -136,6 +136,8 @@ test("each completed inquiry advances homeostasis once without treating unverifi
     assert.equal(calls.length, 1, "an unverified completed inquiry still consumes metabolic work");
     assert.equal(calls[0].informationGain, 0,
       "unverified internal support must contribute zero empirical gain to homeostasis");
+    assert.equal(calls[0].evidenceValidated, false,
+      "homeostasis must receive the ledger-authenticated evidence disposition explicitly");
     assert.equal(calls[0].expectedGain, 0.4);
     assert.equal(calls[0].contradictionDetected, false);
     assert.equal(calls[0].stepComplexity, 0.75);
@@ -155,6 +157,8 @@ test("each completed inquiry advances homeostasis once without treating unverifi
     assert.equal(calls.length, 2, "each completed inquiry must advance homeostasis exactly once");
     assert.equal(calls[1].informationGain, 0.65,
       "only the authenticated receipt contributes observed information gain");
+    assert.equal(calls[1].evidenceValidated, true,
+      "an authenticated receipt must reset operational no-progress backoff even if its gain is zero");
     assert.equal(calls[1].expectedGain, 0.5);
     assert.equal(calls[1].contradictionDetected, true,
       "only an authenticated DISPROVEN result may signal a contradiction");
@@ -240,6 +244,9 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   engine.mode = "RESTORATIVE_QUIESCENCE";
   engine.metabolicEnergy = 12;
   engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+  engine.consecutiveNoEvidenceCycles = 17;
+  engine.unproductiveRestPeriods = 3;
+  engine.restorativeQuiescenceDurationMs = 40_000;
 
   const held = engine.stepCycle({
     informationGain: 0,
@@ -250,6 +257,9 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   assert.equal(held.stepCount, 0,
     "untrusted background work must not bypass or consume the restorative interval");
   assert.equal(held.metabolicEnergy, 12);
+  assert.equal(engine.consecutiveNoEvidenceCycles, 17,
+    "an untrusted attempt must not reset no-evidence scheduling state while resting");
+  assert.equal(engine.unproductiveRestPeriods, 3);
 
   const woken = engine.stepCycle({
     informationGain: 0,
@@ -262,6 +272,9 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
     "the explicitly trusted task is accounted as the first post-wake work cycle");
   assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
     "the wake restores energy before charging for the trusted task");
+  assert.equal(engine.consecutiveNoEvidenceCycles, 0);
+  assert.equal(engine.unproductiveRestPeriods, 0);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
 });
 
 test("selected user-task provenance survives scoring and reaches the homeostasis wake path", () => {
@@ -358,4 +371,75 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
     selector.destroy();
     SDR.release(goal.sdr);
   }
+});
+
+
+test("repeated unverified cycles back off restorative intervals without altering evidence state", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  let now = 50_000;
+  const observedDurations = [];
+
+  const stepUnverified = () => engine.stepCycle({
+    now: now++,
+    informationGain: 0,
+    evidenceValidated: false,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+
+  const runUntilRest = () => {
+    for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+      stepUnverified();
+    }
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE",
+      "bounded repeated unverified work must eventually enter restorative quiescence");
+    observedDurations.push(engine.restorativeQuiescenceDurationMs);
+  };
+
+  runUntilRest();
+  for (let period = 1; period < 5; period++) {
+    now = engine.restorativeQuiescenceUntil;
+    stepUnverified(); // elapsed cooldown completes; this is the first cycle after rest
+    runUntilRest();
+  }
+
+  assert.deepEqual(observedDurations, [10_000, 20_000, 40_000, 80_000, 80_000],
+    "no-evidence rest periods must back off exponentially and remain capped");
+  assert.equal(engine.unproductiveRestPeriods, 5);
+  assert.ok(engine.consecutiveNoEvidenceCycles > 0);
+  assert.equal(engine.metabolicEnergy < 20, true);
+});
+
+test("an authenticated evidence receipt resets no-progress rest backoff even with zero gain", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  let now = 80_000;
+
+  const step = (evidenceValidated) => engine.stepCycle({
+    now: now++,
+    informationGain: 0,
+    evidenceValidated,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+
+  for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+    step(false);
+  }
+  assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(engine.unproductiveRestPeriods, 1);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+
+  now = engine.restorativeQuiescenceUntil;
+  step(true); // the cooldown has elapsed; authenticated evidence is now processed
+  assert.equal(engine.consecutiveNoEvidenceCycles, 0);
+  assert.equal(engine.unproductiveRestPeriods, 0);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+
+  for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+    step(false);
+  }
+  assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(engine.unproductiveRestPeriods, 1,
+    "a new no-evidence period after authenticated evidence starts again at the base interval");
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
 });
