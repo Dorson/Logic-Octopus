@@ -22,6 +22,8 @@ import { ThoughtLogger } from "./ThoughtLogger.js";
  *      RESTORATIVE_QUIESCENCE (sleep consolidation) when metabolic energy drops below 20%.
  *    - Recharges energy to 100% and resets stress neurochemicals upon quiescence completion.
  */
+const MIN_NO_PROGRESS_CYCLES_BEFORE_BACKOFF = 2;
+
 export class AffectiveHomeostasisEngine {
   constructor(agent = null) {
     this.agent = agent;
@@ -36,7 +38,7 @@ export class AffectiveHomeostasisEngine {
     this.maxRestorativeQuiescenceDurationMs = 80_000;
     this.restorativeQuiescenceDurationMs = this.baseRestorativeQuiescenceDurationMs;
     // Operational scheduling state only. It never changes evidence, wisdom or truth labels.
-    this.consecutiveNoEvidenceCycles = 0;
+    this.consecutiveNoProgressCycles = 0;
     this.unproductiveRestPeriods = 0;
     this.restorativeQuiescenceStartedAt = null;
     this.restorativeQuiescenceUntil = null;
@@ -50,6 +52,7 @@ export class AffectiveHomeostasisEngine {
    * @param {number} [params.expectedGain=0.3] Pre-thought predicted information gain
    * @param {boolean} [params.contradictionDetected=false] Whether an authenticated contradiction was detected
    * @param {boolean} [params.evidenceValidated] Whether the selector accepted a ledger-authenticated evidence receipt
+   * @param {boolean} [params.noProgress] Whether this was both low-relevance and repetitive without validated evidence
    * @param {boolean} [params.trustedWake] Whether a ledger-backed user task is explicitly waking the agent
    * @param {number} [params.stepComplexity=0.5] Complexity/depth of the reasoning step
    * @returns {{ dopamine: number, noradrenaline: number, serotonin: number, metabolicEnergy: number, mode: string, searchRadiusMultiplier: number }}
@@ -66,10 +69,10 @@ export class AffectiveHomeostasisEngine {
       if (!completed) return this.getTelemetry();
     }
 
-    if (trustedWake || evidenceValidated) {
+    if (trustedWake || evidenceValidated || params.noProgress === false) {
       this.resetNoProgressBackoff();
-    } else if (params.evidenceValidated === false) {
-      this.consecutiveNoEvidenceCycles++;
+    } else if (params.noProgress === true) {
+      this.consecutiveNoProgressCycles++;
     }
 
     const t0 = performance.now();
@@ -130,7 +133,7 @@ export class AffectiveHomeostasisEngine {
       metabolicEnergy: Number(this.metabolicEnergy.toFixed(1)),
       mode: this.mode,
       searchRadiusMultiplier,
-      consecutiveNoEvidenceCycles: this.consecutiveNoEvidenceCycles,
+      consecutiveNoProgressCycles: this.consecutiveNoProgressCycles,
       unproductiveRestPeriods: this.unproductiveRestPeriods,
       restorativeQuiescenceDurationMs: this.restorativeQuiescenceDurationMs,
       latencyMs
@@ -159,7 +162,7 @@ export class AffectiveHomeostasisEngine {
 
     this.quiescenceCyclesCount++;
     const priorEnergy = this.metabolicEnergy;
-    if (this.consecutiveNoEvidenceCycles > 0) {
+    if (this.consecutiveNoProgressCycles >= MIN_NO_PROGRESS_CYCLES_BEFORE_BACKOFF) {
       this.unproductiveRestPeriods++;
     } else {
       this.unproductiveRestPeriods = 0;
@@ -236,7 +239,7 @@ export class AffectiveHomeostasisEngine {
    * or a ledger-backed user-task wake. This never changes epistemic counters.
    */
   resetNoProgressBackoff() {
-    this.consecutiveNoEvidenceCycles = 0;
+    this.consecutiveNoProgressCycles = 0;
     this.unproductiveRestPeriods = 0;
     this.restorativeQuiescenceDurationMs = this.baseRestorativeQuiescenceDurationMs;
   }
@@ -261,7 +264,7 @@ export class AffectiveHomeostasisEngine {
       restorativeQuiescenceStartedAt: this.restorativeQuiescenceStartedAt,
       restorativeQuiescenceUntil: this.restorativeQuiescenceUntil,
       restorativeQuiescenceDurationMs: this.restorativeQuiescenceDurationMs,
-      consecutiveNoEvidenceCycles: this.consecutiveNoEvidenceCycles,
+      consecutiveNoProgressCycles: this.consecutiveNoProgressCycles,
       unproductiveRestPeriods: this.unproductiveRestPeriods,
       restorativeQuiescenceRemainingMs: this.mode === "RESTORATIVE_QUIESCENCE" &&
         Number.isFinite(this.restorativeQuiescenceUntil)
