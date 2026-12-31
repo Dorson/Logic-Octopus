@@ -1,4 +1,4 @@
-const REQUIRED = ["selector","getCandidateProvenance","gatherCandidateInquiries","evaluateCandidateInquiries","selectNextInquiry","thoughtChain","formulateThoughtChain"];
+const REQUIRED = ["selector","getCandidateProvenance","gatherCandidateInquiries","evaluateCandidateInquiries","selectNextInquiry","thoughtChain","formulateThoughtChain","metaTunerRecordStep"];
 const arr = v => Array.isArray(v) ? v : [];
 const finite = v => typeof v === "number" && Number.isFinite(v);
 const text = (v,n=180) => String(v ?? "").replace(/\u0000/g,"").slice(0,n);
@@ -67,6 +67,33 @@ export function summarizeAffectiveIdleSelectorLineage(trace,qaEvents=[]) {
   meanSelectedTaskContextAlignment:mean(chosen.map(x=>x.taskContextAlignment)),meanSelectedVerificationYield:mean(chosen.map(x=>x.verificationYield)),
   qaLinkedChainCount:chainRows.filter(x=>x.qaDisposition.length>0).length,
   selectedCandidates,thoughtChains:chainRows,
+  metaTunerObservationCount:arr(trace.metaTunerObservations).length,
+  metaTunerObservations:arr(trace.metaTunerObservations).map(event=>({
+   t:finite(event?.t)?event.t:null,
+   source:text(event?.source,40),
+   evidenceGain:finite(event?.evidenceGain)?event.evidenceGain:null,
+   entropyDelta:finite(event?.entropyDelta)?event.entropyDelta:null,
+   metadata:{
+    status:text(event?.metadata?.status,80),
+    reportedStatus:text(event?.metadata?.reportedStatus,80),
+    type:text(event?.metadata?.type,100),
+    seed:text(event?.metadata?.seed),
+    action:text(event?.metadata?.action,100),
+    surprise:finite(event?.metadata?.surprise)?event.metadata.surprise:null,
+   },
+   before:{
+    regime:text(event?.before?.regime,80),
+    usefulWorkThreshold:finite(event?.before?.usefulWorkThreshold)?event.before.usefulWorkThreshold:null,
+    historyLength:Number.isSafeInteger(event?.before?.historyLength)?event.before.historyLength:null,
+    totalAdjustments:Number.isSafeInteger(event?.before?.totalAdjustments)?event.before.totalAdjustments:null,
+   },
+   after:{
+    regime:text(event?.after?.regime,80),
+    usefulWorkThreshold:finite(event?.after?.usefulWorkThreshold)?event.after.usefulWorkThreshold:null,
+    historyLength:Number.isSafeInteger(event?.after?.historyLength)?event.after.historyLength:null,
+    totalAdjustments:Number.isSafeInteger(event?.after?.totalAdjustments)?event.after.totalAdjustments:null,
+   },
+  })),
   rankedCandidateBatches:arr(trace.evaluationBatches).map(b=>({
    t:finite(b?.t)?b.t:null,candidateCount:Number.isSafeInteger(b?.candidateCount)?b.candidateCount:null,evaluatedCount:Number.isSafeInteger(b?.evaluatedCount)?b.evaluatedCount:null,
    activeGoals:arr(b?.activeGoals).map(compactGoal),rankedCandidates:arr(b?.rankedCandidates).map(compactCandidate),
