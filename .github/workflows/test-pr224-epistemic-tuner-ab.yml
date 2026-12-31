@@ -19,7 +19,7 @@ jobs:
     env:
       BASELINE_SHA: "d956f2317ff70ef96d3a2b28a755bdc06b20ed27"
       CANDIDATE_SHA: "fe037c4aa3888ee8545470f9330b32da317eebff"
-      OBSERVER_HARNESS_SHA: "049b84924405d0c4428ba8273793e22824f03489"
+      OBSERVER_HARNESS_SHA: "19234cba5b5c2d9aa9e53d1f80f202b21a795fce"
     steps:
       - name: Validate exact, distinct production source commits
         shell: bash
