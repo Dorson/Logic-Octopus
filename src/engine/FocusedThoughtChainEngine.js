@@ -1770,6 +1770,12 @@ export class FocusedThoughtChainEngine {
             internalProgressScore,
             evidenceValidation,
             trustedUserTask: options.trustedUserTask === true,
+            taskContextAlignment: Number.isFinite(options.taskContextAlignment)
+              ? options.taskContextAlignment
+              : null,
+            goalAlignment: Number.isFinite(options.goalAlignment)
+              ? options.goalAlignment
+              : null,
             stepComplexity: Math.max(0.1, Math.min(1,
               (revisedSteps.length / 8) * 0.7 +
               (branchDecisions.length / 6) * 0.3
@@ -2130,6 +2136,8 @@ export class FocusedThoughtChainEngine {
           inputParams: inquiry.inputParams,
           inquiryType: inquiry.type,
           expectedEvidenceGain: inquiry.expectedEvidenceGain,
+          taskContextAlignment: inquiry.taskContextAlignment,
+          goalAlignment: inquiry.goalAlignment,
           maxPasses: 3
         });
       } finally {
