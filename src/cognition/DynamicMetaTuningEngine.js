@@ -62,11 +62,7 @@ export class DynamicMetaTuningEngine {
    * @returns {object} Updated parameters and regime
    */
   recordStep(evidenceGain, entropyDelta, metadata = {}) {
-    // Zero is a valid measured evidence gain. Use the neutral prior only for
-    // missing or non-numeric inputs, never for a genuine numeric zero.
-    const validGain = Number.isFinite(evidenceGain)
-      ? Math.max(0.0, Math.min(1.0, evidenceGain))
-      : 0.5;
+    const validGain = Math.max(0.0, Math.min(1.0, Number(evidenceGain) || 0.5));
     const validDelta = Number(entropyDelta) || 0.0;
 
     this.history.push({
