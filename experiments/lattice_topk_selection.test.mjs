@@ -42,10 +42,18 @@ test("global top-150 includes highly activated nodes inserted after the first 15
     });
   }
 
+  const legacyInsertionOrderOnly = Array.from(nodes.values())
+    .slice(0, 150)
+    .sort((left, right) => right.act - left.act);
+  assert.equal(legacyInsertionOrderOnly[0].id, "early-149");
+  assert.equal(legacyInsertionOrderOnly.filter(node => node.id.startsWith("late-")).length, 0,
+    "the negative control must demonstrate the historic insertion-order omission");
+
   const result = selectTopKNodeSample(nodes, { limit: 150 });
   assert.equal(result.nodes.length, 150);
-  assert.equal(result.nodes[0].id, "late-499");
   assert.ok(result.nodes.every(node => node.id.startsWith("late-")));
+  assert.equal(result.nodes[0].id, "late-499",
+    "the production selector must reject the negative-control result and choose the global maximum");
   assert.equal(result.scannedNodes, 500);
   assert.equal(result.eligibleNodes, 500);
   assert.equal(result.peakHeapSize, 150);
