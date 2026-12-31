@@ -17,6 +17,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { hasAffectiveNoveltyLifecycleEvidence } from "./affective_novelty_observer_contract.mjs";
 import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
 import {
   installAutonomousOutputEvidenceObserver,
@@ -1364,10 +1365,7 @@ try {
       schedulerTraceSummary.metaCyclesWithExactlyOneAffectUpdate === schedulerTraceSummary.metaCycleCount &&
       schedulerTraceSummary.affectUpdateCount >= schedulerTraceSummary.metaCycleCount,
     taskSchedulerNoveltyRefreshLifecycleCaptured:
-      schedulerTraceSummary.metricRefreshCount > 0 &&
-      schedulerTraceSummary.affectiveNoveltyReadCount > 0 &&
-      (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
-        schedulerTraceSummary.recordedAffectiveNoveltyInputCount > 0),
+      hasAffectiveNoveltyLifecycleEvidence(schedulerTraceSummary),
     taskSchedulerHeuristicReconstructionConsistent:
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0,
