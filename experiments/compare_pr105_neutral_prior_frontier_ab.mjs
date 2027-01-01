@@ -4,7 +4,7 @@ import path from "node:path";
 
 const BASELINE_SHA = process.env.BASELINE_SHA || "3eee94194b3f906118737bb754b31e3a4b2620cd";
 const CANDIDATE_SHA = process.env.CANDIDATE_SHA;
-const ROOT = "artifacts/pr105-neutral-prior-frontier-ab";
+const ROOT = "artifacts/pr105-low-belief-frontier-ab";
 const PAIRS = [1, 2, 3];
 const MIN_DURATION_MS = 300_000;
 
