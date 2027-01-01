@@ -1108,6 +1108,36 @@ try {
     const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
     const affectUpdates = trace.affectUpdates || [];
     const metricRefreshes = trace.metricRefreshes || [];
+    const driveTransitions = trace.driveTransitions || [];
+    const taskActionRuns = trace.taskActionRuns || [];
+    const driveTransitionKindCounts = driveTransitions.reduce((counts, event) => {
+      const key = event.kind || "UNKNOWN";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {});
+    const driveTransitionReasonCounts = driveTransitions.reduce((counts, event) => {
+      const key = event.reason || event.kind || "UNKNOWN";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {});
+    const taskActionRunTypeCounts = taskActionRuns.reduce((counts, event) => {
+      const key = event.taskType || "UNKNOWN";
+      counts[key] = (counts[key] || 0) + 1;
+      return counts;
+    }, {});
+    const boredomSatiationPulses = driveTransitions.filter(event =>
+      event.kind === "OPERATIONAL_DRIVE_APPLY" &&
+      /BOREDOM_SATIATION$/.test(event.reason || "")
+    );
+    const linkedSatiationSnapshotRestores = boredomSatiationPulses.filter(pulse =>
+      driveTransitions.some(event =>
+        event.kind === "AFFECTIVE_SNAPSHOT_SYNC" &&
+        event.taskContext?.taskActionId === pulse.taskContext?.taskActionId &&
+        Number.isFinite(event.operationalBefore?.boredom) &&
+        Number.isFinite(event.operationalAfter?.boredom) &&
+        event.operationalAfter.boredom > event.operationalBefore.boredom
+      )
+    );
     const affectSourceCounts = affectUpdates.reduce((counts, event) => {
       const source = event.source || "UNKNOWN";
       counts[source] = (counts[source] || 0) + 1;
@@ -1149,6 +1179,14 @@ try {
       meanDirectBoredomTemperatureContribution: mean(decisions.map(event =>
         event.temperature?.boredomContributionBeforeStressAndClamp
       ).filter(Number.isFinite)),
+      driveTransitionCount: trace.totalDriveTransitions || driveTransitions.length,
+      driveTransitionKindCounts,
+      driveTransitionReasonCounts,
+      taskActionRunCount: trace.totalTaskActionRuns || taskActionRuns.length,
+      taskActionRunTypeCounts,
+      meanTaskActionDurationMs: mean(taskActionRuns.map(event => event.durationMs).filter(Number.isFinite)),
+      boredomSatiationPulseCount: boredomSatiationPulses.length,
+      linkedSatiationSnapshotRestoreCount: linkedSatiationSnapshotRestores.length,
       meanSelectedActionProbability: mean(decisions.map(event => event.selectedProbability).filter(Number.isFinite)),
       meanReadyGoalCount: mean(goalStates.map(item => item.readyGoalCount).filter(Number.isFinite)),
       noStoredGoalDecisionCount: goalStates.filter(item => item.totalStoredGoalCount === 0).length,
@@ -1252,6 +1290,15 @@ try {
       schedulerTraceSummary.hookAvailability.scheduledMetaReasoning === true &&
       schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
       schedulerTraceSummary.hookAvailability.metaprocessMetrics === true,
+    taskSchedulerOperationalDriveHooksAvailable:
+      schedulerTraceSummary.hookAvailability.operationalDriveApply === true &&
+      schedulerTraceSummary.hookAvailability.syncAffectiveSnapshot === true &&
+      schedulerTraceSummary.hookAvailability.taskActionWrapper === true,
+    taskSchedulerOperationalDriveTransitionLineageCaptured:
+      schedulerTraceSummary.driveTransitionCount > 0 &&
+      schedulerTraceSummary.taskActionRunCount > 0 &&
+      schedulerTraceSummary.boredomSatiationPulseCount > 0 &&
+      schedulerTraceSummary.linkedSatiationSnapshotRestoreCount > 0,
     taskSchedulerMetaReasoningCallSitesAttributed:
       schedulerTraceSummary.metaCycleCount > 0 &&
       (schedulerTraceSummary.metaReasoningSourceCounts.COGNITION_MANAGER_TICK || 0) > 0 &&

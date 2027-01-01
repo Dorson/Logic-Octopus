@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { BitwiseEmotionalModel } from "../src/cognition/BitwiseEmotionalModel.js";
+import { OperationalDriveController } from "../src/cognition/OperationalDriveController.js";
 import { MetaprocessController } from "../src/cognition/MetaprocessManager.js";
 
 function makeMetricController({
@@ -184,4 +185,52 @@ test("metaprocess novelty uses total graph node count as its denominator", async
   assert.match(method, /const newNodeCount = nodeCount - this\.lastNodeCount/);
   assert.match(method, /newNodeCount \/ Math\.max\(1, nodeCount\)/);
   assert.match(method, /this\.metrics\.novelty \* 0\.5/);
+});
+
+
+test("characterization: next saturated affect snapshot overwrites an operational boredom-satiation pulse", () => {
+  const originalNow = Date.now;
+  let now = 1_800_000_000_000;
+  Date.now = () => now;
+  const model = new BitwiseEmotionalModel();
+  model.curiosity = 0.1;
+  model.boredom = 1.0;
+  model.stress = 0;
+  model.lastTime = now;
+  const controller = new OperationalDriveController({
+    initialValues: { curiosity: model.curiosity, boredom: model.boredom },
+  });
+
+  try {
+    // The autonomous-exploration task applies this source-owned -0.4 pulse.
+    const satiatedBoredom = controller.apply(
+      "COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION",
+    );
+    assert.equal(satiatedBoredom, 0.6);
+
+    // Low novelty and low stress leave the emotional model saturated.
+    now += 200;
+    const emotionalState = model.update({
+      novelty: 0.0015,
+      predictionError: 0,
+      vmStress: 0,
+      coherence: 0.8,
+      success: 0,
+      energy: 1,
+    });
+    assert.equal(emotionalState.boredom, 1);
+    assert.equal(emotionalState.curiosity, 0.1);
+
+    // CognitionManager.metaReasoning() bridges this model snapshot back into
+    // the operational scheduler domain on its next cycle.
+    controller.syncAffectiveSnapshot({
+      curiosity: emotionalState.curiosity,
+      boredom: emotionalState.boredom,
+    });
+    assert.equal(controller.get("boredom"), 1);
+    assert.equal(controller.get("curiosity"), 0.1);
+  } finally {
+    model.destroy();
+    Date.now = originalNow;
+  }
 });

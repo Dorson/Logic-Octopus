@@ -30,6 +30,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     taskCompletions: [],
     affectUpdates: [],
     metricRefreshes: [],
+    driveTransitions: [],
+    taskActionRuns: [],
     hookAvailability: {},
     gateSkipCounts: {
       IN_FLIGHT_TASK: 0,
@@ -42,9 +44,11 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     totalTaskCompletions: 0,
     totalAffectUpdates: 0,
     totalMetricRefreshes: 0,
+    totalDriveTransitions: 0,
+    totalTaskActionRuns: 0,
     droppedEvents: {
       decisions: 0, metaCycles: 0, taskRuns: 0, taskCompletions: 0,
-      affectUpdates: 0, metricRefreshes: 0,
+      affectUpdates: 0, metricRefreshes: 0, driveTransitions: 0, taskActionRuns: 0,
     },
     instrumentationErrors: [],
   };
@@ -68,6 +72,52 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     if (trace.instrumentationErrors.length < 20) {
       trace.instrumentationErrors.push(safe(error && error.message || error, 300));
     }
+  };
+  let activeTask = null;
+  let lastCompletedTask = null;
+  let taskActionSequence = 0;
+  const operationalDriveController = app.operationalDriveController || null;
+  const readOperationalDrives = controller => ({
+    curiosity: number(typeof controller?.get === "function" ? controller.get("curiosity") : app.curiosity),
+    boredom: number(typeof controller?.get === "function" ? controller.get("boredom") : app.boredom),
+  });
+  const readEmotionalDrives = model => ({
+    curiosity: number(model?.curiosity),
+    boredom: number(model?.boredom),
+    stress: number(model?.stress),
+  });
+  const taskContext = () => {
+    if (activeTask) {
+      return {
+        phase: "ACTIVE_TASK_ACTION",
+        taskActionId: activeTask.id,
+        taskType: activeTask.type,
+        decisionId: activeTask.decisionId,
+      };
+    }
+    if (lastCompletedTask) {
+      return {
+        phase: "LAST_COMPLETED_TASK_ACTION",
+        taskActionId: lastCompletedTask.id,
+        taskType: lastCompletedTask.type,
+        decisionId: lastCompletedTask.decisionId,
+        ageMs: number(Math.max(0, now() - lastCompletedTask.completedAt)),
+      };
+    }
+    return null;
+  };
+  const safeTaskOutcome = value => {
+    if (value === null || value === undefined) return { kind: value === null ? "null" : "undefined" };
+    if (typeof value !== "object") return { kind: typeof value };
+    return {
+      kind: "object",
+      executed: value.executed === true,
+      deferred: value.deferred === true,
+      homeostatic: value.homeostatic === true,
+      hasProducedOutput: value.hasProducedOutput === true,
+      tool: typeof value.tool === "string" ? safe(value.tool, 80) : null,
+      reason: typeof value.reason === "string" ? safe(value.reason, 100) : null,
+    };
   };
   const compactGoal = goal => {
     if (!goal) return null;
@@ -149,7 +199,88 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     scheduledMetaReasoning: Boolean(schedulerMetaReasoningTask),
     affectiveModelUpdate: Boolean(emotions && typeof emotions.update === "function"),
     metaprocessMetrics: Boolean(metaprocess && typeof metaprocess.evaluateMetrics === "function"),
+    operationalDriveApply: Boolean(operationalDriveController && typeof operationalDriveController.apply === "function"),
+    syncAffectiveSnapshot: Boolean(operationalDriveController && typeof operationalDriveController.syncAffectiveSnapshot === "function"),
+    taskActionWrapper: false,
   };
+
+  if (trace.hookAvailability.operationalDriveApply) {
+    const originalApply = operationalDriveController.apply;
+    operationalDriveController.apply = function(reason, ...args) {
+      const startedAt = now();
+      const operationalBefore = readOperationalDrives(this);
+      const emotionalBefore = readEmotionalDrives(emotions);
+      let result;
+      let thrown = null;
+      try {
+        result = originalApply.call(this, reason, ...args);
+        return result;
+      } catch (error) {
+        thrown = error;
+        throw error;
+      } finally {
+        try {
+          const endedAt = now();
+          trace.totalDriveTransitions++;
+          push("driveTransitions", {
+            id: trace.totalDriveTransitions,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            kind: "OPERATIONAL_DRIVE_APPLY",
+            reason: safe(reason, 120),
+            requestedValue: Number.isFinite(args[0]) ? number(args[0]) : null,
+            operationalBefore,
+            operationalAfter: readOperationalDrives(this),
+            emotionalBefore,
+            emotionalAfter: readEmotionalDrives(emotions),
+            taskContext: taskContext(),
+            durationMs: number(endedAt - startedAt),
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          });
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
+
+  if (trace.hookAvailability.syncAffectiveSnapshot) {
+    const originalSyncAffectiveSnapshot = operationalDriveController.syncAffectiveSnapshot;
+    operationalDriveController.syncAffectiveSnapshot = function(snapshot, ...args) {
+      const startedAt = now();
+      const operationalBefore = readOperationalDrives(this);
+      const emotionalBefore = readEmotionalDrives(emotions);
+      let result;
+      let thrown = null;
+      try {
+        result = originalSyncAffectiveSnapshot.call(this, snapshot, ...args);
+        return result;
+      } catch (error) {
+        thrown = error;
+        throw error;
+      } finally {
+        try {
+          const endedAt = now();
+          trace.totalDriveTransitions++;
+          push("driveTransitions", {
+            id: trace.totalDriveTransitions,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            kind: "AFFECTIVE_SNAPSHOT_SYNC",
+            requestedSnapshot: {
+              curiosity: number(snapshot?.curiosity),
+              boredom: number(snapshot?.boredom),
+            },
+            operationalBefore,
+            operationalAfter: readOperationalDrives(this),
+            emotionalBefore,
+            emotionalAfter: readEmotionalDrives(emotions),
+            taskContext: taskContext(),
+            durationMs: number(endedAt - startedAt),
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          });
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
 
   // Attribute the two production paths that can invoke metaReasoning():
   // the metabolic CognitionManager.tick() heartbeat and the scheduled task.
@@ -337,6 +468,7 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
               curiosity: number(app.curiosity),
               boredom: number(app.boredom),
             },
+            taskContext: taskContext(),
             durationMs: number(endedAt - startedAt),
             threw: Boolean(thrown),
             error: thrown ? safe(thrown.message || thrown, 240) : null,
@@ -480,6 +612,78 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     rl.evaluatePolicy = function(state, tasks, ...args) {
       const startedAt = now();
       const cycle = activeCycle();
+      const associatedDecisionId = decisionSequence + 1;
+      for (const task of Array.isArray(tasks) ? tasks : []) {
+        if (!task || typeof task.action !== "function" || task.action.__loOperationalDriveObserved === true) continue;
+        const originalAction = task.action;
+        const taskType = safe(task.type, 100);
+        const wrappedAction = function(...taskArgs) {
+          const previousTask = activeTask;
+          const taskActionId = ++taskActionSequence;
+          const actionStartedAt = now();
+          const operationalBefore = readOperationalDrives(operationalDriveController);
+          const emotionalBefore = readEmotionalDrives(emotions);
+          const transitionStart = trace.totalDriveTransitions + 1;
+          const context = {
+            id: taskActionId,
+            type: taskType,
+            decisionId: associatedDecisionId,
+            startedAt: actionStartedAt,
+          };
+          activeTask = context;
+          const finish = (value, error) => {
+            try {
+              const completedAt = now();
+              trace.totalTaskActionRuns++;
+              lastCompletedTask = {
+                id: taskActionId,
+                type: taskType,
+                decisionId: associatedDecisionId,
+                completedAt,
+              };
+              push("taskActionRuns", {
+                id: trace.totalTaskActionRuns,
+                taskActionId,
+                decisionId: associatedDecisionId,
+                taskType,
+                startedAt: Math.round(actionStartedAt - (capture.startedAt || 0)),
+                completedAt: Math.round(completedAt - (capture.startedAt || 0)),
+                durationMs: number(completedAt - actionStartedAt),
+                driveTransitionStartId: transitionStart,
+                driveTransitionEndId: trace.totalDriveTransitions,
+                driveTransitionCount: Math.max(0, trace.totalDriveTransitions - transitionStart + 1),
+                operationalBefore,
+                operationalAfter: readOperationalDrives(operationalDriveController),
+                emotionalBefore,
+                emotionalAfter: readEmotionalDrives(emotions),
+                outcome: safeTaskOutcome(value),
+                threw: Boolean(error),
+                error: error ? safe(error.message || error, 240) : null,
+              });
+            } catch (captureError) { recordError(captureError); }
+          };
+          let result;
+          try {
+            result = originalAction.apply(this, taskArgs);
+          } catch (error) {
+            finish(null, error);
+            activeTask = previousTask;
+            throw error;
+          }
+          if (result && typeof result.then === "function") {
+            return Promise.resolve(result).then(
+              value => { finish(value, null); return value; },
+              error => { finish(null, error); throw error; },
+            ).finally(() => { activeTask = previousTask; });
+          }
+          finish(result, null);
+          activeTask = previousTask;
+          return result;
+        };
+        Object.defineProperty(wrappedAction, "__loOperationalDriveObserved", { value: true });
+        task.action = wrappedAction;
+        trace.hookAvailability.taskActionWrapper = true;
+      }
       const goalForGoalExecution = cycle && cycle.goalSelections.length
         ? cycle.goalSelections[0]
         : (!goalManager ? null : undefined);
