@@ -88,6 +88,19 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
     },
   };
   const chain = { formulateThoughtChain(...args) { calls.chain++; this.chainArgs = args; return originalPromise; } };
+  const tunerCalls = [];
+  const metaTuner = {
+    currentRegime: "INITIALIZING",
+    params: { usefulWorkThreshold: 0.25 },
+    history: [],
+    totalAdjustments: 0,
+    recordStep(evidenceGain, entropyDelta, metadata = {}) {
+      const row = { evidenceGain, entropyDelta, metadata };
+      tunerCalls.push(row);
+      this.history.push(row);
+      return row;
+    },
+  };
   const capture = {
     startedAt: performance.now(), sysLog: [], qaAssessments: [], qaSkippedSummaries: [],
     cognitivePolicy: { hookAvailability: {} },
@@ -97,17 +110,40 @@ function setup({ maxEvents = 20, maxCandidatesPerBatch = 96, maxRankedCandidates
       thoughtSelector: selector, thoughtChain: chain, cognition: cognitionManager, curiosity: 0.21, boredom: 0.97,
       dialogue: { activeSubject: "test subject" },
       metaprocess: { goalManager: { goals: [{ id: "goal-1", desc: "test goal", drive: "user_task", priority: 0.9 }] } },
-      graph: { nodes: graphNodes }, shifts: 0,
+      graph: { nodes: graphNodes },
+      metaLearner: { dynamicMetaTuner: metaTuner },
+      shifts: 0,
     },
     __liveCognitiveOutputTest: capture,
   };
   const installation = installLiveCognitiveSelectorObserver({ maxEvents, maxCandidatesPerBatch, maxRankedCandidates, maxSeedChars: 80 });
   return {
     selector, chain, cognitionManager, hypothesisResult, graphNodes, calls, candidates, capture,
-    installation, originalPromise, resolveOriginal,
+    metaTuner, tunerCalls, installation, originalPromise, resolveOriginal,
     restore() { if (oldWindow) Object.defineProperty(globalThis, "window", oldWindow); else delete globalThis.window; },
   };
 }
+
+test("meta-tuner observer delegates once and preserves the measured zero input", () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    const result = env.metaTuner.recordStep(0, -0.045, {
+      status: "VERIFIED",
+      type: "EMPIRICAL_GROUNDING",
+      seed: "checked zero-gain outcome",
+    });
+    assert.equal(env.tunerCalls.length, 1);
+    assert.equal(env.metaTuner.history.length, 1);
+    assert.equal(result.evidenceGain, 0);
+    const trace = env.capture.cognitivePolicy.selectorTrace;
+    assert.equal(trace.metaTunerObservations.length, 1);
+    assert.equal(trace.metaTunerObservations[0].source, "EPISTEMIC_INQUIRY");
+    assert.equal(trace.metaTunerObservations[0].evidenceGain, 0);
+    assert.equal(trace.metaTunerObservations[0].metadata.status, "VERIFIED");
+    assert.equal(trace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
 
 test("CognitionManager hypothesis probe records direct causal-labelled evaluation without changing execution", () => {
   const env = setup({ candidateCount: 2 });
