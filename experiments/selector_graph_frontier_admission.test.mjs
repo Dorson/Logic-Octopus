@@ -31,7 +31,7 @@ function createHarness(t) {
 }
 
 function prepareFrontierNode(node) {
-  node.blf = 0.50;
+  node.blf = 0.449;
   node.curiosity = 0.10;
   node.fam = 32;
 }
@@ -52,6 +52,66 @@ test("isolated low-belief graph nodes do not become causal or frontier inquiries
 
   assert.deepEqual(node.oIds, []);
   assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("the neutral GraphManager belief prior alone does not admit an ordinary connected frontier node", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("neutral prior node");
+  const target = graph.add("neighbor for neutral prior");
+  assert.equal(node.blf, 0.5);
+  assert.equal(Object.hasOwn(node, "curiosity"), false);
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("belief exactly at the documented 0.45 high-belief boundary is not a low-belief signal", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("belief threshold node");
+  const target = graph.add("belief threshold neighbor");
+  node.blf = 0.45;
+  node.curiosity = 0.10;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("explicit high node curiosity remains an independent admission signal at neutral belief", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("curiosity signal node");
+  const target = graph.add("curiosity signal neighbor");
+  assert.equal(node.blf, 0.5);
+  node.curiosity = 0.46;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  const candidate = findGraphFrontierCandidate(selector, node);
+  assert.ok(candidate);
+  assert.equal(candidate.type, "FRONTIER_EXPLORATION");
+  assert.equal(candidate.concept, node.lbl);
+  assert.equal(candidate.structuredCausalHypothesis, undefined);
+});
+
+test("curiosity exactly at its threshold does not admit a neutral-prior graph node", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("threshold curiosity node");
+  const target = graph.add("threshold curiosity neighbor");
+  assert.equal(node.blf, 0.5);
+  node.curiosity = 0.45;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("a belief just below the documented 0.45 high-belief boundary remains eligible", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("below neutral belief node");
+  const target = graph.add("below neutral neighbor");
+  node.blf = 0.449;
+  node.curiosity = 0.10;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  const candidate = findGraphFrontierCandidate(selector, node);
+  assert.ok(candidate);
+  assert.equal(candidate.type, "FRONTIER_EXPLORATION");
 });
 
 test("semantic-prototype neighbors remain available as non-causal frontier exploration", t => {
@@ -90,7 +150,7 @@ test("a raw causes edge and a stale structuredVerbs marker are not enough for CA
   assert.doesNotMatch(candidate.seed, /\b(?:causal|causes?|deduce)\b/i);
 });
 
-test("an active exact structured causal assumption is the only graph-frontier CAUSAL_TEST positive control", t => {
+test("an active structured causal assumption remains testable at neutral prior", t => {
   const { graph, selector, knowledge, tms, agent } = createHarness(t);
   const receipt = knowledge.ingestStructuredAssertion(CAUSAL_ASSERTION, 0.8);
   assert.equal(receipt?.stored, true);
@@ -101,7 +161,14 @@ test("an active exact structured causal assumption is the only graph-frontier CA
   const node = findNode(graph, "catalyst");
   const target = findNode(graph, "reaction");
   assert.ok(node && target);
-  prepareFrontierNode(node);
+  // An active structured hypothesis remains independently testable even when
+  // the node has only the neutral 0.5 prior and no live edge. It is still an
+  // UNVERIFIED_STRUCTURED_ASSUMPTION, not independent evidence.
+  node.blf = 0.5;
+  node.curiosity = 0.10;
+  node.fam = 32;
+  // The actual structured claim is encoded in the graph's typed causal edge.
+  // Keep that edge intact; this control tests the neutral-BLF admission path.
   const assumption = tms.nodes.get(CAUSAL_CLAIM_ID);
   assert.equal(assumption?.status, "IN");
   assert.equal(assumption?.isAssumption, true);

@@ -16,6 +16,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { summarizeAffectiveIdleSelectorLineage } from "./affective_idle_selector_lineage.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
@@ -522,6 +524,23 @@ try {
     await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
 
+  // The selector observer is shared with the dialogue diagnostic, but the
+  // passive idle audit has its own event recorder. Expose that same live,
+  // read-only SYS_LOG array through the observer's narrow capture contract.
+  await page.evaluate(() => {
+    const audit = window.__productionCognitiveAudit;
+    window.__liveCognitiveOutputTest = {
+      startedAt: audit.startedAt,
+      maxEvents: audit.eventLimit,
+      sysLog: audit.events,
+      cognitivePolicy: {},
+    };
+  });
+  const selectorObserverInstall = await page.evaluate(
+    installLiveCognitiveSelectorObserver,
+    { maxEvents: 500, maxCandidatesPerBatch: 256, maxRankedCandidates: 64, maxSeedChars: 180 },
+  );
+
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
   const stepMs = Math.floor(AUDIT_MS / sampleCount);
   for (let index = 1; index <= sampleCount; index++) {
@@ -815,6 +834,15 @@ try {
     };
   });
 
+  const selectorTrace = await page.evaluate(
+    () => window.__liveCognitiveOutputTest?.cognitivePolicy?.selectorTrace || null,
+  );
+  liveFeed.selectorObserverInstall = selectorObserverInstall;
+  liveFeed.selectorLineage = summarizeAffectiveIdleSelectorLineage(
+    selectorTrace,
+    [...liveFeed.qaAssessments, ...liveFeed.qaSkippedSummaries],
+  );
+
   // No production-side probes are executed here. The live observation must
   // not perturb the entity whose cognitive cycles are being measured.
   const observationReadOnly = true;
@@ -827,6 +855,22 @@ try {
   const restingSelectorViolations = restorativeSamples.filter((sample) =>
     sample.selectorDiagnostics?.hasUsefulWork !== false
   );
+  const homeostasisStepSamples = liveFeed.scalarSeries.map((sample) =>
+    sample.homeostasisDiagnostics?.stepCount
+  );
+  // A thought chain may already be running when the engine enters restorative
+  // quiescence. stepCycle() intentionally returns before incrementing stepCount
+  // while resting unless a trusted wake is supplied. Therefore an exact
+  // stepCount === completedThoughtChainCount equality is not a valid invariant.
+  // Keep the telemetry integrity check strict (finite, non-negative, monotonic)
+  // and retain the count delta as descriptive evidence instead.
+  const homeostasisStepTelemetryAvailableAndMonotonic =
+    homeostasisStepSamples.length > 1 &&
+    homeostasisStepSamples.every((value) => Number.isSafeInteger(value) && value >= 0) &&
+    homeostasisStepSamples.every((value, index) => index === 0 || value >= homeostasisStepSamples[index - 1]);
+  const homeostasisStepCountDelta = homeostasisStepSamples.length > 1
+    ? homeostasisStepSamples.at(-1) - homeostasisStepSamples[0]
+    : null;
   const gates = {
     appBooted: true,
     bootPromiseSettled: bootPromiseState === "settled" || bootPromiseState === "not-exposed",
@@ -834,10 +878,8 @@ try {
     restingSelectorReportsNoUsefulWork:
       !REQUIRE_HOMEOSTASIS ||
       (restorativeSamples.length > 0 && restingSelectorViolations.length === 0),
-    homeostasisStepsMatchCompletedThoughtChains:
-      !REQUIRE_HOMEOSTASIS ||
-      (Number.isSafeInteger(lastSample.homeostasisDiagnostics?.stepCount) &&
-        lastSample.homeostasisDiagnostics.stepCount === liveFeed.thoughtChainCount),
+    homeostasisStepTelemetryAvailableAndMonotonic:
+      !REQUIRE_HOMEOSTASIS || homeostasisStepTelemetryAvailableAndMonotonic,
     browserTaskMetricsAvailable: Number.isFinite(browserRuntimeMetrics.taskDurationSeconds) &&
       browserRuntimeMetrics.taskDurationSeconds > 0,
     zeroPageErrors: pageErrors.length === 0,
@@ -912,6 +954,17 @@ try {
     pageErrors,
     requestFailures,
     badResponses,
+    homeostasisStepDiagnostics: {
+      initialStepCount: homeostasisStepSamples[0] ?? null,
+      finalStepCount: homeostasisStepSamples.at(-1) ?? null,
+      stepCountDelta: homeostasisStepCountDelta,
+      completedThoughtChainCount: liveFeed.thoughtChainCount,
+      deltaMinusThoughtChains: Number.isSafeInteger(homeostasisStepCountDelta)
+        ? homeostasisStepCountDelta - liveFeed.thoughtChainCount
+        : null,
+      exactStepPerChainEqualityRequired: false,
+      rationale: "In-flight chains may complete during restorative quiescence, where stepCycle intentionally returns without incrementing unless a trusted wake occurs.",
+    },
     gates,
     observationMode: "read-only-multichannel",
     liveFeed,
