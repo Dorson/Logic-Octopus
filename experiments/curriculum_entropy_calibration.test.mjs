@@ -87,7 +87,7 @@ test("characterizes that scanner score is unchanged by BLF and familiarity when 
   assert.equal("confidence" in uncertainAndUnfamiliar, false);
 
   assert.equal(selectorEpistemicUncertainty(confidentAndFamiliar), 0.1);
-  assert.equal(selectorEpistemicUncertainty(uncertainAndUnfamiliar), 0.93);
+  assert.ok(Math.abs(selectorEpistemicUncertainty(uncertainAndUnfamiliar) - 0.93) < 1e-12);
 });
 
 test("characterizes a high-BLF, high-familiarity node admitted by representation density while a low-BLF sparse node is omitted", () => {
@@ -118,7 +118,7 @@ test("characterizes a high-BLF, high-familiarity node admitted by representation
   assert.ok(sparseSdrEntropy < 0.2);
 
   assert.equal(selectorEpistemicUncertainty(confidentDenseNode), 0.1);
-  assert.equal(selectorEpistemicUncertainty(uncertainSparseNode), 0.93);
+  assert.ok(Math.abs(selectorEpistemicUncertainty(uncertainSparseNode) - 0.93) < 1e-12);
 });
 
 test("characterizes the fixed 0.70 confidence fallback and the effect of an explicit confidence value", () => {
