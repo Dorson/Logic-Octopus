@@ -737,7 +737,15 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     };
   }
 
-  trace.installed = Object.values(trace.hookAvailability).every(Boolean);
+  // Core selector lineage remains usable even when an optional diagnostic
+  // extension is unavailable in a particular runtime. The graph-frontier and
+  // meta-tuner hooks have stricter requirements in the diagnostic summarizer.
+  const coreHooks = [
+    "selector", "getCandidateProvenance", "gatherCandidateInquiries",
+    "evaluateCandidateInquiries", "selectNextInquiry",
+    "cognitionManagerHypothesis", "thoughtChain", "formulateThoughtChain",
+  ];
+  trace.installed = coreHooks.every(name => trace.hookAvailability[name] === true);
   root.__liveCognitiveSelectorObserverInstalled = true;
   return { installed: trace.installed, hookAvailability: { ...trace.hookAvailability }, limits };
 }
