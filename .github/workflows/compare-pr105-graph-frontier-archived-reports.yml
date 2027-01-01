@@ -1,0 +1,57 @@
+name: Compare archived Issue 105 graph-frontier profiles
+
+on:
+  push:
+    branches:
+      - test/pr105-graph-frontier-report-compare-20270101
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare-archived-production-profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout diagnostic comparator
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Download the completed exact-build five-minute profiles
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/Dorson/Logic-Octopus/actions/artifacts/18366639985/zip" \
+            --output /tmp/issue105-graph-frontier.zip
+          mkdir -p /tmp/issue105-graph-frontier-raw artifacts/pr105-graph-frontier
+          unzip -q /tmp/issue105-graph-frontier.zip -d /tmp/issue105-graph-frontier-raw
+          for profile in profile-1.json profile-2.json; do
+            source_path="$(find /tmp/issue105-graph-frontier-raw -type f -name "$profile" -print -quit)"
+            test -n "$source_path"
+            cp "$source_path" "artifacts/pr105-graph-frontier/$profile"
+          done
+          test -s artifacts/pr105-graph-frontier/profile-1.json
+          test -s artifacts/pr105-graph-frontier/profile-2.json
+          node --check experiments/compare_pr105_graph_frontier_admission.mjs
+
+      - name: Compare both archived profiles without rerunning the browser sessions
+        run: node experiments/compare_pr105_graph_frontier_admission.mjs
+
+      - name: Upload corrected comparison report
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue105-graph-frontier-corrected-comparison
+          path: artifacts/pr105-graph-frontier/comparison.json
+          if-no-files-found: error
+          retention-days: 30

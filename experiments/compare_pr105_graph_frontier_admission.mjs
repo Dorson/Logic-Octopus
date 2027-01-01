@@ -116,7 +116,7 @@ function summarize(report, label) {
         ? Number((graph.admittedCandidateCount / graph.scannedNodeCount).toFixed(4)) : null,
       eligibilityRateAmongScanned: graph.scannedNodeCount > 0
         ? Number((graph.eligibleNodeCount / graph.scannedNodeCount).toFixed(4)) : null,
-      outcomeCounts,
+      outcomeCounts: scanOutcomes,
     },
     selectedProducerCounts: producerCounts,
     selectedTypeCounts: typeCounts,
