@@ -17,6 +17,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { installLiveCognitiveCurriculumObserver } from "./live_cognitive_curriculum_observer.mjs";
 import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
 import {
   installAutonomousOutputEvidenceObserver,
@@ -625,6 +626,10 @@ try {
     installAutonomousOutputEvidenceObserver,
     // Keep the five-minute swarm evidence complete while remaining bounded by the observer's 5,000-event ceiling.
     { maxEvents: 5000 },
+  );
+  const curriculumObserverInstall = await page.evaluate(
+    installLiveCognitiveCurriculumObserver,
+    { maxScans: 120, maxRowsPerScan: 12, maxProbes: 120, maxResolutions: 24 },
   );
   const vfsBeforeDialogue = await readVfsMetadataSnapshot(page);
 
@@ -1335,6 +1340,18 @@ try {
       capture.vfs.droppedEvents === 0 &&
       capture.swarm.instrumentationErrors.length === 0 &&
       capture.vfs.instrumentationErrors.length === 0,
+    curriculumObserverHooksAvailable:
+      curriculumObserverInstall.installed === true &&
+      capture.curriculumTrace?.hookAvailability?.scanHighEntropyVoids === true &&
+      capture.curriculumTrace?.hookAvailability?.generateCuriosityProbe === true,
+    curriculumScannerAndProbeActivityCaptured:
+      (capture.curriculumTrace?.scanCount || 0) > 0 &&
+      (capture.curriculumTrace?.probeCount || 0) > 0,
+    curriculumObserverBoundedAndErrorFree:
+      capture.curriculumTrace?.droppedScans === 0 &&
+      capture.curriculumTrace?.droppedProbes === 0 &&
+      capture.curriculumTrace?.droppedResolutions === 0 &&
+      (capture.curriculumTrace?.instrumentationErrors || []).length === 0,
     reflectionPreinjectionDiagnosticsCaptured:
       reflectionPreinjectionSummary.candidateCount > 0 &&
       reflectionPreinjectionSummary.instrumentationErrorCount === 0,
@@ -1449,6 +1466,8 @@ try {
       selectorObserverInstall,
       selectorTraceSummary,
       selectorTrace,
+      curriculumObserverInstall,
+      curriculumTrace: capture.curriculumTrace || null,
       schedulerObserverInstall,
       schedulerTraceSummary,
       schedulerTrace,
@@ -1526,7 +1545,14 @@ try {
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0 &&
       schedulerTraceSummary.droppedEventCount === 0 &&
-      schedulerTraceSummary.instrumentationErrorCount === 0,
+      schedulerTraceSummary.instrumentationErrorCount === 0 &&
+      curriculumObserverInstall.installed === true &&
+      (capture.curriculumTrace?.scanCount || 0) > 0 &&
+      (capture.curriculumTrace?.probeCount || 0) > 0 &&
+      capture.curriculumTrace?.droppedScans === 0 &&
+      capture.curriculumTrace?.droppedProbes === 0 &&
+      capture.curriculumTrace?.droppedResolutions === 0 &&
+      (capture.curriculumTrace?.instrumentationErrors || []).length === 0,
   };
 
   ensureDirectory(OUT_PATH);
@@ -1544,6 +1570,9 @@ try {
     schedulerTaskCounts: report.telemetry.schedulerTraceSummary.selectedTaskCounts,
     schedulerMeanBoredom: report.telemetry.schedulerTraceSummary.meanBoredomAtDecision,
     schedulerMeanDynamicTau: report.telemetry.schedulerTraceSummary.meanDynamicTau,
+    curriculumScanCount: report.telemetry.curriculumTrace?.scanCount ?? 0,
+    curriculumProbeCount: report.telemetry.curriculumTrace?.probeCount ?? 0,
+    curriculumResolutionCount: report.telemetry.curriculumTrace?.resolutionCount ?? 0,
     dialogueEventCount: report.telemetry.dialogueEventCount,
     pageErrors: pageErrors.length,
     consoleErrors: consoleErrors.length,
