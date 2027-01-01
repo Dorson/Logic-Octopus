@@ -31,7 +31,7 @@ function createHarness(t) {
 }
 
 function prepareFrontierNode(node) {
-  node.blf = 0.50;
+  node.blf = 0.49;
   node.curiosity = 0.10;
   node.fam = 32;
 }
@@ -52,6 +52,44 @@ test("isolated low-belief graph nodes do not become causal or frontier inquiries
 
   assert.deepEqual(node.oIds, []);
   assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("the neutral GraphManager belief prior alone does not admit an ordinary connected frontier node", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("neutral prior node");
+  const target = graph.add("neighbor for neutral prior");
+  assert.equal(node.blf, 0.5);
+  assert.equal(Object.hasOwn(node, "curiosity"), false);
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
+test("explicit high node curiosity remains an independent admission signal at neutral belief", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("curiosity signal node");
+  const target = graph.add("curiosity signal neighbor");
+  assert.equal(node.blf, 0.5);
+  node.curiosity = 0.46;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  const candidate = findGraphFrontierCandidate(selector, node);
+  assert.ok(candidate);
+  assert.equal(candidate.type, "FRONTIER_EXPLORATION");
+  assert.equal(candidate.concept, node.lbl);
+  assert.equal(candidate.structuredCausalHypothesis, undefined);
+});
+
+test("a belief just below the neutral prior remains eligible with a live neighbor", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("below neutral belief node");
+  const target = graph.add("below neutral neighbor");
+  node.blf = 0.499;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  const candidate = findGraphFrontierCandidate(selector, node);
+  assert.ok(candidate);
+  assert.equal(candidate.type, "FRONTIER_EXPLORATION");
 });
 
 test("semantic-prototype neighbors remain available as non-causal frontier exploration", t => {
@@ -101,7 +139,13 @@ test("an active exact structured causal assumption is the only graph-frontier CA
   const node = findNode(graph, "catalyst");
   const target = findNode(graph, "reaction");
   assert.ok(node && target);
-  prepareFrontierNode(node);
+  // A verified-in-the-ledger structured hypothesis remains independently
+  // testable even when the node has only the neutral 0.5 prior and no edge.
+  node.blf = 0.5;
+  node.fam = 32;
+  node.oIds = [];
+  node.oNames = [];
+  node.oRels = [];
   const assumption = tms.nodes.get(CAUSAL_CLAIM_ID);
   assert.equal(assumption?.status, "IN");
   assert.equal(assumption?.isAssumption, true);
