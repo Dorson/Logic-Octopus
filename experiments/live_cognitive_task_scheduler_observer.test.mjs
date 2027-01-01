@@ -4,7 +4,7 @@ import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task
 
 function setup({ maxEvents = 20 } = {}) {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  const calls = { meta: 0, tick: 0, scheduled: 0, affect: 0, policy: 0, currentGoal: 0, execute: 0, taskAction: 0, complete: 0 };
+  const calls = { meta: 0, tick: 0, scheduled: 0, affect: 0, noveltyRead: 0, noveltyInput: 0, policy: 0, currentGoal: 0, execute: 0, taskAction: 0, complete: 0 };
   const goal = {
     id: "goal-current", desc: "Complete the calibration task", priority: 0.8,
     suspended: false, attempts: 1, drive: "user_task", isExplicitUserTask: true,
@@ -83,7 +83,29 @@ function setup({ maxEvents = 20 } = {}) {
     activeNodeSet: new Set(["a", "b"]),
   };
   const metaprocess = {
-    metrics: { novelty: 0.01, surprise: 0.03, coherence: 0.7 },
+    metrics: {
+      novelty: 0.01,
+      affectiveNovelty: 0.28,
+      affectiveNoveltyAgeMs: 125,
+      affectiveNoveltySource: "USER_INPUT",
+      surprise: 0.03,
+      coherence: 0.7,
+    },
+    getAffectiveNovelty() {
+      calls.noveltyRead++;
+      return this.metrics.affectiveNovelty;
+    },
+    recordAffectiveContextInput(input = {}) {
+      calls.noveltyInput++;
+      const source = input.provenance === "user_input"
+        ? "USER_INPUT"
+        : input.provenance === "world_fact" ? "WORLD_FACT" : "NONE";
+      const pulse = source === "NONE" ? 0 : 0.28;
+      this.metrics.affectiveNovelty = pulse;
+      this.metrics.affectiveNoveltyAgeMs = source === "NONE" ? null : 0;
+      this.metrics.affectiveNoveltySource = source;
+      return { recorded: source !== "NONE", reason: source === "NONE" ? "untrusted_provenance" : undefined, source, pulse, value: pulse };
+    },
     _metricTick: 0,
     _lastGraphVersion: 1,
     lastNodeCount: 2,
@@ -122,7 +144,7 @@ function setup({ maxEvents = 20 } = {}) {
       calls.meta++;
       this.metaArgs = args;
       const affectiveState = this.agent.emotions.update({
-        novelty: this.agent.metaprocess.metrics.novelty,
+        novelty: this.agent.metaprocess.getAffectiveNovelty(),
         predictionError: this.agent.metaprocess.metrics.surprise,
         vmStress: this.agent.stress,
         coherence: this.agent.metaprocess.metrics.coherence,
@@ -259,32 +281,79 @@ test("attributes affect updates to metabolic ticks versus the scheduled meta-rea
     env.cognition.tick({ from: "metabolic-tick" });
     env.scheduler.tasks[0].executeFn({ from: "scheduled-task" });
     env.cognition.metaReasoning({ from: "direct-call" });
+    // This models a direct tool/API affect update outside any metaReasoning cycle.
+    env.emotions.update({ coherence: 0.6 });
 
     const trace = env.capture.cognitivePolicy.schedulerTrace;
     assert.equal(env.calls.tick, 1);
     assert.equal(env.calls.scheduled, 1);
     assert.equal(env.calls.meta, 3);
-    assert.equal(env.calls.affect, 3);
+    assert.equal(env.calls.affect, 4);
     assert.equal(trace.totalMetaCycles, 3);
-    assert.equal(trace.totalAffectUpdates, 3);
+    assert.equal(trace.totalAffectUpdates, 4);
     assert.deepEqual(
       trace.metaCycles.map(cycle => cycle.source),
-      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "DIRECT_META_REASONING_CALL"],
     );
     assert.deepEqual(
       trace.affectUpdates.map(update => update.source),
-      ["COGNITION_MANAGER_TICK", "SCHEDULED_META_REASONING_TASK", "OTHER_META_REASONING"],
+      [
+        "COGNITION_MANAGER_TICK",
+        "SCHEDULED_META_REASONING_TASK",
+        "DIRECT_META_REASONING_CALL",
+        "UNATTRIBUTED_AFFECTIVE_UPDATE",
+      ],
     );
     assert.deepEqual(trace.metaCycles.map(cycle => cycle.affectUpdateCount), [1, 1, 1]);
-    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.01, 0.01, 0.01]);
+    assert.deepEqual(trace.affectUpdates.map(update => update.input.novelty), [0.28, 0.28, 0.28, null]);
+    assert.ok(Number.isSafeInteger(trace.affectUpdates[2].metaCycleId),
+      "a direct metaReasoning call still receives its own cycle identity");
+    assert.equal(trace.affectUpdates[3].metaCycleId, null,
+      "external affect updates must not be attributed to a metaReasoning cycle");
+    assert.equal(trace.affectUpdates[3].input.novelty, null,
+      "an external update that omits novelty must retain an explicit missing value");
     assert.equal(trace.affectUpdates[0].metricSnapshot.metricTick, 0);
+    assert.equal(trace.affectUpdates[0].input.novelty, 0.28,
+      "the fixture feeds the affect-only signal into the emotional model");
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNovelty, 0.28);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltyAgeMs, 125);
+    assert.equal(trace.affectUpdates[0].metricSnapshot.affectiveNoveltySource, "USER_INPUT");
     assert.equal(trace.affectUpdates[0].graph.nodeCount, 3);
     assert.equal(trace.affectUpdates[0].graph.activeNodeCount, 2);
     assert.equal(trace.instrumentationErrors.length, 0);
   } finally { env.restore(); }
 });
 
-test("records phase-specific graph and context novelty refreshes and their age at affect update", () => {
+test("observes trusted novelty recording and decayed reads once without changing their results", () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.hookAvailability.affectiveNoveltyGetter, true);
+    assert.equal(env.installation.hookAvailability.affectiveNoveltyRecorder, true);
+    const input = { provenance: "user_input", changedBits: 8, population: 32 };
+    const result = env.metaprocess.recordAffectiveContextInput(input);
+    assert.equal(result.recorded, true);
+    assert.equal(result.source, "USER_INPUT");
+    assert.equal(env.metaprocess.getAffectiveNovelty(), 0.28);
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(env.calls.noveltyInput, 1);
+    assert.equal(env.calls.noveltyRead, 1);
+    assert.equal(trace.affectiveNoveltyInputs.length, 1);
+    const event = trace.affectiveNoveltyInputs[0];
+    assert.equal(event.provenance, "user_input");
+    assert.equal(event.changedBits, 8);
+    assert.equal(event.population, 32);
+    assert.equal(event.recorded, true);
+    assert.equal(event.source, "USER_INPUT");
+    assert.equal(event.pulse, 0.28);
+    assert.equal(event.value, 0.28);
+    assert.equal(trace.affectiveNoveltyReads.length, 1);
+    assert.equal(trace.affectiveNoveltyReads[0].value, 0.28);
+    assert.equal(trace.affectiveNoveltyReads[0].source, "USER_INPUT");
+    assert.equal(trace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+test("records legacy graph/context novelty refreshes separately from affective novelty", () => {
   const env = setup();
   try {
     // metric tick 1: phase 1, no novelty refresh
@@ -314,7 +383,7 @@ test("records phase-specific graph and context novelty refreshes and their age a
   } finally { env.restore(); }
 });
 
-test("records phase-zero context baseline priming separately from a later temporal novelty refresh", () => {
+test("records phase-zero legacy context baseline priming separately from its later temporal refresh", () => {
   const env = setup();
   try {
     env.metaprocess._metricTick = 3;

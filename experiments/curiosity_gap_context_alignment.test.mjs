@@ -129,6 +129,16 @@ test("gap-goal context scorer returns null when no usable live or explicit-task 
   );
 });
 
+test("a gap at 0.1933 resonance is held below the 0.25 admission boundary", async () => {
+  const { cognition, calls } = makeCognition();
+  cognition._getCuriosityGapContextSimilarity = () => 0.1933;
+  cognition._identifyLogicalGaps();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.addGoal.length, 0);
+  assert.equal(calls.groundGoal.length, 0);
+  assert.equal(calls.enqueueTask.length, 0);
+});
+
 test("off-context high-salience gaps are not promoted to actionable goals", async () => {
   const { cognition, calls } = makeCognition();
   cognition._getCuriosityGapContextSimilarity = () => 0.12;
@@ -154,7 +164,8 @@ test("a context-aligned gap remains actionable and is marked synthetic internal 
   assert.match(calls.addGoal[0][0], /radioresistant/);
   assert.deepEqual(calls.addGoal[0][2], {
     drive: "internal_curiosity_gap",
-    commitment: "OPEN_MINDED"
+    commitment: "OPEN_MINDED",
+    contextSimilarityAtAdmission: 0.58
   });
   assert.equal(calls.groundGoal.length, 1,
     "only an admitted context-aligned gap reaches action grounding");
@@ -315,6 +326,13 @@ test("a completed curiosity-gap goal releases the exploration slot through real 
       goal.drive === "internal_curiosity_gap"
     );
     assert.ok(firstGoal, "the first context-aligned gap must be admitted by the real GoalManager");
+    assert.equal(firstGoal.contextSimilarityAtAdmission, 0.58,
+      "GoalManager must persist the exact score that passed the admission gate");
+    const admissionScorer = cognition._getCuriosityGapContextSimilarity;
+    cognition._getCuriosityGapContextSimilarity = () => 0.1933;
+    assert.equal(firstGoal.contextSimilarityAtAdmission, 0.58,
+      "later live-context drift must not rewrite the admission-time snapshot");
+    cognition._getCuriosityGapContextSimilarity = admissionScorer;
 
     // Exercise the production completion path, not a fixture-side array splice.
     // The test temporarily omits the graph only to avoid unrelated graph reward

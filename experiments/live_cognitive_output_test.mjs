@@ -17,6 +17,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { hasAffectiveNoveltyLifecycleEvidence } from "./affective_novelty_observer_contract.mjs";
 import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
 import {
   installAutonomousOutputEvidenceObserver,
@@ -193,8 +194,8 @@ try {
 
   await page.evaluate(maxEvents => {
     // This callback runs in the isolated browser context, so keep its capture limit local.
-    // 1,500 bounded entries cover the observed high-cadence run without disabling overflow checks.
-    const MAX_CURRENT_GOAL_SELECTION_EVENTS = 1_500;
+    // 5,000 bounded entries cover the observed 3,244-event candidate run; overflow stays fail-closed.
+    const MAX_CURRENT_GOAL_SELECTION_EVENTS = 5_000;
     const agent = window.Octopus;
     const capture = window.__liveCognitiveOutputTest = {
       startedAt: performance.now(),
@@ -284,7 +285,11 @@ try {
         attempts: Number.isFinite(goal.attempts) ? goal.attempts : null,
         suspended: goal.suspended === true,
         explicitUserTask: goal.isExplicitUserTask === true,
+        // Keep live similarity for drift diagnostics; acceptance uses the stored admission snapshot.
         contextSimilarity,
+        contextSimilarityAtAdmission: Number.isFinite(goal.contextSimilarityAtAdmission)
+          ? Number(goal.contextSimilarityAtAdmission.toFixed(4))
+          : null,
       };
     };
     const currentGoalList = () => (goalManager?.goals || []).slice(0, 20).map(compactGoal);
@@ -916,6 +921,19 @@ try {
   const admittedGoalSimilarities = admittedGoals.flatMap(event =>
     event.addedGoals.map(goal => goal.contextSimilarity).filter(Number.isFinite)
   );
+  const admittedGapGoals = admittedGoals.flatMap(event =>
+    event.addedGoals.filter(goal => goal.drive === "internal_curiosity_gap")
+  );
+  const missingGapGoalAdmissionContextSimilarityCount = admittedGapGoals.filter(
+    goal => !Number.isFinite(goal.contextSimilarityAtAdmission)
+  ).length;
+  const lowResonanceGapGoalAdmissions = admittedGapGoals.filter(goal =>
+    Number.isFinite(goal.contextSimilarityAtAdmission) &&
+    goal.contextSimilarityAtAdmission < 0.25
+  ).length;
+  const meanGapGoalAdmissionContextSimilarity = mean(admittedGapGoals
+    .map(goal => goal.contextSimilarityAtAdmission)
+    .filter(Number.isFinite));
   const lowResonanceAdmissions = admittedGoals.filter(event =>
     event.addedGoals.some(goal =>
       Number.isFinite(goal.contextSimilarity) && goal.contextSimilarity < 0.25
@@ -1023,19 +1041,13 @@ try {
     }, {}),
     meanAdmittedGoalContextSimilarity: mean(admittedGoalSimilarities),
     lowResonanceAdmissions,
-    lowResonanceGapGoalAdmissions: admittedGoals.filter(event =>
-      event.addedGoals.some(goal =>
-        goal.drive === "internal_curiosity_gap" &&
-        Number.isFinite(goal.contextSimilarity) &&
-        goal.contextSimilarity < 0.25
-      )
-    ).length,
-    meanGapGoalContextSimilarity: mean(admittedGoals.flatMap(event =>
-      event.addedGoals
-        .filter(goal => goal.drive === "internal_curiosity_gap")
-        .map(goal => goal.contextSimilarity)
-        .filter(Number.isFinite)
-    )),
+    lowResonanceGapGoalAdmissions,
+    missingGapGoalAdmissionContextSimilarityCount,
+    meanGapGoalAdmissionContextSimilarity,
+    // Live context can move after admission; report it separately from the immutable admission score.
+    meanGapGoalContextSimilarity: mean(admittedGapGoals
+      .map(goal => goal.contextSimilarity)
+      .filter(Number.isFinite)),
     lowCuriosityGapScans: capture.cognitivePolicy.gapScans.filter(event =>
       Number.isFinite(event.curiosity) && event.curiosity < 0.35
     ).length,
@@ -1106,7 +1118,26 @@ try {
     const goalStates = decisions.map(event => event.goalState || {});
     const gateSkipCounts = { ...(trace.gateSkipCounts || {}) };
     const affectUpdates = trace.affectUpdates || [];
+    const metaCycleAffectUpdates = affectUpdates.filter(event => Number.isSafeInteger(event.metaCycleId));
+    const unattributedAffectUpdates = affectUpdates.filter(event => !Number.isSafeInteger(event.metaCycleId));
     const metricRefreshes = trace.metricRefreshes || [];
+    const noveltyInputs = trace.affectiveNoveltyInputs || [];
+    const noveltyReads = trace.affectiveNoveltyReads || [];
+    const recordedNoveltyInputCount = noveltyInputs.filter(event => event.recorded === true).length;
+    const rejectedNoveltyInputCount = noveltyInputs.filter(event => event.recorded !== true).length;
+    const noveltyInputSourceCounts = noveltyInputs.reduce((counts, event) => {
+      const source = event.source || "UNKNOWN";
+      counts[source] = (counts[source] || 0) + 1;
+      return counts;
+    }, {});
+    // The exact-base A/B harness intentionally observes the legacy baseline
+    // with the candidate observer. Only this source/harness SHA mismatch may
+    // lack the candidate-only affective-novelty API.
+    const affectiveNoveltyBaselineCompatibilityMode = Boolean(
+      process.env.COGNITIVE_SOURCE_SHA &&
+      process.env.COGNITIVE_OBSERVER_HARNESS_SHA &&
+      process.env.COGNITIVE_SOURCE_SHA !== process.env.COGNITIVE_OBSERVER_HARNESS_SHA
+    );
     const affectSourceCounts = affectUpdates.reduce((counts, event) => {
       const source = event.source || "UNKNOWN";
       counts[source] = (counts[source] || 0) + 1;
@@ -1132,9 +1163,30 @@ try {
       metaReasoningSourceCounts,
       affectUpdateCount: trace.totalAffectUpdates || affectUpdates.length,
       affectUpdateSourceCounts: affectSourceCounts,
+      metaCycleAffectUpdateCount: metaCycleAffectUpdates.length,
+      unattributedAffectUpdateCount: unattributedAffectUpdates.length,
+      unattributedAffectUpdateSourceCounts: unattributedAffectUpdates.reduce((counts, event) => {
+        const source = event.source || "UNKNOWN";
+        counts[source] = (counts[source] || 0) + 1;
+        return counts;
+      }, {}),
       metaCyclesWithExactlyOneAffectUpdate: affectCycleCoverageCount,
       meanAffectUpdateIntervalMs: mean(affectIntervals),
       meanAffectNoveltyInput: mean(affectUpdates.map(event => event.input?.novelty).filter(Number.isFinite)),
+      meanAffectAffectiveNoveltyAgeMs: mean(affectUpdates
+        .map(event => event.metricSnapshot?.affectiveNoveltyAgeMs).filter(Number.isFinite)),
+      affectiveNoveltyBaselineCompatibilityMode,
+      affectiveNoveltyRecorderAvailable: trace.hookAvailability?.affectiveNoveltyRecorder === true,
+      affectiveNoveltyInputCount: trace.totalAffectiveNoveltyInputs || noveltyInputs.length,
+      recordedAffectiveNoveltyInputCount: recordedNoveltyInputCount,
+      rejectedAffectiveNoveltyInputCount: rejectedNoveltyInputCount,
+      affectiveNoveltyInputSourceCounts: noveltyInputSourceCounts,
+      affectiveNoveltyReadCount: trace.totalAffectiveNoveltyReads || noveltyReads.length,
+      affectiveNoveltySourceCounts: affectUpdates.reduce((counts, event) => {
+        const source = event.metricSnapshot?.affectiveNoveltySource || "UNKNOWN";
+        counts[source] = (counts[source] || 0) + 1;
+        return counts;
+      }, {}),
       meanAffectNoveltyMetricAgeMs: mean(noveltyAges),
       metricRefreshCount: trace.totalMetricRefreshes || metricRefreshes.length,
       graphNoveltyRefreshCount: metricRefreshes.filter(event => event.graphNoveltyUpdated === true).length,
@@ -1177,6 +1229,26 @@ try {
     event => typeof event.admitted === "boolean"
   );
   const heldReflectionEvents = reflectionGateEvents.filter(event => event.admitted === false);
+  const schedulerAffectUpdates = schedulerTrace?.affectUpdates || [];
+  const schedulerMetaCycleAffectUpdates = schedulerAffectUpdates.filter(
+    event => Number.isSafeInteger(event.metaCycleId)
+  );
+  const schedulerUnattributedAffectUpdates = schedulerAffectUpdates.filter(
+    event => !Number.isSafeInteger(event.metaCycleId)
+  );
+  const schedulerNoveltyInputEvents = schedulerTrace?.affectiveNoveltyInputs || [];
+  const schedulerRecordedNoveltyInputs = schedulerNoveltyInputEvents.filter(event => event.recorded === true);
+  const schedulerInvalidRecordedNoveltyInputs = schedulerRecordedNoveltyInputs.filter(event => {
+    const expectedSource = event.provenance === "user_input"
+      ? "USER_INPUT"
+      : event.provenance === "world_fact" ? "WORLD_FACT" : null;
+    return !expectedSource || event.source !== expectedSource ||
+      !Number.isSafeInteger(event.changedBits) || event.changedBits <= 0 ||
+      !Number.isSafeInteger(event.population) || event.population < 0;
+  });
+  const expectedAffectiveNoveltySources = schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode
+    ? ["NONE", "GRAPH_NODE_GROWTH", "CONTEXT_SDR_CHANGE"]
+    : ["NONE", "USER_INPUT", "WORLD_FACT"];
   const qualityChecks = {
     allTurnsReceivedRenderedReply: dialogueTurns.length === turns.length &&
       dialogueTurns.every(turn => turn.received && turn.replyCount > 0),
@@ -1209,7 +1281,8 @@ try {
       /no verified|do not currently have|cannot confirm|not currently have|unknown|no evidence/i.test(retractedReply),
     unknownClaimCalibrated: /cannot confirm|no verified|not currently have|no evidence|unverified|unknown/i.test(unknownReply),
     autonomousGapGoalsAreContextAligned:
-      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0,
+      cognitivePolicySummary.lowResonanceGapGoalAdmissions === 0 &&
+      cognitivePolicySummary.missingGapGoalAdmissionContextSimilarityCount === 0,
     lowCuriosityDoesNotTriggerGapScans:
       cognitivePolicySummary.lowCuriosityGapScans === 0,
     selectorObserverHooksAvailable:
@@ -1248,7 +1321,42 @@ try {
       schedulerTraceSummary.hookAvailability.cognitionTick === true &&
       schedulerTraceSummary.hookAvailability.scheduledMetaReasoning === true &&
       schedulerTraceSummary.hookAvailability.affectiveModelUpdate === true &&
-      schedulerTraceSummary.hookAvailability.metaprocessMetrics === true,
+      schedulerTraceSummary.hookAvailability.metaprocessMetrics === true &&
+      (schedulerTraceSummary.hookAvailability.affectiveNoveltyGetter === true ||
+        schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode),
+    taskSchedulerAffectiveNoveltyInputBounded:
+      schedulerMetaCycleAffectUpdates.length > 0 &&
+      schedulerMetaCycleAffectUpdates.length === schedulerTraceSummary.metaCycleCount &&
+      schedulerMetaCycleAffectUpdates.every(event =>
+        Number.isFinite(event.input?.novelty) &&
+        event.input.novelty >= 0 && event.input.novelty <= 1 &&
+        (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+          (Number.isFinite(event.metricSnapshot?.affectiveNovelty) &&
+            event.metricSnapshot.affectiveNovelty >= 0 &&
+            event.metricSnapshot.affectiveNovelty <= 1))
+      ),
+    taskSchedulerUnattributedAffectUpdatesSeparated:
+      schedulerTraceSummary.unattributedAffectUpdateCount === schedulerUnattributedAffectUpdates.length &&
+      schedulerUnattributedAffectUpdates.every(event =>
+        event.source === "UNATTRIBUTED_AFFECTIVE_UPDATE" && event.metaCycleId === null
+      ),
+    taskSchedulerAffectiveNoveltyProvenanceCaptured:
+      schedulerAffectUpdates.length > 0 &&
+      schedulerAffectUpdates.every(event =>
+        expectedAffectiveNoveltySources.includes(event.metricSnapshot?.affectiveNoveltySource) &&
+        (event.metricSnapshot?.affectiveNoveltyAgeMs === null ||
+          (Number.isFinite(event.metricSnapshot?.affectiveNoveltyAgeMs) &&
+            event.metricSnapshot.affectiveNoveltyAgeMs >= 0))
+      ) &&
+      (schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+        (schedulerTraceSummary.affectiveNoveltyRecorderAvailable === true &&
+          schedulerRecordedNoveltyInputs.length > 0 &&
+          schedulerInvalidRecordedNoveltyInputs.length === 0)),
+    taskSchedulerTrustedNoveltyInputsCaptured:
+      schedulerTraceSummary.affectiveNoveltyBaselineCompatibilityMode ||
+      (schedulerTraceSummary.affectiveNoveltyRecorderAvailable === true &&
+        schedulerRecordedNoveltyInputs.length > 0 &&
+        schedulerInvalidRecordedNoveltyInputs.length === 0),
     taskSchedulerMetaReasoningCallSitesAttributed:
       schedulerTraceSummary.metaCycleCount > 0 &&
       (schedulerTraceSummary.metaReasoningSourceCounts.COGNITION_MANAGER_TICK || 0) > 0 &&
@@ -1257,8 +1365,7 @@ try {
       schedulerTraceSummary.metaCyclesWithExactlyOneAffectUpdate === schedulerTraceSummary.metaCycleCount &&
       schedulerTraceSummary.affectUpdateCount >= schedulerTraceSummary.metaCycleCount,
     taskSchedulerNoveltyRefreshLifecycleCaptured:
-      schedulerTraceSummary.metricRefreshCount > 0 &&
-      (schedulerTraceSummary.graphNoveltyRefreshCount + schedulerTraceSummary.contextNoveltyRefreshCount) > 0,
+      hasAffectiveNoveltyLifecycleEvidence(schedulerTraceSummary),
     taskSchedulerHeuristicReconstructionConsistent:
       schedulerTraceSummary.formulaModelledCandidateCount > 0 &&
       schedulerTraceSummary.formulaReconstructionMismatchCount === 0,

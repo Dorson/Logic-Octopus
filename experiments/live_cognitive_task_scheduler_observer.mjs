@@ -30,6 +30,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     taskCompletions: [],
     affectUpdates: [],
     metricRefreshes: [],
+    affectiveNoveltyInputs: [],
+    affectiveNoveltyReads: [],
     hookAvailability: {},
     gateSkipCounts: {
       IN_FLIGHT_TASK: 0,
@@ -42,9 +44,12 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     totalTaskCompletions: 0,
     totalAffectUpdates: 0,
     totalMetricRefreshes: 0,
+    totalAffectiveNoveltyInputs: 0,
+    totalAffectiveNoveltyReads: 0,
     droppedEvents: {
       decisions: 0, metaCycles: 0, taskRuns: 0, taskCompletions: 0,
       affectUpdates: 0, metricRefreshes: 0,
+      affectiveNoveltyInputs: 0, affectiveNoveltyReads: 0,
     },
     instrumentationErrors: [],
   };
@@ -130,9 +135,10 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
   let latestNoveltyRefresh = null;
   let latestGraphNoveltyRefreshAt = null;
   let latestContextNoveltyRefreshAt = null;
+  let latestAffectiveNoveltyInput = null;
   const activeMetaSource = () => metaSourceStack.length
     ? metaSourceStack[metaSourceStack.length - 1]
-    : "OTHER_META_REASONING";
+    : "DIRECT_META_REASONING_CALL";
 
   trace.hookAvailability = {
     cognition: true,
@@ -148,8 +154,71 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
     cognitionTick: typeof cognition.tick === "function",
     scheduledMetaReasoning: Boolean(schedulerMetaReasoningTask),
     affectiveModelUpdate: Boolean(emotions && typeof emotions.update === "function"),
+    affectiveNoveltyGetter: Boolean(metaprocess && typeof metaprocess.getAffectiveNovelty === "function"),
+    affectiveNoveltyRecorder: Boolean(metaprocess && typeof metaprocess.recordAffectiveContextInput === "function"),
     metaprocessMetrics: Boolean(metaprocess && typeof metaprocess.evaluateMetrics === "function"),
   };
+
+  // Observe only methods called by production code; do not generate test inputs.
+  if (trace.hookAvailability.affectiveNoveltyGetter) {
+    const original = metaprocess.getAffectiveNovelty;
+    metaprocess.getAffectiveNovelty = function(...args) {
+      const startedAt = now();
+      let result;
+      let thrown = null;
+      try { result = original.apply(this, args); return result; }
+      catch (error) { thrown = error; throw error; }
+      finally {
+        try {
+          const endedAt = now();
+          const metric = this.metrics || {};
+          trace.totalAffectiveNoveltyReads++;
+          push("affectiveNoveltyReads", {
+            id: trace.totalAffectiveNoveltyReads,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            value: number(result),
+            source: safe(metric.affectiveNoveltySource || "NONE", 80),
+            ageMs: Number.isFinite(metric.affectiveNoveltyAgeMs) ? number(metric.affectiveNoveltyAgeMs) : null,
+            durationMs: number(endedAt - startedAt),
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          });
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
+  if (trace.hookAvailability.affectiveNoveltyRecorder) {
+    const original = metaprocess.recordAffectiveContextInput;
+    metaprocess.recordAffectiveContextInput = function(input = {}, ...args) {
+      const startedAt = now();
+      let result;
+      let thrown = null;
+      try { result = original.call(this, input, ...args); return result; }
+      catch (error) { thrown = error; throw error; }
+      finally {
+        try {
+          const endedAt = now();
+          const event = {
+            id: ++trace.totalAffectiveNoveltyInputs,
+            t: Math.round(endedAt - (capture.startedAt || 0)),
+            provenance: safe(input?.provenance, 80),
+            changedBits: Number.isSafeInteger(input?.changedBits) ? input.changedBits : null,
+            population: Number.isSafeInteger(input?.population) ? input.population : null,
+            recorded: result?.recorded === true,
+            reason: result?.reason ? safe(result.reason, 100) : null,
+            source: result?.source ? safe(result.source, 80) : "NONE",
+            pulse: number(result?.pulse),
+            value: number(result?.value),
+            durationMs: number(endedAt - startedAt),
+            threw: Boolean(thrown),
+            error: thrown ? safe(thrown.message || thrown, 240) : null,
+          };
+          push("affectiveNoveltyInputs", event);
+          if (event.recorded) latestAffectiveNoveltyInput = { ...event, at: endedAt };
+        } catch (error) { recordError(error); }
+      }
+    };
+  }
 
   // Attribute the two production paths that can invoke metaReasoning():
   // the metabolic CognitionManager.tick() heartbeat and the scheduled task.
@@ -289,7 +358,8 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
           push("affectUpdates", {
             id: trace.totalAffectUpdates,
             t: Math.round(endedAt - (capture.startedAt || 0)),
-            source: cycle?.source || activeMetaSource(),
+            // Calls outside CognitionManager.metaReasoning are not meta-reasoning cycles.
+            source: cycle?.source || "UNATTRIBUTED_AFFECTIVE_UPDATE",
             metaCycleId: cycle?.id || null,
             elapsedSincePreviousUpdateMs: updateTimeBefore === null
               ? null
@@ -304,13 +374,23 @@ export function installLiveCognitiveTaskSchedulerObserver(config = {}) {
             },
             metricSnapshot: {
               novelty: number(metric?.novelty),
+              affectiveNovelty: number(metric?.affectiveNovelty),
+              affectiveNoveltyAgeMs: Number.isFinite(metric?.affectiveNoveltyAgeMs)
+                ? metric.affectiveNoveltyAgeMs
+                : null,
+              affectiveNoveltySource: metric?.affectiveNoveltySource || "NONE",
               surprise: number(metric?.surprise),
               coherence: number(metric?.coherence),
               metricTick: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick : null,
               metricPhase: Number.isFinite(metaprocess?._metricTick) ? metaprocess._metricTick % 4 : null,
+              // Legacy metrics.novelty timing remains separate from affective novelty.
               noveltyRefreshKind: latestNoveltyRefresh?.kind || null,
               noveltyAgeMs: latestNoveltyRefresh
                 ? Math.max(0, Number((endedAt - latestNoveltyRefresh.at).toFixed(2)))
+                : null,
+              affectiveNoveltyInputSource: latestAffectiveNoveltyInput?.source || null,
+              affectiveNoveltyInputAgeMs: latestAffectiveNoveltyInput
+                ? Math.max(0, Number((endedAt - latestAffectiveNoveltyInput.at).toFixed(2)))
                 : null,
               graphNoveltyAgeMs: latestGraphNoveltyRefreshAt === null
                 ? null

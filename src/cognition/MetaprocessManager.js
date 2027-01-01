@@ -19,6 +19,8 @@ import { INGEST_PROVENANCE } from "./ProvenanceGate.js";
 import {
   primeGraphMetricBaseline,
   computeUndirectedGraphDensity,
+  computeStandardizedAffectiveNovelty,
+  decayAffectiveNovelty,
 } from "./MetaprocessMetricBaseline.js";
 
 export class MetaprocessController {
@@ -28,6 +30,11 @@ export class MetaprocessController {
       entropy: 0,
       density: 0,
       novelty: 0,
+      // Separate time-decayed novelty used only by the affective model.
+      // Keep global novelty unchanged for existing state, quality and drive consumers.
+      affectiveNovelty: 0,
+      affectiveNoveltyAgeMs: null,
+      affectiveNoveltySource: "NONE",
       coherence: 0,
       load: 0,
       resonance: 0,
@@ -66,6 +73,9 @@ export class MetaprocessController {
     this._lastCoherence = 0;
     this.metrics.bottleneck = "none";
     this._deltaBuf = new Uint32Array(COGNITIVE_THRESHOLDS.SDR_ARRAY_LENGTH);
+    this._affectiveContextPulse = 0;
+    this._affectiveContextPulseAt = null;
+    this._affectiveContextSource = null;
 
     // Adaptive REFLECT weights (10-weight bandit)
     this.reflectWeights = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]; // Added index 9 for hypothesis
@@ -161,6 +171,107 @@ export class MetaprocessController {
     });
   }
 
+  /**
+   * Record a context change only when it entered through an explicitly trusted
+   * external-input boundary. Internal graph growth and ctxSDR mutations are not
+   * novelty evidence: autonomous actions, compression and self-generated text
+   * can change both without introducing new external information.
+   *
+   * @param {{ provenance:string, changedBits:number, population:number, now?:number }} input
+   * @returns {{ recorded:boolean, reason?:string, source:string, pulse:number, value:number }}
+   */
+  recordAffectiveContextInput({ provenance, changedBits, population, now = Date.now() } = {}) {
+    const source = provenance === INGEST_PROVENANCE.USER_INPUT
+      ? "USER_INPUT"
+      : provenance === INGEST_PROVENANCE.WORLD_FACT
+        ? "WORLD_FACT"
+        : null;
+
+    if (!source) {
+      return {
+        recorded: false,
+        reason: "untrusted_provenance",
+        source: "NONE",
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+    if (!Number.isSafeInteger(changedBits) || changedBits <= 0) {
+      return {
+        recorded: false,
+        reason: "no_context_change",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+    if (!Number.isSafeInteger(population) || population < 0) {
+      return {
+        recorded: false,
+        reason: "invalid_context_population",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+
+    const pulse = computeStandardizedAffectiveNovelty(changedBits, Math.max(1, population));
+    if (!(pulse > 0)) {
+      return {
+        recorded: false,
+        reason: "zero_novelty",
+        source,
+        pulse: 0,
+        value: this.getAffectiveNovelty(now),
+      };
+    }
+
+    const timestamp = Number.isFinite(now) ? now : Date.now();
+    this._affectiveContextPulse = pulse;
+    this._affectiveContextPulseAt = timestamp;
+    this._affectiveContextSource = source;
+    return {
+      recorded: true,
+      source,
+      pulse,
+      value: this.getAffectiveNovelty(timestamp),
+    };
+  }
+
+  /**
+   * Refresh only the decay/readout of an explicitly recorded input pulse.
+   * Raw graph and context polling is intentionally excluded.
+   *
+   * @param {object|null} _currentStateSDR
+   * @param {number} now
+   * @returns {number}
+   */
+  _refreshAffectiveNovelty(_currentStateSDR = this.agent?.ctxSDR, now = Date.now()) {
+    return this.getAffectiveNovelty(now);
+  }
+
+  /**
+   * Return the independently-decayed pulse attributed to the latest trusted
+   * user input or externally sourced world fact. Reads never refresh it.
+   *
+   * @param {number} [now]
+   * @returns {number}
+   */
+  getAffectiveNovelty(now = Date.now()) {
+    const contextAge = Number.isFinite(this._affectiveContextPulseAt)
+      ? Math.max(0, now - this._affectiveContextPulseAt)
+      : null;
+    const value = contextAge === null
+      ? 0
+      : decayAffectiveNovelty(this._affectiveContextPulse, contextAge);
+    const source = value <= 0 ? "NONE" : (this._affectiveContextSource || "UNKNOWN");
+
+    this.metrics.affectiveNovelty = value;
+    this.metrics.affectiveNoveltyAgeMs = value > 0 ? contextAge : null;
+    this.metrics.affectiveNoveltySource = source;
+    return value;
+  }
+
   evaluateMetrics(options = {}) {
     try {
       const refreshOnly = options?.refreshOnly === true;
@@ -173,6 +284,9 @@ export class MetaprocessController {
       // Do not mistake the already-loaded knowledge graph for fresh novelty.
       // Prime once on the first non-empty graph; subsequent growth is measured.
       primeGraphMetricBaseline(this, this.agent.graph);
+      // Refresh this affect-only pulse on every metric pass, independent of the
+      // four-phase legacy novelty/state metric cadence.
+      this._refreshAffectiveNovelty(currentStateSDR, Date.now());
 
       // --- PHASE 0: Essential Metrics (Every cycle) ---
       if (tick === 0) {

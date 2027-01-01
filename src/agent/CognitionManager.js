@@ -313,8 +313,13 @@ export class CognitionManager {
 
     // Step 119: Update Bitwise Emotional Model using real-time dynamic metaprocess metrics
     const mpMetrics = a.metaprocess ? a.metaprocess.metrics : null;
+    const affectiveNovelty = typeof a.metaprocess?.getAffectiveNovelty === "function"
+      ? a.metaprocess.getAffectiveNovelty()
+      : (Number.isFinite(mpMetrics?.affectiveNovelty)
+          ? mpMetrics.affectiveNovelty
+          : (mpMetrics ? mpMetrics.novelty : (a.curiosity > 0.5 ? 0.2 : 0.05)));
     const emotionalState = a.emotions.update({
-      novelty: mpMetrics ? mpMetrics.novelty : (a.curiosity > 0.5 ? 0.2 : 0.05),
+      novelty: affectiveNovelty,
       predictionError: mpMetrics ? mpMetrics.surprise : (VM.stress > 0.5 ? 0.3 : 0.1),
       vmStress: VM.stress,
       coherence: mpMetrics ? mpMetrics.coherence : (a.coherence || 0.5),
@@ -1813,6 +1818,7 @@ export class CognitionManager {
           .then(() => goalManager.addGoal(selectedGoal, priority, {
             drive: "internal_curiosity_gap",
             commitment: "OPEN_MINDED",
+            contextSimilarityAtAdmission: selectedContextSimilarity,
           }))
           .then((admittedGoalId) => {
             if (!admittedGoalId) return;
