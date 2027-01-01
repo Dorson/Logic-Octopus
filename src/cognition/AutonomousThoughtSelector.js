@@ -687,14 +687,37 @@ export class AutonomousThoughtSelector {
     if (curriculum) {
       try {
         const voids = curriculum.scanHighEntropyVoids();
-        if (voids && voids.length > 0) {
-          const topVoid = voids[0];
-          const probe = curriculum.generateCuriosityProbe(topVoid.node);
-          if (probe && probe.query && probe.targetNode) {
+        const graphNodes = this.agent?.graph?.nodes;
+        // The curriculum engine keeps a standalone demonstration fallback for
+        // isolated use, but only graph-backed rows may become autonomous work.
+        // Preserve scanner rank while skipping fallback, stale and label-mismatched rows.
+        const topVoid = Array.isArray(voids) && typeof graphNodes?.get === "function"
+          ? voids.find(entry => {
+              if (!entry || entry.nodeId == null || typeof entry.node !== "string") return false;
+              const node = graphNodes.get(entry.nodeId);
+              if (!node || typeof node.lbl !== "string") return false;
+              const scannedLabel = entry.node.trim();
+              const graphLabel = node.lbl.trim();
+              return scannedLabel.length > 0 && graphLabel.length > 0 &&
+                scannedLabel.toLowerCase() === graphLabel.toLowerCase();
+            })
+          : null;
+
+        if (topVoid) {
+          const graphNode = graphNodes.get(topVoid.nodeId);
+          const canonicalLabel = graphNode.lbl.trim();
+          const probe = curriculum.generateCuriosityProbe(canonicalLabel);
+          const probeTarget = typeof probe?.targetNode === "string" ? probe.targetNode.trim() : "";
+          const targetMatchesLiveNode = probeTarget.length > 0 &&
+            probeTarget.toLowerCase() === canonicalLabel.toLowerCase();
+
+          if (probe && typeof probe.query === "string" && probe.query.trim() && targetMatchesLiveNode) {
             addCand({
               seed: probe.query,
-              concept: probe.targetNode,
+              concept: canonicalLabel,
+              node: graphNode,
               type: "COUNTERFACTUAL_PROBE",
+              sdr: graphNode.sdr,
               expectedEvidenceGain: probe.expectedInfoGain || 0.70,
               gapReduction: probe.projectedGapReduction
             }, "AUTONOMOUS", "CURRICULUM_PROBE");
