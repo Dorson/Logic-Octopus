@@ -49,6 +49,7 @@ on:
       - "src/engine/ActionStreamEngine.js"
       - "experiments/autonomous_thought_action_grounding.test.mjs"
       - "experiments/compare_autonomous_action_grounding_ab.mjs"
+      - "experiments/compare_context_novelty_prime_timing.mjs"
       - "experiments/abductive_confounder_browser.mjs"
       - "experiments/abductive_confounder_world_model_characterization.test.mjs"
       - ".github/workflows/episodic-archive-durability.yml"
@@ -448,4 +449,107 @@ jobs:
             candidate/artifacts/flywheel/action-grounding-ab-comparison.json
             baseline-preview.log
             candidate-preview.log
+          if-no-files-found: warn
+
+
+  context-novelty-prime-timing-ab:
+    if: github.event_name == 'pull_request' && needs.durable-archive-browser.result == 'success' && needs.autonomous-action-grounding-ab.result == 'success'
+    needs: [durable-archive-browser, autonomous-action-grounding-ab]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      COGNITIVE_SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Checkout exact PR head
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.COGNITIVE_SOURCE_SHA }}
+      - name: Set up Node.js
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install locked repository dependencies
+        timeout-minutes: 6
+        run: npm ci --no-audit --no-fund
+      - name: Hash repository dependency lock
+        id: repository-lock
+        run: echo "sha256=$(sha256sum package-lock.json | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Install isolated Playwright runner
+        timeout-minutes: 4
+        run: npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+      - name: Install Chromium
+        timeout-minutes: 5
+        run: npx playwright install --with-deps chromium
+      - name: Build exact PR-head production bundle
+        timeout-minutes: 6
+        run: npm run build
+      - name: Start isolated local production preview
+        timeout-minutes: 2
+        run: |
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort > live-preview.log 2>&1 &
+          echo $! > live-preview.pid
+          node --input-type=module <<'NODE'
+          import { setTimeout as delay } from "node:timers/promises";
+          for (let attempt = 1; attempt <= 60; attempt++) {
+            try {
+              const response = await fetch("http://127.0.0.1:4173/");
+              if (response.ok) {
+                console.log("The exact PR-head build is serving through the isolated local Vite preview.");
+                process.exit(0);
+              }
+            } catch {}
+            await delay(1000);
+          }
+          throw new Error("Timed out waiting for the local production preview.");
+          NODE
+      - name: Five-minute immediate-dialogue context-novelty profile
+        timeout-minutes: 14
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.COGNITIVE_SOURCE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.COGNITIVE_OBSERVER_HARNESS_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
+          COGNITIVE_TRIAL_ID: issue105-context-prime-immediate
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/context-novelty-immediate.json
+          COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "false"
+        run: node experiments/live_cognitive_output_test.mjs
+      - name: Five-minute dialogue-after-context-prime profile
+        timeout-minutes: 14
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.COGNITIVE_SOURCE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.COGNITIVE_OBSERVER_HARNESS_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
+          COGNITIVE_TRIAL_ID: issue105-context-prime-after-prime
+          EXPECT_REFLECTION_GATE: "false"
+          EXPECT_NARRATIVE_QA_SKIP: "true"
+          COGNITIVE_OUTPUT_AUDIT_MS: "300000"
+          COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/flywheel/context-novelty-after-prime.json
+          COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "true"
+          COGNITIVE_CONTEXT_BASELINE_WAIT_TIMEOUT_MS: "60000"
+        run: node experiments/live_cognitive_output_test.mjs
+      - name: Compare exact-build context-novelty timing profiles
+        env:
+          COGNITIVE_SOURCE_SHA: ${{ env.COGNITIVE_SOURCE_SHA }}
+          COGNITIVE_OBSERVER_HARNESS_SHA: ${{ env.COGNITIVE_OBSERVER_HARNESS_SHA }}
+          COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.repository-lock.outputs.sha256 }}
+          CONTEXT_NOVELTY_IMMEDIATE_REPORT: artifacts/flywheel/context-novelty-immediate.json
+          CONTEXT_NOVELTY_AFTER_PRIME_REPORT: artifacts/flywheel/context-novelty-after-prime.json
+          CONTEXT_NOVELTY_TIMING_COMPARISON_OUT: artifacts/flywheel/context-novelty-prime-timing-comparison.json
+        run: node experiments/compare_context_novelty_prime_timing.mjs
+      - name: Upload both context-novelty timing reports and comparison
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: context-novelty-prime-timing-characterization
+          path: |
+            artifacts/flywheel/context-novelty-immediate.json
+            artifacts/flywheel/context-novelty-after-prime.json
+            artifacts/flywheel/context-novelty-prime-timing-comparison.json
+            live-preview.log
           if-no-files-found: warn
