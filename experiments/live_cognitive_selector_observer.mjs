@@ -24,14 +24,15 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
   };
   const trace = {
     installed: false, limits,
-    candidateBatches: [], evaluationBatches: [], cognitionManagerHypothesisEvaluations: [],
+    candidateBatches: [], graphFrontierScanBatches: [], evaluationBatches: [], cognitionManagerHypothesisEvaluations: [],
     cognitionManagerHypothesisCalls: [], selections: [], thoughtChains: [],
+    metaTunerObservations: [],
     hookAvailability: {},
     droppedEvents: {
-      candidateBatches: 0, evaluationBatches: 0, cognitionManagerHypothesisEvaluations: 0,
-      cognitionManagerHypothesisCalls: 0, selections: 0, thoughtChains: 0
+      candidateBatches: 0, graphFrontierScanBatches: 0, evaluationBatches: 0, cognitionManagerHypothesisEvaluations: 0,
+      cognitionManagerHypothesisCalls: 0, selections: 0, thoughtChains: 0, metaTunerObservations: 0
     },
-    droppedCandidates: { gathered: 0, evaluated: 0 },
+    droppedCandidates: { gathered: 0, evaluated: 0, scannedGraphNodes: 0 },
     provenanceMissingCount: 0, instrumentationErrors: [],
   };
   policy.selectorTrace = trace;
@@ -127,28 +128,301 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
   const scoreBySeed = new Map();
   const pendingSelections = [];
   let batchSeq = 0, evaluationSeq = 0, hypothesisCallSeq = 0, hypothesisEvaluationSeq = 0;
-  let selectionSeq = 0, chainSeq = 0;
+  let selectionSeq = 0, chainSeq = 0, graphScanSeq = 0;
+  let activeGraphScanCapture = null;
 
   trace.hookAvailability = {
     selector: Boolean(selector),
     getCandidateProvenance: Boolean(selector && typeof selector.getCandidateProvenance === "function"),
     gatherCandidateInquiries: Boolean(selector && typeof selector.gatherCandidateInquiries === "function"),
+    graphFrontierScan: Boolean(selector && (selector.agent?.graph?.nodes || app.graph?.nodes)),
     evaluateCandidateInquiries: Boolean(selector && typeof selector.evaluateCandidateInquiries === "function"),
     selectNextInquiry: Boolean(selector && typeof selector.selectNextInquiry === "function"),
     cognitionManagerHypothesis: Boolean(app.cognition && typeof app.cognition._generateHypothesis === "function"),
     thoughtChain: Boolean(chain),
     formulateThoughtChain: Boolean(chain && typeof chain.formulateThoughtChain === "function"),
+    metaTunerRecordStep: Boolean(app.metaLearner?.dynamicMetaTuner &&
+      typeof app.metaLearner.dynamicMetaTuner.recordStep === "function"),
   };
+
+  // Attribute every meta-tuner update to its actual input path. This wrapper
+  // records bounded before/after state and delegates exactly once; it does not
+  // alter the evidence, entropy, metadata, or resulting parameters.
+  if (trace.hookAvailability.metaTunerRecordStep) {
+    const tuner = app.metaLearner.dynamicMetaTuner;
+    const original = tuner.recordStep;
+    tuner.recordStep = function(evidenceGain, entropyDelta, metadata = {}) {
+      const before = {
+        regime: safe(this.currentRegime, 80),
+        usefulWorkThreshold: number(this.params?.usefulWorkThreshold),
+        historyLength: Array.isArray(this.history) ? this.history.length : null,
+        totalAdjustments: Number.isSafeInteger(this.totalAdjustments) ? this.totalAdjustments : null,
+      };
+      const result = original.call(this, evidenceGain, entropyDelta, metadata);
+      try {
+        push("metaTunerObservations", {
+          t: elapsed(),
+          source: typeof metadata?.status === "string" ? "EPISTEMIC_INQUIRY"
+            : typeof metadata?.action === "string" ? "ACTION_EFFECT"
+            : "OTHER",
+          evidenceGain: number(evidenceGain),
+          entropyDelta: number(entropyDelta),
+          metadata: {
+            status: safe(metadata?.status, 80),
+            reportedStatus: safe(metadata?.reportedStatus, 80),
+            type: safe(metadata?.type, 100),
+            seed: safe(metadata?.seed, limits.seed),
+            action: safe(metadata?.action, 100),
+            surprise: number(metadata?.surprise),
+          },
+          before,
+          after: {
+            regime: safe(this.currentRegime, 80),
+            usefulWorkThreshold: number(this.params?.usefulWorkThreshold),
+            historyLength: Array.isArray(this.history) ? this.history.length : null,
+            totalAdjustments: Number.isSafeInteger(this.totalAdjustments) ? this.totalAdjustments : null,
+          },
+        });
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) {
+          trace.instrumentationErrors.push(safe(error && error.message || error));
+        }
+      }
+      return result;
+    };
+  }
 
   if (trace.hookAvailability.gatherCandidateInquiries) {
     const original = selector.gatherCandidateInquiries;
     selector.gatherCandidateInquiries = function(...args) {
-      const result = original.apply(this, args);
+      const graph = this.agent?.graph || app.graph || null;
+      const graphNodes = graph?.nodes || null;
+      const activeNodeSet = graph?.activeNodeSet || null;
+      const useActiveNodeSet = Boolean(activeNodeSet && activeNodeSet.size > 0);
+      const scanSource = useActiveNodeSet ? activeNodeSet : graphNodes;
+      const scanMethodName = useActiveNodeSet ? "values" : "keys";
+      const scanRows = [];
+      const structuredHypothesisByNode = new Map();
+      const knowledge = this.agent?.knowledge || app.knowledge || null;
+      const hypothesisMethodName = "getActiveStructuredCausalHypothesisForNode";
+      const originalHypothesisMethod = knowledge && knowledge[hypothesisMethodName];
+      const originalHypothesisDescriptor = knowledge
+        ? Object.getOwnPropertyDescriptor(knowledge, hypothesisMethodName)
+        : null;
+      const originalScanMethod = scanSource && scanSource[scanMethodName];
+      const originalScanDescriptor = scanSource
+        ? Object.getOwnPropertyDescriptor(scanSource, scanMethodName)
+        : null;
+      const iteratorRestores = [];
+      let hypothesisMethodPatched = false;
+      let scanMethodPatched = false;
+
+      const recordScanNode = id => {
+        try {
+          const node = graphNodes && typeof graphNodes.get === "function"
+            ? graphNodes.get(id)
+            : null;
+          const relations = Array.isArray(node?.oIds) ? node.oIds : [];
+          let liveNeighborCount = 0;
+          for (const targetId of relations) {
+            if (graphNodes && typeof graphNodes.has === "function" && graphNodes.has(targetId)) {
+              liveNeighborCount++;
+            }
+          }
+          const blfUsed = typeof node?.blf === "number" ? node.blf : 0.5;
+          const curiosityUsed = typeof node?.curiosity === "number" ? node.curiosity : 0.3;
+          const label = safe(node?.lbl, 120);
+          scanRows.push({
+            nodeId: safe(node?.id ?? id, 100),
+            nodePresent: Boolean(node),
+            nodeLabel: label,
+            labelGate: Boolean(label) && !label.startsWith("tool:") && !label.startsWith("file:"),
+            blfRaw: number(node?.blf),
+            curiosityRaw: number(node?.curiosity),
+            blfUsed,
+            curiosityUsed,
+            // Raw, policy-independent admission signals; the active rule is
+            // reconstructed separately and the actual emitted candidate is recorded below.
+            belowNeutralBeliefSignal: typeof node?.blf === "number" && node.blf < 0.5,
+            explicitHighCuriositySignal:
+              typeof node?.curiosity === "number" && node.curiosity > 0.45,
+            neutralPriorWithoutHighCuriosity:
+              blfUsed === 0.5 &&
+              !(typeof node?.curiosity === "number" && node.curiosity > 0.45),
+            outgoingRelationCount: relations.length,
+            liveNeighborCount,
+            hasLiveNeighbor: liveNeighborCount > 0,
+            relationTypes: Array.isArray(node?.oRels) ? node.oRels.slice(0, 8).map(value => safe(value, 60)) : [],
+          });
+        } catch (error) {
+          if (trace.instrumentationErrors.length < 20) {
+            trace.instrumentationErrors.push("graph scan capture: " + safe(error && error.message || error));
+          }
+        }
+      };
+      const wrapIterator = iterator => {
+        if (!iterator || typeof iterator.next !== "function" || iterator.__loGraphFrontierScanWrapped === true) {
+          return iterator;
+        }
+        const originalNext = iterator.next;
+        const oldDescriptor = Object.getOwnPropertyDescriptor(iterator, "next");
+        try {
+          Object.defineProperty(iterator, "next", {
+            configurable: true,
+            enumerable: oldDescriptor?.enumerable ?? false,
+            writable: true,
+            value: function(...nextArgs) {
+              const next = originalNext.apply(this, nextArgs);
+              if (activeGraphScanCapture && next && next.done !== true) recordScanNode(next.value);
+              return next;
+            },
+          });
+          Object.defineProperty(iterator, "__loGraphFrontierScanWrapped", {
+            configurable: true,
+            value: true,
+          });
+          iteratorRestores.push({ iterator, oldDescriptor });
+        } catch (error) {
+          if (trace.instrumentationErrors.length < 20) {
+            trace.instrumentationErrors.push("graph iterator wrapper: " + safe(error && error.message || error));
+          }
+        }
+        return iterator;
+      };
+
+      // Temporarily wrap the current iterator and the iterator factory used when
+      // the rotating scan reaches its end. Each wrapper delegates once; all own
+      // properties are restored before gatherCandidateInquiries returns.
+      try {
+        wrapIterator(this._graphScanIterator);
+        if (scanSource && typeof originalScanMethod === "function") {
+          Object.defineProperty(scanSource, scanMethodName, {
+            configurable: true,
+            enumerable: originalScanDescriptor?.enumerable ?? false,
+            writable: true,
+            value: function(...methodArgs) {
+              return wrapIterator(originalScanMethod.apply(this, methodArgs));
+            },
+          });
+          scanMethodPatched = true;
+        }
+        if (knowledge && typeof originalHypothesisMethod === "function") {
+          Object.defineProperty(knowledge, hypothesisMethodName, {
+            configurable: true,
+            enumerable: originalHypothesisDescriptor?.enumerable ?? false,
+            writable: true,
+            value: function(node, ...methodArgs) {
+              const hypothesis = originalHypothesisMethod.call(this, node, ...methodArgs);
+              if (activeGraphScanCapture && node?.id != null) {
+                structuredHypothesisByNode.set(String(node.id), Boolean(hypothesis));
+              }
+              return hypothesis;
+            },
+          });
+          hypothesisMethodPatched = true;
+        }
+      } catch (error) {
+        if (trace.instrumentationErrors.length < 20) {
+          trace.instrumentationErrors.push("graph frontier instrumentation setup: " + safe(error && error.message || error));
+        }
+      }
+
+      let result;
+      activeGraphScanCapture = scanRows;
+      try {
+        result = original.apply(this, args);
+      } finally {
+        activeGraphScanCapture = null;
+        if (hypothesisMethodPatched) {
+          try {
+            if (originalHypothesisDescriptor) {
+              Object.defineProperty(knowledge, hypothesisMethodName, originalHypothesisDescriptor);
+            } else {
+              delete knowledge[hypothesisMethodName];
+            }
+          } catch (error) {
+            if (trace.instrumentationErrors.length < 20) {
+              trace.instrumentationErrors.push("restore hypothesis method: " + safe(error && error.message || error));
+            }
+          }
+        }
+        if (scanMethodPatched) {
+          try {
+            if (originalScanDescriptor) {
+              Object.defineProperty(scanSource, scanMethodName, originalScanDescriptor);
+            } else {
+              delete scanSource[scanMethodName];
+            }
+          } catch (error) {
+            if (trace.instrumentationErrors.length < 20) {
+              trace.instrumentationErrors.push("restore graph iterator factory: " + safe(error && error.message || error));
+            }
+          }
+        }
+        for (const entry of iteratorRestores) {
+          try {
+            if (entry.oldDescriptor) {
+              Object.defineProperty(entry.iterator, "next", entry.oldDescriptor);
+            } else {
+              delete entry.iterator.next;
+            }
+            delete entry.iterator.__loGraphFrontierScanWrapped;
+          } catch (error) {
+            if (trace.instrumentationErrors.length < 20) {
+              trace.instrumentationErrors.push("restore graph iterator: " + safe(error && error.message || error));
+            }
+          }
+        }
+      }
+
       try {
         const list = Array.isArray(result) ? result : [];
         batchSeq++;
         provenanceBySeed.clear();
         scoreBySeed.clear();
+        const graphCandidatesByNode = new Map();
+        for (const candidate of list) {
+          const provenance = provenanceOf(candidate);
+          if (provenance && candidate?.node?.id != null && provenance.producer === "GRAPH_FRONTIER") {
+            graphCandidatesByNode.set(String(candidate.node.id), {
+              seed: seedOf(candidate),
+              type: safe(candidate && (candidate.type || candidate.inquiryType), 100),
+              hasStructuredCausalHypothesis: Boolean(candidate.structuredCausalHypothesis) ||
+                candidate.type === "CAUSAL_TEST",
+            });
+          }
+        }
+        for (const row of scanRows) {
+          const id = String(row.nodeId);
+          const candidate = graphCandidatesByNode.get(id) || null;
+          const hasStructuredCausalHypothesis =
+            structuredHypothesisByNode.get(id) === true ||
+            Boolean(candidate && candidate.hasStructuredCausalHypothesis);
+          const hasCandidateAdmissionSignal =
+            row.belowNeutralBeliefSignal ||
+            row.explicitHighCuriositySignal ||
+            hasStructuredCausalHypothesis;
+          // This is a counterfactual eligibility label for the proposed rule;
+          // row.admitted always records what the checked-out build actually emitted.
+          const admissionEligible = row.nodePresent && row.labelGate &&
+            hasCandidateAdmissionSignal &&
+            (hasStructuredCausalHypothesis || row.hasLiveNeighbor);
+          row.hasStructuredCausalHypothesis = hasStructuredCausalHypothesis;
+          row.neutralPriorNode = row.neutralPriorWithoutHighCuriosity &&
+            !hasStructuredCausalHypothesis;
+          row.candidateAdmissionSignal = hasCandidateAdmissionSignal;
+          row.admissionEligible = admissionEligible;
+          row.admitted = Boolean(candidate);
+          row.candidate = candidate ? { seed: candidate.seed, type: candidate.type } : null;
+          row.outcome = candidate ? "ADMITTED"
+            : !row.nodePresent ? "NODE_MISSING"
+            : !row.labelGate ? "LABEL_FILTERED"
+            : !hasCandidateAdmissionSignal ? "NO_BELOW_NEUTRAL_OR_EXPLICIT_CURIOSITY_SIGNAL"
+            : !(hasStructuredCausalHypothesis || row.hasLiveNeighbor)
+              ? "NO_HYPOTHESIS_OR_LIVE_NEIGHBOR"
+              : "ELIGIBLE_NOT_EMITTED_POSSIBLE_DUPLICATE_SEED";
+        }
+
         const descriptors = [];
         const count = Math.min(list.length, limits.candidates);
         for (let i = 0; i < count; i++) {
@@ -166,6 +440,31 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           });
         }
         trace.droppedCandidates.gathered += Math.max(0, list.length - count);
+        trace.droppedCandidates.scannedGraphNodes += Math.max(0, scanRows.length - limits.candidates);
+        push("graphFrontierScanBatches", {
+          observationId: "graph-scan:" + (++graphScanSeq),
+          t: elapsed(),
+          scanSource: useActiveNodeSet ? "ACTIVE_NODE_SET" : "GRAPH_NODE_MAP",
+          scannedNodeCount: scanRows.length,
+          eligibleNodeCount: scanRows.filter(row => row.admissionEligible).length,
+          neutralPriorNodeCount: scanRows.filter(row => row.neutralPriorNode && row.hasLiveNeighbor).length,
+          neutralPriorAdmittedCount: scanRows.filter(row =>
+            row.neutralPriorNode && row.hasLiveNeighbor && row.admitted
+          ).length,
+          belowNeutralBeliefNodeCount: scanRows.filter(row => row.belowNeutralBeliefSignal).length,
+          belowNeutralBeliefAdmittedCount: scanRows.filter(row =>
+            row.belowNeutralBeliefSignal && row.admitted
+          ).length,
+          explicitHighCuriosityNodeCount: scanRows.filter(row => row.explicitHighCuriositySignal).length,
+          explicitHighCuriosityAdmittedCount: scanRows.filter(row =>
+            row.explicitHighCuriositySignal && row.admitted
+          ).length,
+          structuredHypothesisAdmittedCount: scanRows.filter(row =>
+            row.hasStructuredCausalHypothesis && row.admitted
+          ).length,
+          admittedCandidateCount: scanRows.filter(row => row.admitted).length,
+          nodes: scanRows.slice(0, limits.candidates),
+        });
         push("candidateBatches", {
           observationId: "gather:" + batchSeq, t: elapsed(),
           batchId: descriptors.find(item => item.batchId)?.batchId || null,
@@ -243,6 +542,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             graphSupport: graphSupportOf(item && item.node),
             structuredCausalHypothesis: structuredCausalHypothesisOf(item),
             compositeScore: number(item && item.compositeScore),
+            validationSampleCount: number(item && item.validationSampleCount),
+            explorationBonus: number(item && item.explorationBonus),
             expectedEvidenceGain: number(item && item.expectedEvidenceGain),
             epistemicUncertainty: number(item && item.epistemicUncertainty),
             curiosityDrive: number(item && item.curiosityDrive),
@@ -352,6 +653,8 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           ...compactProvenance(p), seed, rawSeed,
           type: safe(inquiry.type, 100),
           compositeScore: number(inquiry.compositeScore),
+          validationSampleCount: number(scores && scores.validationSampleCount !== undefined ? scores.validationSampleCount : inquiry.validationSampleCount),
+          explorationBonus: number(scores && scores.explorationBonus !== undefined ? scores.explorationBonus : inquiry.explorationBonus),
           expectedEvidenceGain: number(scores && scores.expectedEvidenceGain !== undefined ? scores.expectedEvidenceGain : inquiry.expectedEvidenceGain),
           epistemicUncertainty: number(scores && scores.epistemicUncertainty !== undefined ? scores.epistemicUncertainty : inquiry.epistemicUncertainty),
           curiosityDrive: number(scores && scores.curiosityDrive !== undefined ? scores.curiosityDrive : inquiry.curiosityDrive),
@@ -464,7 +767,15 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
     };
   }
 
-  trace.installed = Object.values(trace.hookAvailability).every(Boolean);
+  // Core selector lineage remains usable even when an optional diagnostic
+  // extension is unavailable in a particular runtime. The graph-frontier and
+  // meta-tuner hooks have stricter requirements in the diagnostic summarizer.
+  const coreHooks = [
+    "selector", "getCandidateProvenance", "gatherCandidateInquiries",
+    "evaluateCandidateInquiries", "selectNextInquiry",
+    "cognitionManagerHypothesis", "thoughtChain", "formulateThoughtChain",
+  ];
+  trace.installed = coreHooks.every(name => trace.hookAvailability[name] === true);
   root.__liveCognitiveSelectorObserverInstalled = true;
   return { installed: trace.installed, hookAvailability: { ...trace.hookAvailability }, limits };
 }
