@@ -243,11 +243,11 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             curiosityUsed,
             // Raw, policy-independent admission signals; the active rule is
             // reconstructed separately and the actual emitted candidate is recorded below.
-            belowNeutralBeliefSignal: typeof node?.blf === "number" && node.blf < 0.5,
+            lowBeliefSignal: typeof node?.blf === "number" && node.blf < 0.45,
             explicitHighCuriositySignal:
               typeof node?.curiosity === "number" && node.curiosity > 0.45,
-            neutralPriorWithoutHighCuriosity:
-              blfUsed === 0.5 &&
+            noLowBeliefOrCuriositySignal:
+              blfUsed >= 0.45 &&
               !(typeof node?.curiosity === "number" && node.curiosity > 0.45),
             outgoingRelationCount: relations.length,
             liveNeighborCount,
@@ -399,7 +399,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             structuredHypothesisByNode.get(id) === true ||
             Boolean(candidate && candidate.hasStructuredCausalHypothesis);
           const hasCandidateAdmissionSignal =
-            row.belowNeutralBeliefSignal ||
+            row.lowBeliefSignal ||
             row.explicitHighCuriositySignal ||
             hasStructuredCausalHypothesis;
           // This is a counterfactual eligibility label for the proposed rule;
@@ -408,7 +408,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
             hasCandidateAdmissionSignal &&
             (hasStructuredCausalHypothesis || row.hasLiveNeighbor);
           row.hasStructuredCausalHypothesis = hasStructuredCausalHypothesis;
-          row.neutralPriorNode = row.neutralPriorWithoutHighCuriosity &&
+          row.noLowBeliefOrCuriosityNode = row.noLowBeliefOrCuriositySignal &&
             !hasStructuredCausalHypothesis;
           row.candidateAdmissionSignal = hasCandidateAdmissionSignal;
           row.admissionEligible = admissionEligible;
@@ -417,7 +417,7 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           row.outcome = candidate ? "ADMITTED"
             : !row.nodePresent ? "NODE_MISSING"
             : !row.labelGate ? "LABEL_FILTERED"
-            : !hasCandidateAdmissionSignal ? "NO_BELOW_NEUTRAL_OR_EXPLICIT_CURIOSITY_SIGNAL"
+            : !hasCandidateAdmissionSignal ? "NO_LOW_BELIEF_OR_EXPLICIT_CURIOSITY_SIGNAL"
             : !(hasStructuredCausalHypothesis || row.hasLiveNeighbor)
               ? "NO_HYPOTHESIS_OR_LIVE_NEIGHBOR"
               : "ELIGIBLE_NOT_EMITTED_POSSIBLE_DUPLICATE_SEED";
@@ -447,13 +447,13 @@ export function installLiveCognitiveSelectorObserver(config = {}) {
           scanSource: useActiveNodeSet ? "ACTIVE_NODE_SET" : "GRAPH_NODE_MAP",
           scannedNodeCount: scanRows.length,
           eligibleNodeCount: scanRows.filter(row => row.admissionEligible).length,
-          neutralPriorNodeCount: scanRows.filter(row => row.neutralPriorNode && row.hasLiveNeighbor).length,
-          neutralPriorAdmittedCount: scanRows.filter(row =>
-            row.neutralPriorNode && row.hasLiveNeighbor && row.admitted
+          noLowBeliefOrCuriosityNodeCount: scanRows.filter(row => row.noLowBeliefOrCuriosityNode && row.hasLiveNeighbor).length,
+          noLowBeliefOrCuriosityAdmittedCount: scanRows.filter(row =>
+            row.noLowBeliefOrCuriosityNode && row.hasLiveNeighbor && row.admitted
           ).length,
-          belowNeutralBeliefNodeCount: scanRows.filter(row => row.belowNeutralBeliefSignal).length,
-          belowNeutralBeliefAdmittedCount: scanRows.filter(row =>
-            row.belowNeutralBeliefSignal && row.admitted
+          lowBeliefNodeCount: scanRows.filter(row => row.lowBeliefSignal).length,
+          lowBeliefAdmittedCount: scanRows.filter(row =>
+            row.lowBeliefSignal && row.admitted
           ).length,
           explicitHighCuriosityNodeCount: scanRows.filter(row => row.explicitHighCuriositySignal).length,
           explicitHighCuriosityAdmittedCount: scanRows.filter(row =>

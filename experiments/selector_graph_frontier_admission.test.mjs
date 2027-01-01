@@ -31,7 +31,7 @@ function createHarness(t) {
 }
 
 function prepareFrontierNode(node) {
-  node.blf = 0.49;
+  node.blf = 0.449;
   node.curiosity = 0.10;
   node.fam = 32;
 }
@@ -65,6 +65,16 @@ test("the neutral GraphManager belief prior alone does not admit an ordinary con
   assert.equal(findGraphFrontierCandidate(selector, node), undefined);
 });
 
+test("belief exactly at the documented 0.45 high-belief boundary is not a low-belief signal", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("belief threshold node");
+  const target = graph.add("belief threshold neighbor");
+  node.blf = 0.45;
+  node.curiosity = 0.10;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
 test("explicit high node curiosity remains an independent admission signal at neutral belief", t => {
   const { graph, selector } = createHarness(t);
   const node = graph.add("curiosity signal node");
@@ -91,11 +101,12 @@ test("curiosity exactly at its threshold does not admit a neutral-prior graph no
   assert.equal(findGraphFrontierCandidate(selector, node), undefined);
 });
 
-test("a belief just below the neutral prior remains eligible with a live neighbor", t => {
+test("a belief just below the documented 0.45 high-belief boundary remains eligible", t => {
   const { graph, selector } = createHarness(t);
   const node = graph.add("below neutral belief node");
   const target = graph.add("below neutral neighbor");
-  node.blf = 0.499;
+  node.blf = 0.449;
+  node.curiosity = 0.10;
   graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
 
   const candidate = findGraphFrontierCandidate(selector, node);

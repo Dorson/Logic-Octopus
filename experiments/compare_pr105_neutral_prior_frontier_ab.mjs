@@ -76,7 +76,7 @@ function summarize(report, label, index) {
   const selected = arr(lineage.selectedCandidates).filter(row =>
     row?.hasUsefulWork === true && row?.selected && typeof row.selected === "object");
   const neutralRows = nodes.filter(row =>
-    row?.neutralPriorNode === true && row?.hasLiveNeighbor === true);
+    row?.noLowBeliefOrCuriosityNode === true && row?.hasLiveNeighbor === true);
   const baselineNeutralAdmissions = neutralRows.filter(row => row?.admitted === true).length;
   const graphSelections = selected.filter(row => row.selected.producer === "GRAPH_FRONTIER").length;
   const seeds = selected.map(row => String(row.selected.seed || "").trim().toLowerCase()).filter(Boolean);
@@ -87,11 +87,11 @@ function summarize(report, label, index) {
     scan: {
       batchCount: scan.batchCount,
       scannedNodeCount: scan.scannedNodeCount,
-      neutralPriorNodeCount: neutralRows.length,
-      neutralPriorAdmittedCount: baselineNeutralAdmissions,
-      neutralPriorAdmissionRate: ratio(baselineNeutralAdmissions, neutralRows.length),
-      belowNeutralBeliefNodeCount: scan.belowNeutralBeliefNodeCount,
-      belowNeutralBeliefAdmittedCount: scan.belowNeutralBeliefAdmittedCount,
+      noLowBeliefOrCuriosityNodeCount: neutralRows.length,
+      noLowBeliefOrCuriosityAdmittedCount: baselineNeutralAdmissions,
+      noLowBeliefOrCuriosityAdmissionRate: ratio(baselineNeutralAdmissions, neutralRows.length),
+      lowBeliefNodeCount: scan.lowBeliefNodeCount,
+      lowBeliefAdmittedCount: scan.lowBeliefAdmittedCount,
       explicitHighCuriosityNodeCount: scan.explicitHighCuriosityNodeCount,
       explicitHighCuriosityAdmittedCount: scan.explicitHighCuriosityAdmittedCount,
       structuredHypothesisNodeCount: scan.structuredHypothesisNodeCount,
@@ -146,11 +146,11 @@ const pairResults = baselines.map((baseline, index) => {
   const candidate = candidates[index];
   const gates = {
     baselineReproducesNeutralPriorAdmissions:
-      baseline.scan.neutralPriorNodeCount >= 100 &&
-      baseline.scan.neutralPriorAdmittedCount > 0,
+      baseline.scan.noLowBeliefOrCuriosityNodeCount >= 100 &&
+      baseline.scan.noLowBeliefOrCuriosityAdmittedCount > 0,
     candidateBlocksNeutralPriorOnlyAdmissions:
-      candidate.scan.neutralPriorNodeCount >= 100 &&
-      candidate.scan.neutralPriorAdmittedCount === 0,
+      candidate.scan.noLowBeliefOrCuriosityNodeCount >= 100 &&
+      candidate.scan.noLowBeliefOrCuriosityAdmittedCount === 0,
     selectedInquiryVolumeRetainedAtLeast75Percent:
       candidate.selectedCount >= Math.ceil(baseline.selectedCount * 0.75),
     producerFamilyRetentionAtLeast75Percent:
@@ -178,17 +178,17 @@ const allPairGates = pairResults.flatMap(row => Object.entries(row.gates).map(([
   pair: row.pair, name, passed: value,
 })));
 const gateFailures = allPairGates.filter(row => !row.passed);
-const baselineNeutral = baselines.reduce((sum, row) => sum + row.scan.neutralPriorAdmittedCount, 0);
-const candidateNeutral = candidates.reduce((sum, row) => sum + row.scan.neutralPriorAdmittedCount, 0);
-const baselineNeutralNodes = baselines.reduce((sum, row) => sum + row.scan.neutralPriorNodeCount, 0);
-const candidateNeutralNodes = candidates.reduce((sum, row) => sum + row.scan.neutralPriorNodeCount, 0);
+const baselineNeutral = baselines.reduce((sum, row) => sum + row.scan.noLowBeliefOrCuriosityAdmittedCount, 0);
+const candidateNeutral = candidates.reduce((sum, row) => sum + row.scan.noLowBeliefOrCuriosityAdmittedCount, 0);
+const baselineNeutralNodes = baselines.reduce((sum, row) => sum + row.scan.noLowBeliefOrCuriosityNodeCount, 0);
+const candidateNeutralNodes = candidates.reduce((sum, row) => sum + row.scan.noLowBeliefOrCuriosityNodeCount, 0);
 const baselineSelected = baselines.reduce((sum, row) => sum + row.selectedCount, 0);
 const candidateSelected = candidates.reduce((sum, row) => sum + row.selectedCount, 0);
 const neutralAdmissionReduction = baselineNeutral > 0
   ? Number((1 - candidateNeutral / baselineNeutral).toFixed(4)) : null;
 
 const output = {
-  schema: "logic-octopus.issue105.neutral-prior-frontier-ab",
+  schema: "logic-octopus.issue105.low-belief-frontier-ab",
   schemaVersion: 1,
   generatedAt: new Date().toISOString(),
   status: failures.length === 0 && gateFailures.length === 0
@@ -212,7 +212,7 @@ const output = {
     candidateNeutralPriorNodes: candidateNeutralNodes,
     baselineNeutralPriorAdmissions: baselineNeutral,
     candidateNeutralPriorAdmissions: candidateNeutral,
-    neutralPriorAdmissionReduction,
+    noLowBeliefOrCuriosityAdmissionReduction,
     baselineSelectedInquiries: baselineSelected,
     candidateSelectedInquiries: candidateSelected,
     selectedInquiryRetention: ratio(candidateSelected, baselineSelected),
@@ -225,7 +225,7 @@ const output = {
   },
   profiles: { baselines, candidates },
   interpretation: {
-    scope: "This compares the neutral-prior admission contract and basic selector non-collapse only.",
+    scope: "This compares the low-belief admission contract and basic selector non-collapse only.",
     noIntelligenceClaim: "All candidate narrative summaries are expected to remain skipped outside SVO QA. This experiment cannot establish truth, reasoning quality, or intelligence improvement.",
     positiveControls: "The deterministic tests in the same candidate PR separately preserve below-neutral BLF, explicit high node curiosity, and active structured-hypothesis admission. Structured hypotheses remain UNVERIFIED_STRUCTURED_ASSUMPTION until independently validated.",
     mergeDecision: "A passing comparator is necessary but not sufficient. Review actual selected seeds/chains and run task/dialogue positive controls before any merge decision.",
