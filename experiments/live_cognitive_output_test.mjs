@@ -29,6 +29,11 @@ const TARGET_URL = (process.env.PAGES_URL || "http://127.0.0.1:4173/").replace(/
 const EXPECT_REFLECTION_GATE = process.env.EXPECT_REFLECTION_GATE === "true";
 const EXPECT_NARRATIVE_QA_SKIP = process.env.EXPECT_NARRATIVE_QA_SKIP === "true";
 const OBSERVE_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_OUTPUT_AUDIT_MS || 60_000)));
+const WAIT_FOR_CONTEXT_BASELINE = process.env.COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE === "true";
+const CONTEXT_BASELINE_WAIT_TIMEOUT_MS = Math.max(
+  10_000,
+  Math.min(90_000, Number(process.env.COGNITIVE_CONTEXT_BASELINE_WAIT_TIMEOUT_MS || 60_000)),
+);
 const OUT_PATH = process.env.COGNITIVE_OUTPUT_AUDIT_OUT ||
   "artifacts/flywheel/live-cognitive-output-test.json";
 const MAX_EVENTS = 8_000;
@@ -671,6 +676,42 @@ try {
   const snapshots = [await snapshot("boot", 0)];
   const dialogueTurns = [];
   let stopAfterTimeout = false;
+  const dialogueStartGate = {
+    mode: WAIT_FOR_CONTEXT_BASELINE ? "AFTER_CONTEXT_BASELINE_PRIME" : "IMMEDIATE_AFTER_OBSERVER_INSTALL",
+    waitTimeoutMs: WAIT_FOR_CONTEXT_BASELINE ? CONTEXT_BASELINE_WAIT_TIMEOUT_MS : 0,
+    waitedMs: 0,
+    contextBaselinePrimedAtMs: null,
+    dialogueStartAtMs: null,
+    waitTimedOut: false,
+  };
+
+  if (WAIT_FOR_CONTEXT_BASELINE) {
+    const gateStartedAt = performance.now();
+    try {
+      await page.waitForFunction(
+        () => Boolean(
+          window.__liveCognitiveOutputTest?.cognitivePolicy?.schedulerTrace?.metricRefreshes
+            ?.some(event => event.contextBaselinePrimed === true)
+        ),
+        null,
+        { timeout: CONTEXT_BASELINE_WAIT_TIMEOUT_MS },
+      );
+      const primeEvent = await page.evaluate(() => {
+        const events = window.__liveCognitiveOutputTest?.cognitivePolicy?.schedulerTrace?.metricRefreshes || [];
+        return events.find(event => event.contextBaselinePrimed === true) || null;
+      });
+      dialogueStartGate.contextBaselinePrimedAtMs = Number.isFinite(primeEvent?.t)
+        ? primeEvent.t
+        : null;
+    } catch (error) {
+      dialogueStartGate.waitTimedOut = true;
+      throw new Error("Timed out waiting for the first context baseline prime before dialogue: " + safeString(error.message));
+    } finally {
+      dialogueStartGate.waitedMs = round(performance.now() - gateStartedAt);
+    }
+  }
+
+  dialogueStartGate.dialogueStartAtMs = Math.max(0, Math.round(performance.now() - harnessStartedAt));
 
   for (const turn of turns) {
     if (stopAfterTimeout) break;
@@ -1418,6 +1459,7 @@ try {
     expectedReflectionGate: EXPECT_REFLECTION_GATE,
     expectedNarrativeQASkip: EXPECT_NARRATIVE_QA_SKIP,
     observationWindowMs: OBSERVE_MS,
+    dialogueStartGate,
     promptsSubmitted: dialogueTurns.length,
     promptSetVersion: PROMPT_SET_VERSION,
     promptSetSha256,
