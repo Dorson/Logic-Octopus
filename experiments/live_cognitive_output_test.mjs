@@ -711,7 +711,9 @@ try {
     }
   }
 
-  dialogueStartGate.dialogueStartAtMs = Math.max(0, Math.round(performance.now() - harnessStartedAt));
+  dialogueStartGate.dialogueStartAtMs = await page.evaluate(() =>
+    Math.max(0, Math.round(performance.now() - (window.__liveCognitiveOutputTest?.startedAt || 0)))
+  );
 
   for (const turn of turns) {
     if (stopAfterTimeout) break;
