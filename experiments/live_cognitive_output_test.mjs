@@ -623,7 +623,8 @@ try {
   );
   const autonomousOutputObserverInstall = await page.evaluate(
     installAutonomousOutputEvidenceObserver,
-    { maxEvents: 1500 },
+    // Keep the five-minute swarm evidence complete while remaining bounded by the observer's 5,000-event ceiling.
+    { maxEvents: 5000 },
   );
   const vfsBeforeDialogue = await readVfsMetadataSnapshot(page);
 
