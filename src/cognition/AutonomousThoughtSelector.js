@@ -593,12 +593,19 @@ export class AutonomousThoughtSelector {
         scanned++;
         const n = this.agent.graph.nodes.get(id);
         if (!n || !n.lbl || n.lbl.startsWith("tool:") || n.lbl.startsWith("file:")) continue;
-        const blf = typeof n.blf === "number" ? n.blf : 0.5;
-        const cur = typeof n.curiosity === "number" ? n.curiosity : 0.3;
+        // 0.5 is GraphManager.add()'s neutral prior, not evidence that a
+        // node has unusually low belief. Do not admit ordinary connected nodes
+        // solely because that neutral default is below the old 0.65 cutoff.
+        // Explicit high node curiosity and below-neutral BLF remain independent
+        // exploration signals. An active structured hypothesis is a separate
+        // admission path and remains explicitly unverified until validated.
+        const hasBelowNeutralBelief = typeof n.blf === "number" && n.blf < 0.5;
+        const hasExplicitHighCuriosity =
+          typeof n.curiosity === "number" && n.curiosity > 0.45;
+        const structuredCausalHypothesis =
+          this.agent?.knowledge?.getActiveStructuredCausalHypothesisForNode?.(n) || null;
 
-        if (blf < 0.65 || cur > 0.45) {
-          const structuredCausalHypothesis =
-            this.agent?.knowledge?.getActiveStructuredCausalHypothesisForNode?.(n) || null;
+        if (structuredCausalHypothesis || hasBelowNeutralBelief || hasExplicitHighCuriosity) {
           const hasLiveNeighbor = Array.isArray(n.oIds) &&
             n.oIds.some(targetId => this.agent.graph.nodes.has(targetId));
           if (structuredCausalHypothesis || hasLiveNeighbor) {
