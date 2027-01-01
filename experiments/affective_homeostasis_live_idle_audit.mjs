@@ -16,6 +16,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { chromium } from "playwright";
+import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
+import { summarizeAffectiveIdleSelectorLineage } from "./affective_idle_selector_lineage.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
@@ -522,6 +524,23 @@ try {
     await window.__productionCognitiveAudit.takeSample(0);
   }, EVENT_LIMIT);
 
+  // The selector observer is shared with the dialogue diagnostic, but the
+  // passive idle audit has its own event recorder. Expose that same live,
+  // read-only SYS_LOG array through the observer's narrow capture contract.
+  await page.evaluate(() => {
+    const audit = window.__productionCognitiveAudit;
+    window.__liveCognitiveOutputTest = {
+      startedAt: audit.startedAt,
+      maxEvents: audit.eventLimit,
+      sysLog: audit.events,
+      cognitivePolicy: {},
+    };
+  });
+  const selectorObserverInstall = await page.evaluate(
+    installLiveCognitiveSelectorObserver,
+    { maxEvents: 500, maxCandidatesPerBatch: 256, maxRankedCandidates: 64, maxSeedChars: 180 },
+  );
+
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
   const stepMs = Math.floor(AUDIT_MS / sampleCount);
   for (let index = 1; index <= sampleCount; index++) {
@@ -814,6 +833,15 @@ try {
       auditElapsedMs: Math.round(performance.now() - audit.startedAt),
     };
   });
+
+  const selectorTrace = await page.evaluate(
+    () => window.__liveCognitiveOutputTest?.cognitivePolicy?.selectorTrace || null,
+  );
+  liveFeed.selectorObserverInstall = selectorObserverInstall;
+  liveFeed.selectorLineage = summarizeAffectiveIdleSelectorLineage(
+    selectorTrace,
+    [...liveFeed.qaAssessments, ...liveFeed.qaSkippedSummaries],
+  );
 
   // No production-side probes are executed here. The live observation must
   // not perturb the entity whose cognitive cycles are being measured.
