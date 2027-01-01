@@ -708,7 +708,9 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /if: always\(\) && github\.event_name == 'workflow_dispatch'/);
   assert.match(workflow, /COGNITIVE_SOURCE_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
   assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}/);
-  assert.equal((workflow.match(/COGNITIVE_OBSERVER_HARNESS_SHA:/g) || []).length, 6);
+  // Six bindings belong to the existing selector/reflection/action-grounding jobs;
+  // the context-baseline timing job adds four exact observer-SHA bindings.
+  assert.equal((workflow.match(/COGNITIVE_OBSERVER_HARNESS_SHA:/g) || []).length, 10);
   assert.match(workflow, /COGNITIVE_OBSERVER_HARNESS_SHA:\s*\$\{\{\s*env\.CANDIDATE_SHA\s*\}\}/);
   assert.match(workflow, /COGNITIVE_TRIAL_ID:\s*issue105-selector-aa-01/);
   assert.match(workflow, /Collect two additional exact-SHA selector baseline profiles sequentially/);
@@ -722,6 +724,13 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /Five-minute real-browser baseline run/);
   assert.match(workflow, /Five-minute real-browser candidate run/);
   assert.match(workflow, /compare_autonomous_action_grounding_ab/);
+  assert.match(workflow, /context-novelty-prime-timing-ab:/);
+  assert.match(workflow, /needs: \\[durable-archive-browser, autonomous-action-grounding-ab\\]/);
+  assert.match(workflow, /Five-minute immediate-dialogue context-novelty profile/);
+  assert.match(workflow, /Five-minute dialogue-after-context-prime profile/);
+  assert.match(workflow, /COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "false"/);
+  assert.match(workflow, /COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "true"/);
+  assert.match(workflow, /compare_context_novelty_prime_timing\\.mjs/);
   assert.match(workflow, /candidate_sha:/);
   assert.match(workflow, /inputs\.baseline_sha/);
   assert.match(workflow, /inputs\.candidate_sha/);
