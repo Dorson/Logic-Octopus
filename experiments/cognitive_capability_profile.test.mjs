@@ -725,12 +725,12 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(workflow, /Five-minute real-browser candidate run/);
   assert.match(workflow, /compare_autonomous_action_grounding_ab/);
   assert.match(workflow, /context-novelty-prime-timing-ab:/);
-  assert.match(workflow, /needs: \\[durable-archive-browser, autonomous-action-grounding-ab\\]/);
+  assert.match(workflow, /needs: \[durable-archive-browser, autonomous-action-grounding-ab\]/);
   assert.match(workflow, /Five-minute immediate-dialogue context-novelty profile/);
   assert.match(workflow, /Five-minute dialogue-after-context-prime profile/);
   assert.match(workflow, /COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "false"/);
   assert.match(workflow, /COGNITIVE_DIALOGUE_START_AFTER_CONTEXT_BASELINE: "true"/);
-  assert.match(workflow, /compare_context_novelty_prime_timing\\.mjs/);
+  assert.match(workflow, /compare_context_novelty_prime_timing\.mjs/);
   assert.match(workflow, /candidate_sha:/);
   assert.match(workflow, /inputs\.baseline_sha/);
   assert.match(workflow, /inputs\.candidate_sha/);
