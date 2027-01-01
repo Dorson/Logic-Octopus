@@ -212,7 +212,7 @@ const output = {
     candidateNeutralPriorNodes: candidateNeutralNodes,
     baselineNeutralPriorAdmissions: baselineNeutral,
     candidateNeutralPriorAdmissions: candidateNeutral,
-    noLowBeliefOrCuriosityAdmissionReduction,
+    noLowBeliefOrCuriosityAdmissionReduction: neutralAdmissionReduction,
     baselineSelectedInquiries: baselineSelected,
     candidateSelectedInquiries: candidateSelected,
     selectedInquiryRetention: ratio(candidateSelected, baselineSelected),
