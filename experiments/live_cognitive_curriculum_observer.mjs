@@ -37,7 +37,7 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
     probes: [],
     resolutions: [],
     droppedScans: 0,
-    droppedVoidRows: 0,
+    truncatedVoidRows: 0,
     droppedProbes: 0,
     droppedResolutions: 0,
     instrumentationErrors: [],
@@ -101,17 +101,37 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
     const relations = Array.isArray(node?.oRels) ? node.oRels : [];
     const blf = Number.isFinite(node?.blf) ? node.blf : null;
     const ft = Number.isFinite(node?.ft) ? node.ft : null;
+    const hasSdr = Boolean(sdr && sdr.b);
+    const sdrDensity = sdrBits === null ? null : sdrBits / 256;
+    const sdrDensityEntropy = sdrDensity === null ? null : entropy(sdrDensity);
+    const confidenceDefined = Boolean(node && node.confidence !== undefined);
+    const confidenceUsed = node
+      ? (confidenceDefined ? node.confidence : 0.70)
+      : null;
+    const nodeEntropyUsed = hasSdr ? sdrDensityEntropy : (node ? 0.5 : null);
+    const reconstructedScannerEntropy =
+      Number.isFinite(nodeEntropyUsed) && Number.isFinite(confidenceUsed)
+        ? number((nodeEntropyUsed * 0.7) + ((1 - confidenceUsed) * 0.3))
+        : null;
     return {
       nodeId,
       label: safe(row?.node, 120),
       scannerEntropy: number(row?.entropy),
+      reconstructedScannerEntropy,
+      scannerEntropyResidual:
+        Number.isFinite(row?.entropy) && Number.isFinite(reconstructedScannerEntropy)
+          ? number(row.entropy - reconstructedScannerEntropy)
+          : null,
       scannerConfidence: number(row?.confidence),
+      scannerConfidenceSource: !node ? "NO_GRAPH_NODE"
+        : confidenceDefined ? "NODE_CONFIDENCE_FIELD" : "SCANNER_DEFAULT_0_70",
       scannerDegree: Number.isFinite(row?.degree) ? row.degree : null,
       graphNodeResolved: Boolean(node),
       sourceClassification: node ? "LIVE_GRAPH_NODE"
         : nodeId === null ? "NO_NODE_ID_FALLBACK_OR_SYNTHETIC"
         : "UNRESOLVED_NODE_ID",
       nodeConfidencePresent: Boolean(node && Object.prototype.hasOwnProperty.call(node, "confidence")),
+      nodeConfidenceDefined: confidenceDefined,
       nodeConfidence: number(node?.confidence),
       blf,
       blfBinaryEntropy: entropy(blf),
@@ -120,8 +140,8 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
       rep: number(node?.rep),
       utility: number(node?.utility),
       sdrOnBits: sdrBits,
-      sdrBitDensity: sdrBits === null ? null : number(sdrBits / 256),
-      sdrBitDensityEntropy: sdrBits === null ? null : entropy(sdrBits / 256),
+      sdrBitDensity: sdrDensity === null ? null : number(sdrDensity),
+      sdrBitDensityEntropy: sdrDensityEntropy,
       outgoingDegree: outgoing.length,
       incomingDegree: incoming.length,
       storedEdgeDegree: Array.isArray(node?.edges) ? node.edges.length
@@ -152,7 +172,7 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
         trace.scanCount++;
         push("scans", event, limits.scans, "droppedScans");
         if (rows.length > latestScanRows.length) {
-          trace.droppedVoidRows += rows.length - latestScanRows.length;
+          trace.truncatedVoidRows += rows.length - latestScanRows.length;
         }
       } catch (error) {
         if (trace.instrumentationErrors.length < 20) {
