@@ -1214,9 +1214,11 @@ try {
       cognitivePolicySummary.lowCuriosityGapScans === 0,
     selectorObserverHooksAvailable:
       selectorTraceSummary.installed === true &&
-      Object.values(selectorTraceSummary.hookAvailability).length === 8 &&
-      selectorTraceSummary.hookAvailability.cognitionManagerHypothesis === true &&
-      Object.values(selectorTraceSummary.hookAvailability).every(Boolean),
+      [
+        "selector", "getCandidateProvenance", "gatherCandidateInquiries",
+        "evaluateCandidateInquiries", "selectNextInquiry",
+        "cognitionManagerHypothesis", "thoughtChain", "formulateThoughtChain",
+      ].every(name => selectorTraceSummary.hookAvailability[name] === true),
     selectorCandidateProvenanceCaptured:
       selectorTraceSummary.gatheredCandidateCount > 0 &&
       selectorTraceSummary.capturedCandidateCount > 0 &&
