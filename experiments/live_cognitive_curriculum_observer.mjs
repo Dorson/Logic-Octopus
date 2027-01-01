@@ -104,15 +104,28 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
     const hasSdr = Boolean(sdr && sdr.b);
     const sdrDensity = sdrBits === null ? null : sdrBits / 256;
     const sdrDensityEntropy = sdrDensity === null ? null : entropy(sdrDensity);
+    // Reconstruct the scanner's exact clamped probability before comparing scores.
+    const scannerSdrProbability = sdrDensity === null
+      ? null
+      : Math.max(0.001, Math.min(0.999, sdrDensity));
+    const scannerSdrEntropyUsed = scannerSdrProbability === null
+      ? null
+      : entropy(scannerSdrProbability);
     const confidenceDefined = Boolean(node && node.confidence !== undefined);
     const confidenceUsed = node
       ? (confidenceDefined ? node.confidence : 0.70)
       : null;
-    const nodeEntropyUsed = hasSdr ? sdrDensityEntropy : (node ? 0.5 : null);
+    const famDefined = Boolean(node && typeof node.fam === "number");
+    const famUsed = node ? (famDefined ? node.fam : 128) : null;
+    const familiarity = node ? famUsed / 255 : null;
+    const nodeEntropyUsed = hasSdr ? scannerSdrEntropyUsed : (node ? 0.5 : null);
     const reconstructedScannerEntropy =
       Number.isFinite(nodeEntropyUsed) && Number.isFinite(confidenceUsed)
         ? number((nodeEntropyUsed * 0.7) + ((1 - confidenceUsed) * 0.3))
         : null;
+    const selectorEpistemicUncertainty = node && Number.isFinite(blf) && Number.isFinite(familiarity)
+      ? number(Math.max(0.1, ((1 - blf) * 0.7) + ((1 - familiarity) * 0.3)))
+      : null;
     return {
       nodeId,
       label: safe(row?.node, 120),
@@ -125,6 +138,11 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
       scannerConfidence: number(row?.confidence),
       scannerConfidenceSource: !node ? "NO_GRAPH_NODE"
         : confidenceDefined ? "NODE_CONFIDENCE_FIELD" : "SCANNER_DEFAULT_0_70",
+      nodeFamiliarityPresent: famDefined,
+      nodeFamiliarityRaw: number(node?.fam),
+      nodeFamiliarityUsed: number(famUsed),
+      nodeFamiliarityNormalized: number(familiarity),
+      selectorEpistemicUncertainty,
       scannerDegree: Number.isFinite(row?.degree) ? row.degree : null,
       graphNodeResolved: Boolean(node),
       sourceClassification: node ? "LIVE_GRAPH_NODE"
@@ -142,6 +160,8 @@ export function installLiveCognitiveCurriculumObserver(config = {}) {
       sdrOnBits: sdrBits,
       sdrBitDensity: sdrDensity === null ? null : number(sdrDensity),
       sdrBitDensityEntropy: sdrDensityEntropy,
+      scannerSdrEntropyProbability: scannerSdrProbability === null ? null : number(scannerSdrProbability),
+      scannerSdrEntropyUsed: scannerSdrEntropyUsed,
       outgoingDegree: outgoing.length,
       incomingDegree: incoming.length,
       storedEdgeDegree: Array.isArray(node?.edges) ? node.edges.length
