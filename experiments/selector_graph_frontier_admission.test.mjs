@@ -80,6 +80,17 @@ test("explicit high node curiosity remains an independent admission signal at ne
   assert.equal(candidate.structuredCausalHypothesis, undefined);
 });
 
+test("curiosity exactly at its threshold does not admit a neutral-prior graph node", t => {
+  const { graph, selector } = createHarness(t);
+  const node = graph.add("threshold curiosity node");
+  const target = graph.add("threshold curiosity neighbor");
+  assert.equal(node.blf, 0.5);
+  node.curiosity = 0.45;
+  graph.addNeighbor(node, target.id, target.lbl, "semantic_prototype");
+
+  assert.equal(findGraphFrontierCandidate(selector, node), undefined);
+});
+
 test("a belief just below the neutral prior remains eligible with a live neighbor", t => {
   const { graph, selector } = createHarness(t);
   const node = graph.add("below neutral belief node");
@@ -128,7 +139,7 @@ test("a raw causes edge and a stale structuredVerbs marker are not enough for CA
   assert.doesNotMatch(candidate.seed, /\b(?:causal|causes?|deduce)\b/i);
 });
 
-test("an active exact structured causal assumption is the only graph-frontier CAUSAL_TEST positive control", t => {
+test("an active structured causal assumption remains testable at neutral prior without graph links", t => {
   const { graph, selector, knowledge, tms, agent } = createHarness(t);
   const receipt = knowledge.ingestStructuredAssertion(CAUSAL_ASSERTION, 0.8);
   assert.equal(receipt?.stored, true);
@@ -139,8 +150,9 @@ test("an active exact structured causal assumption is the only graph-frontier CA
   const node = findNode(graph, "catalyst");
   const target = findNode(graph, "reaction");
   assert.ok(node && target);
-  // A verified-in-the-ledger structured hypothesis remains independently
-  // testable even when the node has only the neutral 0.5 prior and no edge.
+  // An active structured hypothesis remains independently testable even when
+  // the node has only the neutral 0.5 prior and no live edge. It is still an
+  // UNVERIFIED_STRUCTURED_ASSUMPTION, not independent evidence.
   node.blf = 0.5;
   node.fam = 32;
   node.oIds = [];
