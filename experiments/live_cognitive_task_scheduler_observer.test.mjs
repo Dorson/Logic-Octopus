@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { installLiveCognitiveTaskSchedulerObserver } from "./live_cognitive_task_scheduler_observer.mjs";
+import { installOperationalDriveController } from "../src/cognition/OperationalDriveController.js";
 
 function setup({ maxEvents = 20 } = {}) {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -65,8 +66,8 @@ function setup({ maxEvents = 20 } = {}) {
       calls.affect++;
       this.lastInput = input;
       this.lastTime = Date.now();
-      this.curiosity = 0.45;
-      this.boredom = 0.4;
+      this.curiosity = this.forceSaturatedAffect ? 0.1 : 0.45;
+      this.boredom = this.forceSaturatedAffect ? 1.0 : 0.4;
       this.stress = Number.isFinite(input.vmStress) ? input.vmStress : this.stress;
       return {
         curiosity: this.curiosity,
@@ -129,8 +130,15 @@ function setup({ maxEvents = 20 } = {}) {
         success: 0,
         energy: this.agent.energy,
       });
-      this.agent.curiosity = affectiveState.curiosity;
-      this.agent.boredom = affectiveState.boredom;
+      if (typeof this.agent.operationalDriveController?.syncAffectiveSnapshot === "function") {
+        this.agent.operationalDriveController.syncAffectiveSnapshot({
+          curiosity: affectiveState.curiosity,
+          boredom: affectiveState.boredom,
+        });
+      } else {
+        this.agent.curiosity = affectiveState.curiosity;
+        this.agent.boredom = affectiveState.boredom;
+      }
       if (this._isExecutingTask || performance.now() - this._lastTaskExecutionTime < 2500) {
         return "gated";
       }
@@ -170,6 +178,9 @@ function setup({ maxEvents = 20 } = {}) {
   };
   metaprocess.agent = agent;
   cognition.agent = agent;
+  const operationalDriveController = installOperationalDriveController(agent);
+  emotions.agent = agent;
+  emotions.forceSaturatedAffect = false;
   const capture = {
     startedAt: performance.now(),
     cognitivePolicy: { policyEvaluations: [], selectedTasks: [], currentGoalSelections: [] },
@@ -178,6 +189,7 @@ function setup({ maxEvents = 20 } = {}) {
   const installation = installLiveCognitiveTaskSchedulerObserver({ maxEvents });
   return {
     agent, cognition, rl, goalManager, capture, calls, state, tasks, emotions, metaprocess, scheduler, installation,
+    operationalDriveController,
     restore() {
       if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow);
       else delete globalThis.window;
@@ -419,5 +431,70 @@ test("task dispatch and completion telemetry preserve method results and do not 
     assert.equal(trace.taskCompletions[0].type, "EXPLORE_AUTONOMIC");
     assert.equal(trace.taskCompletions[0].actualROI, 2.75);
     assert.equal(trace.instrumentationErrors.length, 0);
+  } finally { env.restore(); }
+});
+
+
+test("attributes boredom satiation pulses and the next affective snapshot sync to the task that just ran", async () => {
+  const env = setup();
+  try {
+    assert.equal(env.installation.installed, true);
+    assert.equal(env.installation.hookAvailability.operationalDriveApply, true);
+    assert.equal(env.installation.hookAvailability.syncAffectiveSnapshot, true);
+
+    const explore = env.tasks.find(task => task.type === "EXPLORE_AUTONOMIC");
+    explore.action = async function() {
+      const result = env.operationalDriveController.apply(
+        "COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION",
+      );
+      return { homeostatic: true, satiatedTo: result };
+    };
+
+    // The first meta cycle wraps the task action without executing it.
+    assert.equal(env.cognition.metaReasoning(), "EXPLORE_AUTONOMIC");
+    assert.equal(env.capture.cognitivePolicy.schedulerTrace.hookAvailability.taskActionWrapper, true);
+
+    // Reproduce a live saturated emotional state immediately before the action.
+    env.emotions.forceSaturatedAffect = true;
+    env.emotions.curiosity = 0.1;
+    env.emotions.boredom = 1.0;
+    env.operationalDriveController.syncAffectiveSnapshot({ curiosity: 0.1, boredom: 1.0 });
+    assert.equal(env.agent.boredom, 1.0);
+
+    const taskResult = await explore.action();
+    assert.deepEqual(taskResult, { homeostatic: true, satiatedTo: 0.6 });
+    assert.equal(env.agent.boredom, 0.6);
+
+    // The next real scheduling path updates the model and synchronizes its
+    // saturated snapshot back into the operational scheduler values.
+    assert.equal(env.cognition.metaReasoning(), "EXPLORE_AUTONOMIC");
+    assert.equal(env.agent.boredom, 1.0);
+
+    const trace = env.capture.cognitivePolicy.schedulerTrace;
+    assert.equal(trace.instrumentationErrors.length, 0);
+    assert.equal(Object.values(trace.droppedEvents).reduce((sum, value) => sum + value, 0), 0);
+    assert.equal(trace.taskActionRuns.length, 1);
+    assert.equal(trace.taskActionRuns[0].taskType, "EXPLORE_AUTONOMIC");
+    assert.equal(trace.taskActionRuns[0].outcome.homeostatic, true);
+    assert.equal(trace.taskActionRuns[0].driveTransitionCount, 1);
+
+    const pulse = trace.driveTransitions.find(event =>
+      event.reason === "COGNITIONMANAGER_EXPLORE_AUTONOMIC_BOREDOM_SATIATION"
+    );
+    assert.ok(pulse);
+    assert.equal(pulse.taskContext.phase, "ACTIVE_TASK_ACTION");
+    assert.equal(pulse.taskContext.taskType, "EXPLORE_AUTONOMIC");
+    assert.equal(pulse.operationalBefore.boredom, 1);
+    assert.equal(pulse.operationalAfter.boredom, 0.6);
+
+    const nextSync = trace.driveTransitions.filter(event =>
+      event.kind === "AFFECTIVE_SNAPSHOT_SYNC" &&
+      event.taskContext?.phase === "LAST_COMPLETED_TASK_ACTION"
+    ).at(-1);
+    assert.ok(nextSync);
+    assert.equal(nextSync.taskContext.taskType, "EXPLORE_AUTONOMIC");
+    assert.equal(nextSync.operationalBefore.boredom, 0.6);
+    assert.equal(nextSync.requestedSnapshot.boredom, 1);
+    assert.equal(nextSync.operationalAfter.boredom, 1);
   } finally { env.restore(); }
 });
