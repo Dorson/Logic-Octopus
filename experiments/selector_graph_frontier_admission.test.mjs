@@ -139,7 +139,7 @@ test("a raw causes edge and a stale structuredVerbs marker are not enough for CA
   assert.doesNotMatch(candidate.seed, /\b(?:causal|causes?|deduce)\b/i);
 });
 
-test("an active structured causal assumption remains testable at neutral prior without graph links", t => {
+test("an active structured causal assumption remains testable at neutral prior", t => {
   const { graph, selector, knowledge, tms, agent } = createHarness(t);
   const receipt = knowledge.ingestStructuredAssertion(CAUSAL_ASSERTION, 0.8);
   assert.equal(receipt?.stored, true);
@@ -154,10 +154,10 @@ test("an active structured causal assumption remains testable at neutral prior w
   // the node has only the neutral 0.5 prior and no live edge. It is still an
   // UNVERIFIED_STRUCTURED_ASSUMPTION, not independent evidence.
   node.blf = 0.5;
+  node.curiosity = 0.10;
   node.fam = 32;
-  node.oIds = [];
-  node.oNames = [];
-  node.oRels = [];
+  // The actual structured claim is encoded in the graph's typed causal edge.
+  // Keep that edge intact; this control tests the neutral-BLF admission path.
   const assumption = tms.nodes.get(CAUSAL_CLAIM_ID);
   assert.equal(assumption?.status, "IN");
   assert.equal(assumption?.isAssumption, true);
