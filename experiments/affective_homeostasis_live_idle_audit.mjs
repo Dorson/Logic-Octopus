@@ -18,6 +18,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { installLiveCognitiveSelectorObserver } from "./live_cognitive_selector_observer.mjs";
 import { summarizeAffectiveIdleSelectorLineage } from "./affective_idle_selector_lineage.mjs";
+import { installAgentCoherenceWriteObserver } from "./agent_coherence_write_observer.mjs";
 
 const TARGET_URL = (process.env.PAGES_URL || "https://dorson.github.io/Logic-Octopus/").replace(/\/?$/, "/");
 const AUDIT_MS = Math.max(10_000, Math.min(300_000, Number(process.env.COGNITIVE_FEED_AUDIT_MS || 60_000)));
@@ -26,6 +27,7 @@ const HEAD_SHA = process.env.COGNITIVE_SOURCE_SHA || process.env.GITHUB_SHA || n
 const WORKFLOW_SHA = process.env.GITHUB_SHA || null;
 const EVENT_LIMIT = 20_000;
 const REQUIRE_HOMEOSTASIS = process.env.COGNITIVE_FEED_REQUIRE_HOMEOSTASIS !== "false";
+const TRACE_COHERENCE_WRITES = process.env.COHERENCE_WRITE_TRACE === "true";
 
 function safeString(value) {
   return String(value ?? "").replace(/\u0000/g, "").slice(0, 2_000);
@@ -540,6 +542,9 @@ try {
     installLiveCognitiveSelectorObserver,
     { maxEvents: 500, maxCandidatesPerBatch: 256, maxRankedCandidates: 64, maxSeedChars: 180 },
   );
+  const coherenceWriteObserverInstall = TRACE_COHERENCE_WRITES
+    ? await page.evaluate(installAgentCoherenceWriteObserver, { maxRecords: 10000 })
+    : null;
 
   const sampleCount = Math.max(2, Math.ceil(AUDIT_MS / 5_000));
   const stepMs = Math.floor(AUDIT_MS / sampleCount);
@@ -830,6 +835,7 @@ try {
         newNodeSamples: newGraphNodes.slice(0, 150),
       },
       scalarSeries: audit.samples,
+      coherenceWriteAudit: window.__agentCoherenceWriteAudit || null,
       auditElapsedMs: Math.round(performance.now() - audit.startedAt),
     };
   });
@@ -907,6 +913,10 @@ try {
       liveFeed.channelOverflow?.AUTONOMOUS_QA_SKIPPED === 0 &&
       liveFeed.channelOverflow?.AUTONOMOUS_QA_ASSESSED === 0 &&
       liveFeed.channelOverflow?.SYS_LOG === 0,
+    coherenceWriteObserverInstalled:
+      !TRACE_COHERENCE_WRITES || coherenceWriteObserverInstall?.installed === true,
+    coherenceWriteObserverNoOverflow:
+      !TRACE_COHERENCE_WRITES || liveFeed.coherenceWriteAudit?.overflow === 0,
     adjacencyAccessorsAvailable: liveFeed.scalarSeries.length > 0 &&
       liveFeed.scalarSeries.every((sample) =>
         sample.adjacencyDiagnostics?.hasMatrix === true &&
@@ -966,7 +976,8 @@ try {
       rationale: "In-flight chains may complete during restorative quiescence, where stepCycle intentionally returns without incrementing unless a trusted wake occurs.",
     },
     gates,
-    observationMode: "read-only-multichannel",
+    observationMode: TRACE_COHERENCE_WRITES ? "pass-through-coherence-write-instrumentation" : "read-only-multichannel",
+    coherenceWriteObserverInstall,
     liveFeed,
     deltas: {
       entropy: lastSample.entropy === undefined || firstSample.entropy === undefined ? null : Number((lastSample.entropy - firstSample.entropy).toFixed(4)),
@@ -1007,6 +1018,8 @@ try {
     qaAssessmentCount: liveFeed.qaAssessmentCount,
     qaSkippedSummaryCount: liveFeed.qaSkippedSummaryCount,
     qaCandidateDispositionCount: liveFeed.qaCandidateDispositionCount,
+    coherenceWriteCount: liveFeed.coherenceWriteAudit?.records?.length ?? 0,
+    coherenceWriteOverflow: liveFeed.coherenceWriteAudit?.overflow ?? 0,
     toolCounts: liveFeed.toolCounts,
     gates,
   }, null, 2));
