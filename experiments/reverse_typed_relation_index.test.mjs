@@ -285,6 +285,9 @@ test("indexed candidates preserve actual KnowledgeManager answer output against 
       graph: { nodes },
       qaEngine: { decomposeQuestion: () => questionSpec },
     };
+    // This branch is the real KnowledgeManager full-scan oracle, deliberately
+    // bypassing the production cache so it cannot compare the index with itself.
+    manager._getReverseSubjectCandidateIds = () => null;
     return manager.answerQuestionFromMemory("Who measures airflow?");
   };
 
@@ -305,6 +308,7 @@ test("indexed candidates preserve actual KnowledgeManager answer output against 
     graph: { nodes: graph.nodes },
     qaEngine: { decomposeQuestion: () => conflictSpec },
   };
+  fullManager._getReverseSubjectCandidateIds = () => null;
   const freshIndex = buildReverseTypedRelationIndex(graph);
   const conflictCandidates = getReverseSubjectCandidateIds(
     freshIndex,
@@ -321,6 +325,7 @@ test("indexed candidates preserve actual KnowledgeManager answer output against 
     },
     qaEngine: { decomposeQuestion: () => conflictSpec },
   };
+  indexedManager._getReverseSubjectCandidateIds = () => null;
   assert.deepEqual(
     indexedManager.answerQuestionFromMemory("Who measures humidity?"),
     fullManager.answerQuestionFromMemory("Who measures humidity?"),
