@@ -1,0 +1,127 @@
+name: Issue 105 coherence writer attribution (diagnostic only)
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "experiments/affective_homeostasis_live_idle_audit.mjs"
+      - "experiments/agent_coherence_write_observer.mjs"
+      - "experiments/goal_completion_decision_observer.mjs"
+      - "experiments/compare_coherence_write_profiles.mjs"
+      - ".github/workflows/issue105-coherence-write-attribution.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: issue105-coherence-writer-attribution
+  cancel-in-progress: true
+
+jobs:
+  two-fresh-current-main-profiles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RUNTIME_SHA: "3da4785a65ff3b74f0a1c79d994bc9c0e22d9475"
+    steps:
+      - name: Checkout diagnostic harness
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify the production runtime is byte-for-byte unchanged from pinned main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git cat-file -e "$RUNTIME_SHA^{commit}"
+          git diff --exit-code "$RUNTIME_SHA" HEAD -- src package.json package-lock.json index.html vite.config.js
+          echo "Runtime source and dependency manifest match pinned main: $RUNTIME_SHA"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked repository dependencies
+        timeout-minutes: 8
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint and build the unchanged production runtime
+        timeout-minutes: 12
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Check diagnostic observer syntax
+        run: |
+          node --check experiments/agent_coherence_write_observer.mjs
+          node --check experiments/goal_completion_decision_observer.mjs
+          node --check experiments/compare_coherence_write_profiles.mjs
+
+      - name: Install isolated Playwright Chromium
+        timeout-minutes: 10
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.65.1
+          npx playwright install --with-deps chromium
+
+      # Homeostasis/restorative-yield behavior is validated by the companion
+      # production-browser job; this focused two-minute audit isolates completion
+      # branch attribution and must not fail because restorative quiescence is not
+      # expected to occur within its shorter observation window.
+      - name: Run two fresh, matched two-minute idle profiles with coherence and goal-completion tracing
+        timeout-minutes: 50
+        env:
+          PAGES_URL: http://127.0.0.1:4173/
+          COGNITIVE_SOURCE_SHA: ${{ env.RUNTIME_SHA }}
+          COGNITIVE_FEED_AUDIT_MS: "120000"
+          GOAL_COMPLETION_TRACE: "true"
+          COGNITIVE_FEED_REQUIRE_HOMEOSTASIS: "false"
+          COHERENCE_WRITE_TRACE: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          SERVER_LOG=/tmp/logic-octopus-coherence-preview.log
+          setsid bash -c 'exec npm run preview -- --host 127.0.0.1 --port 4173 --strictPort' > "$SERVER_LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill -- "-$SERVER_PID" 2>/dev/null || kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent "$PAGES_URL" > /dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat "$SERVER_LOG"
+            echo "Production preview did not become ready."
+            exit 1
+          fi
+
+          export COGNITIVE_FEED_AUDIT_OUT=artifacts/issue105-coherence/profile-1.json
+          node experiments/affective_homeostasis_live_idle_audit.mjs
+
+          export COGNITIVE_FEED_AUDIT_OUT=artifacts/issue105-coherence/profile-2.json
+          node experiments/affective_homeostasis_live_idle_audit.mjs
+
+          node experiments/compare_coherence_write_profiles.mjs \
+            artifacts/issue105-coherence/profile-1.json \
+            artifacts/issue105-coherence/profile-2.json \
+            artifacts/issue105-coherence/comparison.json
+
+      - name: Upload raw profiles and writer attribution
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: issue105-coherence-write-attribution-${{ github.sha }}
+          path: |
+            artifacts/issue105-coherence/*.json
+            /tmp/logic-octopus-coherence-preview.log
+          if-no-files-found: warn
+          retention-days: 30
