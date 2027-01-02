@@ -357,14 +357,21 @@ export class AutonomousThoughtSelector {
       const wordCount = seedText.split(/\s+/).length;
       const complexityCost = Math.min(0.8, wordCount > 12 ? 0.35 : 0.15);
 
-      // 8. Evidence-aware exploration bonus.
-      // Unverified attempts must not shrink exploration confidence: only authenticated
-      // outcomes count as observations for either the global or per-type UCB terms.
-      // The +10 prior preserves the existing initial exploration scale for a new agent.
-      const totalValidatedInquiries = Math.max(0, Number(this.validatedEvidenceCount) || 0);
-      const explorationPopulation = Math.max(10, totalValidatedInquiries + 10);
+      // 8. Exposure-aware exploration bonus, separate from epistemic evidence yield.
+      // Every completed attempt consumes exploration exposure, including unverified work.
+      // That exposure only tempers repeated sampling; it does not count as evidence,
+      // lower the verified-yield estimate, or award wisdom.
+      // The +10 prior preserves the initial exploration scale for a new entity/type.
+      const totalAttemptedInquiries = Array.from(this.yieldByType.values()).reduce(
+        (total, stat) => total + (Number.isFinite(stat?.total) ? Math.max(0, stat.total) : 0),
+        0
+      );
+      const attemptedSamplesForType = Number.isFinite(yieldStat.total)
+        ? Math.max(0, yieldStat.total)
+        : 0;
+      const explorationPopulation = Math.max(10, totalAttemptedInquiries + 10);
       const explorationBonus = 0.8 * Math.sqrt(
-        Math.log(explorationPopulation) / Math.max(1, validationSampleCount)
+        Math.log(explorationPopulation) / Math.max(1, attemptedSamplesForType)
       );
       const epistemicInfoGain = Math.max(0.01, expectedEvidenceGain * (epistemicUncertainty || 1.0));
 
