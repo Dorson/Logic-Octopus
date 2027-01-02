@@ -1,0 +1,107 @@
+name: Cuckoo membership provenance exact-base comparison
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+    paths:
+      - "src/intel/BitwiseEpistemicCuckoo.js"
+      - "src/engine/ConsistencyEngine.js"
+      - "src/engine/AssumptionVerificationEngine.js"
+      - "src/tools/LogicTools.js"
+      - "experiments/cuckoo_membership_provenance_characterization.test.mjs"
+      - "experiments/cuckoo_membership_provenance_ab.mjs"
+      - ".github/workflows/cuckoo-membership-provenance-ab.yml"
+  workflow_dispatch:
+    inputs:
+      baseline_sha:
+        description: Exact baseline commit SHA
+        required: true
+        type: string
+      candidate_sha:
+        description: Exact candidate commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cuckoo-provenance-ab-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+  cancel-in-progress: false
+
+jobs:
+  exact-cuckoo-provenance-comparison:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+    steps:
+      - name: Validate exact distinct source commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASELINE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "baseline SHA must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "candidate SHA must be a full 40-character lowercase commit SHA"; exit 1; }
+          [[ "$BASELINE_SHA" != "$CANDIDATE_SHA" ]] || { echo "baseline and candidate SHAs must differ"; exit 1; }
+
+      - name: Checkout exact baseline
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+          path: baseline
+
+      - name: Checkout exact candidate
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+          path: candidate
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install exact baseline dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix baseline --no-audit --no-fund
+
+      - name: Install exact candidate dependencies
+        timeout-minutes: 5
+        run: npm ci --prefix candidate --no-audit --no-fund
+
+      - name: Require identical dependency lockfiles
+        id: dependency-locks
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASELINE_LOCK="$(sha256sum baseline/package-lock.json | cut -d' ' -f1)"
+          CANDIDATE_LOCK="$(sha256sum candidate/package-lock.json | cut -d' ' -f1)"
+          echo "baseline=$BASELINE_LOCK" >> "$GITHUB_OUTPUT"
+          echo "candidate=$CANDIDATE_LOCK" >> "$GITHUB_OUTPUT"
+          [[ "$BASELINE_LOCK" == "$CANDIDATE_LOCK" ]] || {
+            echo "Baseline and candidate dependency lockfiles differ; comparison is invalid."
+            exit 1
+          }
+
+      - name: Compare exact baseline and candidate trust-boundary outputs
+        timeout-minutes: 3
+        env:
+          BASELINE_DIR: baseline
+          CANDIDATE_DIR: candidate
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          BASELINE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          CANDIDATE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
+          CUCKOO_AB_OUT: artifacts/cuckoo-provenance-ab/report.json
+        run: node candidate/experiments/cuckoo_membership_provenance_ab.mjs
+
+      - name: Upload exact-base comparison report
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: cuckoo-membership-provenance-exact-base-comparison
+          path: artifacts/cuckoo-provenance-ab/report.json
+          if-no-files-found: warn
+          retention-days: 30

@@ -718,11 +718,8 @@ export class AssumptionVerificationEngine {
         redFlags.push(`Epistemic Conflict: Assumption asserts a recognized false belief for self perspective`);
       }
     }
-    if (BitIntel?.epistemicCuckoo) {
-      if (BitIntel.epistemicCuckoo.verifyFact(assumptionText.toLowerCase(), "AXIOMATIC")) {
-        subsystemScores.epistemicCoherence = Math.max(subsystemScores.epistemicCoherence, 1.0);
-      }
-    }
+    // Approximate Cuckoo membership is not independent evidence and cannot
+    // raise an assumption's epistemic-coherence score.
 
     // 4. Temporal Qualitative Constraint Network (Allen's QCN) Coherence Check
     const temporalEngine = this.agent?.temporalEngine;

@@ -306,7 +306,7 @@ export class KnowledgeSynthesizerClass {
     if (this.agent?.graph?.nodes?.has(clusterHash)) return null;
 
     const cuckoo = (BitIntel && BitIntel.epistemicCuckoo) || null;
-    if (cuckoo && cuckoo.contains(clusterHash)) return null;
+    if (cuckoo && cuckoo.hasMembership(clusterHash)) return null;
 
     // 1. Compute Centroid SDR via Fractal Fold & Galois Intent
     const nodeSdrs = clusterArr.map((n) => n?.sdr).filter(Boolean);
@@ -359,11 +359,12 @@ export class KnowledgeSynthesizerClass {
     this.synthesizedCount++;
     if (this.metaNodeIds) this.metaNodeIds.add(clusterHash);
 
-    // Register fact in Stratified Epistemic Cuckoo Filter
+    // Store provisional membership hints only. MDL compression is an internal
+    // structure criterion, not independent evidence about the external world.
     if (cuckoo) {
-      cuckoo.registerFact(metaName, "EMPIRICAL");
-      cuckoo.registerFact(clusterHash, "EMPIRICAL");
-      if (metaNode.sdr) cuckoo.registerFact(metaNode.sdr, "EMPIRICAL");
+      cuckoo.registerMembership(metaName);
+      cuckoo.registerMembership(clusterHash);
+      if (metaNode.sdr) cuckoo.registerMembership(metaNode.sdr);
     }
 
     // 5. Establish Bidirectional Typed Hyper-Edges

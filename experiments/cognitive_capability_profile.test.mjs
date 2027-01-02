@@ -692,8 +692,8 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(profile, /maxGoalCountAtSelection/);
   assert.match(profile, /currentGoalSelectionCount/);
   assert.match(profile, /expectedObserverHarnessSha/);
+  assert.ok(profileWorkflow.includes("ref: ${{ github.event.pull_request.head.sha || inputs.observer_harness_sha }}"));
   assert.match(profileWorkflow, /observer_harness_sha:/);
-  assert.match(profileWorkflow, /ref: \$\{\{ inputs\.observer_harness_sha \}\}/);
   assert.match(profileWorkflow, /Checkout exact cognitive observer harness/);
   assert.match(profileWorkflow, /observer-harness\/experiments\/\$FILE/);
   assert.match(profileWorkflow, /candidate\/experiments\/\$FILE/);
@@ -730,16 +730,20 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
 });
 
 
-test("manual capability workflow runs six exact five-minute paired trials with balanced preview ports and no ordinary PR trigger", async () => {
+test("capability workflow runs six exact five-minute paired trials for manual dispatch and focused Cuckoo PRs", async () => {
   const workflow = await readFile(
     new URL("../.github/workflows/cognitive-capability-profile.yml", import.meta.url),
     "utf8",
   );
   assert.match(workflow, /^name: Repeated cognitive capability profile A\/A and A\/B/m);
+  assert.match(workflow, /^  pull_request:/m);
+  assert.match(workflow, /types: \[opened\]/);
+  assert.match(workflow, /branches: \[main\]/);
+  assert.ok(workflow.includes('- "src/intel/BitwiseEpistemicCuckoo.js"'));
   assert.match(workflow, /^  workflow_dispatch:/m);
-  assert.doesNotMatch(workflow, /^  (?:push|pull_request):/m);
-  assert.match(workflow, /ref: \$\{\{ inputs\.baseline_sha \}\}/);
-  assert.match(workflow, /ref: \$\{\{ inputs\.candidate_sha \}\}/);
+  assert.doesNotMatch(workflow, /^  push:/m);
+  assert.ok(workflow.includes("ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}"));
+  assert.ok(workflow.includes("ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}"));
   assert.match(workflow, /BASELINE_LOCK.*CANDIDATE_LOCK/);
   assert.equal((workflow.match(/COGNITIVE_OUTPUT_AUDIT_MS: "300000"/g) || []).length, 12);
   assert.equal((workflow.match(/run: node experiments\/live_cognitive_output_test\.mjs/g) || []).length, 12);
