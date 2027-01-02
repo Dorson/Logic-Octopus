@@ -74,6 +74,11 @@ async function main() {
 
   const baseline = await loadRuntime(baselineRoot);
   const candidate = await loadRuntime(candidateRoot);
+  // The target methods only need the epistemicCuckoo slot. Avoid constructing
+  // the full application MemoryOrchestrator (and its unrelated subsystems) in
+  // this isolated deterministic comparison.
+  globalThis[Symbol.for("logic_octopus.bitintel_singleton")] = {};
+
   const statement = "synthetic claim that the system has no independent evidence for";
   const arbitraryClaim = "arbitrary caller supplied axiom";
 
@@ -218,6 +223,7 @@ async function main() {
     candidateAssumptionCoherence: candidateAssumption.subsystemScores.epistemicCoherence,
   }, null, 2));
   assert.equal(report.status, "PASS_TARGETED_TRUST_BOUNDARY_CORRECTION", failedChecks.join(", "));
+  process.exit(0);
 }
 
 main().catch(error => {
