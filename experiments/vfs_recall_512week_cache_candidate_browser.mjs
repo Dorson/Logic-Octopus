@@ -210,10 +210,19 @@ try {
     const originalEncode = HierarchicalBinder.encodeSentenceSDR;
     let readCount = 0;
     let encodeCount = 0;
+    let archiveReadPathCounts = new Map();
     let selectedPaths = weeklyPaths.slice(-corpusSizes[0]);
+    const isWeeklyArchivePath = filePath =>
+      typeof filePath === "string" && filePath.startsWith("/memory/week_2099-W");
 
     VFS.read = async function (filePath) {
       readCount++;
+      if (isWeeklyArchivePath(filePath)) {
+        archiveReadPathCounts.set(
+          filePath,
+          (archiveReadPathCounts.get(filePath) || 0) + 1,
+        );
+      }
       return originalRead.call(this, filePath);
     };
     VFS.list = function (prefix) {
@@ -231,21 +240,28 @@ try {
       const report = typeof encoded === "string" ? JSON.parse(encoded) : encoded;
       return report.historicalRecallCache;
     };
-    const callRecall = async (isColdCall = false) => {
+    const callRecall = async () => {
       readCount = 0;
       encodeCount = 0;
+      archiveReadPathCounts = new Map();
       const start = performance.now();
       const result = await recallTool.fn(query);
       const durationMs = performance.now() - start;
       const reads = readCount;
       const encodes = encodeCount;
+      const archivePathCounts = Object.fromEntries(
+        [...archiveReadPathCounts.entries()].sort(([a], [b]) => a.localeCompare(b)),
+      );
+      const archiveReads = Object.values(archivePathCounts).reduce((sum, count) => sum + count, 0);
       if (typeof result !== "string" || !result.includes("Contextual Memory Recall")) {
         throw new Error("The registered production recall tool returned no contextual recall result");
       }
       return {
         durationMs,
         reads,
-        archiveReads: Math.max(0, reads - (isColdCall ? 2 : 0)),
+        nonArchiveReads: reads - archiveReads,
+        archiveReads,
+        archiveReadPathCounts: archivePathCounts,
         encodeCalls: encodes,
         archiveChunkEncodes: Math.max(0, encodes - 1),
         resultLength: result.length,
@@ -266,7 +282,7 @@ try {
         for (const filePath of ["/memory/long_term.txt", "/memory/scratchpad.txt", ...weeklyPaths]) {
           bus.emit("VFS_FILE_WRITTEN", { path: filePath });
         }
-        const cold = await callRecall(true);
+        const cold = await callRecall();
         const cacheAfterCold = readStats();
         const warm = [];
         for (let repeat = 0; repeat < warmRepeats; repeat += 1) {
@@ -279,6 +295,7 @@ try {
         const expectedWarmArchiveEncodes = expectedUncachedFiles * 64;
         cohorts.push({
           weeklyArchiveFileCount: count,
+          selectedWeeklyPaths: selectedPaths.slice(),
           logicalChunkCount: count * 64,
           cold,
           cacheAfterCold,
@@ -319,7 +336,18 @@ try {
   // Verify instrumentation and cache pressure empirically, not by source-only
   // assumptions: at 520 weekly files the 32,768-chunk cap is exceeded; larger
   // corpora should continue rereading and re-encoding uncached files on warm recall.
+  // Preserve the measured cohorts before assertions so a failing artifact
+  // contains per-path evidence instead of only a summary counter mismatch.
+  output = { ...output, measured, heapMeasurement };
+
   for (const cohort of measured.cohorts) {
+    const expectedColdPaths = [...cohort.selectedWeeklyPaths].sort();
+    const actualColdPaths = Object.keys(cohort.cold.archiveReadPathCounts).sort();
+    assert.deepEqual(actualColdPaths, expectedColdPaths,
+      "cold recall should read exactly the selected weekly archive paths");
+    for (const [filePath, count] of Object.entries(cohort.cold.archiveReadPathCounts)) {
+      assert.equal(count, 1, "cold recall should read each selected weekly source once: " + filePath);
+    }
     assert.equal(cohort.cold.archiveReads, cohort.weeklyArchiveFileCount,
       "cold recall should read each selected weekly source once");
     assert.equal(cohort.cold.archiveChunkEncodes, cohort.logicalChunkCount,
@@ -329,12 +357,19 @@ try {
     if (cohort.weeklyArchiveFileCount <= 64) {
       for (const warm of cohort.warm) {
         assert.equal(warm.archiveReads, 0, "a corpus within the chunk budget should be fully warm");
+        assert.equal(Object.keys(warm.archiveReadPathCounts).length, 0,
+          "a warm corpus within the chunk budget should perform no weekly archive reads");
         assert.equal(warm.archiveChunkEncodes, 0, "a corpus within the chunk budget should not re-encode chunks");
       }
     } else {
       for (const warm of cohort.warm) {
         assert.equal(warm.archiveReads, cohort.expectedUncachedFiles,
           "warm recall should expose the uncached weekly file count");
+        assert.equal(Object.keys(warm.archiveReadPathCounts).length, cohort.expectedUncachedFiles,
+          "warm recall should read only uncached weekly archive paths");
+        for (const [filePath, count] of Object.entries(warm.archiveReadPathCounts)) {
+          assert.equal(count, 1, "warm recall should read each uncached weekly source once: " + filePath);
+        }
         assert.equal(warm.archiveChunkEncodes, cohort.expectedWarmArchiveEncodes,
           "warm recall should expose repeated chunk encoding outside the cache");
       }
