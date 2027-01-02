@@ -4,7 +4,9 @@ import { readFile } from "node:fs/promises";
 
 import { BitwiseEpistemicCuckoo } from "../src/intel/BitwiseEpistemicCuckoo.js";
 import { registerLogicTools } from "../src/tools/LogicTools.js";
-import { SemanticCuckooFilter } from "../src/core/structs.js";
+import { ConsistencyEngine } from "../src/engine/ConsistencyEngine.js";
+import { AssumptionVerificationEngine } from "../src/engine/AssumptionVerificationEngine.js";
+import { SemanticCuckooFilter, SDR } from "../src/core/structs.js";
 
 const sourcePaths = {
   structs: "../src/core/structs.js",
@@ -134,7 +136,51 @@ test("automatic graph and MDL meta-concept paths store membership hints only", (
   assert.doesNotMatch(sources.synthesis, /registerFact\(/);
 });
 
-test("Cuckoo membership is not used to promote entrenchment or assumption coherence", () => {
+test("Cuckoo membership alone cannot promote belief entrenchment or assumption coherence", () => {
+  const statement = "synthetic proposition without independent evidence";
+  const cuckoo = new BitwiseEpistemicCuckoo(128);
+  assert.equal(cuckoo.registerMembership(statement), true);
+  assert.equal(cuckoo.hasMembership(statement, "PROVISIONAL"), true);
+
+  const makeAgent = (epistemicCuckoo = null) => ({
+    epistemicCuckoo,
+    ctxSDR: null,
+    graph: { nodes: new Map(), activeNodeSet: new Set() },
+    memory: null,
+    reasoning: null,
+  });
+  const baselineAgent = makeAgent();
+  const membershipAgent = makeAgent(cuckoo);
+
+  const baselineEntrenchment = new ConsistencyEngine({
+    agent: baselineAgent,
+    logicEngine: null,
+  }).evaluateEpistemicEntrenchment(statement);
+  const membershipEntrenchment = new ConsistencyEngine({
+    agent: membershipAgent,
+    logicEngine: null,
+  }).evaluateEpistemicEntrenchment(statement);
+  assert.equal(membershipEntrenchment, baselineEntrenchment);
+
+  const assumptionSDR = SDR.simHash(statement);
+  const baselineAssessment = new AssumptionVerificationEngine(
+    baselineAgent,
+  ).crossVerifyAssumptionWithSelfReasoning(statement, assumptionSDR);
+  const membershipAssessment = new AssumptionVerificationEngine(
+    membershipAgent,
+  ).crossVerifyAssumptionWithSelfReasoning(statement, assumptionSDR);
+  assert.deepEqual(
+    membershipAssessment.subsystemScores,
+    baselineAssessment.subsystemScores,
+  );
+  assert.equal(
+    membershipAssessment.epistemicTrustScore,
+    baselineAssessment.epistemicTrustScore,
+  );
+  assert.equal(membershipAssessment.independentEvidenceValidated, false);
+  assert.equal(membershipAssessment.claimTruthStatus, "UNVERIFIED");
+
+  // Keep a structural guard as a supplement to the runtime behavior checks.
   assert.doesNotMatch(sources.consistency, /epistemicCuckoo\.verifyFact/);
   assert.doesNotMatch(sources.consistency, /epistemicCuckoo\.hasMembership/);
   assert.doesNotMatch(sources.assumption, /epistemicCuckoo\.verifyFact/);
