@@ -2,6 +2,7 @@ name: Repeated cognitive capability profile A/A and A/B
 
 on:
   pull_request:
+    types: [opened]
     branches: [main]
     paths:
       - "src/intel/BitwiseEpistemicCuckoo.js"
