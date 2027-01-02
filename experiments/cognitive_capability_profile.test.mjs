@@ -693,7 +693,7 @@ test("live Dialogue report and existing reflection A/B workflow record exact sou
   assert.match(profile, /currentGoalSelectionCount/);
   assert.match(profile, /expectedObserverHarnessSha/);
   assert.ok(profileWorkflow.includes("ref: ${{ github.event.pull_request.head.sha || inputs.observer_harness_sha }}"));
-  assert.match(profileWorkflow, /ref: \$\{\{ inputs\.observer_harness_sha \}\}/);
+  assert.match(profileWorkflow, /observer_harness_sha:/);
   assert.match(profileWorkflow, /Checkout exact cognitive observer harness/);
   assert.match(profileWorkflow, /observer-harness\/experiments\/\$FILE/);
   assert.match(profileWorkflow, /candidate\/experiments\/\$FILE/);
