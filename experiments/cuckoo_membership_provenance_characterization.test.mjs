@@ -141,6 +141,27 @@ test("Cuckoo membership is not used to promote entrenchment or assumption cohere
   assert.doesNotMatch(sources.assumption, /epistemicCuckoo\.hasMembership/);
 });
 
+test("the full configured bucket budget is assigned to the writable provisional index", () => {
+  const cuckoo = new BitwiseEpistemicCuckoo(128);
+  assert.equal(cuckoo.filters.PROVISIONAL.capacity, 128);
+  assert.equal(cuckoo.filters.AXIOMATIC.capacity, 1);
+  assert.equal(cuckoo.filters.EMPIRICAL.capacity, 1);
+  assert.equal(cuckoo.filters.AXIOMATIC.count, 0);
+  assert.equal(cuckoo.filters.EMPIRICAL.count, 0);
+});
+
+test("repeated autonomous registration is idempotent and does not consume extra buckets", () => {
+  const cuckoo = new BitwiseEpistemicCuckoo(128);
+  const repeatedNodeLabel = "frequently pondered graph node";
+
+  assert.equal(cuckoo.registerMembership(repeatedNodeLabel), true);
+  const countAfterFirstInsert = cuckoo.filters.PROVISIONAL.count;
+  assert.equal(cuckoo.registerMembership(repeatedNodeLabel), false);
+  assert.equal(cuckoo.registerMembership(repeatedNodeLabel), false);
+  assert.equal(cuckoo.filters.PROVISIONAL.count, countAfterFirstInsert);
+  assert.equal(cuckoo.membershipInsertions, 1);
+});
+
 test("membership lookup, eviction, provisional decay and clear remain functional", () => {
   const cuckoo = new BitwiseEpistemicCuckoo(128);
   const first = "first provisional membership";

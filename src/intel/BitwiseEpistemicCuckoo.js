@@ -14,10 +14,14 @@ import { bus } from "../bus.js";
 export class BitwiseEpistemicCuckoo {
   constructor(capacity = 4096) {
     this.capacity = capacity;
+    // No trusted admission path is enabled yet, so reserve tiny empty indexes
+    // for the closed tiers and dedicate the configured capacity budget to the
+    // only writable index. This keeps repeated internal registration from
+    // saturating a quarter-sized provisional partition prematurely.
     this.filters = {
-      AXIOMATIC: new SemanticCuckooFilter(Math.floor(capacity * 0.25), 4),
-      EMPIRICAL: new SemanticCuckooFilter(Math.floor(capacity * 0.5), 4),
-      PROVISIONAL: new SemanticCuckooFilter(Math.floor(capacity * 0.25), 4),
+      AXIOMATIC: new SemanticCuckooFilter(1, 4),
+      EMPIRICAL: new SemanticCuckooFilter(1, 4),
+      PROVISIONAL: new SemanticCuckooFilter(capacity, 4),
     };
     this.membershipInsertions = 0;
     this.sdrMembershipInsertions = 0;
@@ -40,7 +44,14 @@ export class BitwiseEpistemicCuckoo {
     const key = this._toKey(item);
     if (!key) return false;
 
-    const added = this.filters.PROVISIONAL.add(key);
+    const provisionalFilter = this.filters.PROVISIONAL;
+    // The filter is itself approximate; using its membership check here keeps
+    // repeated autonomous writes idempotent without introducing an unbounded
+    // exact-string side table. A fingerprint collision may suppress a hint,
+    // which is acceptable for this non-authoritative cache/index.
+    if (provisionalFilter.contains(key)) return false;
+
+    const added = provisionalFilter.add(key);
     if (added) {
       this.membershipInsertions++;
       if (item instanceof SDR) this.sdrMembershipInsertions++;
