@@ -12,14 +12,17 @@ function readReport(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
 }
 
-function sourceGroup(stack = "") {
-  const value = String(stack);
-  if (/GoalManager|completeGoal/.test(value)) return "GOAL_MANAGER";
-  if (/GlobalWorkspaceOrchestrator|updateWorkspace|globalWorkspace/.test(value)) return "GLOBAL_WORKSPACE";
-  if (/CognitionManager|metaReasoning|MEDITATE/.test(value)) return "COGNITION_MANAGER";
-  if (/SyntaxFlywheel/.test(value)) return "SYNTAX_FLYWHEEL";
-  if (/DreamingEngine|Syntax Reconstruction/.test(value)) return "DREAMING_ENGINE";
-  if (/PersistenceManager/.test(value)) return "PERSISTENCE";
+function sourceGroup(record = {}) {
+  const stack = String(record.sourceStack || "");
+  const recent = (record.recentEvents || []).map(event => String(event.msg || "")).join("\\n");
+  if (/GoalManager|completeGoal/.test(stack)) return "GOAL_MANAGER";
+  if (/S2\\.broadcast|GlobalWorkspaceOrchestrator/.test(stack)) return "GLOBAL_WORKSPACE_BROADCAST";
+  if (/qM\\._process/.test(stack) && /Elevated cognitive octet clique.*Octet Forest/i.test(recent)) return "AGENTCORE_OCTET_WEAVING";
+  if (/CognitionManager|metaReasoning|MEDITATE/.test(stack)) return "COGNITION_MANAGER";
+  if (/SyntaxFlywheel/.test(stack)) return "SYNTAX_FLYWHEEL";
+  if (/DreamingEngine|Syntax Reconstruction/.test(stack)) return "DREAMING_ENGINE";
+  if (/PersistenceManager/.test(stack)) return "PERSISTENCE";
+  if (/sleep|homeostasis/i.test(stack)) return "SLEEP_OR_HOMEOSTASIS";
   return "OTHER_OR_BUNDLED_CALLSITE";
 }
 
@@ -32,7 +35,7 @@ function summarize(file) {
   const byStack = new Map();
 
   for (const record of records) {
-    const group = sourceGroup(record.sourceStack);
+    const group = sourceGroup(record);
     const entry = bySource[group] || (bySource[group] = {
       writes: 0,
       increases: 0,
@@ -57,6 +60,29 @@ function summarize(file) {
     byStack.set(stackKey, prior);
   }
 
+  const completionTrace = live.goalCompletionAudit || {};
+  const completionRecords = Array.isArray(completionTrace.records) ? completionTrace.records : [];
+  const completionByTrigger = { progressThreshold: 0, emptyQueue: 0, both: 0, neitherOrOtherCaller: 0 };
+  const completionByTool = {};
+  const completionByGoal = {};
+  let completionsWithoutGoalSpec = 0;
+  let completionsWithoutProofReceipt = 0;
+  let completionsWithoutGate = 0;
+  for (const record of completionRecords) {
+    const threshold = record.progressThresholdMet === true;
+    const queueEmpty = record.emptyQueueCompletionBranch === true;
+    if (threshold && queueEmpty) completionByTrigger.both += 1;
+    else if (threshold) completionByTrigger.progressThreshold += 1;
+    else if (queueEmpty) completionByTrigger.emptyQueue += 1;
+    else completionByTrigger.neitherOrOtherCaller += 1;
+    const tool = record.actionContext?.tool || "UNKNOWN";
+    const goal = record.matchedGoal?.description || record.actionContext?.actionGoalDescription || "UNKNOWN";
+    completionByTool[tool] = (completionByTool[tool] || 0) + 1;
+    completionByGoal[goal] = (completionByGoal[goal] || 0) + 1;
+    if (record.proofContext?.registeredGoalSpecPresent !== true) completionsWithoutGoalSpec += 1;
+    if (record.proofContext?.proofReceiptPresent !== true) completionsWithoutProofReceipt += 1;
+    if (record.proofContext?.agentGatePresent !== true && record.proofContext?.managerGatePresent !== true) completionsWithoutGate += 1;
+  }
   const events = Array.isArray(live.allEvents) ? live.allEvents : [];
   const goalCompletions = events.filter((event) =>
     event.type === "GOAL" && /Goal Completed:/i.test(event.msg || "")
@@ -74,7 +100,7 @@ function summarize(file) {
 
   const validation = {
     productionRuntimeShaPinned: report.commitSha === process.env.RUNTIME_SHA,
-    expectedObservationDuration: report.auditDurationMs >= 300000,
+    expectedObservationDuration: report.auditDurationMs >= 120000,
     allAuditGatesPassed: Object.values(report.gates || {}).every(Boolean),
     browserAndNetworkClean:
       (report.pageErrors || []).length === 0 &&
@@ -84,6 +110,16 @@ function summarize(file) {
     coherenceObserverNoDroppedWrites: trace.overflow === 0,
     coherentValueTracePresent: records.length > 0,
     sysLogBufferNoOverflow: live.bufferOverflow === 0,
+    goalCompletionObserverInstalled: completionTrace.installed === true,
+    goalCompletionObserverNoOverflow: completionTrace.overflow === 0,
+    goalCompletionDecisionContextComplete: completionRecords.every(record =>
+      record.matchedGoal !== null &&
+      typeof record.hasTasks === "boolean" &&
+      typeof record.progressThresholdMet === "boolean" &&
+      typeof record.emptyQueueCompletionBranch === "boolean" &&
+      Boolean(record.actionContext?.tool) &&
+      Boolean(record.actionContext?.latestObservationEvent)
+    ),
   };
 
   return {
@@ -122,6 +158,18 @@ function summarize(file) {
       globalWorkspaceIgnitions,
       validatedEvidenceEvents,
     },
+    goalCompletionDecisions: {
+      installed: completionTrace.installed === true,
+      decisionCount: completionRecords.length,
+      droppedDecisions: completionTrace.overflow ?? null,
+      byTrigger: completionByTrigger,
+      byTool: completionByTool,
+      byGoalDescription: completionByGoal,
+      withoutGoalSpec: completionsWithoutGoalSpec,
+      withoutProofReceipt: completionsWithoutProofReceipt,
+      withoutCompletionGate: completionsWithoutGate,
+      examples: completionRecords.slice(0, 100),
+    },
     coherenceWrites: {
       installed: trace.installed === true,
       initialValue: trace.initialValue ?? null,
@@ -142,7 +190,7 @@ const two = summarize(profileTwoPath);
 const result = {
   status: one.passed && two.passed ? "PASS_TWO_FRESH_CURRENT_MAIN_PROFILES" : "FAIL_DIAGNOSTIC_VALIDATION",
   protocol: {
-    design: "Two independent fresh Chromium profiles; same pinned production runtime source; prompt-free five-minute idle observation; pass-through coherence setter instrumentation.",
+    design: "Two independent fresh Chromium profiles; same pinned production runtime source; prompt-free two-minute idle observation; pass-through coherence and goal-completion decision instrumentation.",
     productionRuntimeSha: process.env.RUNTIME_SHA || null,
     productionSourcesChanged: false,
     instrumentationChangesAssignedValues: false,
