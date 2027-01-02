@@ -27,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cuckoo-provenance-ab-\${{ github.event.pull_request.number || github.ref }}-\${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+  group: cuckoo-provenance-ab-${{ github.event.pull_request.number || github.ref }}-${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -35,8 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      BASELINE_SHA: \${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
-      CANDIDATE_SHA: \${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
     steps:
       - name: Validate exact distinct source commits
         shell: bash
@@ -49,13 +49,13 @@ jobs:
       - name: Checkout exact baseline
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
           path: baseline
 
       - name: Checkout exact candidate
         uses: actions/checkout@v7.0.1
         with:
-          ref: \${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
           path: candidate
 
       - name: Set up Node.js 22
@@ -90,10 +90,10 @@ jobs:
         env:
           BASELINE_DIR: baseline
           CANDIDATE_DIR: candidate
-          BASELINE_SHA: \${{ env.BASELINE_SHA }}
-          CANDIDATE_SHA: \${{ env.CANDIDATE_SHA }}
-          BASELINE_LOCK_SHA256: \${{ steps.dependency-locks.outputs.baseline }}
-          CANDIDATE_LOCK_SHA256: \${{ steps.dependency-locks.outputs.candidate }}
+          BASELINE_SHA: ${{ env.BASELINE_SHA }}
+          CANDIDATE_SHA: ${{ env.CANDIDATE_SHA }}
+          BASELINE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
+          CANDIDATE_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           CUCKOO_AB_OUT: artifacts/cuckoo-provenance-ab/report.json
         run: node candidate/experiments/cuckoo_membership_provenance_ab.mjs
 
