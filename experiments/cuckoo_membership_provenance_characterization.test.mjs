@@ -258,3 +258,31 @@ test("the approximate membership index retains its bounded 16-bit fingerprint im
   assert.match(sources.structs, /_fingerprint\(hash\)\s*\{\s*let fp = hash & 0xFFFF/);
   assert.match(sources.cuckoo, /Approximate Cuckoo membership index/);
 });
+
+test("exact-base Cuckoo comparison workflow pins both runtime revisions and lock parity", async () => {
+  const workflow = await readFile(
+    new URL("../.github/workflows/cuckoo-membership-provenance-ab.yml", import.meta.url),
+    "utf8",
+  );
+  const comparison = await readFile(
+    new URL("./cuckoo_membership_provenance_ab.mjs", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(workflow, /^  pull_request:/m);
+  assert.ok(workflow.includes("ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}"));
+  assert.ok(workflow.includes("ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}"));
+  assert.match(workflow, /npm ci --prefix baseline/);
+  assert.match(workflow, /npm ci --prefix candidate/);
+  assert.match(workflow, /Require identical dependency lockfiles/);
+  assert.match(workflow, /cancel-in-progress: false/);
+
+  assert.match(comparison, /baselineCallerCouldAssignAxiom/);
+  assert.match(comparison, /candidateRejectsCallerAssignedAxiom/);
+  assert.match(comparison, /baselineAxiomMembershipForcedMaximumEntrenchment/);
+  assert.match(comparison, /candidateLegacyMembershipDoesNotPromoteEntrenchment/);
+  assert.match(comparison, /baselineAxiomMembershipOverrodeFalseBeliefPenalty/);
+  assert.match(comparison, /candidatePreservesFalseBeliefPenalty/);
+  assert.match(comparison, /candidateToolExplicitlyLeavesClaimUnverified/);
+  assert.match(comparison, /identicalDependencyLocks/);
+});
