@@ -53,7 +53,7 @@ export class BitwiseEpistemicCuckoo {
 
     const added = provisionalFilter.add(key);
     if (added) {
-      this.membershipInsertions++;
+      this.membershipInsertions = provisionalFilter.count;
       if (item instanceof SDR) this.sdrMembershipInsertions++;
       bus.emit("SYS_LOG", {
         type: "CDN",
@@ -182,8 +182,11 @@ export class BitwiseEpistemicCuckoo {
   }
 
   decayProvisional() {
-    this.filters.PROVISIONAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
+    // Restore the same capacity partition used at construction: only the
+    // provisional tier is writable until trusted admission is implemented.
+    this.filters.PROVISIONAL = new SemanticCuckooFilter(this.capacity, 4);
     this.membershipInsertions = this.filters.AXIOMATIC.count + this.filters.EMPIRICAL.count;
+    this.sdrMembershipInsertions = 0;
     bus.emit("SYS_LOG", {
       type: "CDN",
       msg: "Cuckoo membership index: cleared provisional membership hints; trusted indexes unchanged.",
@@ -191,9 +194,9 @@ export class BitwiseEpistemicCuckoo {
   }
 
   clear() {
-    this.filters.AXIOMATIC = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
-    this.filters.EMPIRICAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.5), 4);
-    this.filters.PROVISIONAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
+    this.filters.AXIOMATIC = new SemanticCuckooFilter(1, 4);
+    this.filters.EMPIRICAL = new SemanticCuckooFilter(1, 4);
+    this.filters.PROVISIONAL = new SemanticCuckooFilter(this.capacity, 4);
     this.membershipInsertions = 0;
     this.sdrMembershipInsertions = 0;
   }

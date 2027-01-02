@@ -175,10 +175,16 @@ test("membership lookup, eviction, provisional decay and clear remain functional
   assert.equal(cuckoo.registerMembership(second), true);
   cuckoo.decayProvisional();
   assert.equal(cuckoo.hasMembership(second), false);
+  assert.equal(cuckoo.filters.PROVISIONAL.capacity, 128);
+  assert.equal(cuckoo.filters.AXIOMATIC.capacity, 1);
+  assert.equal(cuckoo.filters.EMPIRICAL.capacity, 1);
 
   assert.equal(cuckoo.registerMembership(first), true);
   cuckoo.clear();
   assert.equal(cuckoo.hasMembership(first), false);
+  assert.equal(cuckoo.filters.PROVISIONAL.capacity, 128);
+  assert.equal(cuckoo.filters.AXIOMATIC.capacity, 1);
+  assert.equal(cuckoo.filters.EMPIRICAL.capacity, 1);
 });
 
 test("the approximate membership index retains its bounded 16-bit fingerprint implementation", () => {
