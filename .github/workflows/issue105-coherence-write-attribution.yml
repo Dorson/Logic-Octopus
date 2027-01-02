@@ -1,6 +1,13 @@
 name: Issue 105 coherence writer attribution (diagnostic only)
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "experiments/affective_homeostasis_live_idle_audit.mjs"
+      - "experiments/agent_coherence_write_observer.mjs"
+      - "experiments/compare_coherence_write_profiles.mjs"
+      - ".github/workflows/issue105-coherence-write-attribution.yml"
   push:
     branches:
       - diagnostic/issue105-coherence-write-attribution-20270102
