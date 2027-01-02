@@ -6,6 +6,7 @@ import { BitwiseEpistemicCuckoo } from "../src/intel/BitwiseEpistemicCuckoo.js";
 import { registerLogicTools } from "../src/tools/LogicTools.js";
 import { ConsistencyEngine } from "../src/engine/ConsistencyEngine.js";
 import { AssumptionVerificationEngine } from "../src/engine/AssumptionVerificationEngine.js";
+import { BitIntel } from "../src/BitIntel.js";
 import { SemanticCuckooFilter, SDR } from "../src/core/structs.js";
 
 const sourcePaths = {
@@ -139,46 +140,64 @@ test("automatic graph and MDL meta-concept paths store membership hints only", (
 test("Cuckoo membership alone cannot promote belief entrenchment or assumption coherence", () => {
   const statement = "synthetic proposition without independent evidence";
   const cuckoo = new BitwiseEpistemicCuckoo(128);
-  assert.equal(cuckoo.registerMembership(statement), true);
-  assert.equal(cuckoo.hasMembership(statement, "PROVISIONAL"), true);
 
-  const makeAgent = (epistemicCuckoo = null) => ({
-    epistemicCuckoo,
+  // Simulate legacy trusted-tier entries that may exist in an old in-memory
+  // index. The public registration API no longer permits these writes.
+  assert.equal(cuckoo.filters.AXIOMATIC.add(statement), true);
+  assert.equal(cuckoo.filters.EMPIRICAL.add(statement), true);
+  assert.equal(cuckoo.hasMembership(statement, "AXIOMATIC"), true);
+  assert.equal(cuckoo.hasMembership(statement, "EMPIRICAL"), true);
+
+  const agent = {
     ctxSDR: null,
     graph: { nodes: new Map(), activeNodeSet: new Set() },
     memory: null,
     reasoning: null,
-  });
-  const baselineAgent = makeAgent();
-  const membershipAgent = makeAgent(cuckoo);
+    theoryOfMind: {
+      simulatePerspective: () => ({ isFalseBelief: true }),
+    },
+  };
+  const previousCuckoo = BitIntel.epistemicCuckoo;
 
-  const baselineEntrenchment = new ConsistencyEngine({
-    agent: baselineAgent,
-    logicEngine: null,
-  }).evaluateEpistemicEntrenchment(statement);
-  const membershipEntrenchment = new ConsistencyEngine({
-    agent: membershipAgent,
-    logicEngine: null,
-  }).evaluateEpistemicEntrenchment(statement);
-  assert.equal(membershipEntrenchment, baselineEntrenchment);
+  try {
+    BitIntel.epistemicCuckoo = null;
+    const baselineEntrenchment = new ConsistencyEngine({
+      agent,
+      logicEngine: null,
+    }).evaluateEpistemicEntrenchment(statement);
+    const baselineAssessment = new AssumptionVerificationEngine(agent)
+      .crossVerifyAssumptionWithSelfReasoning(statement, SDR.simHash(statement));
 
-  const assumptionSDR = SDR.simHash(statement);
-  const baselineAssessment = new AssumptionVerificationEngine(
-    baselineAgent,
-  ).crossVerifyAssumptionWithSelfReasoning(statement, assumptionSDR);
-  const membershipAssessment = new AssumptionVerificationEngine(
-    membershipAgent,
-  ).crossVerifyAssumptionWithSelfReasoning(statement, assumptionSDR);
-  assert.deepEqual(
-    membershipAssessment.subsystemScores,
-    baselineAssessment.subsystemScores,
-  );
-  assert.equal(
-    membershipAssessment.epistemicTrustScore,
-    baselineAssessment.epistemicTrustScore,
-  );
-  assert.equal(membershipAssessment.independentEvidenceValidated, false);
-  assert.equal(membershipAssessment.claimTruthStatus, "UNVERIFIED");
+    // The singleton is the exact dependency used by both production engines.
+    // The seeded legacy AXIOMATIC/EMPIRICAL fingerprints must not change either
+    // output or undo the Theory-of-Mind false-belief penalty.
+    BitIntel.epistemicCuckoo = cuckoo;
+    const membershipEntrenchment = new ConsistencyEngine({
+      agent,
+      logicEngine: null,
+    }).evaluateEpistemicEntrenchment(statement);
+    const membershipAssessment = new AssumptionVerificationEngine(agent)
+      .crossVerifyAssumptionWithSelfReasoning(statement, SDR.simHash(statement));
+
+    assert.equal(membershipEntrenchment, baselineEntrenchment);
+    assert.deepEqual(
+      membershipAssessment.subsystemScores,
+      baselineAssessment.subsystemScores,
+    );
+    assert.equal(
+      membershipAssessment.subsystemScores.epistemicCoherence,
+      baselineAssessment.subsystemScores.epistemicCoherence,
+    );
+    assert.equal(membershipAssessment.subsystemScores.epistemicCoherence, 0.2);
+    assert.equal(
+      membershipAssessment.epistemicTrustScore,
+      baselineAssessment.epistemicTrustScore,
+    );
+    assert.equal(membershipAssessment.independentEvidenceValidated, false);
+    assert.equal(membershipAssessment.claimTruthStatus, "UNVERIFIED");
+  } finally {
+    BitIntel.epistemicCuckoo = previousCuckoo;
+  }
 
   // Keep a structural guard as a supplement to the runtime behavior checks.
   assert.doesNotMatch(sources.consistency, /epistemicCuckoo\.verifyFact/);
