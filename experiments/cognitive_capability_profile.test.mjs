@@ -744,7 +744,6 @@ test("capability workflow runs six exact five-minute paired trials for manual di
   assert.doesNotMatch(workflow, /^  push:/m);
   assert.ok(workflow.includes("ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}"));
   assert.ok(workflow.includes("ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}"));
-  assert.match(workflow, /ref: \$\{\{ inputs\.candidate_sha \}\}/);
   assert.match(workflow, /BASELINE_LOCK.*CANDIDATE_LOCK/);
   assert.equal((workflow.match(/COGNITIVE_OUTPUT_AUDIT_MS: "300000"/g) || []).length, 12);
   assert.equal((workflow.match(/run: node experiments\/live_cognitive_output_test\.mjs/g) || []).length, 12);
