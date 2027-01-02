@@ -3603,27 +3603,32 @@ Associative Memory Cleanup Match: ${cleanMatch || 'N/A (Derived sub-symbolic tra
     (args) => {
       const cuckoo = forge.agent?.epistemicCuckoo || BitIntel?.epistemicCuckoo;
       if (!cuckoo) return "BitwiseEpistemicCuckoo unavailable.";
-      const parts = args.split("|").map(s => s.trim()).filter(Boolean);
+      const parts = args.split("|").map(s => s.trim());
       const fact = parts[0];
       const tier = (parts[1] || "ANY").toUpperCase();
 
-      if (!fact) return "Usage: epistemic_cuckoo_query <factOrProposition> [| AXIOMATIC|EMPIRICAL|PROVISIONAL|ANY]";
+      if (!fact) return "Usage: epistemic_cuckoo_query <statement> [| AXIOMATIC|EMPIRICAL|PROVISIONAL|ANY]";
+      if (!["AXIOMATIC", "EMPIRICAL", "PROVISIONAL", "ANY"].includes(tier)) {
+        return "Invalid membership index tier.";
+      }
 
-      const verified = cuckoo.verifyFact(fact, tier);
-      const isAx = cuckoo.verifyFact(fact, "AXIOMATIC");
-      const isEmp = cuckoo.verifyFact(fact, "EMPIRICAL");
-      const isProv = cuckoo.verifyFact(fact, "PROVISIONAL");
+      const membershipFound = cuckoo.hasMembership(fact, tier);
+      const isAx = cuckoo.hasMembership(fact, "AXIOMATIC");
+      const isEmp = cuckoo.hasMembership(fact, "EMPIRICAL");
+      const isProv = cuckoo.hasMembership(fact, "PROVISIONAL");
 
-      return `Stratified Epistemic Cuckoo Membership Query:
-Fact: "${fact}"
-Query Scope: ${tier}
-Result: ${verified ? "VERIFIED (Present in Cuckoo Filter)" : "UNVERIFIED (Not in Filter)"}
-Stratum Breakdown:
-- Axiomatic (Protected): ${isAx ? "YES" : "NO"}
-- Empirical (Grounded): ${isEmp ? "YES" : "NO"}
-- Provisional (Hypothetical): ${isProv ? "YES" : "NO"}`;
+      return `Approximate Cuckoo Membership Lookup:
+Statement: "${fact}"
+Index scope: ${tier}
+Membership result: ${membershipFound ? "MATCHING FINGERPRINT FOUND" : "NO MATCHING FINGERPRINT"}
+Index breakdown:
+- AXIOMATIC index: ${isAx ? "MATCH" : "NO MATCH"}
+- EMPIRICAL index: ${isEmp ? "MATCH" : "NO MATCH"}
+- PROVISIONAL index: ${isProv ? "MATCH" : "NO MATCH"}
+Claim truth: UNVERIFIED
+Independent evidence: NOT VALIDATED BY THIS MEMBERSHIP LOOKUP`;
     },
-    "Performs O(1) membership verification for a proposition or fact across stratified certainty tiers (Axiomatic, Empirical, Provisional).",
+    "Checks approximate fingerprint membership only; does not establish claim truth, independent evidence, or factual verification.",
   );
 
   forge._nat(
@@ -3631,21 +3636,24 @@ Stratum Breakdown:
     (args) => {
       const cuckoo = forge.agent?.epistemicCuckoo || BitIntel?.epistemicCuckoo;
       if (!cuckoo) return "BitwiseEpistemicCuckoo unavailable.";
-      const parts = args.split("|").map(s => s.trim()).filter(Boolean);
+      const parts = args.split("|").map(s => s.trim());
       const fact = parts[0];
-      const tier = (parts[1] || "EMPIRICAL").toUpperCase();
+      const requestedTier = (parts[1] || "PROVISIONAL").toUpperCase();
 
-      if (!fact) return "Usage: epistemic_cuckoo_register <factOrProposition> [| AXIOMATIC|EMPIRICAL|PROVISIONAL]";
+      if (!fact) return "Usage: epistemic_cuckoo_register <statement> [| PROVISIONAL]";
+      if (requestedTier !== "PROVISIONAL") {
+        return "Registration rejected: untrusted input may enter the PROVISIONAL membership index only. AXIOMATIC and EMPIRICAL admission require a separate authenticated validator.";
+      }
 
-      const validTier = ["AXIOMATIC", "EMPIRICAL", "PROVISIONAL"].includes(tier) ? tier : "EMPIRICAL";
-      const added = cuckoo.registerFact(fact, validTier);
-
-      return `Epistemic Cuckoo Registration:
-Fact: "${fact}"
-Stratum: ${validTier}
-Success: ${added ? "REGISTERED (O(1) Fingerprint Stored)" : "FAILED (Filter Saturated / Key Invalid)"}`;
+      const added = cuckoo.registerMembership(fact);
+      return `Cuckoo Membership Registration:
+Statement: "${fact}"
+Index tier: PROVISIONAL
+Result: ${added ? "MEMBERSHIP STORED" : "MEMBERSHIP NOT STORED"}
+Claim truth: UNVERIFIED
+Independent evidence: NOT VALIDATED BY THIS REGISTRATION`;
     },
-    "Registers a verified epistemic proposition or fact in the stratified Cuckoo filter under Axiomatic, Empirical, or Provisional strata.",
+    "Stores a provisional fingerprint membership hint only. Caller-supplied text cannot assign AXIOMATIC or EMPIRICAL evidence status.",
   );
 
   forge._nat(

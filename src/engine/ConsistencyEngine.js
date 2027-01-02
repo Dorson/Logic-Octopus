@@ -257,17 +257,8 @@ export class ConsistencyEngine {
     let entrenchment = 0.5;
     const clean = conceptLbl.toLowerCase().trim();
 
-    // 1. Cuckoo Filter Stratification
-    if (BitIntel && BitIntel.epistemicCuckoo) {
-      if (BitIntel.epistemicCuckoo.verifyFact(clean, "AXIOMATIC")) {
-        return 1.0; // Invariant axioms have maximal entrenchment
-      }
-      if (BitIntel.epistemicCuckoo.verifyFact(clean, "EMPIRICAL")) {
-        entrenchment += 0.3;
-      } else if (BitIntel.epistemicCuckoo.verifyFact(clean, "PROVISIONAL")) {
-        entrenchment += 0.1;
-      }
-    }
+    // Approximate Cuckoo membership is an indexing hint, not an epistemic
+    // trust signal, so it does not contribute to belief entrenchment.
 
     // 2. Knowledge Graph Topology Degree
     if (this.agent && this.agent.graph && this.agent.graph.nodes) {

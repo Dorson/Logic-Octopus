@@ -1,20 +1,15 @@
 import { SemanticCuckooFilter, SDR } from "../core/structs.js";
-import { Sys, Bitwise } from "../utils.js";
 import { bus } from "../bus.js";
-import { NaturalLanguageSynthesizer } from "../cognition/NaturalLanguageSynthesizer.js";
 
 /**
- * BitwiseEpistemicCuckoo
- * Implements:
- * 1. Stratified Multi-Tier Cuckoo Filter Architecture:
- *    - Tier 0: AXIOMATIC (Protected ethical & logical invariants, zero-eviction)
- *    - Tier 1: EMPIRICAL (Grounded empirical facts verified across multiple cycles)
- *    - Tier 2: PROVISIONAL (Working hypotheses and short-term factual observations)
- * 2. Dual-Domain Membership Verification in O(1) time:
- *    - Symbolic Strings (Propositions, facts, relation statements)
- *    - Sub-symbolic 256-bit SDR Fingerprints (Hyperdimensional state signatures)
- * 3. Amortized Epoch Decay:
- *    Evicts stale provisional observations without disturbing axiomatic invariants.
+ * Approximate Cuckoo membership index.
+ *
+ * A membership hit is only a matching fingerprint in a bounded probabilistic
+ * index. It does not establish claim truth, independent evidence, or an axiom.
+ *
+ * Untrusted runtime content is admitted to PROVISIONAL only. The AXIOMATIC and
+ * EMPIRICAL indexes are reserved until separate, claim-scoped trusted admission
+ * contracts exist; a caller-supplied tier string is not such a contract.
  */
 export class BitwiseEpistemicCuckoo {
   constructor(capacity = 4096) {
@@ -24,13 +19,10 @@ export class BitwiseEpistemicCuckoo {
       EMPIRICAL: new SemanticCuckooFilter(Math.floor(capacity * 0.5), 4),
       PROVISIONAL: new SemanticCuckooFilter(Math.floor(capacity * 0.25), 4),
     };
-    this.verifiedCount = 0;
-    this.sdrCount = 0;
+    this.membershipInsertions = 0;
+    this.sdrMembershipInsertions = 0;
   }
 
-  /**
-   * Helper to derive deterministic fingerprint string from a string or SDR.
-   */
   _toKey(item) {
     if (!item) return null;
     if (typeof item === "string") return item;
@@ -41,159 +33,149 @@ export class BitwiseEpistemicCuckoo {
   }
 
   /**
-   * Registers a verified fact or epistemic assertion in the stratified cuckoo filter.
-   * @param {string|SDR} fact Fact statement or SDR representation
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"} tier Certainty stratification tier
-   * @returns {boolean} True if successfully registered
+   * Records an approximate provisional membership hint.
+   * This operation does not register or validate a fact.
    */
-  registerFact(fact, tier = "EMPIRICAL") {
-    const key = this._toKey(fact);
+  registerMembership(item) {
+    const key = this._toKey(item);
     if (!key) return false;
 
-    const targetTier = this.filters[tier] ? tier : "EMPIRICAL";
-    const filter = this.filters[targetTier];
-    const added = filter.add(key);
-
+    const added = this.filters.PROVISIONAL.add(key);
     if (added) {
-      this.verifiedCount++;
-      if (fact instanceof SDR) this.sdrCount++;
-
+      this.membershipInsertions++;
+      if (item instanceof SDR) this.sdrMembershipInsertions++;
       bus.emit("SYS_LOG", {
         type: "CDN",
-        msg: `Epistemic Cuckoo Filter: Registered [${targetTier}] fact "${key.slice(0, 36)}"`,
+        msg: `Cuckoo membership index: stored PROVISIONAL fingerprint "${key.slice(0, 36)}"`,
       });
     }
     return added;
   }
 
   /**
-   * Fast O(1) check if a fact or proposition is already a verified epistemic belief.
-   * Checks across requested tier or all tiers if unspecified.
-   * @param {string|SDR} fact
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"|"ANY"} [tier]
-   * @returns {boolean}
+   * Compatibility entry point. Untrusted callers may write provisional
+   * membership only; AXIOMATIC and EMPIRICAL admission is fail-closed.
    */
-  verifyFact(fact, tier = "ANY") {
-    const key = this._toKey(fact);
+  registerFact(fact, tier = "PROVISIONAL") {
+    if (tier !== "PROVISIONAL") {
+      bus.emit("SYS_LOG", {
+        type: "WARN",
+        msg: `Cuckoo membership index rejected unauthenticated tier "${String(tier)}"; only PROVISIONAL membership is available.`,
+      });
+      return false;
+    }
+    return this.registerMembership(fact);
+  }
+
+  /**
+   * Checks approximate fingerprint membership in one index or all indexes.
+   * A positive result is not evidence that the proposition is true.
+   */
+  hasMembership(item, tier = "ANY") {
+    const key = this._toKey(item);
     if (!key) return false;
 
-    if (tier !== "ANY" && this.filters[tier]) {
-      return this.filters[tier].contains(key);
+    if (tier !== "ANY") {
+      return Boolean(this.filters[tier]?.contains(key));
     }
 
-    // Check from highest certainty to lowest
     return this.filters.AXIOMATIC.contains(key) ||
-           this.filters.EMPIRICAL.contains(key) ||
-           this.filters.PROVISIONAL.contains(key);
+      this.filters.EMPIRICAL.contains(key) ||
+      this.filters.PROVISIONAL.contains(key);
+  }
+
+  /**
+   * @deprecated Compatibility alias for approximate membership only.
+   * Never interpret this boolean as factual verification.
+   */
+  verifyFact(fact, tier = "ANY") {
+    return this.hasMembership(fact, tier);
   }
 
   contains(fact, tier = "ANY") {
-    return this.verifyFact(fact, tier);
+    return this.hasMembership(fact, tier);
   }
 
   lookup(fact, tier = "ANY") {
-    return this.verifyFact(fact, tier);
+    return this.hasMembership(fact, tier);
   }
 
   /**
-   * Evaluates epistemic presence with articulate natural language verification.
-   * @param {string|SDR} fact
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"|"ANY"} [tier]
-   * @param {Object} [graph]
-   * @returns {{ verified: boolean, matchedTier: string|null, verificationSentence: string }}
+   * Reports index membership while explicitly leaving claim truth unverified.
    */
-  evaluateEpistemicPresence(fact, tier = "ANY", graph = null) {
+  evaluateEpistemicPresence(fact, tier = "ANY") {
     const key = this._toKey(fact);
     if (!key) {
+      const membershipSentence = "Cuckoo membership lookup skipped: invalid input.";
       return {
-        verified: false,
+        membershipFound: false,
         matchedTier: null,
-        verificationSentence: "Epistemic Cuckoo Verification: Null fact target is invalid."
+        verified: false,
+        independentEvidenceValidated: false,
+        claimTruthStatus: "UNVERIFIED",
+        membershipSentence,
+        verificationSentence: membershipSentence,
       };
     }
 
-    let matchedTier = null;
-    if (tier !== "ANY" && this.filters[tier]) {
-      if (this.filters[tier].contains(key)) matchedTier = tier;
-    } else {
-      if (this.filters.AXIOMATIC.contains(key)) matchedTier = "AXIOMATIC";
-      else if (this.filters.EMPIRICAL.contains(key)) matchedTier = "EMPIRICAL";
-      else if (this.filters.PROVISIONAL.contains(key)) matchedTier = "PROVISIONAL";
-    }
-
-    const verified = matchedTier !== null;
-    const stmt = typeof fact === "string" ? fact : key;
-    const verificationSentence = verified
-      ? `Epistemic Cuckoo Verification: Fact "${stmt}" confirmed as verified [${matchedTier}] belief in O(1) filter vault.`
-      : `Epistemic Cuckoo Verification: Fact "${stmt}" is novel or unverified across filter vaults (Generating novelty signal).`;
-
-    if (verified && graph && (matchedTier === "AXIOMATIC" || matchedTier === "EMPIRICAL")) {
-      NaturalLanguageSynthesizer.crystallizeSentenceToLattice(
-        verificationSentence,
-        graph,
-        { blf: matchedTier === "AXIOMATIC" ? 0.99 : 0.92, cuckooVerified: true }
-      );
-    }
+    const tiers = tier === "ANY"
+      ? ["AXIOMATIC", "EMPIRICAL", "PROVISIONAL"]
+      : [tier];
+    const matchedTier = tiers.find(candidate =>
+      Boolean(this.filters[candidate]?.contains(key))
+    ) || null;
+    const membershipFound = matchedTier !== null;
+    const statement = typeof fact === "string" ? fact : key;
+    const membershipSentence = membershipFound
+      ? `Cuckoo membership index contains a matching fingerprint for "${statement}" in [${matchedTier}]. This lookup does not validate claim truth or independent evidence.`
+      : `Cuckoo membership index has no matching fingerprint for "${statement}". This does not disprove the claim.`;
 
     return {
-      verified,
+      membershipFound,
       matchedTier,
-      verificationSentence
+      verified: false,
+      independentEvidenceValidated: false,
+      claimTruthStatus: "UNVERIFIED",
+      membershipSentence,
+      verificationSentence: membershipSentence,
     };
   }
 
-  /**
-   * Fast O(1) sub-symbolic SDR fingerprint verification.
-   * @param {SDR} sdr
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"|"ANY"} tier
-   * @returns {boolean}
-   */
-  verifySDR(sdr, tier = "ANY") {
-    return this.verifyFact(sdr, tier);
+  hasSDRMembership(sdr, tier = "ANY") {
+    return this.hasMembership(sdr, tier);
   }
 
-  /**
-   * Registers a 256-bit SDR state signature into the epistemic cuckoo filter.
-   * @param {SDR} sdr
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"} tier
-   * @returns {boolean}
-   */
-  registerSDR(sdr, tier = "EMPIRICAL") {
+  /** @deprecated Compatibility alias for SDR membership, not verification. */
+  verifySDR(sdr, tier = "ANY") {
+    return this.hasSDRMembership(sdr, tier);
+  }
+
+  registerSDR(sdr, tier = "PROVISIONAL") {
     return this.registerFact(sdr, tier);
   }
 
-  /**
-   * Removes an invalidated or false fact from the filter.
-   * @param {string|SDR} fact
-   * @param {"AXIOMATIC"|"EMPIRICAL"|"PROVISIONAL"|"ANY"} tier
-   * @returns {boolean}
-   */
   evictFact(fact, tier = "ANY") {
     const key = this._toKey(fact);
     if (!key) return false;
 
     let deleted = false;
-    if (tier !== "ANY" && this.filters[tier]) {
-      deleted = this.filters[tier].delete(key);
+    if (tier !== "ANY") {
+      deleted = Boolean(this.filters[tier]?.delete(key));
     } else {
-      // Never evict from AXIOMATIC when ANY is specified, unless targeted
-      deleted = this.filters.PROVISIONAL.delete(key) || this.filters.EMPIRICAL.delete(key);
+      deleted = this.filters.PROVISIONAL.delete(key) ||
+        this.filters.EMPIRICAL.delete(key);
     }
 
-    if (deleted) {
-      this.verifiedCount = Math.max(0, this.verifiedCount - 1);
-    }
+    if (deleted) this.membershipInsertions = Math.max(0, this.membershipInsertions - 1);
     return deleted;
   }
 
-  /**
-   * Amortized maintenance: resets provisional tier to clear stale hypotheses while protecting axiomatic beliefs.
-   */
   decayProvisional() {
     this.filters.PROVISIONAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
+    this.membershipInsertions = this.filters.AXIOMATIC.count + this.filters.EMPIRICAL.count;
     bus.emit("SYS_LOG", {
       type: "CDN",
-      msg: `Epistemic Cuckoo Filter: Decayed provisional tier, retaining axiomatic and empirical vaults.`,
+      msg: "Cuckoo membership index: cleared provisional membership hints; trusted indexes unchanged.",
     });
   }
 
@@ -201,7 +183,7 @@ export class BitwiseEpistemicCuckoo {
     this.filters.AXIOMATIC = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
     this.filters.EMPIRICAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.5), 4);
     this.filters.PROVISIONAL = new SemanticCuckooFilter(Math.floor(this.capacity * 0.25), 4);
-    this.verifiedCount = 0;
-    this.sdrCount = 0;
+    this.membershipInsertions = 0;
+    this.sdrMembershipInsertions = 0;
   }
 }

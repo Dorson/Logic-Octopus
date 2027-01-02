@@ -2386,7 +2386,7 @@ export class CognitionManager {
             // Vectorized Sparse Attractor & Epistemic Cuckoo Filter integration
             if (n.act > 0.8 && n.blf > 0.8 && RNG.next() < 0.05) {
               if (BitIntel.energyBasin) BitIntel.energyBasin.trainAttractor(n.id, n.sdr);
-              if (BitIntel.epistemicCuckoo) BitIntel.epistemicCuckoo.registerFact(n.lbl);
+              if (BitIntel.epistemicCuckoo) BitIntel.epistemicCuckoo.registerMembership(n.lbl);
             } else if (n.act > 0.4 && n.act <= 0.8 && RNG.next() < 0.02) {
               const relaxed = BitIntel.energyBasin ? BitIntel.energyBasin.settleToAttractor(n.sdr) : null;
               if (relaxed) {
