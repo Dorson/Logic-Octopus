@@ -10,6 +10,12 @@ const VALIDATED_OUTCOME_STATUSES = new Set([
 ]);
 
 const MAX_ACTIVE_USER_TASK_GOAL_ANCHORS = 32;
+const MAX_RECENT_REPETITION_HISTORY = 16;
+const RECENT_PRODUCER_TYPE_WINDOW = 4;
+const MIN_PRIOR_PRODUCER_TYPE_MATCHES = 2;
+const MIN_SEED_TOKEN_JACCARD = 0.85;
+const LOW_TASK_CONTEXT_ALIGNMENT = 0.25;
+const LOW_GOAL_ALIGNMENT = 0.35;
 
 /**
  * Return only ready explicit-task goals that still have an exact, live ledger
@@ -895,6 +901,7 @@ export class AutonomousThoughtSelector {
       targetConcept: topCandidate.concept || finalizedSeed,
       expectedEvidenceGain: topCandidate.expectedEvidenceGain,
       taskContextAlignment: topCandidate.taskContextAlignment,
+      goalAlignment: topCandidate.goalAlignment,
       verificationYield: topCandidate.verificationYield,
       epistemicUncertainty: topCandidate.epistemicUncertainty,
       activeInferenceEFE: mdlComp.efe,
@@ -913,6 +920,7 @@ export class AutonomousThoughtSelector {
       concept: topCandidate.concept,
       expectedEvidenceGain: topCandidate.expectedEvidenceGain,
       taskContextAlignment: topCandidate.taskContextAlignment,
+      goalAlignment: topCandidate.goalAlignment,
       compositeScore: topCandidate.compositeScore,
       inputParams,
       sdr: topCandidate.sdr,
@@ -936,6 +944,38 @@ export class AutonomousThoughtSelector {
       topScore: topCandidate.compositeScore,
       wisdomStatus: this.getWisdomStatus()
     };
+  }
+
+  _hasRecentInquiryRepetition(seed, producer, inquiryType) {
+    const recent = this.inquiryHistory.slice(-MAX_RECENT_REPETITION_HISTORY);
+
+    // Different seeds can still represent the same low-value inquiry family.
+    // Use trusted selector producer provenance plus inquiry type to detect a
+    // repeated strategy without equating a new seed with new useful progress.
+    if (typeof producer === "string" && producer && typeof inquiryType === "string" && inquiryType) {
+      const sameFamilyCount = recent.slice(-RECENT_PRODUCER_TYPE_WINDOW).filter(previous =>
+        previous?.producer === producer && previous?.type === inquiryType
+      ).length;
+      if (sameFamilyCount >= MIN_PRIOR_PRODUCER_TYPE_MATCHES) return true;
+    }
+
+    // Retain a text-level fallback for direct callers with no selector provenance.
+    const tokenize = value => new Set(
+      (String(value || "").toLowerCase().match(/[a-z0-9]{3,}/g) || [])
+    );
+    const currentTokens = tokenize(seed);
+    if (currentTokens.size === 0) return false;
+    for (const previous of recent) {
+      const previousTokens = tokenize(previous?.seed);
+      if (previousTokens.size === 0) continue;
+      let intersection = 0;
+      for (const token of currentTokens) {
+        if (previousTokens.has(token)) intersection++;
+      }
+      const union = currentTokens.size + previousTokens.size - intersection;
+      if (union > 0 && intersection / union >= MIN_SEED_TOKEN_JACCARD) return true;
+    }
+    return false;
   }
 
   /**
@@ -975,6 +1015,19 @@ export class AutonomousThoughtSelector {
     const candidateProvenance = this.getCandidateProvenance(inquiry);
     const trustedWake = outcome.trustedUserTask === true ||
       (Array.isArray(candidateProvenance?.taskIds) && candidateProvenance.taskIds.length > 0);
+    const taskContextAlignment = Number.isFinite(outcome.taskContextAlignment)
+      ? outcome.taskContextAlignment
+      : null;
+    const goalAlignment = Number.isFinite(outcome.goalAlignment)
+      ? outcome.goalAlignment
+      : null;
+    const lowTaskRelevance = taskContextAlignment !== null && taskContextAlignment < LOW_TASK_CONTEXT_ALIGNMENT &&
+      goalAlignment !== null && goalAlignment < LOW_GOAL_ALIGNMENT;
+    const inquiryProducer = typeof outcome.inquiryProducer === "string"
+      ? outcome.inquiryProducer
+      : null;
+    const repetitiveInquiry = this._hasRecentInquiryRepetition(inquiry.seed || "", inquiryProducer, inqType);
+    const noProgress = !evidenceValidated && !trustedWake && lowTaskRelevance && repetitiveInquiry;
     if (typeof homeostasis?.stepCycle === "function") {
       const expectedGain = Number.isFinite(inquiry.expectedEvidenceGain)
         ? Math.max(0, Math.min(1, inquiry.expectedEvidenceGain))
@@ -985,6 +1038,8 @@ export class AutonomousThoughtSelector {
       try {
         homeostasis.stepCycle({
           informationGain: evidenceValidated ? actualEvidenceGain : 0,
+          evidenceValidated,
+          noProgress,
           expectedGain,
           contradictionDetected: evidenceValidated && status === "DISPROVEN",
           stepComplexity,
@@ -1061,6 +1116,11 @@ export class AutonomousThoughtSelector {
       evidenceValidated,
       actualEvidenceGain,
       wisdomDelta,
+      taskContextAlignment,
+      goalAlignment,
+      producer: inquiryProducer,
+      repetitiveInquiry,
+      operationalNoProgress: noProgress,
       timestamp: Date.now()
     });
     if (this.inquiryHistory.length > this.maxInquiryHistory) this.inquiryHistory.shift();

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { AffectiveHomeostasisEngine } from "../src/cognition/AffectiveHomeostasisEngine.js";
 import { AutonomousThoughtSelector } from "../src/cognition/AutonomousThoughtSelector.js";
 import { UserTaskLedger } from "../src/cognition/UserTaskLedger.js";
+import { FocusedThoughtChainEngine } from "../src/engine/FocusedThoughtChainEngine.js";
 import { SDR } from "../src/core/structs.js";
 
 test("homeostasis keeps a restorative interval visible until its cooldown expires", () => {
@@ -136,6 +137,8 @@ test("each completed inquiry advances homeostasis once without treating unverifi
     assert.equal(calls.length, 1, "an unverified completed inquiry still consumes metabolic work");
     assert.equal(calls[0].informationGain, 0,
       "unverified internal support must contribute zero empirical gain to homeostasis");
+    assert.equal(calls[0].evidenceValidated, false,
+      "homeostasis must receive the ledger-authenticated evidence disposition explicitly");
     assert.equal(calls[0].expectedGain, 0.4);
     assert.equal(calls[0].contradictionDetected, false);
     assert.equal(calls[0].stepComplexity, 0.75);
@@ -155,6 +158,8 @@ test("each completed inquiry advances homeostasis once without treating unverifi
     assert.equal(calls.length, 2, "each completed inquiry must advance homeostasis exactly once");
     assert.equal(calls[1].informationGain, 0.65,
       "only the authenticated receipt contributes observed information gain");
+    assert.equal(calls[1].evidenceValidated, true,
+      "an authenticated receipt must reset operational no-progress backoff even if its gain is zero");
     assert.equal(calls[1].expectedGain, 0.5);
     assert.equal(calls[1].contradictionDetected, true,
       "only an authenticated DISPROVEN result may signal a contradiction");
@@ -240,9 +245,13 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   engine.mode = "RESTORATIVE_QUIESCENCE";
   engine.metabolicEnergy = 12;
   engine.restorativeQuiescenceUntil = Date.now() + 5_000;
+  engine.consecutiveNoProgressCycles = 17;
+  engine.unproductiveRestPeriods = 3;
+  engine.restorativeQuiescenceDurationMs = 40_000;
 
   const held = engine.stepCycle({
     informationGain: 0,
+    noProgress: true,
     expectedGain: 0.3,
     stepComplexity: 0.5,
   });
@@ -250,18 +259,25 @@ test("only an explicit trusted wake may advance homeostasis during a restorative
   assert.equal(held.stepCount, 0,
     "untrusted background work must not bypass or consume the restorative interval");
   assert.equal(held.metabolicEnergy, 12);
+  assert.equal(engine.consecutiveNoProgressCycles, 17,
+    "an untrusted attempt must not reset no-evidence scheduling state while resting");
+  assert.equal(engine.unproductiveRestPeriods, 3);
 
   const woken = engine.stepCycle({
     informationGain: 0,
     expectedGain: 0.3,
     stepComplexity: 0.5,
     trustedWake: true,
+    noProgress: false,
   });
   assert.equal(woken.mode, "ACTIVE_EXPLORATION");
   assert.equal(engine.stepCount, 1,
     "the explicitly trusted task is accounted as the first post-wake work cycle");
   assert.ok(woken.metabolicEnergy < 100 && woken.metabolicEnergy > 90,
     "the wake restores energy before charging for the trusted task");
+  assert.equal(engine.consecutiveNoProgressCycles, 0);
+  assert.equal(engine.unproductiveRestPeriods, 0);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
 });
 
 test("selected user-task provenance survives scoring and reaches the homeostasis wake path", () => {
@@ -323,6 +339,8 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
     const selection = selector.selectNextInquiry();
     assert.equal(selection.hasUsefulWork, true);
     assert.ok(selection.inquiry, "the current live user task should be selected");
+    assert.ok(Number.isFinite(selection.inquiry.goalAlignment),
+      "the selected score must preserve goal alignment for the outcome-level progress classifier");
 
     const selectedProvenance = selector.getCandidateProvenance(selection.inquiry);
     assert.ok(selectedProvenance,
@@ -358,4 +376,158 @@ test("selected user-task provenance survives scoring and reaches the homeostasis
     selector.destroy();
     SDR.release(goal.sdr);
   }
+});
+
+
+test("repeated unverified cycles back off restorative intervals without altering evidence state", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  let now = 50_000;
+  const observedDurations = [];
+
+  const stepUnverified = () => engine.stepCycle({
+    now: now++,
+    informationGain: 0,
+    evidenceValidated: false,
+    noProgress: true,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+
+  const runUntilRest = () => {
+    for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+      stepUnverified();
+    }
+    assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE",
+      "bounded repeated unverified work must eventually enter restorative quiescence");
+    observedDurations.push(engine.restorativeQuiescenceDurationMs);
+  };
+
+  runUntilRest();
+  for (let period = 1; period < 5; period++) {
+    now = engine.restorativeQuiescenceUntil;
+    stepUnverified(); // elapsed cooldown completes; this is the first cycle after rest
+    runUntilRest();
+  }
+
+  assert.deepEqual(observedDurations, [10_000, 20_000, 40_000, 80_000, 80_000],
+    "no-evidence rest periods must back off exponentially and remain capped");
+  assert.equal(engine.unproductiveRestPeriods, 5);
+  assert.ok(engine.consecutiveNoProgressCycles > 0);
+  assert.equal(engine.metabolicEnergy < 20, true);
+});
+
+test("an authenticated evidence receipt resets no-progress rest backoff even with zero gain", () => {
+  const engine = new AffectiveHomeostasisEngine();
+  let now = 80_000;
+
+  const step = (evidenceValidated) => engine.stepCycle({
+    now: now++,
+    informationGain: 0,
+    evidenceValidated,
+    noProgress: evidenceValidated ? false : true,
+    expectedGain: 0.3,
+    stepComplexity: 0.5,
+  });
+
+  for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+    step(false);
+  }
+  assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(engine.unproductiveRestPeriods, 1);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+
+  now = engine.restorativeQuiescenceUntil;
+  step(true); // the cooldown has elapsed; authenticated evidence is now processed
+  assert.equal(engine.consecutiveNoProgressCycles, 0);
+  assert.equal(engine.unproductiveRestPeriods, 0);
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+
+  for (let index = 0; index < 64 && engine.mode !== "RESTORATIVE_QUIESCENCE"; index++) {
+    step(false);
+  }
+  assert.equal(engine.mode, "RESTORATIVE_QUIESCENCE");
+  assert.equal(engine.unproductiveRestPeriods, 1,
+    "a new no-evidence period after authenticated evidence starts again at the base interval");
+  assert.equal(engine.restorativeQuiescenceDurationMs, 10_000);
+});
+
+
+test("only consecutive low-relevance repetitive unverified inquiries count as no-progress", () => {
+  const calls = [];
+  const selector = new AutonomousThoughtSelector({
+    homeostasisEngine: {
+      stepCycle(params) {
+        calls.push(params);
+        return params;
+      },
+    },
+  });
+  const record = (seed, producer) => selector.recordInquiryOutcome(
+    { seed, type: "FRONTIER_EXPLORATION", expectedEvidenceGain: 0.3 },
+    {
+      verificationStatus: "INTERNAL_SUPPORT",
+      taskContextAlignment: 0,
+      goalAlignment: 0.2,
+      inquiryProducer: producer,
+      stepComplexity: 0.5,
+    },
+  );
+
+  try {
+    record("Explore semantic neighbors of human and inspect typed links", "GRAPH_FRONTIER");
+    record("Investigate environmental calibration near the host system", "GRAPH_FRONTIER");
+    record("Explore another unrelated concept about sensor reliability", "GRAPH_FRONTIER");
+    record("Explore a new curriculum question about semantic modelling", "CURRICULUM_PROBE");
+
+    assert.deepEqual(calls.map(call => call.noProgress), [false, false, true, false],
+      "the third low-relevance selection from the same producer/type family counts; a new producer breaks the streak");
+    assert.equal(selector.validatedEvidenceCount, 0,
+      "operational no-progress classification does not create independent evidence");
+    assert.equal(selector.wisdomScore, 0,
+      "operational no-progress classification does not alter wisdom");
+  } finally {
+    selector.destroy();
+  }
+});
+
+
+test("continuous selector loop carries goal relevance and trusted producer into chain outcome", async () => {
+  const inquiry = {
+    seed: "Explore a low-relevance graph frontier",
+    type: "FRONTIER_EXPLORATION",
+    expectedEvidenceGain: 0.3,
+    taskContextAlignment: 0.1,
+    goalAlignment: 0.2,
+    inputParams: { source: "AUTONOMOUS_THOUGHT_SELECTOR" },
+    isTempSDR: false,
+  };
+  const selector = {
+    selectNextInquiry() {
+      return { hasUsefulWork: true, inquiry };
+    },
+    getCandidateProvenance(candidate) {
+      assert.equal(candidate, inquiry);
+      return { producer: "GRAPH_FRONTIER", taskIds: ["ledger-ticket-17"] };
+    },
+  };
+  const engine = Object.create(FocusedThoughtChainEngine.prototype);
+  engine.agent = { thoughtSelector: selector };
+  engine.isPonderingChain = false;
+  let received = null;
+  engine.formulateThoughtChain = async (seed, options) => {
+    received = { seed, options };
+    return { success: true };
+  };
+
+  const result = await engine.stepContinuousThoughtLoop();
+  assert.equal(result.success, true);
+  assert.equal(received.seed, inquiry.seed);
+  assert.equal(received.options.taskContextAlignment, 0.1);
+  assert.equal(received.options.goalAlignment, 0.2,
+    "goal alignment must survive candidate packaging and reach recordInquiryOutcome");
+  assert.equal(received.options.inquiryProducer, "GRAPH_FRONTIER",
+    "trusted selector provenance must survive the continuous-loop handoff");
+  assert.equal(received.options.trustedUserTask, true,
+    "the trusted-task wake bit must be derived from private ledger provenance, not caller fields");
+  assert.equal(engine.isPonderingChain, false);
 });

@@ -1770,6 +1770,15 @@ export class FocusedThoughtChainEngine {
             internalProgressScore,
             evidenceValidation,
             trustedUserTask: options.trustedUserTask === true,
+            taskContextAlignment: Number.isFinite(options.taskContextAlignment)
+              ? options.taskContextAlignment
+              : null,
+            goalAlignment: Number.isFinite(options.goalAlignment)
+              ? options.goalAlignment
+              : null,
+            inquiryProducer: typeof options.inquiryProducer === "string"
+              ? options.inquiryProducer
+              : null,
             stepComplexity: Math.max(0.1, Math.min(1,
               (revisedSteps.length / 8) * 0.7 +
               (branchDecisions.length / 6) * 0.3
@@ -2124,12 +2133,20 @@ export class FocusedThoughtChainEngine {
       }
 
       const inquiry = selection.inquiry;
+      const selector = this.agent.thoughtSelector;
+      const candidateProvenance = typeof selector.getCandidateProvenance === "function"
+        ? selector.getCandidateProvenance(inquiry)
+        : null;
       this.isPonderingChain = true;
       try {
         return await this.formulateThoughtChain(inquiry.seed, {
           inputParams: inquiry.inputParams,
           inquiryType: inquiry.type,
           expectedEvidenceGain: inquiry.expectedEvidenceGain,
+          taskContextAlignment: inquiry.taskContextAlignment,
+          goalAlignment: inquiry.goalAlignment,
+          inquiryProducer: candidateProvenance?.producer || null,
+          trustedUserTask: Array.isArray(candidateProvenance?.taskIds) && candidateProvenance.taskIds.length > 0,
           maxPasses: 3
         });
       } finally {
