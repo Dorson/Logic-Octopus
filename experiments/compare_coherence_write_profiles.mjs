@@ -117,8 +117,10 @@ function summarize(file) {
       typeof record.hasTasks === "boolean" &&
       typeof record.progressThresholdMet === "boolean" &&
       typeof record.emptyQueueCompletionBranch === "boolean" &&
-      Boolean(record.actionContext?.tool) &&
-      Boolean(record.actionContext?.latestObservationEvent)
+      (
+        !/ActionStreamEngine/.test(record.callerStack || "") ||
+        (Boolean(record.actionContext?.tool) && Boolean(record.actionContext?.latestObservationEvent))
+      )
     ),
   };
 
