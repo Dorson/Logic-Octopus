@@ -66,6 +66,8 @@ async function main() {
   const candidateRoot = requiredDirectory("CANDIDATE_DIR");
   const baselineSha = process.env.BASELINE_SHA || null;
   const candidateSha = process.env.CANDIDATE_SHA || null;
+  const baselineLockSha256 = process.env.BASELINE_LOCK_SHA256 || null;
+  const candidateLockSha256 = process.env.CANDIDATE_LOCK_SHA256 || null;
   if (!baselineSha || !candidateSha || baselineSha === candidateSha) {
     throw new Error("Distinct exact BASELINE_SHA and CANDIDATE_SHA are required");
   }
@@ -124,6 +126,7 @@ async function main() {
     .handler(arbitraryClaim + " | AXIOMATIC");
 
   const checks = {
+    identicalDependencyLocks: Boolean(baselineLockSha256) && baselineLockSha256 === candidateLockSha256,
     baselineCallerCouldAssignAxiom: baselineAxiomAccepted === true,
     candidateRejectsCallerAssignedAxiom: candidateAxiomAccepted === false &&
       candidateCuckoo.hasMembership(arbitraryClaim, "ANY") === false,
@@ -167,6 +170,7 @@ async function main() {
     status: failedChecks.length === 0 ? "PASS_TARGETED_TRUST_BOUNDARY_CORRECTION" : "FAIL",
     baselineSha,
     candidateSha,
+    dependencyLocks: { baselineSha256: baselineLockSha256, candidateSha256: candidateLockSha256 },
     promptSet: "deterministic direct-runtime probe; identical synthetic claim and false-belief context in both checkouts",
     baseline: {
       callerTierRegistrationAccepted: baselineAxiomAccepted,
