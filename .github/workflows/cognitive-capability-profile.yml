@@ -1,6 +1,17 @@
 name: Repeated cognitive capability profile A/A and A/B
 
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/intel/BitwiseEpistemicCuckoo.js"
+      - "src/cognition/KnowledgeSynthesizer.js"
+      - "src/agent/CognitionManager.js"
+      - "src/tools/LogicTools.js"
+      - "src/engine/ConsistencyEngine.js"
+      - "src/engine/AssumptionVerificationEngine.js"
+      - "experiments/cuckoo_membership_provenance_characterization.test.mjs"
+      - ".github/workflows/cognitive-capability-profile.yml"
   workflow_dispatch:
     inputs:
       baseline_sha:
@@ -40,7 +51,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: cognitive-capability-profile-${{ inputs.baseline_sha }}-${{ inputs.candidate_sha }}
+  group: cognitive-capability-profile-${{ github.event.pull_request.number || inputs.baseline_sha }}-${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
   cancel-in-progress: false
 
 jobs:
@@ -48,10 +59,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
-      BASELINE_SHA: ${{ inputs.baseline_sha }}
-      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
-      OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha }}
-      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ inputs.observer_harness_sha }}
+      BASELINE_SHA: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
+      CANDIDATE_SHA: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
+      OBSERVER_HARNESS_SHA: ${{ github.event.pull_request.head.sha || inputs.observer_harness_sha }}
+      COGNITIVE_OBSERVER_HARNESS_SHA: ${{ github.event.pull_request.head.sha || inputs.observer_harness_sha }}
     steps:
       - name: Validate exact, distinct commit inputs
         shell: bash
@@ -65,19 +76,19 @@ jobs:
       - name: Checkout exact baseline build
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.baseline_sha }}
+          ref: ${{ github.event.pull_request.base.sha || inputs.baseline_sha }}
           path: baseline
 
       - name: Checkout exact candidate production build
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.candidate_sha }}
           path: candidate
 
       - name: Checkout exact cognitive observer harness
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ inputs.observer_harness_sha }}
+          ref: ${{ github.event.pull_request.head.sha || inputs.observer_harness_sha }}
           path: observer-harness
 
       - name: Set up Node.js 22
@@ -170,8 +181,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-1
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-1.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -184,8 +195,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-1
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-1.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -198,8 +209,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-2
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-2.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -212,8 +223,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-2
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-2.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -226,8 +237,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-3
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-3.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -240,8 +251,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-3
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-3.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -290,8 +301,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-4
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-4.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -304,8 +315,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-4
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-4.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -318,8 +329,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-5
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-5.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -332,8 +343,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-5
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-5.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -346,8 +357,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.CANDIDATE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.candidate }}
           COGNITIVE_TRIAL_ID: capability-pair-6
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.candidate_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.candidate_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.candidate_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/candidate-6.json
         run: node experiments/live_cognitive_output_test.mjs
@@ -360,8 +371,8 @@ jobs:
           COGNITIVE_SOURCE_SHA: ${{ env.BASELINE_SHA }}
           COGNITIVE_DEPENDENCY_LOCK_SHA256: ${{ steps.dependency-locks.outputs.baseline }}
           COGNITIVE_TRIAL_ID: capability-pair-6
-          EXPECT_NARRATIVE_QA_SKIP: ${{ inputs.baseline_narrative_qa_skip }}
-          EXPECT_REFLECTION_GATE: ${{ inputs.baseline_reflection_gate }}
+          EXPECT_NARRATIVE_QA_SKIP: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_narrative_qa_skip || github.event_name == 'pull_request' }}
+          EXPECT_REFLECTION_GATE: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_reflection_gate || false }}
           COGNITIVE_OUTPUT_AUDIT_MS: "300000"
           COGNITIVE_OUTPUT_AUDIT_OUT: artifacts/cognitive-capability/baseline-6.json
         run: node experiments/live_cognitive_output_test.mjs
