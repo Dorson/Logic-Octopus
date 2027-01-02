@@ -39,7 +39,7 @@ function summarize(file) {
       decreases: 0,
       netDelta: 0,
       absoluteDelta: 0,
-      validatedEvidenceReceiptWrites: 0,
+      validatedEvidenceEventWrites: 0,
     });
     entry.writes += 1;
     const delta = Number.isFinite(record.delta) ? record.delta : 0;
@@ -47,7 +47,7 @@ function summarize(file) {
     if (delta < 0) entry.decreases += 1;
     entry.netDelta = Number((entry.netDelta + delta).toFixed(6));
     entry.absoluteDelta = Number((entry.absoluteDelta + Math.abs(delta)).toFixed(6));
-    if ((record.validatedEvidenceEventCount || 0) > 0) entry.validatedEvidenceReceiptWrites += 1;
+    if ((record.validatedEvidenceEventCount || 0) > 0) entry.validatedEvidenceEventWrites += 1;
 
     const stackKey = String(record.sourceStack || "stack-unavailable")
       .split("\n").slice(0, 4).join("\n");
